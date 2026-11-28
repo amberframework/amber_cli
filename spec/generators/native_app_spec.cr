@@ -42,14 +42,26 @@ describe AmberCLI::Generators::NativeApp do
         # Must have amber (patterns only)
         shard_content.should contain("amber:")
         shard_content.should contain("github: amberframework/amber")
-        shard_content.should contain("commit: 261cf2d3b4a6f3292fefb8113e71e0fe6900fcee # v2.0.0-beta.16")
+        shard_content.should contain("commit: #{AmberCLI::AmberRelease::COMMIT} # v#{AmberCLI::AmberRelease::VERSION}")
         shard_content.should contain("github: crimson-knight/grant")
-        shard_content.should contain("commit: a4f8c01e08ff9874c9f79684d81fd820def26392 # v0.29.0")
-        File.exists?(File.join(project_path, "shard.lock")).should be_false
+        shard_content.should contain("commit: #{AmberCLI::GrantRelease::COMMIT} # v#{AmberCLI::GrantRelease::VERSION}")
+        lock_content = File.read(File.join(project_path, "shard.lock"))
+        AmberCLI::Generators::NativeApp::LIST_OF_LOCKED_SHARDS.each do |shard|
+          lock_content.should contain("  #{shard.shard_name}:\n    git: #{shard.git}\n    version: #{shard.version}\n    checksum: #{shard.checksum}\n")
+        end
 
-        # Must have the released asset_pipeline with cross-platform UI support
+        # Every dependency in shard.yml is pinned by a commit the lock records
+        shard_content.scan(/^    commit: ([0-9a-f]{40})/m).size.should eq(7)
+        shard_content.scan(/^    commit: ([0-9a-f]{40})/m).each do |match|
+          lock_content.should contain("+git.commit.#{match[1]}\n")
+        end
+        shard_content.should_not contain("development_dependencies:")
+        shard_content.should_not contain("ameba")
+
+        # asset_pipeline is pinned by commit, the release amber_cli pins
         shard_content.should contain("asset_pipeline:")
-        shard_content.should contain("version: ~> 0.37.1")
+        shard_content.should contain("commit: 9a0447c0e10d645307e8532c7794b89491281210 # v0.40.1")
+        shard_content.should_not contain("version: ~>")
 
         # Release manifests must be reproducible; no mutable dependency branches.
         shard_content.should_not contain("branch:")
@@ -59,6 +71,7 @@ describe AmberCLI::Generators::NativeApp do
 
         # Must have correct project name
         shard_content.should contain("name: my_app")
+        shard_content.should contain("description: MyApp, a native Amber V2 app")
         shard_content.should contain("main: src/my_app.cr")
       end
     end
@@ -135,11 +148,28 @@ describe AmberCLI::Generators::NativeApp do
         # Must have -fno-objc-arc for ObjC bridge
         makefile_content.should contain("-fno-objc-arc")
 
-        # Must have framework link flags
-        makefile_content.should contain("-framework AppKit")
-        makefile_content.should contain("-framework Foundation")
-        makefile_content.should contain("-framework AVFoundation")
-        makefile_content.should contain("-lobjc")
+        # Must link every framework asset_pipeline, SwiftKit and crystal-audio use
+        %w[AppKit Foundation QuartzCore CoreGraphics UserNotifications WebKit MapKit
+          CoreLocation AVKit AVFoundation SwiftUI Combine AudioToolbox CoreAudio
+          CoreFoundation CoreMedia ScreenCaptureKit].each do |framework|
+          makefile_content.should contain("-framework #{framework}")
+        end
+
+        # SwiftKit is compiled from the pinned checkout and force-loaded
+        makefile_content.should contain("xcrun swiftc -target arm64-apple-macosx$(SWIFTKIT_MACOS_MIN)")
+        makefile_content.should contain("OBJC_FLAGS := -fno-objc-arc -mmacosx-version-min=$(MACOS_MIN)")
+        makefile_content.should contain(".NOTPARALLEL:")
+        makefile_content.should contain("MACOS_MIN := 26.0\n")
+        makefile_content.should contain("\tMACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN) $(CRYSTAL) build src/my_app.cr -o $(BIN) -Dmacos \\\n")
+        makefile_content.should contain("\tMACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN) $(CRYSTAL) build src/my_app.cr -o $(BIN) -Dmacos --release \\\n")
+        makefile_content.should contain("ext: check-setup ext-ap ext-app ext-swiftkit ext-audio")
+        makefile_content.should contain("check-setup: verify-lock")
+        makefile_content.should contain("-Wl,-force_load,$(SWIFTKIT_LIB)")
+        makefile_content.should contain("$(AP_SWIFTKIT_BRIDGE)")
+        makefile_content.should contain("-L/usr/lib/swift")
+
+        # Build products stay out of lib/
+        makefile_content.should contain("BUILD_DIR := $(PROJECT_DIR)/build/macos")
 
         # Must have crystal-audio symlink in setup
         makefile_content.should contain("ln -sf crystal-audio lib/crystal_audio")
@@ -149,10 +179,9 @@ describe AmberCLI::Generators::NativeApp do
         makefile_content.should contain("macos-release:")
         makefile_content.should contain("setup:")
         makefile_content.should contain("spec:")
-        makefile_content.should contain("if command -v shards-alpha >/dev/null 2>&1; then")
-        makefile_content.should contain("shards-alpha install;")
-        makefile_content.should contain("else")
-        makefile_content.should contain("shards install;")
+        makefile_content.should contain("SHARDS := minecart")
+        makefile_content.should contain("setup: verify-lock\n\t$(SHARDS) install --frozen\n")
+        makefile_content.should_not contain("--strict-pinning")
         makefile_content.should contain("$(CRYSTAL) spec spec/ -Dmacos")
       end
     end
@@ -260,6 +289,19 @@ describe AmberCLI::Generators::NativeApp do
         content.should contain("crystal-alpha")
         content.should contain("MIN_IOS_VER=\"16.1\"")
         content.should contain("GC_ARCHIVE_URL=")
+
+        # Boehm GC: threads on (Crystal needs GC_pthread_create) and sha256 checked
+        content.should contain("-Denable_threads=ON")
+        content.should_not contain("-Denable_threads=OFF")
+        content.should contain(%(GC_ARCHIVE_SHA256="42e5194ad06ab6ffb806c83eb99c03462b495d979cda782f3c72c08af833cd4e"))
+        content.should contain(%(shasum -a 256 "$GC_ARCHIVE"))
+        content.should contain(%(if [[ "$actual_sha256" != "$GC_ARCHIVE_SHA256" ]]; then))
+        content.should contain("        -Denable_threads=ON \\\n        -DCMAKE_SYSTEM_NAME=iOS \\\n")
+        content.should contain(%(rm -rf "$GC_SOURCE_DIR" "$GC_BUILD_DIR"\n    tar -xzf "$GC_ARCHIVE"))
+        content.should contain(%(gc_symbols="$(nm -g "$GC_OUTPUT_LIB")"))
+        content.should contain(%(curl -fsSL "$GC_ARCHIVE_URL" -o "$GC_ARCHIVE.part"))
+        content.should contain("-lmy_app -lgc")
+        Process.run("bash", ["-n", script_path]).success?.should be_true
         content.should contain("cmake --build")
         content.should contain("libgc.a")
 
@@ -540,6 +582,120 @@ describe AmberCLI::Generators::NativeApp do
         Dir.exists?(File.join(project_path, "mobile/android")).should be_true
         Dir.exists?(File.join(project_path, "test/macos")).should be_true
         Dir.exists?(File.join(project_path, "docs/fsdd")).should be_true
+      end
+    end
+    it "generates the macOS app host and the main file that runs it" do
+      SpecHelper.within_temp_directory do |temp_dir|
+        project_path = File.join(temp_dir, "my_app")
+        AmberCLI::Generators::NativeApp.new(project_path, "my_app").generate
+
+        main_content = File.read(File.join(project_path, "src/my_app.cr"))
+        main_content.should contain(%(require "../config/application"))
+        main_content.should contain(%(require "asset_pipeline/ui/renderers/appkit_renderer"))
+        main_content.should contain(%(require "./platform/macos_app_host"))
+        main_content.should contain(%(will_terminate = -> { controller.handle("app:will_terminate") }))
+        main_content.should contain("MacOSAppHost.run(Amber.settings.name, will_terminate: will_terminate) { UI::MainView.new.build }")
+        main_content.should contain("exit MyApp.start")
+
+        controller_content = File.read(File.join(project_path, "src/controllers/main_controller.cr"))
+        controller_content.should contain("def handle(event : String, payload : Hash(String, String)? = nil) : Nil")
+
+        view_content = File.read(File.join(project_path, "src/ui/main_view.cr"))
+        view_content.should contain("def build : UI::View")
+        view_content.should contain(%(UI::Label.new("Welcome to MyApp")))
+        view_content.should contain(%(get_started_button.test_id = "1.1-get-started-button"))
+
+        host_content = File.read(File.join(project_path, "src/platform/macos_app_host.cr"))
+        host_content.should contain("system_quit : SystemQuit, context : Void*) : LibC::Int")
+        host_content.should contain("Box(MacOSAppHost).unbox(context).finish_for_system_quit")
+        host_content.should contain("    finish\n    exit 0\n")
+        host_content.should contain("@@running_host : MacOSAppHost? = nil")
+        host_content.should contain("@@running_host = host")
+        host_content.should contain("Box(MacOSAppHost).unbox(context).render_root_view")
+        host_content.should contain("Box(MacOSAppHost).unbox(context).finish")
+        host_content.should contain("return if @finished")
+        host_content.should contain("Pointer(Void).null")
+        host_content.should contain("src/platform/my_app_platform_bridge.m")
+
+        bridge_content = File.read(File.join(project_path, "src/platform/my_app_platform_bridge.m"))
+        bridge_content.should contain("int app_host_run_macos(const char *title, app_host_build_root_view_t build_root_view,")
+        bridge_content.should contain("if (![NSThread isMainThread]) return 2;")
+        bridge_content.should contain("[app run];")
+        bridge_content.should contain("action:@selector(terminate:) keyEquivalent:@\"q\"")
+        bridge_content.should contain("action:@selector(copy:) keyEquivalent:@\"c\"")
+        bridge_content.should contain("action:@selector(performClose:) keyEquivalent:@\"w\"")
+        bridge_content.should contain("if (app_host_is_system_quit() && app_host_system_quit) {")
+        bridge_content.should contain("app_host_system_quit(app_host_context);")
+        bridge_content.should contain("int stop_signals[] = {SIGTERM, SIGINT, SIGHUP};")
+        bridge_content.should contain("sigaction(stop_signals[i], &previous_actions[i], NULL);")
+        bridge_content.should contain("if ([app modalWindow]) [app abortModal];")
+        bridge_content.should contain(%(NSString *window_title = [NSString stringWithUTF8String:title] ?: @"App";))
+        bridge_content.should contain("return NSTerminateCancel;")
+        bridge_content.should contain("[delegate release];")
+        bridge_content.should contain("[window orderOut:nil];")
+        bridge_content.should contain("NSWindowWillCloseNotification")
+      end
+    end
+
+    it "writes Crystal files that crystal-alpha tool format leaves unchanged" do
+      SpecHelper.within_temp_directory do |temp_dir|
+        project_path = File.join(temp_dir, "my_app")
+        AmberCLI::Generators::NativeApp.new(project_path, "my_app").generate
+
+        formatter = Process.find_executable("crystal-alpha") || Process.find_executable("crystal") || "crystal"
+        status = Process.run(formatter, ["tool", "format", "--check", "src", "config", "spec", "mobile/shared"],
+          chdir: project_path, output: Process::Redirect::Inherit, error: Process::Redirect::Inherit)
+        status.success?.should be_true
+
+        Dir.glob(File.join(project_path, "**", "*.{cr,m,sh,yml}"), match: :dot_files).each do |file_path|
+          File.read(file_path).should end_with("\n")
+        end
+        File.read(File.join(project_path, "Makefile")).should end_with("\n")
+      end
+    end
+
+    it "keeps macOS build products out of version control" do
+      SpecHelper.within_temp_directory do |temp_dir|
+        project_path = File.join(temp_dir, "my_app")
+        AmberCLI::Generators::NativeApp.new(project_path, "my_app").generate
+
+        File.read(File.join(project_path, ".gitignore")).lines.should contain("/build/")
+      end
+    end
+
+    it "fails make setup's lock check unless shard.lock records every pinned release" do
+      SpecHelper.within_temp_directory do |temp_dir|
+        project_path = File.join(temp_dir, "my_app")
+        AmberCLI::Generators::NativeApp.new(project_path, "my_app").generate
+
+        pinned_lock = String.build do |lock|
+          lock << "version: 2.0\nshards:\n"
+          AmberCLI::LIST_OF_PINNED_RELEASES.each do |release|
+            lock << "  #{release.shard_name}:\n"
+            lock << "    git: https://github.com/example/#{release.shard_name}.git\n"
+            lock << "    version: #{release.version}+git.commit.#{release.commit}\n"
+            lock << "    checksum: #{release.checksum}\n\n"
+          end
+        end
+        lock_path = File.join(project_path, "shard.lock")
+
+        File.write(lock_path, pinned_lock)
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_true
+
+        File.write(lock_path, pinned_lock.sub(AmberCLI::AssetPipelineRelease::COMMIT, "0" * 40))
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
+
+        File.write(lock_path, pinned_lock.sub(AmberCLI::AssetPipelineRelease::CHECKSUM, "sha256-v2:#{"0" * 64}"))
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
+
+        File.write(lock_path, pinned_lock.sub(AmberCLI::AssetPipelineRelease::CHECKSUM, "git-tree:#{AmberCLI::AssetPipelineRelease::TREE}"))
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_true
+
+        File.write(lock_path, pinned_lock.sub("  asset_pipeline:\n", "  asset-pipeline-fork:\n"))
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
+
+        File.delete(lock_path)
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
       end
     end
   end

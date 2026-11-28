@@ -26,8 +26,15 @@ grep -F 'commit: a4f8c01e08ff9874c9f79684d81fd820def26392 # v0.29.0' src/amber_c
 grep -F 'github: amberframework/asset_pipeline' src/amber_cli/templates/app/shard.yml.ecr
 grep -F 'commit: 9a0447c0e10d645307e8532c7794b89491281210 # v0.40.1' src/amber_cli/templates/app/shard.yml.ecr
 grep -F 'github: amberframework/amber' src/amber_cli/generators/native_app.cr
-grep -F 'commit: 261cf2d3b4a6f3292fefb8113e71e0fe6900fcee # v2.0.0-beta.16' src/amber_cli/generators/native_app.cr
-grep -F 'version: ~> 0.37.1' src/amber_cli/generators/native_app.cr
+grep -F 'commit: #{AmberCLI::AmberRelease::COMMIT} # v#{AmberCLI::AmberRelease::VERSION}' src/amber_cli/generators/native_app.cr
+grep -F 'commit: #{AmberCLI::AssetPipelineRelease::COMMIT} # v#{AmberCLI::AssetPipelineRelease::VERSION}' src/amber_cli/generators/native_app.cr
+grep -F 'commit: #{AmberCLI::GrantRelease::COMMIT} # v#{AmberCLI::GrantRelease::VERSION}' src/amber_cli/generators/native_app.cr
+grep -F '$(SHARDS) install --frozen' src/amber_cli/generators/native_app.cr
+grep -F 'GC_ARCHIVE_SHA256="#{AmberCLI::BoehmGcRelease::SHA256}"' src/amber_cli/generators/native_app.cr
+if grep -F 'version: ~>' src/amber_cli/generators/native_app.cr; then
+  echo "native app template pins a dependency by version range" >&2
+  exit 1
+fi
 if grep -F 'branch:' src/amber_cli/generators/native_app.cr; then
   echo "native app template contains a mutable dependency branch" >&2
   exit 1
