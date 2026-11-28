@@ -40,7 +40,10 @@ module AmberCLI::Generators
     # installs with `--frozen` and Minecart checks every dependency's checksum
     # before the build uses it. The Amber, Grant and asset_pipeline entries
     # come from the release constants; the others are the commits above (and
-    # crystal-db 0.14.0, which pg, mysql and sqlite3 require).
+    # crystal-db 0.14.0, which pg, mysql and sqlite3 require). The checksums are
+    # what Minecart 2025.11.25.9 recorded on 2026-11-28 for a fresh
+    # `minecart install --strict-pinning` of these pins; moving a pin means
+    # re-recording its checksum the same way.
     LIST_OF_LOCKED_SHARDS = [
       LockedShard.new("amber", "https://github.com/amberframework/amber.git",
         "#{AmberCLI::AmberRelease::VERSION}+git.commit.#{AmberCLI::AmberRelease::COMMIT}", AmberCLI::AmberRelease::CHECKSUM),
@@ -148,6 +151,7 @@ module AmberCLI::Generators
       content = <<-SHARD
 name: #{name}
 version: 0.1.0
+description: #{pascal_name}, a native Amber V2 app
 
 authors:
   - Your Name <your.email@example.com>
@@ -193,7 +197,7 @@ dependencies:
     commit: #{SQLITE3_COMMIT} # v0.23.0
 SHARD
 
-      File.write(File.join(path, "shard.yml"), content)
+      write_generated_file(File.join(path, "shard.yml"), content)
     end
 
     private def create_shard_lock
@@ -207,7 +211,7 @@ SHARD
         end
       end
 
-      File.write(File.join(path, "shard.lock"), content)
+      write_generated_file(File.join(path, "shard.lock"), content)
     end
 
     private def create_amber_yml
@@ -222,7 +226,7 @@ type: native
 native_manifest: config/native.yml
 AMBER
 
-      File.write(File.join(path, ".amber.yml"), content)
+      write_generated_file(File.join(path, ".amber.yml"), content)
     end
 
     private def create_gitignore
@@ -265,7 +269,7 @@ Thumbs.db
 /mobile/android/local.properties
 GITIGNORE
 
-      File.write(File.join(path, ".gitignore"), content)
+      write_generated_file(File.join(path, ".gitignore"), content)
     end
 
     private def create_makefile
@@ -335,12 +339,11 @@ all: macos
 
 # --- First-time setup ---
 
-# Installs exactly what shard.lock records (Minecart checks each checksum),
-# then checks that the lock still pins the Amber, Grant and asset_pipeline
-# releases. Any mismatch stops the build.
-setup:
+# Checks that shard.lock still pins the Amber, Grant and asset_pipeline
+# releases, then installs exactly what it records (Minecart checks each
+# checksum). Any mismatch stops before anything is fetched.
+setup: verify-lock
 	$(SHARDS) install --frozen
-	@$(MAKE) --no-print-directory verify-lock
 	@# crystal-audio shard name has a hyphen but source uses underscore
 	@# Crystal's require resolution needs the underscore directory
 	@if [ ! -e lib/crystal_audio ]; then \\
@@ -420,7 +423,7 @@ clean:
 	rm -rf mobile/ios/build mobile/android/build
 MAKEFILE
 
-      File.write(File.join(path, "Makefile"), content)
+      write_generated_file(File.join(path, "Makefile"), content)
     end
 
     # Make recipe lines that fail unless shard.lock locks each release in
@@ -522,7 +525,7 @@ src/
 - **Android:** `cd mobile/android && ./build_crystal_lib.sh`
 CLAUDEMD
 
-      File.write(File.join(path, "CLAUDE.md"), content)
+      write_generated_file(File.join(path, "CLAUDE.md"), content)
     end
 
     private def create_main_file
@@ -549,20 +552,21 @@ require "./events/**"
 module #{pascal_name}
   # Starts the app: the controller hears `app:launched`, the platform host
   # opens the window and runs the native event loop until the window closes
-  # or the user quits, and the controller then hears `app:will_terminate`.
+  # or the user quits, and the controller hears `app:will_terminate` once
+  # before the app exits (on logout or shutdown too).
   # IMPORTANT: Never use Crystal `spawn` in NSApp; use GCD via the ObjC bridge.
   def self.start : Int32
     controller = MainController.new
     controller.handle("app:launched")
-    exit_code = run_platform_host
-    controller.handle("app:will_terminate")
-    exit_code
+    run_platform_host(controller)
   end
 
-  private def self.run_platform_host : Int32
+  private def self.run_platform_host(controller : MainController) : Int32
     {% if flag?(:macos) %}
-      MacOSAppHost.run(Amber.settings.name) { UI::MainView.new.build }
+      will_terminate = -> { controller.handle("app:will_terminate") }
+      MacOSAppHost.run(Amber.settings.name, will_terminate: will_terminate) { UI::MainView.new.build }
     {% else %}
+      controller.handle("app:will_terminate")
       0
     {% end %}
   end
@@ -571,7 +575,7 @@ end
 exit #{pascal_name}.start
 MAIN
 
-      File.write(File.join(path, "src/#{name}.cr"), content)
+      write_generated_file(File.join(path, "src/#{name}.cr"), content)
     end
 
     private def create_config_files
@@ -586,7 +590,7 @@ require "amber"
 Amber.settings.name = "#{pascal_name}"
 CONFIG
 
-      File.write(File.join(path, "config/application.cr"), content)
+      write_generated_file(File.join(path, "config/application.cr"), content)
     end
 
     private def create_application_controller
@@ -596,12 +600,12 @@ CONFIG
 # All business logic should be delegated to process managers.
 class ApplicationController
   # Override in subclasses to handle specific events
-  def handle(event : String, payload : Hash(String, String)? = nil)
+  def handle(event : String, payload : Hash(String, String)? = nil) : Nil
   end
 end
 CONTROLLER
 
-      File.write(File.join(path, "src/controllers/application_controller.cr"), content)
+      write_generated_file(File.join(path, "src/controllers/application_controller.cr"), content)
     end
 
     private def create_main_controller
@@ -617,7 +621,7 @@ class MainController < ApplicationController
   def initialize(@process_manager = ProcessManagers::MainProcessManager.new)
   end
 
-  def handle(event : String, payload : Hash(String, String)? = nil)
+  def handle(event : String, payload : Hash(String, String)? = nil) : Nil
     case event
     when "app:launched"
       @process_manager.on_app_launched
@@ -630,7 +634,7 @@ class MainController < ApplicationController
 end
 CONTROLLER
 
-      File.write(File.join(path, "src/controllers/main_controller.cr"), content)
+      write_generated_file(File.join(path, "src/controllers/main_controller.cr"), content)
     end
 
     private def create_main_process_manager
@@ -661,7 +665,7 @@ module ProcessManagers
 end
 PM
 
-      File.write(File.join(path, "src/process_managers/main_process_manager.cr"), content)
+      write_generated_file(File.join(path, "src/process_managers/main_process_manager.cr"), content)
     end
 
     private def create_event_bus
@@ -693,7 +697,7 @@ module Events
 end
 EVENTS
 
-      File.write(File.join(path, "src/events/event_bus.cr"), content)
+      write_generated_file(File.join(path, "src/events/event_bus.cr"), content)
     end
 
     private def create_main_view
@@ -727,7 +731,7 @@ module UI
 end
 VIEW
 
-      File.write(File.join(path, "src/ui/main_view.cr"), content)
+      write_generated_file(File.join(path, "src/ui/main_view.cr"), content)
     end
 
     private def create_platform_bridge
@@ -823,17 +827,28 @@ int platform_is_ios(void) {
 // ============================================================================
 // Section 4: macOS App Host
 // ============================================================================
-// Opens the app's window. Crystal owns `main` and calls this once from
-// `MacOSAppHost.run` (src/platform/macos_app_host.cr). The host builds the
-// application, a main menu with Quit, and the window on the main thread, then
-// asks Crystal for the root NSView and runs the AppKit event loop. Closing the
-// window, choosing Quit, or a Dock or logout quit stops the loop and returns
-// to Crystal, so the app's own shutdown code runs.
+// Opens the app's window. Crystal owns `main` and calls this once, on the
+// main thread, from `MacOSAppHost.run` (src/platform/macos_app_host.cr). The
+// host builds the application, its menus and the window, asks Crystal for the
+// root NSView, and runs the AppKit event loop.
+//
+// - Closing the window, Cmd-Q or Quit from the Dock stops the loop and
+//   returns to Crystal, which then runs the app's shutdown.
+// - A logout, restart or shutdown runs the app's shutdown callback first and
+//   then lets the system quit go ahead.
+//
+// Returns 0 after a normal close or quit, 1 when Crystal could not render the
+// root view, and 2 when called off the main thread.
 
 #if TARGET_OS_OSX
+#import <CoreServices/CoreServices.h>
 #import <objc/runtime.h>
 
 typedef void *(*app_host_build_root_view_t)(void *context);
+typedef void (*app_host_will_terminate_t)(void *context);
+
+static app_host_will_terminate_t app_host_will_terminate = NULL;
+static void *app_host_context = NULL;
 
 // Stops the run loop and posts an empty event so -[NSApplication run]
 // returns at once.
@@ -851,15 +866,38 @@ static void app_host_stop(NSApplication *app) {
     [app postEvent:wake atStart:NO];
 }
 
-// applicationShouldTerminate: turns every quit into a stop, so control
-// returns to Crystal instead of the process exiting inside AppKit.
+// True when the quit comes from a logout, restart or shutdown.
+static BOOL app_host_is_system_quit(void) {
+    NSAppleEventDescriptor *event = [[NSAppleEventManager sharedAppleEventManager] currentAppleEvent];
+    NSAppleEventDescriptor *reason = [event attributeDescriptorForKeyword:kAEQuitReason];
+    switch ([reason enumCodeValue]) {
+        case kAELogOut:
+        case kAEReallyLogOut:
+        case kAEShowRestartDialog:
+        case kAERestart:
+        case kAEShowShutdownDialog:
+        case kAEShutDown:
+            return YES;
+        default:
+            return NO;
+    }
+}
+
+// applicationShouldTerminate: a system quit runs the app's shutdown and goes
+// ahead; any other quit becomes a stop, so control returns to Crystal.
 static NSUInteger app_host_should_terminate(id self, SEL _cmd, NSApplication *app) {
     (void)self; (void)_cmd;
+    if (app_host_is_system_quit()) {
+        if (app_host_will_terminate) app_host_will_terminate(app_host_context);
+        return NSTerminateNow;
+    }
     app_host_stop(app);
     return NSTerminateCancel;
 }
 
-static id app_host_delegate(void) {
+// The application delegate, a class made at runtime. The caller owns the
+// returned object (+1) and releases it.
+static id app_host_new_delegate(void) {
     Class delegate_class = objc_getClass("AppHostDelegate");
     if (!delegate_class) {
         delegate_class = objc_allocateClassPair([NSObject class], "AppHostDelegate", 0);
@@ -867,27 +905,53 @@ static id app_host_delegate(void) {
                         (IMP)app_host_should_terminate, "Q@:@");
         objc_registerClassPair(delegate_class);
     }
-    return [[[delegate_class alloc] init] autorelease];
+    return [[delegate_class alloc] init];
 }
 
+static NSMenu *app_host_submenu(NSMenu *main_menu, NSString *title) {
+    NSMenuItem *item = [[[NSMenuItem alloc] initWithTitle:title action:NULL keyEquivalent:@""] autorelease];
+    NSMenu *menu = [[[NSMenu alloc] initWithTitle:title] autorelease];
+    [item setSubmenu:menu];
+    [main_menu addItem:item];
+    return menu;
+}
+
+// The standard menus: the app menu (Hide, Quit), Edit (so text fields get
+// undo, cut, copy, paste and select all), and Window (Minimize, Close).
 static NSMenu *app_host_main_menu(NSString *title) {
     NSMenu *main_menu = [[[NSMenu alloc] initWithTitle:@""] autorelease];
-    NSMenuItem *app_item = [[[NSMenuItem alloc] initWithTitle:title action:NULL keyEquivalent:@""] autorelease];
-    [main_menu addItem:app_item];
 
-    NSMenu *app_menu = [[[NSMenu alloc] initWithTitle:title] autorelease];
-    NSString *quit_title = [@"Quit " stringByAppendingString:title];
-    [app_menu addItemWithTitle:quit_title action:@selector(terminate:) keyEquivalent:@"q"];
-    [app_item setSubmenu:app_menu];
+    NSMenu *app_menu = app_host_submenu(main_menu, title);
+    [app_menu addItemWithTitle:[@"Hide " stringByAppendingString:title] action:@selector(hide:) keyEquivalent:@"h"];
+    [app_menu addItem:[NSMenuItem separatorItem]];
+    [app_menu addItemWithTitle:[@"Quit " stringByAppendingString:title] action:@selector(terminate:) keyEquivalent:@"q"];
+
+    NSMenu *edit_menu = app_host_submenu(main_menu, @"Edit");
+    [edit_menu addItemWithTitle:@"Undo" action:@selector(undo:) keyEquivalent:@"z"];
+    [edit_menu addItemWithTitle:@"Redo" action:@selector(redo:) keyEquivalent:@"Z"];
+    [edit_menu addItem:[NSMenuItem separatorItem]];
+    [edit_menu addItemWithTitle:@"Cut" action:@selector(cut:) keyEquivalent:@"x"];
+    [edit_menu addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
+    [edit_menu addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
+    [edit_menu addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
+
+    NSMenu *window_menu = app_host_submenu(main_menu, @"Window");
+    [window_menu addItemWithTitle:@"Minimize" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
+    [window_menu addItemWithTitle:@"Close" action:@selector(performClose:) keyEquivalent:@"w"];
     return main_menu;
 }
 
-int app_host_run_macos(const char *title, app_host_build_root_view_t build_root_view, void *context) {
+int app_host_run_macos(const char *title, app_host_build_root_view_t build_root_view,
+                       app_host_will_terminate_t will_terminate, void *context) {
+    if (![NSThread isMainThread]) return 2;
+
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     NSString *window_title = [NSString stringWithUTF8String:title];
+    app_host_will_terminate = will_terminate;
+    app_host_context = context;
 
     NSApplication *app = [NSApplication sharedApplication];
-    id delegate = app_host_delegate();
+    id delegate = app_host_new_delegate();
     [app setDelegate:delegate];
     [app setActivationPolicy:NSApplicationActivationPolicyRegular];
     [app setMainMenu:app_host_main_menu(window_title)];
@@ -909,46 +973,49 @@ int app_host_run_macos(const char *title, app_host_build_root_view_t build_root_
     NSView *content = [[[NSView alloc] initWithFrame:frame] autorelease];
     [window setContentView:content];
 
+    int exit_code = 0;
     NSView *root = (NSView *)build_root_view(context);
-    if (!root) {
-        [window release];
-        [app setDelegate:nil];
-        [pool drain];
-        return 1;
+    if (root) {
+        [root setTranslatesAutoresizingMaskIntoConstraints:NO];
+        [content addSubview:root];
+        [NSLayoutConstraint activateConstraints:@[
+            [root.centerXAnchor constraintEqualToAnchor:content.centerXAnchor],
+            [root.centerYAnchor constraintEqualToAnchor:content.centerYAnchor],
+            [root.widthAnchor constraintLessThanOrEqualToAnchor:content.widthAnchor constant:-40],
+        ]];
+
+        id close_observer = [[NSNotificationCenter defaultCenter]
+            addObserverForName:NSWindowWillCloseNotification
+                        object:window
+                         queue:nil
+                    usingBlock:^(NSNotification *note) {
+                        (void)note;
+                        app_host_stop(app);
+                    }];
+
+        [window center];
+        [window makeKeyAndOrderFront:nil];
+        [app activateIgnoringOtherApps:YES];
+        [app run];
+
+        [[NSNotificationCenter defaultCenter] removeObserver:close_observer];
+        [window orderOut:nil];
+    } else {
+        exit_code = 1;
     }
-    [root setTranslatesAutoresizingMaskIntoConstraints:NO];
-    [content addSubview:root];
-    [NSLayoutConstraint activateConstraints:@[
-        [root.centerXAnchor constraintEqualToAnchor:content.centerXAnchor],
-        [root.centerYAnchor constraintEqualToAnchor:content.centerYAnchor],
-        [root.widthAnchor constraintLessThanOrEqualToAnchor:content.widthAnchor constant:-40],
-    ]];
 
-    id close_observer = [[NSNotificationCenter defaultCenter]
-        addObserverForName:NSWindowWillCloseNotification
-                    object:window
-                     queue:nil
-                usingBlock:^(NSNotification *note) {
-                    (void)note;
-                    app_host_stop(app);
-                }];
-
-    [window center];
-    [window makeKeyAndOrderFront:nil];
-    [app activateIgnoringOtherApps:YES];
-    [app run];
-
-    [[NSNotificationCenter defaultCenter] removeObserver:close_observer];
-    [window orderOut:nil];
     [window release];
     [app setDelegate:nil];
+    [delegate release];
+    app_host_will_terminate = NULL;
+    app_host_context = NULL;
     [pool drain];
-    return 0;
+    return exit_code;
 }
 #endif
 OBJC
 
-      File.write(File.join(path, "src/platform/#{name}_platform_bridge.m"), content)
+      write_generated_file(File.join(path, "src/platform/#{name}_platform_bridge.m"), content)
     end
 
     private def create_macos_app_host
@@ -956,40 +1023,58 @@ OBJC
 # Opens the macOS window and hands it the root view the app builds.
 #
 # `app_host_run_macos` lives in `src/platform/#{name}_platform_bridge.m`: it
-# creates the NSApplication, a main menu and the window on the main thread,
+# creates the NSApplication, its menus and the window on the main thread,
 # calls back into Crystal once for the root NSView, and runs the AppKit event
 # loop until the window closes or the user quits.
 lib LibMacOSAppHost
   alias BuildRootView = Void* -> Void*
+  alias WillTerminate = Void* -> Void
 
-  fun app_host_run_macos(title : LibC::Char*, build_root_view : BuildRootView, context : Void*) : LibC::Int
+  fun app_host_run_macos(title : LibC::Char*, build_root_view : BuildRootView,
+                         will_terminate : WillTerminate, context : Void*) : LibC::Int
 end
 
 class MacOSAppHost
   Log = ::Log.for(self)
 
+  # Exit code the native host returns when called off the main thread.
+  NOT_ON_MAIN_THREAD = 2
+
+  # The host whose window is open. This class variable is the garbage
+  # collector's root for the boxed context the native side calls back with,
+  # and for the renderer and views AppKit shows. Only the main thread touches it.
+  @@running_host : MacOSAppHost? = nil
+
   # Opens a window titled `title`, shows the view the block builds, and
   # returns the host's exit code once the event loop stops: 0 after a normal
-  # close or quit, 1 when the root view could not be rendered.
+  # close or quit, 1 when the root view could not be rendered, 2 when called
+  # off the main thread. `will_terminate` runs exactly once before the app
+  # quits, including on logout, restart and shutdown.
   #
   # ```
-  # MacOSAppHost.run("My App") { UI::MainView.new.build }
+  # MacOSAppHost.run("My App", will_terminate: -> { save_state }) { UI::MainView.new.build }
   # ```
-  def self.run(title : String, &build_view : -> UI::View) : Int32
-    host = new(build_view)
-    # `host` stays on this stack frame until the event loop returns, which
-    # keeps the boxed pointer the native side holds alive.
-    LibMacOSAppHost.app_host_run_macos(title, ->(context : Void*) {
-      Box(MacOSAppHost).unbox(context).render_root_view
-    }, Box.box(host))
+  def self.run(title : String, will_terminate : -> Nil, &build_view : -> UI::View) : Int32
+    host = new(build_view, will_terminate)
+    @@running_host = host
+    exit_code = LibMacOSAppHost.app_host_run_macos(
+      title,
+      ->(context : Void*) { Box(MacOSAppHost).unbox(context).render_root_view },
+      ->(context : Void*) { Box(MacOSAppHost).unbox(context).finish },
+      Box.box(host)
+    )
+    Log.error { "MacOSAppHost.run must be called on the main thread" } if exit_code == NOT_ON_MAIN_THREAD
+    host.finish
+    exit_code
+  ensure
+    @@running_host = nil
   end
 
-  # The renderer and the rendered tree stay referenced for the life of the
-  # window, so the garbage collector never frees views AppKit still shows.
   @renderer : UI::AppKit::Renderer? = nil
   @root_view : UI::NativeView? = nil
+  @finished = false
 
-  def initialize(@build_view : -> UI::View)
+  def initialize(@build_view : -> UI::View, @will_terminate : -> Nil)
   end
 
   # :nodoc:
@@ -1006,10 +1091,23 @@ class MacOSAppHost
     Log.error(exception: error) { "Could not render the root view" }
     Pointer(Void).null
   end
+
+  # :nodoc:
+  # Runs the app's `will_terminate` callback the first time it is called,
+  # either from `run` after the event loop stops or from the native host on a
+  # logout, restart or shutdown. Exceptions are logged here for the same
+  # reason as in `render_root_view`.
+  def finish : Nil
+    return if @finished
+    @finished = true
+    @will_terminate.call
+  rescue error
+    Log.error(exception: error) { "The app's will_terminate callback failed" }
+  end
 end
 HOST
 
-      File.write(File.join(path, "src/platform/macos_app_host.cr"), content)
+      write_generated_file(File.join(path, "src/platform/macos_app_host.cr"), content)
     end
 
     private def create_spec_helper
@@ -1023,7 +1121,7 @@ require "../src/events/**"
 # via L2 (UI tests) and L3 (E2E scripts) instead.
 SPEC
 
-      File.write(File.join(path, "spec/spec_helper.cr"), content)
+      write_generated_file(File.join(path, "spec/spec_helper.cr"), content)
     end
 
     private def create_process_manager_spec
@@ -1076,7 +1174,7 @@ describe Events::EventBus do
 end
 SPEC
 
-      File.write(File.join(path, "spec/macos/process_manager_spec.cr"), content)
+      write_generated_file(File.join(path, "spec/macos/process_manager_spec.cr"), content)
     end
 
     private def create_mobile_shared_bridge
@@ -1128,7 +1226,7 @@ module #{pascal_name}::MobileBridge
 end
 BRIDGE
 
-      File.write(File.join(path, "mobile/shared/bridge.cr"), content)
+      write_generated_file(File.join(path, "mobile/shared/bridge.cr"), content)
     end
 
     private def create_mobile_shared_spec
@@ -1197,7 +1295,7 @@ describe #{pascal_name}::MobileBridge::Bridge do
 end
 SPEC
 
-      File.write(File.join(path, "mobile/shared/spec/bridge_spec.cr"), content)
+      write_generated_file(File.join(path, "mobile/shared/spec/bridge_spec.cr"), content)
     end
 
     private def create_ios_build_script
@@ -1214,7 +1312,7 @@ SPEC
 # Prerequisites
 # -------------
 #   - crystal-alpha installed
-#   - Xcode with iOS SDK: xcode-select --install
+#   - Full Xcode with the iOS SDK (the command-line tools have no iOS SDK)
 #
 # Usage
 # -----
@@ -1222,7 +1320,7 @@ SPEC
 #
 # Key learnings from Scribe:
 #   - MUST use ld -r -unexported_symbol _main on Crystal .o to avoid _main clash with Swift @main
-#   - BoehmGC (libgc.a) must be compiled targeting the iOS simulator SDK, with
+#   - BoehmGC (libgc.a) must be compiled for the target iOS SDK, with
 #     threads on: Crystal calls GC_pthread_create and GC_pthread_detach
 #   - ext files needed: block_bridge.c, objc_helpers.c, trace_helper.c, audio_write_helper.c
 
@@ -1421,13 +1519,13 @@ info "Done! Link with: -L$BUILD_DIR -l#{name}"
 BASH
 
       script_path = File.join(path, "mobile/ios/build_crystal_lib.sh")
-      File.write(script_path, content)
+      write_generated_file(script_path, content)
       File.chmod(script_path, 0o755)
     end
 
     private def create_ios_project_yml(manifest : AmberCLI::Native::CapabilityManifest)
       generator = AmberCLI::Native::AppleShellGenerator.new(manifest, name)
-      File.write(File.join(path, "mobile/ios/project.yml"), generator.ios_project_yml)
+      write_generated_file(File.join(path, "mobile/ios/project.yml"), generator.ios_project_yml)
     end
 
     private def create_apple_shell_files(manifest : AmberCLI::Native::CapabilityManifest)
@@ -1475,7 +1573,7 @@ final class #{pascal_name}UITests: XCTestCase {
 }
 SWIFT
 
-      File.write(File.join(path, "mobile/ios/UITests/UITests.swift"), content)
+      write_generated_file(File.join(path, "mobile/ios/UITests/UITests.swift"), content)
     end
 
     private def create_ios_e2e_script
@@ -1541,7 +1639,7 @@ echo "===================="
 BASH
 
       script_path = File.join(path, "mobile/ios/test_ios.sh")
-      File.write(script_path, content)
+      write_generated_file(script_path, content)
       File.chmod(script_path, 0o755)
     end
 
@@ -1685,7 +1783,7 @@ info "Done!"
 BASH
 
       script_path = File.join(path, "mobile/android/build_crystal_lib.sh")
-      File.write(script_path, content)
+      write_generated_file(script_path, content)
       File.chmod(script_path, 0o755)
     end
 
@@ -1757,7 +1855,7 @@ dependencies {
 }
 GRADLE
 
-      File.write(File.join(path, "mobile/android/build.gradle.kts"), content)
+      write_generated_file(File.join(path, "mobile/android/build.gradle.kts"), content)
     end
 
     private def create_android_ui_tests
@@ -1802,7 +1900,7 @@ class #{pascal_name}UITests {
 }
 KOTLIN
 
-      File.write(File.join(path, "mobile/android/app/src/androidTest/java/com/#{name}/app/#{pascal_name}UITests.kt"), content)
+      write_generated_file(File.join(path, "mobile/android/app/src/androidTest/java/com/#{name}/app/#{pascal_name}UITests.kt"), content)
     end
 
     private def create_android_e2e_script
@@ -1873,7 +1971,7 @@ echo "===================="
 BASH
 
       script_path = File.join(path, "mobile/android/test_android.sh")
-      File.write(script_path, content)
+      write_generated_file(script_path, content)
       File.chmod(script_path, 0o755)
     end
 
@@ -1885,7 +1983,7 @@ BASH
 sdk.dir=/opt/homebrew/share/android-commandlinetools
 PROPS
 
-      File.write(File.join(path, "mobile/android/local.properties"), content)
+      write_generated_file(File.join(path, "mobile/android/local.properties"), content)
     end
 
     private def create_macos_ui_test_script
@@ -1932,7 +2030,7 @@ echo "===================="
 BASH
 
       script_path = File.join(path, "test/macos/test_macos_ui.sh")
-      File.write(script_path, content)
+      write_generated_file(script_path, content)
       File.chmod(script_path, 0o755)
     end
 
@@ -2000,7 +2098,7 @@ echo "===================="
 BASH
 
       script_path = File.join(path, "test/macos/test_macos_e2e.sh")
-      File.write(script_path, content)
+      write_generated_file(script_path, content)
       File.chmod(script_path, 0o755)
     end
 
@@ -2086,7 +2184,7 @@ echo "============================================"
 BASH
 
       script_path = File.join(path, "mobile/run_all_tests.sh")
-      File.write(script_path, content)
+      write_generated_file(script_path, content)
       File.chmod(script_path, 0o755)
     end
 
@@ -2117,7 +2215,7 @@ This project follows Feature Story Driven Development (FSDD) v1.2.0.
 - U-shaped flow: analyst -> architect -> developer -> implementer
 INDEX
 
-      File.write(File.join(path, "docs/fsdd/_index.md"), index_content)
+      write_generated_file(File.join(path, "docs/fsdd/_index.md"), index_content)
 
       # Testing architecture
       testing_content = <<-TESTING
@@ -2154,7 +2252,7 @@ INDEX
 | Android | `contentDescription` / `testTag` | Asset Pipeline `test_id` |
 TESTING
 
-      File.write(File.join(path, "docs/fsdd/testing/TESTING_ARCHITECTURE.md"), testing_content)
+      write_generated_file(File.join(path, "docs/fsdd/testing/TESTING_ARCHITECTURE.md"), testing_content)
 
       # Keep files for empty directories
       ["feature-stories", "conventions", "knowledge-gaps", "process-managers"].each do |dir|
@@ -2172,6 +2270,12 @@ TESTING
         keep_file = File.join(path, dir, ".keep")
         File.write(keep_file, "") unless File.exists?(keep_file)
       end
+    end
+
+    # Writes a generated file so it ends with exactly one newline, the way
+    # `crystal-alpha tool format` and POSIX tools expect.
+    private def write_generated_file(file_path : String, content : String) : Nil
+      File.write(file_path, content.ends_with?('\n') ? content : "#{content}\n")
     end
 
     private def pascal_case(s : String) : String

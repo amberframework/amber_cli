@@ -101,6 +101,17 @@ jobs:
       # Exercise the exact published framework emitted by the template.
       run: scripts/smoke_generated_web.sh ./amber
 
+    - name: Smoke test generated native macOS app
+      # amber new --type native, make setup macos, then bin/<app> must open its
+      # window. Built with the command-line tools only when the runner has them.
+      if: matrix.target == 'darwin-arm64'
+      run: |
+        if [ -x /Library/Developer/CommandLineTools/usr/bin/swiftc ]; then
+          export DEVELOPER_DIR=/Library/Developer/CommandLineTools
+        fi
+        xcrun --find swiftc
+        scripts/smoke_generated_native_macos.sh ./amber
+
     - name: Upload build artifacts
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
       if: github.event_name == 'workflow_dispatch'

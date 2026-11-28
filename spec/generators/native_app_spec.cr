@@ -71,6 +71,7 @@ describe AmberCLI::Generators::NativeApp do
 
         # Must have correct project name
         shard_content.should contain("name: my_app")
+        shard_content.should contain("description: MyApp, a native Amber V2 app")
         shard_content.should contain("main: src/my_app.cr")
       end
     end
@@ -176,9 +177,8 @@ describe AmberCLI::Generators::NativeApp do
         makefile_content.should contain("setup:")
         makefile_content.should contain("spec:")
         makefile_content.should contain("SHARDS := minecart")
-        makefile_content.should contain("\t$(SHARDS) install --frozen\n")
+        makefile_content.should contain("setup: verify-lock\n\t$(SHARDS) install --frozen\n")
         makefile_content.should_not contain("--strict-pinning")
-        makefile_content.should contain("@$(MAKE) --no-print-directory verify-lock")
         makefile_content.should contain("$(CRYSTAL) spec spec/ -Dmacos")
       end
     end
@@ -578,7 +578,7 @@ describe AmberCLI::Generators::NativeApp do
         Dir.exists?(File.join(project_path, "docs/fsdd")).should be_true
       end
     end
-    it "opens a macOS window from the generated main file" do
+    it "generates the macOS app host and the main file that runs it" do
       SpecHelper.within_temp_directory do |temp_dir|
         project_path = File.join(temp_dir, "my_app")
         AmberCLI::Generators::NativeApp.new(project_path, "my_app").generate
@@ -587,8 +587,12 @@ describe AmberCLI::Generators::NativeApp do
         main_content.should contain(%(require "../config/application"))
         main_content.should contain(%(require "asset_pipeline/ui/renderers/appkit_renderer"))
         main_content.should contain(%(require "./platform/macos_app_host"))
-        main_content.should contain("MacOSAppHost.run(Amber.settings.name) { UI::MainView.new.build }")
+        main_content.should contain(%(will_terminate = -> { controller.handle("app:will_terminate") }))
+        main_content.should contain("MacOSAppHost.run(Amber.settings.name, will_terminate: will_terminate) { UI::MainView.new.build }")
         main_content.should contain("exit MyApp.start")
+
+        controller_content = File.read(File.join(project_path, "src/controllers/main_controller.cr"))
+        controller_content.should contain("def handle(event : String, payload : Hash(String, String)? = nil) : Nil")
 
         view_content = File.read(File.join(project_path, "src/ui/main_view.cr"))
         view_content.should contain("def build : UI::View")
@@ -596,20 +600,45 @@ describe AmberCLI::Generators::NativeApp do
         view_content.should contain(%(get_started_button.test_id = "1.1-get-started-button"))
 
         host_content = File.read(File.join(project_path, "src/platform/macos_app_host.cr"))
-        host_content.should contain("fun app_host_run_macos(title : LibC::Char*, build_root_view : BuildRootView, context : Void*) : LibC::Int")
+        host_content.should contain("will_terminate : WillTerminate, context : Void*) : LibC::Int")
+        host_content.should contain("@@running_host : MacOSAppHost? = nil")
+        host_content.should contain("@@running_host = host")
         host_content.should contain("Box(MacOSAppHost).unbox(context).render_root_view")
-        host_content.should contain("@root_view : UI::NativeView? = nil")
+        host_content.should contain("Box(MacOSAppHost).unbox(context).finish")
+        host_content.should contain("return if @finished")
         host_content.should contain("Pointer(Void).null")
         host_content.should contain("src/platform/my_app_platform_bridge.m")
 
         bridge_content = File.read(File.join(project_path, "src/platform/my_app_platform_bridge.m"))
-        bridge_content.should contain("int app_host_run_macos(const char *title, app_host_build_root_view_t build_root_view, void *context)")
+        bridge_content.should contain("int app_host_run_macos(const char *title, app_host_build_root_view_t build_root_view,")
+        bridge_content.should contain("if (![NSThread isMainThread]) return 2;")
         bridge_content.should contain("[app run];")
         bridge_content.should contain("action:@selector(terminate:) keyEquivalent:@\"q\"")
+        bridge_content.should contain("action:@selector(copy:) keyEquivalent:@\"c\"")
+        bridge_content.should contain("action:@selector(performClose:) keyEquivalent:@\"w\"")
+        bridge_content.should contain("if (app_host_is_system_quit()) {")
+        bridge_content.should contain("return NSTerminateNow;")
         bridge_content.should contain("return NSTerminateCancel;")
-        bridge_content.should contain("if (!root) {")
+        bridge_content.should contain("[delegate release];")
         bridge_content.should contain("[window orderOut:nil];")
         bridge_content.should contain("NSWindowWillCloseNotification")
+      end
+    end
+
+    it "writes Crystal files that crystal-alpha tool format leaves unchanged" do
+      SpecHelper.within_temp_directory do |temp_dir|
+        project_path = File.join(temp_dir, "my_app")
+        AmberCLI::Generators::NativeApp.new(project_path, "my_app").generate
+
+        formatter = Process.find_executable("crystal-alpha") || Process.find_executable("crystal") || "crystal"
+        status = Process.run(formatter, ["tool", "format", "--check", "src", "config", "spec", "mobile/shared"],
+          chdir: project_path, output: Process::Redirect::Inherit, error: Process::Redirect::Inherit)
+        status.success?.should be_true
+
+        Dir.glob(File.join(project_path, "**", "*.{cr,m,sh,yml}"), match: :dot_files).each do |file_path|
+          File.read(file_path).should end_with("\n")
+        end
+        File.read(File.join(project_path, "Makefile")).should end_with("\n")
       end
     end
 
