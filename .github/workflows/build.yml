@@ -16,8 +16,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # macos-26: generated native apps target macOS 26.0 (MACOS_MIN).
           - target: darwin-arm64
-            os: macos-latest
+            os: macos-26
           - target: linux-x86_64
             os: ubuntu-24.04
     
@@ -109,6 +110,11 @@ jobs:
         test -x /Library/Developer/CommandLineTools/usr/bin/swiftc || { echo "command-line tools missing on the runner"; exit 1; }
         export DEVELOPER_DIR=/Library/Developer/CommandLineTools
         xcrun --find swiftc | grep -q '^/Library/Developer/CommandLineTools/'
+        # The generated Makefile builds with crystal-alpha: install the pinned,
+        # sha256-verified compiler the release workflow uses.
+        CRYSTAL_INSTALL_ROOT="$RUNNER_TEMP/native-smoke-crystal" GITHUB_PATH= scripts/install_pinned_crystal.sh darwin-arm64
+        export PATH="$(dirname "$(find "$RUNNER_TEMP/native-smoke-crystal" -path '*/bin/crystal-alpha' -print -quit)"):$PATH"
+        crystal-alpha --version
         scripts/smoke_generated_native_macos.sh ./amber
 
     - name: Upload build artifacts

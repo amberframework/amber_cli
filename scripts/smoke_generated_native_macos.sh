@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Generates a native Amber app, builds it with `make setup macos`, launches
 # bin/<app>, and passes only when the app's window appears on screen within
-# the deadline. macOS only; needs the command-line tools (clang, swiftc),
-# Minecart and crystal-alpha (or crystal) on PATH.
+# the deadline, and exits 0 on SIGTERM. macOS only; needs the command-line
+# tools (clang, swiftc), Minecart and crystal-alpha on PATH, the compiler the
+# generated Makefile names.
 #
 #   scripts/smoke_generated_native_macos.sh /path/to/amber
 set -euo pipefail
@@ -17,11 +18,7 @@ if [[ "$cli_path" != /* ]]; then
   cli_path="$(cd "$(dirname "$cli_path")" && pwd)/$(basename "$cli_path")"
 fi
 command -v minecart >/dev/null 2>&1 || { echo "Minecart is required for the native smoke" >&2; exit 1; }
-if command -v crystal-alpha >/dev/null 2>&1; then
-  crystal_command="crystal-alpha"
-else
-  crystal_command="crystal"
-fi
+command -v crystal-alpha >/dev/null 2>&1 || { echo "crystal-alpha is required for the native smoke" >&2; exit 1; }
 window_deadline_seconds="${NATIVE_SMOKE_WINDOW_DEADLINE:-60}"
 
 smoke_root="$(mktemp -d "${TMPDIR:-/tmp}/amber-v2-native-smoke.XXXXXX")"
@@ -41,9 +38,15 @@ trap cleanup EXIT
 "$cli_path" new "$app_path" --type native --skip-agent-setup
 test -s "$app_path/shard.lock"
 
-(cd "$app_path" && "$crystal_command" tool format --check src config spec)
-(cd "$app_path" && make setup macos CRYSTAL="$crystal_command")
+(cd "$app_path" && crystal-alpha tool format --check src config spec)
+(cd "$app_path" && make setup macos)
 test -x "$app_path/bin/$app_name"
+# The binary runs on the Makefile's oldest supported macOS, not only the build host's.
+expected_macos="$(awk -F ':= ' '/^MACOS_MIN :=/ { print $2; exit }' "$app_path/Makefile")"
+minimum_macos="$(vtool -show-build "$app_path/bin/$app_name" | awk '/minos/ { print $2; exit }')"
+[[ -n "$expected_macos" && "$minimum_macos" == "$expected_macos" ]] \
+  || { echo "bin/$app_name targets macOS $minimum_macos, expected $expected_macos (MACOS_MIN)" >&2; exit 1; }
+echo "bin/$app_name targets macOS $minimum_macos"
 
 # Prints the window number of the first on-screen, normal-level window
 # owned by the process named in the first argument. Compiled once, so each

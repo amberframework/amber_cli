@@ -156,9 +156,12 @@ describe AmberCLI::Generators::NativeApp do
         end
 
         # SwiftKit is compiled from the pinned checkout and force-loaded
-        makefile_content.should contain("xcrun swiftc -target arm64-apple-macosx$(MACOS_MIN)")
+        makefile_content.should contain("xcrun swiftc -target arm64-apple-macosx$(SWIFTKIT_MACOS_MIN)")
         makefile_content.should contain("OBJC_FLAGS := -fno-objc-arc -mmacosx-version-min=$(MACOS_MIN)")
         makefile_content.should contain(".NOTPARALLEL:")
+        makefile_content.should contain("MACOS_MIN := 26.0\n")
+        makefile_content.should contain("\tMACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN) $(CRYSTAL) build src/my_app.cr -o $(BIN) -Dmacos \\\n")
+        makefile_content.should contain("\tMACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN) $(CRYSTAL) build src/my_app.cr -o $(BIN) -Dmacos --release \\\n")
         makefile_content.should contain("ext: check-setup ext-ap ext-app ext-swiftkit ext-audio")
         makefile_content.should contain("check-setup: verify-lock")
         makefile_content.should contain("-Wl,-force_load,$(SWIFTKIT_LIB)")
@@ -295,7 +298,8 @@ describe AmberCLI::Generators::NativeApp do
         content.should contain(%(if [[ "$actual_sha256" != "$GC_ARCHIVE_SHA256" ]]; then))
         content.should contain("        -Denable_threads=ON \\\n        -DCMAKE_SYSTEM_NAME=iOS \\\n")
         content.should contain(%(rm -rf "$GC_SOURCE_DIR" "$GC_BUILD_DIR"\n    tar -xzf "$GC_ARCHIVE"))
-        content.should contain(%(nm -g "$GC_OUTPUT_LIB" | grep -q " T _GC_pthread_create"))
+        content.should contain(%(gc_symbols="$(nm -g "$GC_OUTPUT_LIB")"))
+        content.should contain(%(curl -fsSL "$GC_ARCHIVE_URL" -o "$GC_ARCHIVE.part"))
         content.should contain("-lmy_app -lgc")
         Process.run("bash", ["-n", script_path]).success?.should be_true
         content.should contain("cmake --build")
@@ -622,8 +626,9 @@ describe AmberCLI::Generators::NativeApp do
         bridge_content.should contain("action:@selector(performClose:) keyEquivalent:@\"w\"")
         bridge_content.should contain("if (app_host_is_system_quit() && app_host_system_quit) {")
         bridge_content.should contain("app_host_system_quit(app_host_context);")
-        bridge_content.should contain("signal(SIGTERM, SIG_IGN);")
-        bridge_content.should contain("dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGTERM, 0,")
+        bridge_content.should contain("int stop_signals[] = {SIGTERM, SIGINT, SIGHUP};")
+        bridge_content.should contain("sigaction(stop_signals[i], &previous_actions[i], NULL);")
+        bridge_content.should contain("if ([app modalWindow]) [app abortModal];")
         bridge_content.should contain(%(NSString *window_title = [NSString stringWithUTF8String:title] ?: @"App";))
         bridge_content.should contain("return NSTerminateCancel;")
         bridge_content.should contain("[delegate release];")

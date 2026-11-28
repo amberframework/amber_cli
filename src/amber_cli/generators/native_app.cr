@@ -289,8 +289,12 @@ BIN := bin/#{name}
 BUILD_DIR := $(PROJECT_DIR)/build/macos
 OBJ_DIR := $(BUILD_DIR)/obj
 
-# The oldest macOS the build targets; AssetPipelineSwiftKit needs 13.0.
-MACOS_MIN := 13.0
+# The oldest macOS the app runs on: the Objective-C bridges and the Crystal link
+# target it. It is 26.0 because the compiler's own Boehm GC (libgc.a in the
+# crystal-alpha bottle) is built for macOS 26.0; it can go down to 13.0, the
+# floor AssetPipelineSwiftKit sets, once the compiler ships a GC built for
+# older releases.
+MACOS_MIN := 26.0
 
 # Bridge object files
 # IMPORTANT: -fno-objc-arc is REQUIRED; the bridges manage their own memory.
@@ -308,6 +312,8 @@ OBJC_FLAGS := -fno-objc-arc -mmacosx-version-min=$(MACOS_MIN)
 SWIFTKIT_SRC_DIR := $(PROJECT_DIR)/lib/asset_pipeline/swift/AssetPipelineSwiftKit/Sources/AssetPipelineSwiftKit
 SWIFTKIT_SRCS = $(shell find $(SWIFTKIT_SRC_DIR) -name '*.swift' 2>/dev/null)
 SWIFTKIT_LIB := $(BUILD_DIR)/libAssetPipelineSwiftKit.a
+# SwiftKit builds for its own floor, 13.0, which links into any newer app.
+SWIFTKIT_MACOS_MIN := 13.0
 SWIFTC = $(shell xcrun --find swiftc 2>/dev/null)
 SWIFT_TOOLCHAIN_LIB = $(dir $(SWIFTC))../lib/swift/macosx
 
@@ -367,11 +373,11 @@ check-setup: verify-lock
 # CRITICAL: -Dmacos flag is REQUIRED. Asset Pipeline gates AppKit renderer on it.
 # Do NOT rely on auto-detection — Crystal does not auto-set platform flags.
 macos: ext
-	$(CRYSTAL) build src/#{name}.cr -o $(BIN) -Dmacos \\
+	MACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN) $(CRYSTAL) build src/#{name}.cr -o $(BIN) -Dmacos \\
 		--link-flags="$(MACOS_LINK_FLAGS)"
 
 macos-release: ext
-	$(CRYSTAL) build src/#{name}.cr -o $(BIN) -Dmacos --release \\
+	MACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN) $(CRYSTAL) build src/#{name}.cr -o $(BIN) -Dmacos --release \\
 		--link-flags="$(MACOS_LINK_FLAGS)"
 
 # --- Native extensions ---
@@ -395,7 +401,7 @@ $(APP_BRIDGE): $(APP_BRIDGE_SRC) | $(OBJ_DIR)
 
 ext-swiftkit: $(SWIFTKIT_LIB)
 $(SWIFTKIT_LIB): $(SWIFTKIT_SRCS) | $(OBJ_DIR)
-	xcrun swiftc -target arm64-apple-macosx$(MACOS_MIN) -swift-version 5 -parse-as-library \\
+	xcrun swiftc -target arm64-apple-macosx$(SWIFTKIT_MACOS_MIN) -swift-version 5 -parse-as-library \\
 		-emit-library -static -O -module-name AssetPipelineSwiftKit \\
 		-o $@ $(SWIFTKIT_SRCS)
 
@@ -835,7 +841,7 @@ int platform_is_ios(void) {
 //
 // - Closing the window, Cmd-Q or Quit from the Dock stops the loop and
 //   returns to Crystal, which then runs the app's shutdown.
-// - SIGTERM (kill, a launchd stop) stops the loop the same way.
+// - SIGTERM (kill, a launchd stop), SIGINT and SIGHUP stop the loop the same way.
 // - A logout, restart or shutdown calls Crystal's system-quit callback, which
 //   runs the app's shutdown and ends the process through Crystal's `exit`
 //   (at_exit handlers, log flush), so the system quit goes ahead.
@@ -847,6 +853,7 @@ int platform_is_ios(void) {
 #import <CoreServices/CoreServices.h>
 #import <objc/runtime.h>
 #include <signal.h>
+#include <string.h>
 
 typedef void *(*app_host_build_root_view_t)(void *context);
 typedef void (*app_host_system_quit_t)(void *context);
@@ -857,6 +864,8 @@ static void *app_host_context = NULL;
 // Stops the run loop and posts an empty event so -[NSApplication run]
 // returns at once.
 static void app_host_stop(NSApplication *app) {
+    // A modal session (an alert's runModal) would only end the modal.
+    if ([app modalWindow]) [app abortModal];
     [app stop:nil];
     NSEvent *wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
                                        location:NSZeroPoint
@@ -998,24 +1007,36 @@ int app_host_run_macos(const char *title, app_host_build_root_view_t build_root_
                         app_host_stop(app);
                     }];
 
-        // SIGTERM stops the loop on the main queue instead of killing the
-        // process, so Crystal still runs the app's shutdown.
-        signal(SIGTERM, SIG_IGN);
-        dispatch_source_t term_source = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGTERM, 0,
-                                                               dispatch_get_main_queue());
-        dispatch_source_set_event_handler(term_source, ^{
-            app_host_stop(app);
-        });
-        dispatch_resume(term_source);
+        // SIGTERM, SIGINT and SIGHUP stop the loop on the main queue instead
+        // of killing the process, so Crystal still runs the app's shutdown.
+        // The previous handlers come back once the loop has stopped.
+        int stop_signals[] = {SIGTERM, SIGINT, SIGHUP};
+        enum { stop_signal_count = 3 };
+        struct sigaction previous_actions[stop_signal_count];
+        dispatch_source_t signal_sources[stop_signal_count];
+        struct sigaction ignore_action;
+        memset(&ignore_action, 0, sizeof(ignore_action));
+        ignore_action.sa_handler = SIG_IGN;
+        for (int i = 0; i < stop_signal_count; i++) {
+            sigaction(stop_signals[i], &ignore_action, &previous_actions[i]);
+            signal_sources[i] = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, stop_signals[i], 0,
+                                                       dispatch_get_main_queue());
+            dispatch_source_set_event_handler(signal_sources[i], ^{
+                app_host_stop(app);
+            });
+            dispatch_resume(signal_sources[i]);
+        }
 
         [window center];
         [window makeKeyAndOrderFront:nil];
         [app activateIgnoringOtherApps:YES];
         [app run];
 
-        dispatch_source_cancel(term_source);
-        dispatch_release(term_source);
-        signal(SIGTERM, SIG_DFL);
+        for (int i = 0; i < stop_signal_count; i++) {
+            dispatch_source_cancel(signal_sources[i]);
+            dispatch_release(signal_sources[i]);
+            sigaction(stop_signals[i], &previous_actions[i], NULL);
+        }
         [[NSNotificationCenter defaultCenter] removeObserver:close_observer];
         [window orderOut:nil];
     } else {
@@ -1444,7 +1465,8 @@ prepare_boehm_gc() {
     mkdir -p "$GC_ROOT" "$GC_SOURCE_ROOT"
 
     if [[ ! -f "$GC_ARCHIVE" ]]; then
-        curl -fsSL "$GC_ARCHIVE_URL" -o "$GC_ARCHIVE"
+        curl -fsSL "$GC_ARCHIVE_URL" -o "$GC_ARCHIVE.part"
+        mv "$GC_ARCHIVE.part" "$GC_ARCHIVE"
     fi
 
     local actual_sha256
@@ -1470,7 +1492,9 @@ prepare_boehm_gc() {
 
     cmake --build "$GC_BUILD_DIR" --target gc -j"$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
     cp "$GC_BUILD_DIR/libgc.a" "$GC_OUTPUT_LIB"
-    nm -g "$GC_OUTPUT_LIB" | grep -q " T _GC_pthread_create" \\
+    local gc_symbols
+    gc_symbols="$(nm -g "$GC_OUTPUT_LIB")"
+    [[ "$gc_symbols" == *" T _GC_pthread_create"* ]] \\
         || fail "libgc.a was built without threads (no GC_pthread_create)"
     ok "Boehm GC ready: $GC_OUTPUT_LIB"
 }
