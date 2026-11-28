@@ -185,7 +185,8 @@ dependencies:
     github: crimson-knight/crystal-audio
     commit: #{CRYSTAL_AUDIO_COMMIT}
 
-  # Database adapters (all required by Grant at compile time)
+  # Database drivers for Grant (pg, mysql, sqlite3); remove the ones the app
+  # does not use, then run `minecart update` to re-record shard.lock.
   pg:
     github: will/crystal-pg
     commit: #{PG_COMMIT} # v0.30.0
@@ -834,8 +835,10 @@ int platform_is_ios(void) {
 //
 // - Closing the window, Cmd-Q or Quit from the Dock stops the loop and
 //   returns to Crystal, which then runs the app's shutdown.
-// - A logout, restart or shutdown runs the app's shutdown callback first and
-//   then lets the system quit go ahead.
+// - SIGTERM (kill, a launchd stop) stops the loop the same way.
+// - A logout, restart or shutdown calls Crystal's system-quit callback, which
+//   runs the app's shutdown and ends the process through Crystal's `exit`
+//   (at_exit handlers, log flush), so the system quit goes ahead.
 //
 // Returns 0 after a normal close or quit, 1 when Crystal could not render the
 // root view, and 2 when called off the main thread.
@@ -843,11 +846,12 @@ int platform_is_ios(void) {
 #if TARGET_OS_OSX
 #import <CoreServices/CoreServices.h>
 #import <objc/runtime.h>
+#include <signal.h>
 
 typedef void *(*app_host_build_root_view_t)(void *context);
-typedef void (*app_host_will_terminate_t)(void *context);
+typedef void (*app_host_system_quit_t)(void *context);
 
-static app_host_will_terminate_t app_host_will_terminate = NULL;
+static app_host_system_quit_t app_host_system_quit = NULL;
 static void *app_host_context = NULL;
 
 // Stops the run loop and posts an empty event so -[NSApplication run]
@@ -883,12 +887,13 @@ static BOOL app_host_is_system_quit(void) {
     }
 }
 
-// applicationShouldTerminate: a system quit runs the app's shutdown and goes
-// ahead; any other quit becomes a stop, so control returns to Crystal.
+// applicationShouldTerminate: a system quit hands over to Crystal, which runs
+// the app's shutdown and exits (the callback does not return); any other quit
+// becomes a stop, so control returns to Crystal.
 static NSUInteger app_host_should_terminate(id self, SEL _cmd, NSApplication *app) {
     (void)self; (void)_cmd;
-    if (app_host_is_system_quit()) {
-        if (app_host_will_terminate) app_host_will_terminate(app_host_context);
+    if (app_host_is_system_quit() && app_host_system_quit) {
+        app_host_system_quit(app_host_context);
         return NSTerminateNow;
     }
     app_host_stop(app);
@@ -942,12 +947,12 @@ static NSMenu *app_host_main_menu(NSString *title) {
 }
 
 int app_host_run_macos(const char *title, app_host_build_root_view_t build_root_view,
-                       app_host_will_terminate_t will_terminate, void *context) {
+                       app_host_system_quit_t system_quit, void *context) {
     if (![NSThread isMainThread]) return 2;
 
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
-    NSString *window_title = [NSString stringWithUTF8String:title];
-    app_host_will_terminate = will_terminate;
+    NSString *window_title = [NSString stringWithUTF8String:title] ?: @"App";
+    app_host_system_quit = system_quit;
     app_host_context = context;
 
     NSApplication *app = [NSApplication sharedApplication];
@@ -993,11 +998,24 @@ int app_host_run_macos(const char *title, app_host_build_root_view_t build_root_
                         app_host_stop(app);
                     }];
 
+        // SIGTERM stops the loop on the main queue instead of killing the
+        // process, so Crystal still runs the app's shutdown.
+        signal(SIGTERM, SIG_IGN);
+        dispatch_source_t term_source = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGTERM, 0,
+                                                               dispatch_get_main_queue());
+        dispatch_source_set_event_handler(term_source, ^{
+            app_host_stop(app);
+        });
+        dispatch_resume(term_source);
+
         [window center];
         [window makeKeyAndOrderFront:nil];
         [app activateIgnoringOtherApps:YES];
         [app run];
 
+        dispatch_source_cancel(term_source);
+        dispatch_release(term_source);
+        signal(SIGTERM, SIG_DFL);
         [[NSNotificationCenter defaultCenter] removeObserver:close_observer];
         [window orderOut:nil];
     } else {
@@ -1007,7 +1025,7 @@ int app_host_run_macos(const char *title, app_host_build_root_view_t build_root_
     [window release];
     [app setDelegate:nil];
     [delegate release];
-    app_host_will_terminate = NULL;
+    app_host_system_quit = NULL;
     app_host_context = NULL;
     [pool drain];
     return exit_code;
@@ -1028,10 +1046,10 @@ OBJC
 # loop until the window closes or the user quits.
 lib LibMacOSAppHost
   alias BuildRootView = Void* -> Void*
-  alias WillTerminate = Void* -> Void
+  alias SystemQuit = Void* -> Void
 
   fun app_host_run_macos(title : LibC::Char*, build_root_view : BuildRootView,
-                         will_terminate : WillTerminate, context : Void*) : LibC::Int
+                         system_quit : SystemQuit, context : Void*) : LibC::Int
 end
 
 class MacOSAppHost
@@ -1049,7 +1067,9 @@ class MacOSAppHost
   # returns the host's exit code once the event loop stops: 0 after a normal
   # close or quit, 1 when the root view could not be rendered, 2 when called
   # off the main thread. `will_terminate` runs exactly once before the app
-  # quits, including on logout, restart and shutdown.
+  # quits: after a close, Cmd-Q, a Dock quit or SIGTERM, before `run`
+  # returns; on logout, restart or shutdown, just before the process exits
+  # through `exit`, which runs at_exit handlers and flushes the log.
   #
   # ```
   # MacOSAppHost.run("My App", will_terminate: -> { save_state }) { UI::MainView.new.build }
@@ -1060,7 +1080,7 @@ class MacOSAppHost
     exit_code = LibMacOSAppHost.app_host_run_macos(
       title,
       ->(context : Void*) { Box(MacOSAppHost).unbox(context).render_root_view },
-      ->(context : Void*) { Box(MacOSAppHost).unbox(context).finish },
+      ->(context : Void*) { Box(MacOSAppHost).unbox(context).finish_for_system_quit },
       Box.box(host)
     )
     Log.error { "MacOSAppHost.run must be called on the main thread" } if exit_code == NOT_ON_MAIN_THREAD
@@ -1093,10 +1113,17 @@ class MacOSAppHost
   end
 
   # :nodoc:
-  # Runs the app's `will_terminate` callback the first time it is called,
-  # either from `run` after the event loop stops or from the native host on a
-  # logout, restart or shutdown. Exceptions are logged here for the same
-  # reason as in `render_root_view`.
+  # Called by the native host on a logout, restart or shutdown: runs the
+  # app's shutdown, then ends the process through Crystal's `exit` so at_exit
+  # handlers run and the log is flushed. It does not return.
+  def finish_for_system_quit : Nil
+    finish
+    exit 0
+  end
+
+  # :nodoc:
+  # Runs the app's `will_terminate` callback the first time it is called.
+  # Exceptions are logged here for the same reason as in `render_root_view`.
   def finish : Nil
     return if @finished
     @finished = true
@@ -1443,6 +1470,8 @@ prepare_boehm_gc() {
 
     cmake --build "$GC_BUILD_DIR" --target gc -j"$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
     cp "$GC_BUILD_DIR/libgc.a" "$GC_OUTPUT_LIB"
+    nm -g "$GC_OUTPUT_LIB" | grep -q " T _GC_pthread_create" \\
+        || fail "libgc.a was built without threads (no GC_pthread_create)"
     ok "Boehm GC ready: $GC_OUTPUT_LIB"
 }
 
@@ -1515,7 +1544,7 @@ done
 ar rcs "$OUTPUT_LIB" $OBJ_FILES
 ok "Static library created: $OUTPUT_LIB"
 
-info "Done! Link with: -L$BUILD_DIR -l#{name}"
+info "Done! Link with: -L$BUILD_DIR -l#{name} -lgc"
 BASH
 
       script_path = File.join(path, "mobile/ios/build_crystal_lib.sh")

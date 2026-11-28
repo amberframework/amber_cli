@@ -46,9 +46,11 @@ test -s "$app_path/shard.lock"
 test -x "$app_path/bin/$app_name"
 
 # Prints the window number of the first on-screen, normal-level window
-# owned by the process named in the first argument.
-window_lister="$smoke_root/window_id.swift"
-cat > "$window_lister" <<'SWIFT'
+# owned by the process named in the first argument. Compiled once, so each
+# check takes milliseconds.
+window_lister_source="$smoke_root/window_id.swift"
+window_lister="$smoke_root/window_id"
+cat > "$window_lister_source" <<'SWIFT'
 import CoreGraphics
 let owner = CommandLine.arguments[1]
 let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
@@ -57,18 +59,21 @@ for window in windows where (window[kCGWindowOwnerName as String] as? String) ==
   break
 }
 SWIFT
+xcrun swiftc -O "$window_lister_source" -o "$window_lister"
 
 (cd "$app_path" && exec "./bin/$app_name") &
 app_pid=$!
 
 window_id=""
-for _ in $(seq 1 "$window_deadline_seconds"); do
+deadline=$((SECONDS + window_deadline_seconds))
+while (( SECONDS < deadline )); do
   if ! kill -0 "$app_pid" 2>/dev/null; then
     wait "$app_pid" || true
+    app_pid=""
     echo "bin/$app_name exited before its window appeared" >&2
     exit 1
   fi
-  window_id="$(xcrun swift "$window_lister" "$app_name" 2>/dev/null || true)"
+  window_id="$("$window_lister" "$app_name" || true)"
   [[ -n "$window_id" ]] && break
   sleep 1
 done
@@ -78,3 +83,22 @@ if [[ -z "$window_id" ]]; then
   exit 1
 fi
 echo "bin/$app_name opened window $window_id"
+
+# SIGTERM stops the app's event loop; it must run its shutdown and exit 0.
+kill -TERM "$app_pid"
+quit_deadline=$((SECONDS + 15))
+while kill -0 "$app_pid" 2>/dev/null && (( SECONDS < quit_deadline )); do
+  sleep 1
+done
+if kill -0 "$app_pid" 2>/dev/null; then
+  echo "bin/$app_name did not exit within 15s of SIGTERM" >&2
+  exit 1
+fi
+exit_status=0
+wait "$app_pid" || exit_status=$?
+app_pid=""
+if [[ "$exit_status" -ne 0 ]]; then
+  echo "bin/$app_name exited with status $exit_status after SIGTERM" >&2
+  exit 1
+fi
+echo "bin/$app_name exited 0 after SIGTERM"

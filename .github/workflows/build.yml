@@ -103,13 +103,12 @@ jobs:
 
     - name: Smoke test generated native macOS app
       # amber new --type native, make setup macos, then bin/<app> must open its
-      # window. Built with the command-line tools only when the runner has them.
+      # window, then exit 0 on SIGTERM. Built with the command-line tools only.
       if: matrix.target == 'darwin-arm64'
       run: |
-        if [ -x /Library/Developer/CommandLineTools/usr/bin/swiftc ]; then
-          export DEVELOPER_DIR=/Library/Developer/CommandLineTools
-        fi
-        xcrun --find swiftc
+        test -x /Library/Developer/CommandLineTools/usr/bin/swiftc || { echo "command-line tools missing on the runner"; exit 1; }
+        export DEVELOPER_DIR=/Library/Developer/CommandLineTools
+        xcrun --find swiftc | grep -q '^/Library/Developer/CommandLineTools/'
         scripts/smoke_generated_native_macos.sh ./amber
 
     - name: Upload build artifacts
