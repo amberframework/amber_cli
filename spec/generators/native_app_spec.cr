@@ -45,7 +45,18 @@ describe AmberCLI::Generators::NativeApp do
         shard_content.should contain("commit: #{AmberCLI::AmberRelease::COMMIT} # v#{AmberCLI::AmberRelease::VERSION}")
         shard_content.should contain("github: crimson-knight/grant")
         shard_content.should contain("commit: #{AmberCLI::GrantRelease::COMMIT} # v#{AmberCLI::GrantRelease::VERSION}")
-        File.exists?(File.join(project_path, "shard.lock")).should be_false
+        lock_content = File.read(File.join(project_path, "shard.lock"))
+        AmberCLI::Generators::NativeApp::LIST_OF_LOCKED_SHARDS.each do |shard|
+          lock_content.should contain("  #{shard.shard_name}:\n    git: #{shard.git}\n    version: #{shard.version}\n    checksum: #{shard.checksum}\n")
+        end
+
+        # Every dependency in shard.yml is pinned by a commit the lock records
+        shard_content.scan(/^    commit: ([0-9a-f]{40})/m).size.should eq(7)
+        shard_content.scan(/^    commit: ([0-9a-f]{40})/m).each do |match|
+          lock_content.should contain("+git.commit.#{match[1]}\n")
+        end
+        shard_content.should_not contain("development_dependencies:")
+        shard_content.should_not contain("ameba")
 
         # asset_pipeline is pinned by commit, the release amber_cli pins
         shard_content.should contain("asset_pipeline:")
@@ -144,7 +155,11 @@ describe AmberCLI::Generators::NativeApp do
         end
 
         # SwiftKit is compiled from the pinned checkout and force-loaded
-        makefile_content.should contain("xcrun swiftc -target $(SWIFTKIT_TARGET)")
+        makefile_content.should contain("xcrun swiftc -target arm64-apple-macosx$(MACOS_MIN)")
+        makefile_content.should contain("OBJC_FLAGS := -fno-objc-arc -mmacosx-version-min=$(MACOS_MIN)")
+        makefile_content.should contain(".NOTPARALLEL:")
+        makefile_content.should contain("ext: check-setup ext-ap ext-app ext-swiftkit ext-audio")
+        makefile_content.should contain("check-setup: verify-lock")
         makefile_content.should contain("-Wl,-force_load,$(SWIFTKIT_LIB)")
         makefile_content.should contain("$(AP_SWIFTKIT_BRIDGE)")
         makefile_content.should contain("-L/usr/lib/swift")
@@ -160,9 +175,9 @@ describe AmberCLI::Generators::NativeApp do
         makefile_content.should contain("macos-release:")
         makefile_content.should contain("setup:")
         makefile_content.should contain("spec:")
-        makefile_content.should contain("SHARDS := shards-alpha")
-        makefile_content.should contain("$(SHARDS) install --frozen;")
-        makefile_content.should contain("$(SHARDS) install --strict-pinning;")
+        makefile_content.should contain("SHARDS := minecart")
+        makefile_content.should contain("\t$(SHARDS) install --frozen\n")
+        makefile_content.should_not contain("--strict-pinning")
         makefile_content.should contain("@$(MAKE) --no-print-directory verify-lock")
         makefile_content.should contain("$(CRYSTAL) spec spec/ -Dmacos")
       end
@@ -278,6 +293,9 @@ describe AmberCLI::Generators::NativeApp do
         content.should contain(%(GC_ARCHIVE_SHA256="42e5194ad06ab6ffb806c83eb99c03462b495d979cda782f3c72c08af833cd4e"))
         content.should contain(%(shasum -a 256 "$GC_ARCHIVE"))
         content.should contain(%(if [[ "$actual_sha256" != "$GC_ARCHIVE_SHA256" ]]; then))
+        content.should contain("        -Denable_threads=ON \\\n        -DCMAKE_SYSTEM_NAME=iOS \\\n")
+        content.should contain(%(rm -rf "$GC_SOURCE_DIR" "$GC_BUILD_DIR"\n    tar -xzf "$GC_ARCHIVE"))
+        Process.run("bash", ["-n", script_path]).success?.should be_true
         content.should contain("cmake --build")
         content.should contain("libgc.a")
 
@@ -578,15 +596,19 @@ describe AmberCLI::Generators::NativeApp do
         view_content.should contain(%(get_started_button.test_id = "1.1-get-started-button"))
 
         host_content = File.read(File.join(project_path, "src/platform/macos_app_host.cr"))
-        host_content.should contain("fun app_host_run_macos(title : LibC::Char*, build_root_view : BuildRootView) : LibC::Int")
-        host_content.should contain("@@root_view : UI::NativeView? = nil")
-        host_content.should contain("class NoViewToBuild < Exception")
+        host_content.should contain("fun app_host_run_macos(title : LibC::Char*, build_root_view : BuildRootView, context : Void*) : LibC::Int")
+        host_content.should contain("Box(MacOSAppHost).unbox(context).render_root_view")
+        host_content.should contain("@root_view : UI::NativeView? = nil")
+        host_content.should contain("Pointer(Void).null")
         host_content.should contain("src/platform/my_app_platform_bridge.m")
 
         bridge_content = File.read(File.join(project_path, "src/platform/my_app_platform_bridge.m"))
-        bridge_content.should contain("int app_host_run_macos(const char *title, app_host_build_root_view_t build_root_view)")
+        bridge_content.should contain("int app_host_run_macos(const char *title, app_host_build_root_view_t build_root_view, void *context)")
         bridge_content.should contain("[app run];")
-        bridge_content.should contain("action:@selector(stop:) keyEquivalent:@\"q\"")
+        bridge_content.should contain("action:@selector(terminate:) keyEquivalent:@\"q\"")
+        bridge_content.should contain("return NSTerminateCancel;")
+        bridge_content.should contain("if (!root) {")
+        bridge_content.should contain("[window orderOut:nil];")
         bridge_content.should contain("NSWindowWillCloseNotification")
       end
     end
@@ -627,6 +649,12 @@ describe AmberCLI::Generators::NativeApp do
 
         File.write(lock_path, pinned_lock.sub(AmberCLI::AssetPipelineRelease::CHECKSUM, "git-tree:#{AmberCLI::AssetPipelineRelease::TREE}"))
         Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_true
+
+        File.write(lock_path, pinned_lock.sub("  asset_pipeline:\n", "  asset-pipeline-fork:\n"))
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
+
+        File.delete(lock_path)
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
       end
     end
   end

@@ -36,3 +36,13 @@ module AmberCLI
     PinnedRelease.new("asset_pipeline", "asset_pipeline", AssetPipelineRelease::VERSION, AssetPipelineRelease::COMMIT, AssetPipelineRelease::TREE, AssetPipelineRelease::CHECKSUM),
   ]
 end
+
+module AmberCLI
+  # The Boehm GC release a generated native app builds for iOS, and the
+  # sha256 of its tarball as Homebrew's bdw-gc formula records it. The build
+  # script deletes a download that hashes differently and stops.
+  module BoehmGcRelease
+    VERSION = "8.2.12"
+    SHA256  = "42e5194ad06ab6ffb806c83eb99c03462b495d979cda782f3c72c08af833cd4e"
+  end
+end
