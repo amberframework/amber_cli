@@ -2,7 +2,7 @@
 
 This page takes a new developer from a bare machine to an Amber V2 app with
 checksum-verified dependencies, and with editor and coding-assistant rules active
-from the first edit. It covers Amber CLI 2.0.19, Amber 2.0.0-beta.16 and Minecart
+from the first edit. It covers Amber CLI 2.0.19, Amber 2.0.0-beta.17 and Minecart
 2025.11.25.9 on Apple Silicon macOS and Linux.
 
 ## What you get
@@ -13,7 +13,7 @@ from the first edit. It covers Amber CLI 2.0.19, Amber 2.0.0-beta.16 and Minecar
 | `amber-lsp` | Language server, API lookup and rule checks | Same formula |
 | `minecart` | Installs dependencies and verifies their checksums | Dependency of the formula |
 | Crystal | Compiles the app | Dependency of the formula |
-| Amber 2.0.0-beta.16 | The framework, its rule pack and its guides | Pinned in each new app |
+| Amber 2.0.0-beta.17 | The framework, its rule pack and its guides | Pinned in each new app |
 | Grant | The ORM and its tenancy rule pack | Pinned in each new app |
 | Asset Pipeline | CSS, JavaScript and image assets | Pinned in each new app |
 | grant | Database migrations (runs Micrate `.sql` files) | Built into `amber database` |
@@ -191,18 +191,18 @@ Pin the release commits and move the lock:
 dependencies:
   amber:
     github: amberframework/amber
-    commit: 261cf2d3b4a6f3292fefb8113e71e0fe6900fcee # v2.0.0-beta.16
+    commit: 25465d2fe1f171da9d18811779916843baac7cc8 # v2.0.0-beta.17
   grant:
     github: crimson-knight/grant
-    commit: a4f8c01e08ff9874c9f79684d81fd820def26392 # v0.29.0
+    commit: 90b542bc7e20828834ec945941b560a676e5d3ba # v0.30.0
   asset_pipeline:
     github: amberframework/asset_pipeline
-    commit: 9a0447c0e10d645307e8532c7794b89491281210 # v0.40.1
+    commit: 29afae38c14f82c61084dbf88cd0f2b8db169afd # v0.41.0
 ```
 
 ```bash
 minecart update amber grant asset_pipeline
-grep -A3 '^  amber:' shard.lock   # checksum: sha256-v2:9f7aa2e42de37b244efe33afa66c2f60177ba0d82968afc6ac2f728a3f978e77
+grep -A3 '^  amber:' shard.lock   # checksum: sha256-v2:512bf8ac0929cbde7c2fde544f546b6bdcd19d53241e5cf03d689fdae5cc6d69
 amber setup:agent
 ```
 
