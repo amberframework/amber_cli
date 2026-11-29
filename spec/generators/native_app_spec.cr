@@ -670,7 +670,7 @@ describe AmberCLI::Generators::NativeApp do
 
         pinned_lock = String.build do |lock|
           lock << "version: 2.0\nshards:\n"
-          AmberCLI::LIST_OF_PINNED_RELEASES.each do |release|
+          AmberCLI.list_of_pinned_releases_for("mysql").each do |release|
             lock << "  #{release.shard_name}:\n"
             lock << "    git: https://github.com/example/#{release.shard_name}.git\n"
             lock << "    version: #{release.version}+git.commit.#{release.commit}\n"
@@ -690,6 +690,12 @@ describe AmberCLI::Generators::NativeApp do
 
         File.write(lock_path, pinned_lock.sub(AmberCLI::AssetPipelineRelease::CHECKSUM, "git-tree:#{AmberCLI::AssetPipelineRelease::TREE}"))
         Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_true
+
+        File.write(lock_path, pinned_lock.sub(AmberCLI::BerylRelease::CHECKSUM, "sha256-v2:#{"0" * 64}"))
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
+
+        File.write(lock_path, pinned_lock.sub(AmberCLI::CrystalMysqlRelease::COMMIT, "0" * 40))
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
 
         File.write(lock_path, pinned_lock.sub("  asset_pipeline:\n", "  asset-pipeline-fork:\n"))
         Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false

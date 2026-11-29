@@ -432,12 +432,13 @@ MAKEFILE
       write_generated_file(File.join(path, "Makefile"), content)
     end
 
-    # Make recipe lines that fail unless shard.lock locks each release in
-    # `LIST_OF_PINNED_RELEASES` at its commit with its recorded checksum
-    # (`sha256-v2:` from Minecart 2025.11.25.9 and newer, `git-tree:` before).
+    # Make recipe lines that fail unless shard.lock locks each release a native
+    # app pins at its commit with its recorded checksum (`sha256-v2:` from
+    # Minecart 2025.11.25.9 and newer, `git-tree:` before). A native app pins
+    # crystal-mysql, so the list is the one a MySQL web app's lock is held to.
     private def lock_verification_recipe : String
       String.build do |recipe|
-        AmberCLI::LIST_OF_PINNED_RELEASES.each do |release|
+        AmberCLI.list_of_pinned_releases_for("mysql").each do |release|
           entry = "grep -A3 -xF '  #{release.shard_name}:' shard.lock"
           recipe << "\t@#{entry} | grep -qxF '    version: #{release.version}+git.commit.#{release.commit}' \\\n"
           recipe << "\t\t|| { echo \"shard.lock does not lock #{release.display_name} at commit #{release.commit}\"; exit 1; }\n"

@@ -51,7 +51,7 @@ describe AmberCLI::Commands::NewCommand do
 
     it "accepts a lock with Amber, Grant and asset_pipeline at their pinned commits and checksums" do
       lock = "version: 2.0\nshards:\n#{pinned_entries}\n"
-      AmberCLI::Commands::NewCommand.minecart_lock_problem(lock).should be_nil
+      AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "sqlite").should be_nil
     end
 
     it "accepts the git-tree checksums an older Minecart records" do
@@ -60,18 +60,18 @@ describe AmberCLI::Commands::NewCommand do
         .sub(AmberCLI::GrantRelease::CHECKSUM, "git-tree:#{AmberCLI::GrantRelease::TREE}")
         .sub(AmberCLI::AssetPipelineRelease::CHECKSUM, "git-tree:#{AmberCLI::AssetPipelineRelease::TREE}")
       lock = "version: 2.0\nshards:\n#{older_entries}\n"
-      AmberCLI::Commands::NewCommand.minecart_lock_problem(lock).should be_nil
+      AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "sqlite").should be_nil
     end
 
     it "rejects a lock that leaves out Grant" do
       lock = "version: 2.0\nshards:\n#{amber_lock_entry}\n#{asset_pipeline_lock_entry}\n"
-      AmberCLI::Commands::NewCommand.minecart_lock_problem(lock).should eq("Minecart did not lock Grant")
+      AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "sqlite").should eq("Minecart did not lock Grant")
     end
 
     it "rejects a lock with asset_pipeline at another commit" do
       other_commit = "2" * 40
       lock = "version: 2.0\nshards:\n#{pinned_entries.sub(AmberCLI::AssetPipelineRelease::COMMIT, other_commit)}\n"
-      problem = AmberCLI::Commands::NewCommand.minecart_lock_problem(lock)
+      problem = AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "sqlite")
       problem.to_s.should contain("Minecart locked asset_pipeline at a revision other than v#{AmberCLI::AssetPipelineRelease::VERSION}")
     end
 
@@ -79,7 +79,7 @@ describe AmberCLI::Commands::NewCommand do
       it "rejects a lock whose Grant checksum differs from the pinned release" do
         other_checksum = "sha256-v2:#{"0" * 64}"
         lock = "version: 2.0\nshards:\n#{pinned_entries.sub(AmberCLI::GrantRelease::CHECKSUM, other_checksum)}\n"
-        problem = AmberCLI::Commands::NewCommand.minecart_lock_problem(lock)
+        problem = AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "sqlite")
         problem.to_s.should contain("Minecart locked Grant")
         problem.to_s.should contain(AmberCLI::GrantRelease::CHECKSUM)
       end
@@ -89,7 +89,7 @@ describe AmberCLI::Commands::NewCommand do
       it "rejects a lock whose Amber checksum differs from the pinned release" do
         other_checksum = "sha256-v2:#{"0" * 64}"
         lock = "version: 2.0\nshards:\n#{pinned_entries.sub(AmberCLI::AmberRelease::CHECKSUM, other_checksum)}\n"
-        problem = AmberCLI::Commands::NewCommand.minecart_lock_problem(lock)
+        problem = AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "sqlite")
         problem.should_not be_nil
         problem.to_s.should contain(AmberCLI::AmberRelease::CHECKSUM)
       end
@@ -98,18 +98,106 @@ describe AmberCLI::Commands::NewCommand do
     it "rejects a lock with Amber at another commit" do
       other_commit = "1" * 40
       lock = "version: 2.0\nshards:\n#{pinned_entries.sub(AmberCLI::AmberRelease::COMMIT, other_commit)}\n"
-      AmberCLI::Commands::NewCommand.minecart_lock_problem(lock).should_not be_nil
+      AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "sqlite").should_not be_nil
     end
 
     it "rejects a lock where one entry has two checksums and another has none" do
       amber_with_two_checksums = amber_lock_entry + "\n    checksum: git-tree:#{AmberCLI::AmberRelease::TREE}"
       lock = "version: 2.0\nshards:\n#{amber_with_two_checksums}\n  grant:\n    git: https://github.com/crimson-knight/grant.git\n    version: 0.23.4\n"
-      AmberCLI::Commands::NewCommand.minecart_lock_problem(lock).to_s.should contain("exactly one checksum")
+      AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "sqlite").to_s.should contain("exactly one checksum")
     end
 
     it "rejects a dependency without a checksum" do
       lock = "version: 2.0\nshards:\n#{amber_lock_entry}\n  grant:\n    git: https://github.com/crimson-knight/grant.git\n    version: 0.23.4\n"
-      AmberCLI::Commands::NewCommand.minecart_lock_problem(lock).to_s.should contain("exactly one checksum")
+      AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "sqlite").to_s.should contain("exactly one checksum")
+    end
+
+    it "accepts a pg lock with Amber, Grant and asset_pipeline at their pinned commits and checksums" do
+      lock = "version: 2.0\nshards:\n#{pinned_entries}\n"
+      AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "pg").should be_nil
+    end
+
+    describe "for a MySQL application" do
+      mysql_lock_entry = <<-LOCK
+      mysql:
+        git: https://github.com/crimson-knight/crystal-mysql.git
+        version: #{AmberCLI::CrystalMysqlRelease::VERSION}+git.commit.#{AmberCLI::CrystalMysqlRelease::COMMIT}
+        checksum: #{AmberCLI::CrystalMysqlRelease::CHECKSUM}
+    LOCK
+
+      beryl_lock_entry = <<-LOCK
+      beryl:
+        git: https://github.com/amberframework/beryl.git
+        version: #{AmberCLI::BerylRelease::VERSION}+git.commit.#{AmberCLI::BerylRelease::COMMIT}
+        checksum: #{AmberCLI::BerylRelease::CHECKSUM}
+    LOCK
+
+      mysql_entries = "#{pinned_entries}\n#{beryl_lock_entry}\n#{mysql_lock_entry}"
+
+      it "accepts a lock with crystal-mysql and Beryl at their pinned commits and checksums" do
+        lock = "version: 2.0\nshards:\n#{mysql_entries}\n"
+        AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "mysql").should be_nil
+      end
+
+      it "accepts the git-tree checksums an older Minecart records for crystal-mysql and Beryl" do
+        older_entries = mysql_entries
+          .sub(AmberCLI::CrystalMysqlRelease::CHECKSUM, "git-tree:#{AmberCLI::CrystalMysqlRelease::TREE}")
+          .sub(AmberCLI::BerylRelease::CHECKSUM, "git-tree:#{AmberCLI::BerylRelease::TREE}")
+        lock = "version: 2.0\nshards:\n#{older_entries}\n"
+        AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "mysql").should be_nil
+      end
+
+      it "rejects a lock that leaves out crystal-mysql" do
+        lock = "version: 2.0\nshards:\n#{pinned_entries}\n#{beryl_lock_entry}\n"
+        AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "mysql").should eq("Minecart did not lock crystal-mysql")
+      end
+
+      it "rejects a lock that leaves out Beryl" do
+        lock = "version: 2.0\nshards:\n#{pinned_entries}\n#{mysql_lock_entry}\n"
+        AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "mysql").should eq("Minecart did not lock Beryl")
+      end
+
+      it "rejects a lock with crystal-mysql at another commit" do
+        lock = "version: 2.0\nshards:\n#{mysql_entries.sub(AmberCLI::CrystalMysqlRelease::COMMIT, "3" * 40)}\n"
+        problem = AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "mysql")
+        problem.to_s.should contain("Minecart locked crystal-mysql at a revision other than v#{AmberCLI::CrystalMysqlRelease::VERSION}")
+      end
+
+      it "rejects a lock with Beryl at another version" do
+        lock = "version: 2.0\nshards:\n#{mysql_entries.sub("version: #{AmberCLI::BerylRelease::VERSION}+", "version: 0.2.4+")}\n"
+        problem = AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "mysql")
+        problem.to_s.should contain("Minecart locked Beryl at a revision other than v#{AmberCLI::BerylRelease::VERSION}")
+      end
+
+      {% unless flag?(:win32) %}
+        it "rejects a lock whose crystal-mysql checksum differs from the pinned release" do
+          other_checksum = "sha256-v2:#{"0" * 64}"
+          lock = "version: 2.0\nshards:\n#{mysql_entries.sub(AmberCLI::CrystalMysqlRelease::CHECKSUM, other_checksum)}\n"
+          problem = AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "mysql")
+          problem.to_s.should contain("Minecart locked crystal-mysql")
+          problem.to_s.should contain(AmberCLI::CrystalMysqlRelease::CHECKSUM)
+        end
+
+        it "rejects a lock whose Beryl checksum differs from the pinned release" do
+          other_checksum = "sha256-v2:#{"0" * 64}"
+          lock = "version: 2.0\nshards:\n#{mysql_entries.sub(AmberCLI::BerylRelease::CHECKSUM, other_checksum)}\n"
+          problem = AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "mysql")
+          problem.to_s.should contain("Minecart locked Beryl")
+          problem.to_s.should contain(AmberCLI::BerylRelease::CHECKSUM)
+        end
+
+        it "rejects a lock whose Beryl git-tree checksum names another tree" do
+          lock = "version: 2.0\nshards:\n#{mysql_entries.sub(AmberCLI::BerylRelease::CHECKSUM, "git-tree:#{"4" * 40}")}\n"
+          AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "mysql").to_s.should contain("Minecart locked Beryl")
+        end
+      {% end %}
+
+      it "holds a SQLite or pg lock to Amber, Grant and asset_pipeline only" do
+        lock = "version: 2.0\nshards:\n#{pinned_entries}\n"
+        AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "sqlite").should be_nil
+        AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "pg").should be_nil
+        AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "mysql").should eq("Minecart did not lock crystal-mysql")
+      end
     end
   end
 
