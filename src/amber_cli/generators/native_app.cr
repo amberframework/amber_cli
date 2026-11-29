@@ -346,8 +346,9 @@ all: macos
 # --- First-time setup ---
 
 # Checks that shard.lock still pins the Amber, Grant and asset_pipeline
-# releases, and crystal-mysql and Beryl while shard.yml lists `mysql:`, then installs exactly what it records (Minecart checks each
-# checksum). Any mismatch stops before anything is fetched.
+# releases, and crystal-mysql and Beryl whenever it carries them, then
+# installs exactly what it records (Minecart checks each checksum). Any
+# mismatch stops before anything is fetched.
 setup: verify-lock
 	$(SHARDS) install --frozen
 	@# crystal-audio shard name has a hyphen but source uses underscore
@@ -359,7 +360,7 @@ setup: verify-lock
 
 verify-lock:
 #{lock_verification_recipe}
-	@echo "shard.lock records the pinned Amber, Grant and asset_pipeline releases (and crystal-mysql and Beryl when shard.yml lists mysql)"
+	@echo "shard.lock records the pinned Amber, Grant and asset_pipeline releases (and crystal-mysql and Beryl when it carries them)"
 
 # Every build starts here: the lock must pass, the shards must be installed,
 # and swiftc must be on hand.
@@ -433,20 +434,20 @@ MAKEFILE
     end
 
     # Make recipe lines that fail unless shard.lock locks each pinned release
-    # the app depends on at its commit with its recorded checksum (`sha256-v2:`
-    # from Minecart 2025.11.25.9 and newer, `git-tree:` before). Amber, Grant
-    # and asset_pipeline are always checked. crystal-mysql and Beryl are
-    # checked while the `dependencies:` section of shard.yml lists `mysql:`,
-    # and each one when shard.yml lists it by name, so an app that drops the
-    # MySQL driver and runs `minecart update` still passes.
+    # it carries at that release's commit with its recorded checksum
+    # (`sha256-v2:` from Minecart 2025.11.25.9 and newer, `git-tree:` before).
+    # Amber, Grant and asset_pipeline are always checked. crystal-mysql and
+    # Beryl are checked whenever shard.lock has an entry for them, so an app
+    # that drops the MySQL driver and runs `minecart update` (which removes
+    # both entries) still passes, and a lock that keeps either one holds it to
+    # its pin however shard.yml spells the dependency.
     private def lock_verification_recipe : String
       String.build do |recipe|
         AmberCLI::LIST_OF_PINNED_RELEASES.each do |release|
           recipe << "\t@" << lock_entry_checks(release).join(" \\\n\t\t&& ") << "\n"
         end
         AmberCLI::LIST_OF_MYSQL_PINNED_RELEASES.each do |release|
-          listed_dependency = "sed -n '/^dependencies:/,/^[^ #]/p' shard.yml | grep -qxE '  (mysql|#{release.shard_name}):'"
-          recipe << "\t@if #{listed_dependency}; then \\\n\t\t"
+          recipe << "\t@if grep -qxF '  #{release.shard_name}:' shard.lock; then \\\n\t\t"
           recipe << lock_entry_checks(release).join(" \\\n\t\t&& ") << "; \\\n\tfi\n"
         end
       end.chomp

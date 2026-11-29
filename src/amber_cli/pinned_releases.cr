@@ -72,8 +72,7 @@ module AmberCLI
   # The releases a MySQL application's `shard.lock` records on top of
   # `LIST_OF_PINNED_RELEASES`: crystal-mysql, which `amber new -d mysql` pins,
   # and the Beryl release crystal-mysql pins in turn. A native app's lock
-  # is held to them while its shard.yml lists `mysql:` (and to each one its
-  # shard.yml lists by name).
+  # is held to each one whenever it carries an entry for it.
   LIST_OF_MYSQL_PINNED_RELEASES = [
     PinnedRelease.new("mysql", "crystal-mysql", CrystalMysqlRelease::VERSION, CrystalMysqlRelease::COMMIT, CrystalMysqlRelease::TREE, CrystalMysqlRelease::CHECKSUM),
     PinnedRelease.new("beryl", "Beryl", BerylRelease::VERSION, BerylRelease::COMMIT, BerylRelease::TREE, BerylRelease::CHECKSUM),
