@@ -663,6 +663,79 @@ describe AmberCLI::Generators::NativeApp do
       end
     end
 
+    it "holds crystal-mysql and Beryl to their pins whenever shard.lock carries them" do
+      SpecHelper.within_temp_directory do |temp_dir|
+        project_path = File.join(temp_dir, "my_app")
+        AmberCLI::Generators::NativeApp.new(project_path, "my_app").generate
+
+        lock_of = ->(list_of_releases : Array(AmberCLI::PinnedRelease)) do
+          String.build do |lock|
+            lock << "version: 2.0\nshards:\n"
+            list_of_releases.each do |release|
+              lock << "  #{release.shard_name}:\n"
+              lock << "    git: https://github.com/example/#{release.shard_name}.git\n"
+              lock << "    version: #{release.version}+git.commit.#{release.commit}\n"
+              lock << "    checksum: #{release.checksum}\n\n"
+            end
+          end
+        end
+        lock_path = File.join(project_path, "shard.lock")
+        shard_yml_path = File.join(project_path, "shard.yml")
+        generated_shard_yml = File.read(shard_yml_path)
+        mysql_dependency = "  mysql:\n    github: crimson-knight/crystal-mysql\n" \
+                           "    commit: #{AmberCLI::CrystalMysqlRelease::COMMIT} # #{AmberCLI::CrystalMysqlRelease::VERSION}\n"
+        generated_shard_yml.should contain(mysql_dependency)
+        shard_yml_without_mysql = generated_shard_yml.sub(mysql_dependency, "")
+        mysql_commit = AmberCLI::CrystalMysqlRelease::COMMIT
+        three_release_lock = lock_of.call(AmberCLI::LIST_OF_PINNED_RELEASES)
+        five_release_lock = lock_of.call(AmberCLI.list_of_pinned_releases_for("mysql"))
+        lock_with_mysql_off_its_pin = five_release_lock.sub(mysql_commit, "5" * 40)
+
+        # Every valid way of writing the dependency: the lock decides, so each one fails.
+        list_of_mysql_dependency_shapes = [
+          "  mysql: # MySQL driver\n    github: crimson-knight/crystal-mysql\n    commit: #{mysql_commit}\n",
+          "  mysql: \n    github: crimson-knight/crystal-mysql\n    commit: #{mysql_commit}\n",
+          "    mysql:\n        github: crimson-knight/crystal-mysql\n        commit: #{mysql_commit}\n",
+          "  mysql: { github: crimson-knight/crystal-mysql, commit: #{mysql_commit} }\n",
+          "  \"mysql\":\n    github: crimson-knight/crystal-mysql\n    commit: #{mysql_commit}\n",
+        ]
+        list_of_mysql_dependency_shapes.each do |mysql_shape|
+          File.write(shard_yml_path, shard_yml_without_mysql.sub("dependencies:\n", "dependencies:\n#{mysql_shape}"))
+          File.write(lock_path, lock_with_mysql_off_its_pin)
+          Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
+        end
+        File.write(shard_yml_path, shard_yml_without_mysql + "\ndevelopment_dependencies:\n#{mysql_dependency}")
+        File.write(lock_path, lock_with_mysql_off_its_pin)
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
+
+        File.write(shard_yml_path, generated_shard_yml)
+        File.write(lock_path, five_release_lock)
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_true
+
+        File.write(lock_path, five_release_lock.sub(AmberCLI::CrystalMysqlRelease::CHECKSUM, "sha256-v2:#{"0" * 64}"))
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
+
+        File.write(lock_path, five_release_lock.sub(AmberCLI::BerylRelease::CHECKSUM, "sha256-v2:#{"0" * 64}"))
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
+
+        # The app drops the MySQL driver and `minecart update` leaves crystal-mysql and Beryl out.
+        File.write(shard_yml_path, shard_yml_without_mysql)
+        File.write(lock_path, three_release_lock)
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_true
+
+        File.write(lock_path, three_release_lock.sub(AmberCLI::GrantRelease::CHECKSUM, "sha256-v2:#{"0" * 64}"))
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
+
+        # A lock that keeps Beryl alone still holds it to its pin.
+        beryl_only_lock = lock_of.call(AmberCLI::LIST_OF_PINNED_RELEASES + [AmberCLI::LIST_OF_MYSQL_PINNED_RELEASES.last])
+        File.write(lock_path, beryl_only_lock)
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_true
+
+        File.write(lock_path, beryl_only_lock.sub(AmberCLI::BerylRelease::CHECKSUM, "sha256-v2:#{"0" * 64}"))
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
+      end
+    end
+
     it "fails make setup's lock check unless shard.lock records every pinned release" do
       SpecHelper.within_temp_directory do |temp_dir|
         project_path = File.join(temp_dir, "my_app")
@@ -670,7 +743,7 @@ describe AmberCLI::Generators::NativeApp do
 
         pinned_lock = String.build do |lock|
           lock << "version: 2.0\nshards:\n"
-          AmberCLI::LIST_OF_PINNED_RELEASES.each do |release|
+          AmberCLI.list_of_pinned_releases_for("mysql").each do |release|
             lock << "  #{release.shard_name}:\n"
             lock << "    git: https://github.com/example/#{release.shard_name}.git\n"
             lock << "    version: #{release.version}+git.commit.#{release.commit}\n"
@@ -690,6 +763,12 @@ describe AmberCLI::Generators::NativeApp do
 
         File.write(lock_path, pinned_lock.sub(AmberCLI::AssetPipelineRelease::CHECKSUM, "git-tree:#{AmberCLI::AssetPipelineRelease::TREE}"))
         Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_true
+
+        File.write(lock_path, pinned_lock.sub(AmberCLI::BerylRelease::CHECKSUM, "sha256-v2:#{"0" * 64}"))
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
+
+        File.write(lock_path, pinned_lock.sub(AmberCLI::CrystalMysqlRelease::COMMIT, "0" * 40))
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
 
         File.write(lock_path, pinned_lock.sub("  asset_pipeline:\n", "  asset-pipeline-fork:\n"))
         Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false

@@ -8,9 +8,9 @@ test "$cli_version" = "$shard_version"
 
 grep -F 'github: amberframework/amber' src/amber_cli/commands/new_command.cr
 grep -F 'commit: #{AmberRelease::COMMIT} # v#{AmberRelease::VERSION}' src/amber_cli/commands/new_command.cr
-grep -F 'COMMIT  = "25465d2fe1f171da9d18811779916843baac7cc8"' src/amber_cli/amber_release.cr
-grep -F 'TREE    = "d1f36fe18958f3484f32b19eac64457a6bf9a524"' src/amber_cli/amber_release.cr
-grep -F 'CHECKSUM = "sha256-v2:512bf8ac0929cbde7c2fde544f546b6bdcd19d53241e5cf03d689fdae5cc6d69"' src/amber_cli/amber_release.cr
+grep -F 'COMMIT  = "500af63dc8b3b30d796b8564653b04b6181be813"' src/amber_cli/amber_release.cr
+grep -F 'TREE    = "5dad72e6f8486ffb72e4268cd23b73ec7a621269"' src/amber_cli/amber_release.cr
+grep -F 'CHECKSUM = "sha256-v2:dad3f9d866f61dce2730da48897fcd16589edf30bf7c70e1810b57db9fa60e3a"' src/amber_cli/amber_release.cr
 grep -F 'template: ecr' src/amber_cli/commands/new_command.cr
 grep -F 'model: grant' src/amber_cli/commands/new_command.cr
 grep -F 'database: #{database}' src/amber_cli/commands/new_command.cr

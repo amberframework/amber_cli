@@ -346,8 +346,9 @@ all: macos
 # --- First-time setup ---
 
 # Checks that shard.lock still pins the Amber, Grant and asset_pipeline
-# releases, then installs exactly what it records (Minecart checks each
-# checksum). Any mismatch stops before anything is fetched.
+# releases, and crystal-mysql and Beryl whenever it carries them, then
+# installs exactly what it records (Minecart checks each checksum). Any
+# mismatch stops before anything is fetched.
 setup: verify-lock
 	$(SHARDS) install --frozen
 	@# crystal-audio shard name has a hyphen but source uses underscore
@@ -359,7 +360,7 @@ setup: verify-lock
 
 verify-lock:
 #{lock_verification_recipe}
-	@echo "shard.lock records the pinned Amber, Grant and asset_pipeline releases"
+	@echo "shard.lock records the pinned Amber, Grant and asset_pipeline releases (and crystal-mysql and Beryl when it carries them)"
 
 # Every build starts here: the lock must pass, the shards must be installed,
 # and swiftc must be on hand.
@@ -432,19 +433,36 @@ MAKEFILE
       write_generated_file(File.join(path, "Makefile"), content)
     end
 
-    # Make recipe lines that fail unless shard.lock locks each release in
-    # `LIST_OF_PINNED_RELEASES` at its commit with its recorded checksum
+    # Make recipe lines that fail unless shard.lock locks each pinned release
+    # it carries at that release's commit with its recorded checksum
     # (`sha256-v2:` from Minecart 2025.11.25.9 and newer, `git-tree:` before).
+    # Amber, Grant and asset_pipeline are always checked. crystal-mysql and
+    # Beryl are checked whenever shard.lock has an entry for them, so an app
+    # that drops the MySQL driver and runs `minecart update` (which removes
+    # both entries) still passes, and a lock that keeps either one holds it to
+    # its pin however shard.yml spells the dependency.
     private def lock_verification_recipe : String
       String.build do |recipe|
         AmberCLI::LIST_OF_PINNED_RELEASES.each do |release|
-          entry = "grep -A3 -xF '  #{release.shard_name}:' shard.lock"
-          recipe << "\t@#{entry} | grep -qxF '    version: #{release.version}+git.commit.#{release.commit}' \\\n"
-          recipe << "\t\t|| { echo \"shard.lock does not lock #{release.display_name} at commit #{release.commit}\"; exit 1; }\n"
-          recipe << "\t@#{entry} | grep -qxE '    checksum: (#{release.checksum}|git-tree:#{release.tree})' \\\n"
-          recipe << "\t\t|| { echo \"shard.lock does not record the #{release.display_name} checksum #{release.checksum}\"; exit 1; }\n"
+          recipe << "\t@" << lock_entry_checks(release).join(" \\\n\t\t&& ") << "\n"
+        end
+        AmberCLI::LIST_OF_MYSQL_PINNED_RELEASES.each do |release|
+          recipe << "\t@if grep -qxF '  #{release.shard_name}:' shard.lock; then \\\n\t\t"
+          recipe << lock_entry_checks(release).join(" \\\n\t\t&& ") << "; \\\n\tfi\n"
         end
       end.chomp
+    end
+
+    # Shell commands that each fail with a message unless shard.lock locks
+    # `release` at its commit and records its checksum.
+    private def lock_entry_checks(release : AmberCLI::PinnedRelease) : Array(String)
+      entry = "grep -A3 -xF '  #{release.shard_name}:' shard.lock"
+      [
+        "{ #{entry} | grep -qxF '    version: #{release.version}+git.commit.#{release.commit}' " \
+        "|| { echo \"shard.lock does not lock #{release.display_name} at commit #{release.commit}\"; exit 1; }; }",
+        "{ #{entry} | grep -qxE '    checksum: (#{release.checksum}|git-tree:#{release.tree})' " \
+        "|| { echo \"shard.lock does not record the #{release.display_name} checksum #{release.checksum}\"; exit 1; }; }",
+      ]
     end
 
     private def create_claude_md

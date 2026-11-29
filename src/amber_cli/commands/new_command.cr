@@ -298,7 +298,7 @@ module AmberCLI::Commands
         exit!(error: true)
       end
 
-      if problem = self.class.minecart_lock_problem(File.read(lock_path))
+      if problem = self.class.minecart_lock_problem(File.read(lock_path), database)
         error "#{problem}; the project files were kept."
         exit!(error: true)
       end
@@ -306,18 +306,20 @@ module AmberCLI::Commands
 
     private LOCK_CHECKSUM_LINE = /^    checksum: (?:sha256-v2:[0-9a-f]{64}|git-tree:[0-9a-f]{40})$/
 
-    # Describes what is wrong with a generated application's `shard.lock`, or
-    # returns nil when each dependency entry carries exactly one checksum and
-    # every release in `LIST_OF_PINNED_RELEASES` (Amber, Grant, asset_pipeline)
-    # is locked at its commit with its `sha256-v2:` checksum, or with its
-    # `git-tree:` checksum from a Minecart older than 2025.11.25.9.
-    def self.minecart_lock_problem(lock : String) : String?
+    # Describes what is wrong with the `shard.lock` of an application generated
+    # for `database`, or returns nil when each dependency entry carries exactly
+    # one checksum and every release in `list_of_pinned_releases_for(database)`
+    # (Amber, Grant and asset_pipeline; crystal-mysql and Beryl as well for
+    # `mysql`) is locked at its version and commit with its `sha256-v2:`
+    # checksum, or with its `git-tree:` checksum from a Minecart older than
+    # 2025.11.25.9.
+    def self.minecart_lock_problem(lock : String, database : String) : String?
       entries = lock_entries(lock)
       if entries.empty? || entries.values.any? { |entry_lines| entry_lines.count { |line| LOCK_CHECKSUM_LINE.matches?(line) } != 1 }
         return "Minecart did not lock every dependency with exactly one checksum"
       end
 
-      LIST_OF_PINNED_RELEASES.each do |release|
+      AmberCLI.list_of_pinned_releases_for(database).each do |release|
         if problem = pinned_release_problem(entries, release)
           return problem
         end

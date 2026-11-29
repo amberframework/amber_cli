@@ -55,10 +55,43 @@ module AmberCLI
     SHA256  = "42e5194ad06ab6ffb806c83eb99c03462b495d979cda782f3c72c08af833cd4e"
   end
 
-  # Every release a generated application's `shard.lock` must record exactly.
+  # The releases every generated application's `shard.lock` must record
+  # exactly, whatever its database: Amber, Grant and asset_pipeline. Each entry
+  # is checked for its `version:` line (version and commit) and its checksum,
+  # `sha256-v2:` from Minecart 2025.11.25.9 and newer or `git-tree:<tree>`
+  # from an older Minecart. Grant carries its own PostgreSQL and SQLite
+  # drivers and Amber and Grant vendor Beryl, so a `pg` or `sqlite` app locks
+  # no other pinned shard. A MySQL app adds `LIST_OF_MYSQL_PINNED_RELEASES`;
+  # `list_of_pinned_releases_for` joins them for the chosen database.
   LIST_OF_PINNED_RELEASES = [
     PinnedRelease.new("amber", "Amber", AmberRelease::VERSION, AmberRelease::COMMIT, AmberRelease::TREE, AmberRelease::CHECKSUM),
     PinnedRelease.new("grant", "Grant", GrantRelease::VERSION, GrantRelease::COMMIT, GrantRelease::TREE, GrantRelease::CHECKSUM),
     PinnedRelease.new("asset_pipeline", "asset_pipeline", AssetPipelineRelease::VERSION, AssetPipelineRelease::COMMIT, AssetPipelineRelease::TREE, AssetPipelineRelease::CHECKSUM),
   ]
+
+  # The releases a MySQL application's `shard.lock` records on top of
+  # `LIST_OF_PINNED_RELEASES`: crystal-mysql, which `amber new -d mysql` pins,
+  # and the Beryl release crystal-mysql pins in turn. A native app's lock
+  # is held to each one whenever it carries an entry for it.
+  LIST_OF_MYSQL_PINNED_RELEASES = [
+    PinnedRelease.new("mysql", "crystal-mysql", CrystalMysqlRelease::VERSION, CrystalMysqlRelease::COMMIT, CrystalMysqlRelease::TREE, CrystalMysqlRelease::CHECKSUM),
+    PinnedRelease.new("beryl", "Beryl", BerylRelease::VERSION, BerylRelease::COMMIT, BerylRelease::TREE, BerylRelease::CHECKSUM),
+  ]
+
+  # Raised when a pinned-release list is asked for a database `amber new` does
+  # not generate.
+  class UnknownDatabaseError < Exception
+  end
+
+  # Every pinned release the `shard.lock` of an application generated for
+  # `database` (`pg`, `mysql` or `sqlite`) must record exactly. Raises
+  # `UnknownDatabaseError` for any other database.
+  def self.list_of_pinned_releases_for(database : String) : Array(PinnedRelease)
+    case database
+    when "mysql"        then LIST_OF_PINNED_RELEASES + LIST_OF_MYSQL_PINNED_RELEASES
+    when "pg", "sqlite" then LIST_OF_PINNED_RELEASES
+    else
+      raise UnknownDatabaseError.new("No pinned releases for database '#{database}' (expected pg, mysql or sqlite)")
+    end
+  end
 end
