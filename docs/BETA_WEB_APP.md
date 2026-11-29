@@ -35,7 +35,7 @@ grep -E '^(template|database|model):' .amber.yml
 ```
 
 The dependency must be `amberframework/amber` at commit
-`25465d2fe1f171da9d18811779916843baac7cc8` (`v2.0.0-beta.17`); the
+`500af63dc8b3b30d796b8564653b04b6181be813` (`v2.0.0-beta.17`); the
 template must be `ecr`, the database must be `sqlite`, and the model layer must
 be `grant`. `shard.yml` must include Grant and Asset Pipeline pinned by commit,
 and no database driver shard unless you selected MySQL. Grant ships its own

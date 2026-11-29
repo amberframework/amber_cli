@@ -94,7 +94,7 @@ or a file under `app/assets/` changes. Open <http://127.0.0.1:3000>.
 The web template is deliberately small:
 
 - Amber from `amberframework/amber`, pinned to `2.0.0-beta.17` by commit
-  (`25465d2fe1f171da9d18811779916843baac7cc8`), with its checksum (`sha256-v2:512bf8ac0929cbde7c2fde544f546b6bdcd19d53241e5cf03d689fdae5cc6d69`) checked in `shard.lock`
+  (`500af63dc8b3b30d796b8564653b04b6181be813`), with its checksum (`sha256-v2:dad3f9d866f61dce2730da48897fcd16589edf30bf7c70e1810b57db9fa60e3a`) checked in `shard.lock`
 - ECR views (Slang and Kilt are not supported in Amber V2)
 - typed development, test, and production YAML
 - branded homepage, controller spec, and fingerprinted CSS, JavaScript, SVG,

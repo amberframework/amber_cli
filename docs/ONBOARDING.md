@@ -191,7 +191,7 @@ Pin the release commits and move the lock:
 dependencies:
   amber:
     github: amberframework/amber
-    commit: 25465d2fe1f171da9d18811779916843baac7cc8 # v2.0.0-beta.17
+    commit: 500af63dc8b3b30d796b8564653b04b6181be813 # v2.0.0-beta.17
   grant:
     github: crimson-knight/grant
     commit: 90b542bc7e20828834ec945941b560a676e5d3ba # v0.30.0
@@ -202,7 +202,7 @@ dependencies:
 
 ```bash
 minecart update amber grant asset_pipeline
-grep -A3 '^  amber:' shard.lock   # checksum: sha256-v2:512bf8ac0929cbde7c2fde544f546b6bdcd19d53241e5cf03d689fdae5cc6d69
+grep -A3 '^  amber:' shard.lock   # checksum: sha256-v2:dad3f9d866f61dce2730da48897fcd16589edf30bf7c70e1810b57db9fa60e3a
 amber setup:agent
 ```
 

@@ -5,9 +5,9 @@ module AmberCLI
   # them together.
   module AmberRelease
     VERSION = "2.0.0-beta.17"
-    COMMIT  = "25465d2fe1f171da9d18811779916843baac7cc8"
-    TREE    = "d1f36fe18958f3484f32b19eac64457a6bf9a524"
+    COMMIT  = "500af63dc8b3b30d796b8564653b04b6181be813"
+    TREE    = "5dad72e6f8486ffb72e4268cd23b73ec7a621269"
     # What Minecart 2025.11.25.9 and newer record for this tree in `shard.lock`.
-    CHECKSUM = "sha256-v2:512bf8ac0929cbde7c2fde544f546b6bdcd19d53241e5cf03d689fdae5cc6d69"
+    CHECKSUM = "sha256-v2:dad3f9d866f61dce2730da48897fcd16589edf30bf7c70e1810b57db9fa60e3a"
   end
 end
