@@ -8,6 +8,12 @@ describe "AmberCLI pinned releases" do
       end
     end
 
+    it "raises for a database amber new does not generate" do
+      expect_raises(AmberCLI::UnknownDatabaseError, "No pinned releases for database 'oracle'") do
+        AmberCLI.list_of_pinned_releases_for("oracle")
+      end
+    end
+
     it "adds crystal-mysql and Beryl for a MySQL app" do
       AmberCLI.list_of_pinned_releases_for("mysql").map(&.shard_name)
         .should eq(["amber", "grant", "asset_pipeline", "mysql", "beryl"])

@@ -663,6 +663,62 @@ describe AmberCLI::Generators::NativeApp do
       end
     end
 
+    it "holds the lock to crystal-mysql and Beryl only while shard.yml lists them" do
+      SpecHelper.within_temp_directory do |temp_dir|
+        project_path = File.join(temp_dir, "my_app")
+        AmberCLI::Generators::NativeApp.new(project_path, "my_app").generate
+
+        lock_of = ->(list_of_releases : Array(AmberCLI::PinnedRelease)) do
+          String.build do |lock|
+            lock << "version: 2.0\nshards:\n"
+            list_of_releases.each do |release|
+              lock << "  #{release.shard_name}:\n"
+              lock << "    git: https://github.com/example/#{release.shard_name}.git\n"
+              lock << "    version: #{release.version}+git.commit.#{release.commit}\n"
+              lock << "    checksum: #{release.checksum}\n\n"
+            end
+          end
+        end
+        lock_path = File.join(project_path, "shard.lock")
+        shard_yml_path = File.join(project_path, "shard.yml")
+        generated_shard_yml = File.read(shard_yml_path)
+        mysql_dependency = "  mysql:\n    github: crimson-knight/crystal-mysql\n" \
+                           "    commit: #{AmberCLI::CrystalMysqlRelease::COMMIT} # #{AmberCLI::CrystalMysqlRelease::VERSION}\n"
+        generated_shard_yml.should contain(mysql_dependency)
+        shard_yml_without_mysql = generated_shard_yml.sub(mysql_dependency, "")
+        three_release_lock = lock_of.call(AmberCLI::LIST_OF_PINNED_RELEASES)
+        five_release_lock = lock_of.call(AmberCLI.list_of_pinned_releases_for("mysql"))
+
+        # The app keeps the MySQL driver: the lock must carry crystal-mysql and Beryl.
+        File.write(lock_path, three_release_lock)
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
+
+        File.write(lock_path, five_release_lock.sub(AmberCLI::CrystalMysqlRelease::CHECKSUM, "sha256-v2:#{"0" * 64}"))
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
+
+        # The app drops the MySQL driver and `minecart update` leaves crystal-mysql and Beryl out.
+        File.write(shard_yml_path, shard_yml_without_mysql)
+        File.write(lock_path, three_release_lock)
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_true
+
+        File.write(lock_path, three_release_lock.sub(AmberCLI::GrantRelease::CHECKSUM, "sha256-v2:#{"0" * 64}"))
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
+
+        # An app that lists Beryl itself is held to the pinned Beryl.
+        shard_yml_with_beryl = shard_yml_without_mysql.sub("dependencies:\n", "dependencies:\n  beryl:\n    github: amberframework/beryl\n    commit: #{AmberCLI::BerylRelease::COMMIT}\n")
+        File.write(shard_yml_path, shard_yml_with_beryl)
+        File.write(lock_path, three_release_lock)
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
+
+        beryl_only_lock = lock_of.call(AmberCLI::LIST_OF_PINNED_RELEASES + [AmberCLI::LIST_OF_MYSQL_PINNED_RELEASES.last])
+        File.write(lock_path, beryl_only_lock)
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_true
+
+        File.write(lock_path, beryl_only_lock.sub(AmberCLI::BerylRelease::CHECKSUM, "sha256-v2:#{"0" * 64}"))
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
+      end
+    end
+
     it "fails make setup's lock check unless shard.lock records every pinned release" do
       SpecHelper.within_temp_directory do |temp_dir|
         project_path = File.join(temp_dir, "my_app")

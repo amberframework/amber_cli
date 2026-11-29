@@ -71,18 +71,28 @@ module AmberCLI
 
   # The releases a MySQL application's `shard.lock` records on top of
   # `LIST_OF_PINNED_RELEASES`: crystal-mysql, which `amber new -d mysql` pins,
-  # and the Beryl release crystal-mysql pins in turn. A native app pins
-  # crystal-mysql too, so its lock carries both as well.
+  # and the Beryl release crystal-mysql pins in turn. A native app's lock
+  # is held to them while its shard.yml lists `mysql:` (and to each one its
+  # shard.yml lists by name).
   LIST_OF_MYSQL_PINNED_RELEASES = [
     PinnedRelease.new("mysql", "crystal-mysql", CrystalMysqlRelease::VERSION, CrystalMysqlRelease::COMMIT, CrystalMysqlRelease::TREE, CrystalMysqlRelease::CHECKSUM),
     PinnedRelease.new("beryl", "Beryl", BerylRelease::VERSION, BerylRelease::COMMIT, BerylRelease::TREE, BerylRelease::CHECKSUM),
   ]
 
-  # Every pinned release the `shard.lock` of an application generated for
-  # `database` (`pg`, `mysql` or `sqlite`) must record exactly.
-  def self.list_of_pinned_releases_for(database : String) : Array(PinnedRelease)
-    return LIST_OF_PINNED_RELEASES + LIST_OF_MYSQL_PINNED_RELEASES if database == "mysql"
+  # Raised when a pinned-release list is asked for a database `amber new` does
+  # not generate.
+  class UnknownDatabaseError < Exception
+  end
 
-    LIST_OF_PINNED_RELEASES
+  # Every pinned release the `shard.lock` of an application generated for
+  # `database` (`pg`, `mysql` or `sqlite`) must record exactly. Raises
+  # `UnknownDatabaseError` for any other database.
+  def self.list_of_pinned_releases_for(database : String) : Array(PinnedRelease)
+    case database
+    when "mysql"        then LIST_OF_PINNED_RELEASES + LIST_OF_MYSQL_PINNED_RELEASES
+    when "pg", "sqlite" then LIST_OF_PINNED_RELEASES
+    else
+      raise UnknownDatabaseError.new("No pinned releases for database '#{database}' (expected pg, mysql or sqlite)")
+    end
   end
 end
