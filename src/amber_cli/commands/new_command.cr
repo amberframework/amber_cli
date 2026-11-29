@@ -515,7 +515,7 @@ server database. Set `DATABASE_URL` to override the environment YAML URL.
 ## Production configuration
 
 Set at least `AMBER_SERVER_SECRET_KEY_BASE`. See the
-[Amber V2 beta guide](https://github.com/amberframework/amber/blob/v2.0.0-beta.16/docs/beta-installation.md).
+[Amber V2 beta guide](https://github.com/amberframework/amber/blob/v2.0.0-beta.17/docs/beta-installation.md).
 
 ## What is on by default
 
@@ -1521,7 +1521,7 @@ ROBOTS
       <<-YAML
         mysql:
           github: crimson-knight/crystal-mysql
-          commit: ce9cbfab8ba76f5b6d25386140aca0a409b1d585 # 0.18.1 (Beryl 0.2.1, TLS 1.3)
+          commit: #{CrystalMysqlRelease::COMMIT} # #{CrystalMysqlRelease::VERSION} (Beryl #{BerylRelease::VERSION}, TLS 1.3)
       YAML
     end
 

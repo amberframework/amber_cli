@@ -5,7 +5,7 @@ Homebrew formula pins Amber and Minecart source archives and checksums.
 
 ## 1. Framework prerequisite
 
-1. Confirm the published `v2.0.0-beta.16` prerelease has its source archive and
+1. Confirm the published `v2.0.0-beta.17` prerelease has its source archive and
    checksum and matches the generated app's exact framework pin.
 2. Check the framework's migration and support-matrix links.
 

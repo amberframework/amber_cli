@@ -383,7 +383,7 @@ describe AmberCLI::Commands::NewCommand do
 
           shard = File.read(File.join(destination, "shard.yml"))
           shard.should contain("github: crimson-knight/crystal-mysql")
-          shard.should contain("commit: ce9cbfab8ba76f5b6d25386140aca0a409b1d585")
+          shard.should contain("commit: 042276c90d2936a13002aec46e11d25830a7611b")
 
           database_config = File.read(File.join(destination, "config/database.cr"))
           database_config.should contain(%(require "grant/adapter/mysql"))

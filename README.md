@@ -4,7 +4,7 @@
 [![Docs](https://img.shields.io/badge/docs-available-brightgreen.svg)](https://amberframework.github.io/amber_cli/)
 
 Amber CLI is the standalone command-line companion for Amber V2. CLI `2.0.19`
-creates the supported Amber `2.0.0-beta.16` ECR web application and includes
+creates the supported Amber `2.0.0-beta.17` ECR web application and includes
 development, generator, database, and LSP tooling. Its agent tooling also
 works in plain Crystal apps and shards; see
 [Agent tooling](#agent-tooling-for-any-crystal-project).
@@ -93,14 +93,14 @@ or a file under `app/assets/` changes. Open <http://127.0.0.1:3000>.
 
 The web template is deliberately small:
 
-- Amber from `amberframework/amber`, pinned to `2.0.0-beta.16` by commit
-  (`261cf2d3b4a6f3292fefb8113e71e0fe6900fcee`), with its checksum (`sha256-v2:9f7aa2e42de37b244efe33afa66c2f60177ba0d82968afc6ac2f728a3f978e77`) checked in `shard.lock`
+- Amber from `amberframework/amber`, pinned to `2.0.0-beta.17` by commit
+  (`25465d2fe1f171da9d18811779916843baac7cc8`), with its checksum (`sha256-v2:512bf8ac0929cbde7c2fde544f546b6bdcd19d53241e5cf03d689fdae5cc6d69`) checked in `shard.lock`
 - ECR views (Slang and Kilt are not supported in Amber V2)
 - typed development, test, and production YAML
 - branded homepage, controller spec, and fingerprinted CSS, JavaScript, SVG,
   font, image, and general static-file support
 - a browser-native import map with a local JavaScript module entry point
-- Grant `v0.29.0` and asset_pipeline `v0.40.1`, pinned by commit and checked
+- Grant `v0.30.0` and asset_pipeline `v0.41.0`, pinned by commit and checked
   in `shard.lock` the same way, so the built app links no PCRE2; built with
   `-Dwithout_zlib -Dwithout_openssl`, it also links no libz and no OpenSSL
 - `src/<app>.cr` applies `logging.severity` from the environment file to

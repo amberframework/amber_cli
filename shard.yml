@@ -17,32 +17,32 @@ targets:
 dependencies:
   # shard.lock records each git dependency by its git tree hash, which Minecart
   # verifies on every platform. Minecart 2025.11.25.9 on Windows computes a
-  # different sha256-v2 for its checkouts (asset_pipeline, db), so the CLI's
-  # own lock keeps tree hashes until Minecart fixes that.
+  # different sha256-v2 for some checkouts (asset_pipeline, db, beryl), so the
+  # CLI's own lock keeps tree hashes until Minecart fixes that.
 
   # Stable static-asset compiler used by the CLI and generated applications.
   asset_pipeline:
     github: amberframework/asset_pipeline
-    commit: 9a0447c0e10d645307e8532c7794b89491281210 # v0.40.1
+    commit: 29afae38c14f82c61084dbf88cd0f2b8db169afd # v0.41.0
 
   grant:
     github: crimson-knight/grant
     # `amber database` runs migrations on Grant: its PostgreSQL driver on
     # Beryl TLS 1.3 and its own SQLite engine, as generated SQLite apps do
-    # (v0.29.0).
-    commit: a4f8c01e08ff9874c9f79684d81fd820def26392
+    # (v0.30.0).
+    commit: 90b542bc7e20828834ec945941b560a676e5d3ba
 
-  # The MySQL driver generated MySQL applications use (0.18.1, TLS 1.3 and the
-  # password exchanges on Beryl 0.2.1).
+  # The MySQL driver generated MySQL applications use (0.19.0, TLS 1.3 and the
+  # password exchanges on Beryl 0.2.5).
   mysql:
     github: crimson-knight/crystal-mysql
-    commit: ce9cbfab8ba76f5b6d25386140aca0a409b1d585
+    commit: 042276c90d2936a13002aec46e11d25830a7611b
 
   # Pure-Crystal cryptography (AES-CBC, HMAC) for `amber encrypt`, so the CLI
   # links no OpenSSL. The same commit crystal-mysql pins.
   beryl:
     github: amberframework/beryl
-    commit: 6afec738aac1aeefc016b0ba826d8d9f0acc3541 # v0.2.1
+    commit: cc0948fd41b9026ceed2a60e601b8e3088d9a6f2 # v0.2.5
 
   exception_page:
     github: crystal-loot/exception_page

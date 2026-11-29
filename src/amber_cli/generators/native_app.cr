@@ -29,7 +29,6 @@ module AmberCLI::Generators
 
     # Commits shard.yml pins for the dependencies that are not Amber releases.
     CRYSTAL_AUDIO_COMMIT = "e99105e46a5d5793fe4fcc69c7e3cf3fc65c0966" # 0.1.0
-    MYSQL_COMMIT         = "ce9cbfab8ba76f5b6d25386140aca0a409b1d585" # 0.18.1
     PG_COMMIT            = "1f4aefd82440cffd6e70ccb02b7d27bfbfc6d25d" # v0.30.0
     SQLITE3_COMMIT       = "271a1314a6c64e6c3d98942a39bf1b3e8326b190" # v0.23.0
 
@@ -50,7 +49,7 @@ module AmberCLI::Generators
       LockedShard.new("asset_pipeline", "https://github.com/amberframework/asset_pipeline.git",
         "#{AmberCLI::AssetPipelineRelease::VERSION}+git.commit.#{AmberCLI::AssetPipelineRelease::COMMIT}", AmberCLI::AssetPipelineRelease::CHECKSUM),
       LockedShard.new("beryl", "https://github.com/amberframework/beryl.git",
-        "0.2.1+git.commit.6afec738aac1aeefc016b0ba826d8d9f0acc3541", "sha256-v2:15f5f2f4528b14f807239d5d7f9565680da29cdc3b3c647e6f4028b1444459fc"),
+        "#{AmberCLI::BerylRelease::VERSION}+git.commit.#{AmberCLI::BerylRelease::COMMIT}", AmberCLI::BerylRelease::CHECKSUM),
       LockedShard.new("crystal-audio", "https://github.com/crimson-knight/crystal-audio.git",
         "0.1.0+git.commit.#{CRYSTAL_AUDIO_COMMIT}", "sha256-v2:09bc387831f6d1aa463aae10000228606a2e86268dff9a97bcf3a49901c633b0"),
       LockedShard.new("db", "https://github.com/crystal-lang/crystal-db.git",
@@ -58,7 +57,7 @@ module AmberCLI::Generators
       LockedShard.new("grant", "https://github.com/crimson-knight/grant.git",
         "#{AmberCLI::GrantRelease::VERSION}+git.commit.#{AmberCLI::GrantRelease::COMMIT}", AmberCLI::GrantRelease::CHECKSUM),
       LockedShard.new("mysql", "https://github.com/crimson-knight/crystal-mysql.git",
-        "0.18.1+git.commit.#{MYSQL_COMMIT}", "sha256-v2:ea05767c3304dafd3d40096e39717ca2e4e79fdcfe6a07f7a5bea2852dce9343"),
+        "#{AmberCLI::CrystalMysqlRelease::VERSION}+git.commit.#{AmberCLI::CrystalMysqlRelease::COMMIT}", AmberCLI::CrystalMysqlRelease::CHECKSUM),
       LockedShard.new("pg", "https://github.com/will/crystal-pg.git",
         "0.30.0+git.commit.#{PG_COMMIT}", "sha256-v2:e65171bd3628f635bc97b12d970c31f827e9abc5ea75583c09bbcdbd18028181"),
       LockedShard.new("sqlite3", "https://github.com/crystal-lang/crystal-sqlite3.git",
@@ -192,7 +191,7 @@ dependencies:
     commit: #{PG_COMMIT} # v0.30.0
   mysql:
     github: crimson-knight/crystal-mysql
-    commit: #{MYSQL_COMMIT} # 0.18.1
+    commit: #{AmberCLI::CrystalMysqlRelease::COMMIT} # #{AmberCLI::CrystalMysqlRelease::VERSION}
   sqlite3:
     github: crystal-lang/crystal-sqlite3
     commit: #{SQLITE3_COMMIT} # v0.23.0
@@ -979,9 +978,10 @@ int app_host_run_macos(const char *title, app_host_build_root_view_t build_root_
                                                        defer:NO];
     [window setReleasedWhenClosed:NO];
     [window setTitle:window_title];
-    // asset_pipeline v0.40.1 paints a light root under dark-mode labels, which
-    // hides the text (amberframework/asset_pipeline#40); keep the window
-    // light until its AppKit renderer follows the system appearance.
+    // asset_pipeline v0.41.0 paints a light root under dark-mode labels, which
+    // hides the text (amberframework/asset_pipeline#40, fixed on main after
+    // 0.41.0); keep the window light until its AppKit renderer follows the
+    // system appearance.
     [window setAppearance:[NSAppearance appearanceNamed:NSAppearanceNameAqua]];
 
     NSView *content = [[[NSView alloc] initWithFrame:frame] autorelease];
