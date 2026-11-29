@@ -15,11 +15,10 @@ targets:
     main: src/amber_lsp.cr
 
 dependencies:
-  # shard.lock records most git dependencies by their git tree hash, which
-  # Minecart verifies on every platform. Minecart 2025.11.25.9 on Windows
-  # computes a different sha256-v2 for some checkouts (asset_pipeline, db), so
-  # those keep tree hashes until Minecart fixes that. Beryl is recorded by its
-  # sha256-v2, the checksum crystal-mysql and Grant record for it.
+  # shard.lock records each git dependency by its git tree hash, which Minecart
+  # verifies on every platform. Minecart 2025.11.25.9 on Windows computes a
+  # different sha256-v2 for some checkouts (asset_pipeline, db, beryl), so the
+  # CLI's own lock keeps tree hashes until Minecart fixes that.
 
   # Stable static-asset compiler used by the CLI and generated applications.
   asset_pipeline:
