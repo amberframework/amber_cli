@@ -198,8 +198,9 @@ module VisionGate
 
       # On Linux a binary must load its libraries from the system: no RPATH or
       # RUNPATH (the Homebrew compiler wrapper can write one pointing into
-      # Homebrew), and the system loader as its interpreter.
-      unless macos? || result[:static]
+      # Homebrew), and the system loader as its interpreter. The compiler is
+      # exempt: it ships only as a Homebrew bottle, which links that way.
+      unless macos? || result[:static] || kind == :compiler
         dynamic_text, = run("readelf", "-d", binary)
         search_paths = dynamic_text.lines.map { |line| line[/\((?:RPATH|RUNPATH)\).*\[(.+)\]/, 1] }.compact
         result[:search_paths] = search_paths
