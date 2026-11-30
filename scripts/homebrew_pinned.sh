@@ -15,12 +15,6 @@
 
 export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_ANALYTICS=1 HOMEBREW_NO_ENV_HINTS=1
 export HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 HOMEBREW_NO_INSTALL_FROM_API=1
-# Download with the system curl. A runner image can carry a Homebrew curl that
-# links closure members (zstd, lz4) which homebrew_install_pinned removes and
-# re-pours, and that curl stops working the moment they are gone.
-if [[ -x /usr/bin/curl ]]; then
-  export HOMEBREW_CURL_PATH=/usr/bin/curl
-fi
 
 if [[ "$(uname -s)" == Darwin ]]; then
   HOMEBREW_PINNED_PREFIX=/opt/homebrew
@@ -84,7 +78,6 @@ homebrew_setup() { # brew_commit core_commit
   fi
   if [[ -n "${GITHUB_ENV:-}" ]]; then
     echo "HOMEBREW_NO_INSTALL_FROM_API=1" >> "$GITHUB_ENV"
-    [[ -n "${HOMEBREW_CURL_PATH:-}" ]] && echo "HOMEBREW_CURL_PATH=$HOMEBREW_CURL_PATH" >> "$GITHUB_ENV"
   fi
 }
 
@@ -133,6 +126,10 @@ homebrew_install_pinned() { # formula...
   # A keg the runner image already carries was never checked against the pinned
   # bottle sha256, even when its version matches. Remove every closure member that
   # is installed, so each one is poured, and its bottle hash-checked, in this run.
+  # Fetch (and verify) every bottle first: the runner's Homebrew curl can link
+  # closure members such as zstd and lz4, and stops working once they are removed.
+  # shellcheck disable=SC2086
+  brew fetch --force-bottle $closure
   for name in $closure; do
     if brew list --formula --versions "$name" >/dev/null 2>&1; then
       echo "removing preinstalled $name so its pinned bottle is poured and verified"
