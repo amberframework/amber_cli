@@ -163,14 +163,14 @@ homebrew_record_bottles() { # evidence_file formula...
   shift
   {
     echo "homebrew_commit=$(git -C "$HOMEBREW_PINNED_REPOSITORY" rev-parse HEAD)"
-    echo "homebrew_version=$(brew --version | head -1)"
+    echo "homebrew_version=$(brew --version | sed -n 1p)"
     echo "homebrew_core_commit=$(git -C "$(brew --repository homebrew/core)" rev-parse HEAD)"
     echo "homebrew_no_install_from_api=$HOMEBREW_NO_INSTALL_FROM_API"
     echo "bottle_tag=$(brew ruby -e 'puts Utils::Bottles.tag.to_s' | tail -1)"
     echo "closure (formula pinned_version installed_version poured_from_bottle bottle_sha256):"
     # shellcheck disable=SC2046
     homebrew_state $(homebrew_closure "$@")
-    echo "brew list --versions:"
-    brew list --versions
+    echo "brew list --formula --versions:"
+    brew list --formula --versions
   } >> "$evidence_file"
 }

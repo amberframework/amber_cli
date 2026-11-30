@@ -213,6 +213,11 @@ jobs:
           {
             echo "cli_tag=$CLI_TAG"
             echo "archive=$archive sha256=$actual"
+            if [[ "${{ github.event_name }}" == release ]]; then
+              echo "expected_sha256_source=the release's own .sha256 asset (self-referential: proves transport integrity only)"
+            else
+              echo "expected_sha256_source=workflow input or committed default"
+            fi
             cat "$RUNNER_TEMP/cli/checksums.txt"
             "$RUNNER_TEMP/cli/amber" --version
           } | tee "$OUT/cli-install.txt"
