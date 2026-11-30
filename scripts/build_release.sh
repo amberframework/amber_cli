@@ -69,15 +69,29 @@ fi
 # Each archive runs on every machine of its architecture: target the baseline CPU.
 export CRYSTAL_OPTS="--mcpu $BASELINE_CPU"
 
+# On Linux the crystal-alpha wrapper exports LD_RUN_PATH with the Homebrew library
+# directories, which the linker writes into the binary as RUNPATH. Call the compiler
+# behind the wrapper so the archive loads libc from the system.
+COMPILER=crystal-alpha
+if [ "$OS" = linux ]; then
+  COMPILER="$(dirname "$(readlink -f "$(command -v crystal-alpha)")")/../libexec/agent-crystal-bin"
+  CRYSTAL_PATH="$(crystal-alpha env CRYSTAL_PATH)"
+  export CRYSTAL_PATH
+  unset LD_RUN_PATH
+fi
+
 echo "Compiling amber..."
-crystal-alpha build src/amber_cli.cr -o "$BUILD_DIR/amber" --release
+"$COMPILER" build src/amber_cli.cr -o "$BUILD_DIR/amber" --release
 
 echo "Compiling amber-lsp..."
-crystal-alpha build src/amber_lsp.cr -o "$BUILD_DIR/amber-lsp" --release
+"$COMPILER" build src/amber_lsp.cr -o "$BUILD_DIR/amber-lsp" --release
 
 echo "Checking linkage..."
 ruby scripts/vision_gate/linkage.rb --kind tool "$BUILD_DIR/amber"
 ruby scripts/vision_gate/linkage.rb --kind tool "$BUILD_DIR/amber-lsp"
+if [ "$OS" = linux ]; then
+  ! readelf -d "$BUILD_DIR/amber" "$BUILD_DIR/amber-lsp" | grep -E 'RPATH|RUNPATH'
+fi
 
 "$BUILD_DIR/amber" --version
 "$BUILD_DIR/amber-lsp" --version

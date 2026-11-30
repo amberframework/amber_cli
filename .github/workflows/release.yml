@@ -90,12 +90,27 @@ jobs:
     # library brings in no C library beyond the OS layer. crystal-alpha tunes code
     # for the build machine unless told otherwise, so each archive targets its
     # architecture's baseline CPU, as the Homebrew bottles do.
+    #
+    # On Linux the crystal-alpha wrapper exports LD_RUN_PATH with the Homebrew
+    # library directories, which the linker writes into the binary as RUNPATH. A
+    # release archive must load libc from the system, even on a machine that has
+    # Homebrew, so Linux builds call the compiler behind the wrapper with the
+    # wrapper's CRYSTAL_PATH and no LD_RUN_PATH.
     - name: Build binaries
       env:
         CRYSTAL_OPTS: --mcpu ${{ matrix.baseline_cpu }}
       run: |
-        crystal-alpha build src/amber_cli.cr -o amber --release
-        crystal-alpha build src/amber_lsp.cr -o amber-lsp --release
+        compiler=crystal-alpha
+        if [[ "$RUNNER_OS" == Linux ]]; then
+          compiler="$(brew --cellar agent-crystal)/$COMPILER_VERSION/libexec/agent-crystal-bin"
+          CRYSTAL_PATH="$(crystal-alpha env CRYSTAL_PATH)"
+          export CRYSTAL_PATH
+          unset LD_RUN_PATH
+          echo "compiler=$compiler CRYSTAL_PATH=$CRYSTAL_PATH"
+        fi
+        "$compiler" --version
+        "$compiler" build src/amber_cli.cr -o amber --release
+        "$compiler" build src/amber_lsp.cr -o amber-lsp --release
 
     - name: Verify binaries
       run: |
