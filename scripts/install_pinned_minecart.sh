@@ -2,10 +2,15 @@
 set -euo pipefail
 
 # The source commit is verified by its Git tree before it can run the web smoke.
-minecart_commit=ec4ec4d4434a92308f99de11ac907fc8a21e7a79
-minecart_tree=dd6c0d1cfdfe1c1b78dd515a3117088b31416f2e
+# 2025.11.25.10 is the Minecart amberframework/homebrew-amber_cli ships (its
+# published source asset, minecart-source-2025.11.25.10.tar.gz, has sha256
+# fc6727f031031eef05da54054a331c8dc004f8fef23878a30f6d43f77c53e671). It is a
+# Minecart that compiles under the Mica regex engine of crystal-alpha (2025.11.25.9
+# has a backreference in src/commands/docs.cr that Mica rejects).
+minecart_commit=3f64555a923f8e9f6a61b99d99d81b607a2ff7c4
+minecart_tree=23113d32d216c679b4327c6c0b0cc5633ece3397
 minecart_repository="${MINECART_SOURCE_REPOSITORY:-https://github.com/crimson-knight/shards.git}"
-minecart_source_ref="${MINECART_SOURCE_REF:-refs/tags/v2025.11.25.9}"
+minecart_source_ref="${MINECART_SOURCE_REF:-refs/tags/v2025.11.25.10}"
 install_root="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/amber-pinned-minecart"
 
 mkdir -p "$install_root"
@@ -27,8 +32,8 @@ fi
 make -C "$install_root" bin/minecart bin/shards-alpha CRYSTAL="$CRYSTAL"
 test -x "$install_root/bin/minecart"
 test -x "$install_root/bin/shards-alpha"
-"$install_root/bin/minecart" --version | grep -F "Minecart 2025.11.25.9"
-"$install_root/bin/shards-alpha" --version | grep -F "Minecart 2025.11.25.9"
+"$install_root/bin/minecart" --version | grep -F "Minecart 2025.11.25.10"
+"$install_root/bin/shards-alpha" --version | grep -F "Minecart 2025.11.25.10"
 
 if [[ -n "${GITHUB_PATH:-}" ]]; then
   echo "$install_root/bin" >> "$GITHUB_PATH"
