@@ -196,6 +196,22 @@ module VisionGate
         result[:problems] << "links libz"
       end
 
+      # On Linux a binary must load its libraries from the system: no RPATH or
+      # RUNPATH (the Homebrew compiler wrapper can write one pointing into
+      # Homebrew), and the system loader as its interpreter.
+      unless macos? || result[:static]
+        dynamic_text, = run("readelf", "-d", binary)
+        search_paths = dynamic_text.lines.map { |line| line[/\((?:RPATH|RUNPATH)\).*\[(.+)\]/, 1] }.compact
+        result[:search_paths] = search_paths
+        result[:problems] << "carries a library search path: #{search_paths.join(", ")}" unless search_paths.empty?
+        headers_text, = run("readelf", "-l", binary)
+        interpreter = headers_text[/program interpreter: ([^\]]+)\]/, 1]
+        result[:interpreter] = interpreter
+        unless interpreter && interpreter =~ %r{\A/lib(?:64)?/ld-linux[-a-z0-9_]*\.so\.\d+\z}
+          result[:problems] << "interpreter #{interpreter.inspect} is not the system loader"
+        end
+      end
+
       symbols, nm_text, nm_ok = undefined_symbols(binary)
       result[:problems] << "nm -u failed" unless nm_ok
       result[:counts] = family_counts(symbols)
@@ -233,6 +249,8 @@ module VisionGate
       lines << "static=#{result[:static] ? "yes" : "no"}"
       lines << "libraries=#{(result[:libraries] || []).join(", ")}"
       lines << "direct_libraries=#{(result[:direct_libraries] || []).join(", ")}"
+      lines << "interpreter=#{result[:interpreter]}" if result[:interpreter]
+      lines << "search_paths=#{result[:search_paths].join(", ")}" if result[:search_paths]
       lines << "imports #{counts_text(result[:counts] || {})}"
       lines << "embedded_symbols #{counts_text(result[:embedded_counts])}" if result[:embedded_counts]
       result[:problems].each { |problem| lines << "problem=#{problem}" }
