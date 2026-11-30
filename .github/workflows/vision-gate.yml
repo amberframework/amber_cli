@@ -185,7 +185,9 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           for image in "$PG_IMAGE" "$MYSQL_IMAGE"; do
-            platforms="$(docker manifest inspect "$image" | ruby -rjson -e 'puts JSON.parse(STDIN.read)["manifests"].map { |m| p = m["platform"]; "#{p["os"]}/#{p["architecture"]}" }.uniq')"
+            # Inspect by digest alone: the tag may since point at a newer build.
+            by_digest="${image%%:*}@${image##*@}"
+            platforms="$(docker manifest inspect "$by_digest" | ruby -rjson -e 'puts JSON.parse(STDIN.read)["manifests"].map { |m| p = m["platform"]; "#{p["os"]}/#{p["architecture"]}" }.uniq')"
             echo "$image: $(echo $platforms)"
             grep -Fxq linux/arm64 <<<"$platforms"
             grep -Fxq linux/amd64 <<<"$platforms"
