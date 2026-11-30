@@ -72,6 +72,10 @@ env:
   MYSQL_MACOS_URL: https://cdn.mysql.com/Downloads/MySQL-8.4/mysql-8.4.13-macos15-arm64.tar.gz
   MYSQL_MACOS_ARCHIVE_URL: https://cdn.mysql.com/archives/mysql-8.4/mysql-8.4.13-macos15-arm64.tar.gz
   MYSQL_MACOS_SHA256: f324f8950e24d4147470bbc6a6ef0b90ef93b91d3fc74154b3d2ba085b44912a
+  # Minecart as amberframework/homebrew-amber_cli Formula/minecart.rb pins it
+  # (tag v2025.11.25.10, commit 3f64555a923f8e9f6a61b99d99d81b607a2ff7c4).
+  MINECART_VERSION: 2025.11.25.10
+  MINECART_SHA256: fc6727f031031eef05da54054a331c8dc004f8fef23878a30f6d43f77c53e671
   HOMEBREW_NO_AUTO_UPDATE: 1
 
 jobs:
@@ -171,12 +175,11 @@ jobs:
             "$RUNNER_TEMP/cli/amber" --version
           } | tee "$OUT/cli-install.txt"
 
-      - name: Build the pinned Minecart
-        env:
-          CRYSTAL: crystal-alpha
-        run: |
-          scripts/install_pinned_minecart.sh
-          echo "minecart=$RUNNER_TEMP/amber-pinned-minecart/bin/minecart" | tee "$OUT/minecart-install.txt"
+      # The Minecart that ships with the CLI through Homebrew, built from its
+      # verified source the way the formula builds it. (scripts/install_pinned_minecart.sh
+      # pins 2025.11.25.9, which the Mica regex engine in this compiler rejects.)
+      - name: Build Minecart from its verified source
+        run: bash scripts/vision_gate/install_minecart.sh "$MINECART_VERSION" "$MINECART_SHA256" "$RUNNER_TEMP/minecart" "$OUT/minecart-install.txt"
 
       - name: Check the database image digests (Linux)
         if: runner.os == 'Linux'
@@ -213,7 +216,7 @@ jobs:
           fi
           "$ruby_command" scripts/vision_gate.rb \
             --amber "$RUNNER_TEMP/cli/amber" \
-            --minecart "$RUNNER_TEMP/amber-pinned-minecart/bin/minecart" \
+            --minecart "$RUNNER_TEMP/minecart/source/bin/minecart" \
             --crystal "$(command -v crystal-alpha)" \
             --expect-compiler-version "$COMPILER_VERSION" \
             --out "$OUT/gate" \
