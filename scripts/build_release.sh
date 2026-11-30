@@ -14,7 +14,8 @@ test -z "$(git status --porcelain)" || { echo "Commit the reviewed source before
 command -v crystal-alpha >/dev/null 2>&1 || { echo "crystal-alpha is required (scripts/install_released_crystal_alpha.sh)" >&2; exit 1; }
 # The release workflow builds with agent-crystal 1.22.3-incremental-8; a stock
 # Crystal links C libraries the archives must not carry.
-crystal-alpha --version | grep -F "Crystal 1.22.3" || { echo "crystal-alpha is not the released agent-crystal 1.22.3" >&2; exit 1; }
+# scripts/build_release_binaries.sh refuses any other keg.
+export COMPILER_VERSION="${COMPILER_VERSION:-1.22.3-incremental-8}"
 test -s shard.lock
 # Minecart asks this compiler for its version; agent-crystal installs no `crystal`.
 export CRYSTAL="${CRYSTAL:-crystal-alpha}"
@@ -27,13 +28,11 @@ mkdir -p "$BUILD_DIR" "$PACKAGE_ROOT/share/amber_cli/api"
 
 OS=$(uname -s | tr '[:upper:]' '[:lower:]')
 ARCH=$(uname -m)
-BASELINE_CPU=""
 
 case "$OS" in
   darwin)
     TARGET="darwin-arm64"
     CHECKSUM_CMD=(shasum -a 256)
-    BASELINE_CPU="apple-m1"
     if [ "$ARCH" != "arm64" ]; then
       echo "Intel macOS is not a release target; build darwin-arm64 on Apple Silicon" >&2
       exit 1
@@ -41,8 +40,8 @@ case "$OS" in
     ;;
   linux)
     case "$ARCH" in
-      x86_64|amd64) TARGET="linux-x86_64"; BASELINE_CPU="x86-64" ;;
-      aarch64|arm64) TARGET="linux-arm64"; BASELINE_CPU="generic" ;;
+      x86_64|amd64) TARGET="linux-x86_64" ;;
+      aarch64|arm64) TARGET="linux-arm64" ;;
       *)
         echo "Unsupported Linux architecture: $ARCH" >&2
         exit 1
@@ -58,39 +57,21 @@ esac
 
 echo "Building for target: $TARGET"
 
-echo "Installing dependencies..."
-if command -v minecart >/dev/null 2>&1; then
-  minecart install --frozen --production --skip-ai-docs --skip-postinstall --skip-executables
-else
+# The release recipe, shared with the release workflow and the vision gate.
+if ! command -v minecart >/dev/null 2>&1; then
   command -v shards-alpha >/dev/null 2>&1 || { echo "minecart or shards-alpha is required" >&2; exit 1; }
-  shards-alpha install --production --frozen --skip-postinstall --skip-executables
+  export MINECART=shards-alpha
 fi
-
-# Each archive runs on every machine of its architecture: target the baseline CPU.
-export CRYSTAL_OPTS="--mcpu $BASELINE_CPU"
-
-# On Linux the crystal-alpha wrapper exports LD_RUN_PATH with the Homebrew library
-# directories, which the linker writes into the binary as RUNPATH. Call the compiler
-# behind the wrapper so the archive loads libc from the system.
-COMPILER=crystal-alpha
-if [ "$OS" = linux ]; then
-  COMPILER="$(dirname "$(readlink -f "$(command -v crystal-alpha)")")/../libexec/agent-crystal-bin"
-  CRYSTAL_PATH="$(crystal-alpha env CRYSTAL_PATH)"
-  export CRYSTAL_PATH
-  unset LD_RUN_PATH
-fi
-
-echo "Compiling amber..."
-"$COMPILER" build src/amber_cli.cr -o "$BUILD_DIR/amber" --release
-
-echo "Compiling amber-lsp..."
-"$COMPILER" build src/amber_lsp.cr -o "$BUILD_DIR/amber-lsp" --release
+bash scripts/build_release_binaries.sh "$BUILD_DIR"
 
 echo "Checking linkage..."
 ruby scripts/vision_gate/linkage.rb --kind tool "$BUILD_DIR/amber"
 ruby scripts/vision_gate/linkage.rb --kind tool "$BUILD_DIR/amber-lsp"
 if [ "$OS" = linux ]; then
-  ! readelf -d "$BUILD_DIR/amber" "$BUILD_DIR/amber-lsp" | grep -E 'RPATH|RUNPATH'
+  if readelf -d "$BUILD_DIR/amber" "$BUILD_DIR/amber-lsp" | grep -E 'RPATH|RUNPATH'; then
+    echo "a release binary carries a library search path" >&2
+    exit 1
+  fi
 fi
 
 "$BUILD_DIR/amber" --version

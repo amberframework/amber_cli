@@ -1,5 +1,6 @@
-# Probes one running app with curl: readiness, HTTPS over TLS 1.3 (for --tls
-# apps), and the Post scaffold round trip (GET /posts/new for the CSRF token and
+# Probes one running app with curl: readiness, HTTPS over TLS 1.3 only (for
+# --tls apps: openssl s_client must complete TLS 1.3 with the chain verified and
+# be refused at TLS 1.2), and the Post scaffold round trip (GET /posts/new for the CSRF token and
 # session cookie, POST /posts, GET /posts shows the title).
 #
 # On macOS the system curl is built with several TLS backends; its default,
@@ -81,19 +82,37 @@ module VisionGate
       @facts["https_verify"] = output[/SSL certificate verify ([^\n]+)/, 1].to_s.strip
       @facts["https_alpn"] = output[/ALPN[^\n]*accepted[^\n]*/i].to_s.sub(/\A\*\s*/, "").strip
 
-      # A second client: openssl s_client limited to TLS 1.3, chain checked
-      # against the run CA. Recorded as evidence.
-      command = ["openssl", "s_client", "-connect", "127.0.0.1:#{@port}", "-servername", "localhost",
-                 "-tls1_3", "-CAfile", @ca_file, "-verify_return_error"]
-      begin
-        output, = Open3.capture2e(*command, stdin_data: "")
-      rescue SystemCallError => error
-        output = error.message
-      end
-      File.write(File.join(@dir, "openssl-s_client.txt"), "$ #{command.join(" ")}\n#{output}")
+      # A second client, openssl s_client, judged twice: limited to TLS 1.3 it must
+      # complete the handshake with the chain verified against the run CA
+      # (verify return code 0), and limited to TLS 1.2 it must be refused.
+      output = s_client("-tls1_3", "openssl-s_client-tls1_3.txt")
       @facts["s_client_protocol"] = (output[/^\s*Protocol\s*:\s*(\S+)/, 1] || output[/New, (TLSv[0-9.]+)/, 1]).to_s
       @facts["s_client_cipher"] = (output[/^\s*Cipher\s*:\s*(\S+)/, 1] || output[/Cipher is (\S+)/, 1]).to_s
       @facts["s_client_verify"] = output[/Verify return code: ([^\n]+)/, 1].to_s.strip
+
+      output = s_client("-tls1_2", "openssl-s_client-tls1_2.txt")
+      negotiated = (output[/^\s*Protocol\s*:\s*(\S+)/, 1] || output[/New, (TLSv[0-9.]+)/, 1]).to_s
+      cipher = (output[/^\s*Cipher\s*:\s*(\S+)/, 1] || output[/Cipher is (\S+)/, 1]).to_s
+      # A refused handshake ends with "Cipher is (NONE)" (or no cipher line) and a
+      # nonzero exit; a completed TLS 1.2 handshake names TLSv1.2 and a cipher.
+      accepted = @last_s_client_ok && negotiated == "TLSv1.2" && !cipher.empty? && cipher != "(NONE)" && cipher != "0000"
+      @facts["tls12_handshake"] = accepted ? "accepted" : "refused"
+      @facts["tls12_detail"] = "exit=#{@last_s_client_ok ? 0 : "nonzero"} protocol=#{negotiated.empty? ? "none" : negotiated} cipher=#{cipher.empty? ? "none" : cipher}"
+    end
+
+    def s_client(version_flag, evidence_name)
+      command = ["openssl", "s_client", "-connect", "127.0.0.1:#{@port}", "-servername", "localhost",
+                 version_flag, "-CAfile", @ca_file, "-verify_return_error"]
+      begin
+        output, status = Open3.capture2e(*command, stdin_data: "")
+        @last_s_client_ok = status.success?
+      rescue SystemCallError => error
+        output = error.message
+        @last_s_client_ok = false
+      end
+      @facts["openssl_version"] ||= Open3.capture2e("openssl", "version").first.strip rescue "unknown"
+      File.write(File.join(@dir, evidence_name), "$ #{command.join(" ")}\n#{output}\n# exit_ok=#{@last_s_client_ok}\n")
+      output
     end
 
     def round_trip

@@ -10,16 +10,20 @@
 #   2. builds it with the released compiler and no extra flags
 #      (`--release --no-debug` only);
 #   3. checks its linkage: macOS links only /usr/lib/libSystem.B.dylib; Linux
-#      loads only libc, libm, libgcc_s, the loader and the vDSO; `nm -u` shows 0
-#      imports from each of PCRE2, libyaml, zlib, libiconv, GMP, OpenSSL and
-#      libsqlite3 (counted separately);
+#      loads only libc, libm, libgcc_s, the loader and the vDSO, through the
+#      system loader and with no RPATH or RUNPATH; the binary has a full symbol
+#      table, which shows 0 symbols from each of PCRE2, libyaml, zlib, libiconv,
+#      GMP, OpenSSL and libsqlite3 (counted separately), imported or linked in;
 #   4. migrates its database with `amber database migrate`, starts it with
 #      AMBER_ENV=production and drives a Post round trip; --tls apps answer
-#      HTTPS over TLS 1.3 with the chain verified against a CA made for the run;
+#      HTTPS over TLS 1.3 with the chain verified against a CA made for the run
+#      and refuse a TLS 1.2 handshake;
 #      pg and mysql apps hold every pooled connection over TLS 1.3 (read from the
 #      server side); sqlite files pass PRAGMA integrity_check.
-# It also checks amber, minecart and crystal-alpha themselves, and builds a
-# positive control (-Duse_pcre2) that the checker must report as FAIL.
+# It also checks the tool binaries given with --tool (the amber release binaries,
+# and amber and minecart as Homebrew bottles install them) and crystal-alpha
+# itself, and builds a positive control (-Duse_pcre2) that the checker must
+# report as FAIL.
 #
 # Standard library only; Ruby 2.6 compatible (macOS runners use system Ruby).
 #
@@ -101,7 +105,11 @@ module VisionGate
       @crystal = which(@crystal) || @crystal unless @crystal.include?("/")
       @crystal = File.expand_path(@crystal)
       selected = options[:cells] || ALL_CELLS.map(&:first)
+      unknown = selected - ALL_CELLS.map(&:first)
+      raise ArgumentError, "unknown cells: #{unknown.join(", ")}" unless unknown.empty?
+      raise ArgumentError, "no cells selected" if selected.empty?
       @cells = ALL_CELLS.select { |name, _, _| selected.include?(name) }.map { |row| Cell.new(*row) }
+      @tools = options[:tools] || [[:app, "amber", @amber], [:app, "minecart", @minecart]]
       @tool_results = []
       @control_results = []
       @gate_problems = []
@@ -132,7 +140,10 @@ module VisionGate
     def step(cell_dir, label, command, chdir:, env: {})
       log_path = File.join(cell_dir, "#{label}.log")
       started = Time.now
-      File.open(log_path, "w") { |file| file.puts "$ #{command.join(" ")}" }
+      File.open(log_path, "w") do |file|
+        file.puts "$ #{command.join(" ")}"
+        file.puts "# unset: #{SCRUBBED_ENV.join(" ")}; set: #{env.map { |key, value| "#{key}=#{value}" }.join(" ")}"
+      end
       pid = Process.spawn(base_env.merge(env), *command, chdir: chdir, [:out, :err] => [log_path, "a"], in: File::NULL)
       Process.wait(pid)
       ok = $?.success?
@@ -141,10 +152,16 @@ module VisionGate
       [ok, seconds]
     end
 
+    # Variables that would change a build behind the summary's back ("no other
+    # flag"); every command runs with them unset.
+    SCRUBBED_ENV = %w[CRYSTAL_OPTS CRYSTAL_PATH CRYSTAL_LIBRARY_PATH LD_RUN_PATH LIBRARY_PATH LD_LIBRARY_PATH LDFLAGS].freeze
+
     def base_env
       # The generated app and the CLI call minecart and crystal-alpha by name.
       path = [File.dirname(@minecart), File.dirname(@crystal), ENV["PATH"]].join(File::PATH_SEPARATOR)
-      { "PATH" => path, "CRYSTAL" => @crystal }
+      env = { "PATH" => path, "CRYSTAL" => @crystal }
+      SCRUBBED_ENV.each { |name| env[name] = nil }
+      env
     end
 
     def capture(*command)
@@ -437,7 +454,9 @@ module VisionGate
       end
       judge_sqlite(cell, title) if cell.database == "sqlite"
       server_text = File.exist?(server_log) ? File.read(server_log) : ""
-      cell.fact("server_log_error_lines", server_text.lines.grep(/error|exception/i).size)
+      error_lines = server_text.lines.grep(/error|exception/i).size
+      cell.fact("server_log_error_lines", error_lines)
+      cell.problem("the server log has #{error_lines} error or exception lines") if error_lines > 0
       log "#{cell.name}: #{cell.pass? ? "PASS" : "FAIL (#{cell.problems.join("; ")})"}"
     end
 
@@ -458,6 +477,11 @@ module VisionGate
       if cell.tls
         cell.problem("HTTPS GET / answered #{facts["https_status"].inspect}") unless facts["https_status"] == "200"
         cell.problem("HTTPS negotiated #{facts["https_version"].inspect}, not TLSv1.3") unless facts["https_version"] == "TLSv1.3"
+        cell.problem("openssl s_client -tls1_3 negotiated #{facts["s_client_protocol"].inspect}, not TLSv1.3") unless facts["s_client_protocol"] == "TLSv1.3"
+        unless facts["s_client_verify"].to_s.start_with?("0 (ok)")
+          cell.problem("openssl s_client -tls1_3 verify return code #{facts["s_client_verify"].inspect}, not 0 (ok)")
+        end
+        cell.problem("the app accepted a TLS 1.2 handshake (#{facts["tls12_detail"]})") unless facts["tls12_handshake"] == "refused"
       end
       cell.problem("GET /posts/new answered #{facts["posts_new_status"]}") unless facts["posts_new_status"] == "200"
       cell.problem("no CSRF token on /posts/new") unless facts["csrf_token_found"] == "yes"
@@ -502,24 +526,71 @@ module VisionGate
 
     def check_tools
       dir = File.join(@out, "tools")
-      [
-        ["amber", @amber, :app],
-        ["minecart", @minecart, :app],
-        ["crystal-alpha", @crystal, :compiler],
-      ].each do |name, path, kind|
+      (@tools + [[:compiler, "crystal-alpha", @crystal]]).each do |kind, name, path|
         walked = Linkage.resolve_executable(path)
-        result = Linkage.check(walked.last, kind, File.join(dir, name))
+        tool_dir = File.join(dir, name.gsub(/[^A-Za-z0-9_.-]+/, "_"))
+        result = Linkage.check(walked.last, kind, tool_dir)
         result[:name] = name
         result[:walked] = walked
-        File.open(File.join(dir, name, "resolved.txt"), "w") { |file| file.puts walked }
-        if kind == :compiler && !@macos
-          closure, = capture("ldd", walked.last)
-          File.write(File.join(dir, name, "ldd-closure.txt"), closure)
-          result[:closure] = closure.lines.map { |line| File.basename(line.strip.split(/\s+/).first.to_s) }.reject(&:empty?)
+        result[:sha256] = sha256(walked.last)
+        File.open(File.join(tool_dir, "resolved.txt"), "w") { |file| file.puts walked }
+        if kind == :compiler
+          closure, text = load_closure(walked.last)
+          File.write(File.join(tool_dir, "load-closure.txt"), text)
+          direct = result[:direct_libraries].map { |library| File.basename(library) }
+          result[:closure] = closure
+          result[:llvm_libraries] = closure.reject { |library| direct.include?(File.basename(library)) || Linkage.library_allowed?(library, :app) }
         end
         @tool_results << result
         log "tool #{name}: #{result[:pass] ? "PASS" : "FAIL (#{result[:problems].join("; ")})"}"
       end
+      stripped_control
+    end
+
+    # A binary without a symbol table reports 0 of every family, so the checker
+    # must refuse it: a stripped copy of the compiler binary has to FAIL, and for
+    # its symbol table.
+    def stripped_control
+      dir = File.join(@out, "controls")
+      FileUtils.mkdir_p(dir)
+      source = Linkage.resolve_executable(@crystal).last
+      copy = File.join(@work, "controls", "stripped_#{File.basename(source)}")
+      FileUtils.mkdir_p(File.dirname(copy))
+      FileUtils.cp(source, copy)
+      File.chmod(0o755, copy)
+      output, stripped = capture("strip", copy)
+      File.write(File.join(dir, "stripped_control-strip.log"), "$ strip #{copy}\n#{output}")
+      result = stripped ? Linkage.check(copy, :compiler, dir) : nil
+      table_problem = result && result[:problems].any? { |problem| problem =~ /stripped|symbol table/ }
+      @control_results << {
+        name: "stripped copy of the compiler binary", built: stripped, result: result,
+        as_expected: !result.nil? && !result[:pass] && table_problem,
+      }
+      log "control stripped: #{result ? (result[:pass] ? "checker said PASS (bad)" : "checker said FAIL (expected): #{result[:problems].join("; ")}") : "strip failed"}"
+    end
+
+    # Every library the process loads: ldd on Linux; on macOS a walk of otool -L
+    # through each library that names further libraries.
+    def load_closure(binary)
+      unless @macos
+        text, = capture("ldd", binary)
+        names = text.lines.map { |line| File.basename(line.strip.split(/\s+/).first.to_s) }.reject(&:empty?)
+        return [names, text]
+      end
+      seen = []
+      texts = []
+      pending = [binary]
+      until pending.empty?
+        current = pending.shift
+        output, = capture("otool", "-L", current)
+        texts << output
+        output.lines.drop(1).map { |line| line.strip.split(" (").first }.compact.each do |library|
+          next if library.nil? || library.empty? || seen.include?(library) || library == current
+          seen << library
+          pending << library if File.file?(library)
+        end
+      end
+      [seen, texts.join("\n")]
     end
 
     # ---- verdict -------------------------------------------------------------
@@ -545,10 +616,10 @@ module VisionGate
       md << ""
       md << "Result: **#{gate_passed? ? "PASS" : "FAIL"}**. #{Time.now.utc.strftime("%Y-%m-%d %H:%M UTC")}."
       md << ""
-      md << "- Amber CLI: `#{capture(@amber, "--version").first.strip}`, sha256 `#{sha256(@amber)}`"
+      md << "- Amber CLI (generates the apps): `#{capture(@amber, "--version").first.strip}` at `#{@amber}`, sha256 `#{sha256(@amber)}`"
       md << "- Compiler: `#{@compiler_binary}` (#{@compiler_version.lines.first.to_s.strip}), sha256 `#{sha256(@compiler_binary)}`"
       md << "- Minecart: `#{capture(@minecart, "--version").first.strip}`"
-      md << "- Build: `crystal-alpha build --release --no-debug` and no other flag"
+      md << "- Build: `crystal-alpha build --release --no-debug` and no other flag, with #{SCRUBBED_ENV.join(", ")} unset"
       @gate_problems.each { |problem| md << "- Gate problem: #{problem}" }
       md << ""
       md << "## Apps"
@@ -582,12 +653,19 @@ module VisionGate
       md << ""
       md << "## Tool binaries"
       md << ""
-      header = ["Tool", "Binary", "Libraries", *Linkage::FAMILIES.map(&:first), "Result"]
+      md << "Each binary: libraries as listed, a full symbol table, and 0 symbols from each family, imported or linked in. " \
+            "Release and app binaries on Linux also need the system loader and no RPATH/RUNPATH; " \
+            "Homebrew bottles may carry a search path into the Homebrew prefix. " \
+            "crystal-alpha is checked as a binary: the libraries it names itself may be LLVM, the C++ runtime, libffi and the OS layer, " \
+            "and the binary holds 0 symbols from the seven families."
+      md << ""
+      header = ["Tool", "Kind", "Binary", "sha256", "Libraries", "Defined symbols", *Linkage::FAMILIES.map(&:first), "Result"]
       md << "| #{header.join(" | ")} |"
       md << "|#{header.map { "---" }.join("|")}|"
       @tool_results.each do |result|
         libraries = result[:static] ? "static (no shared libraries)" : result[:libraries].join(", ")
-        row = [result[:name], result[:binary], libraries, *Linkage::FAMILIES.map { |name, _| result[:counts] && result[:counts][name] },
+        row = [result[:name], result[:kind], result[:binary], result[:sha256], libraries, result[:defined_symbol_count],
+               *Linkage::FAMILIES.map { |name, _| result[:counts] && result[:counts][name] },
                result[:pass] ? "PASS" : "FAIL"]
         md << "| #{row.map { |value| value.to_s.gsub("|", "/") }.join(" | ")} |"
       end
@@ -596,7 +674,16 @@ module VisionGate
         md << "- #{result[:name]}: #{result[:problems].empty? ? "no problems" : result[:problems].join("; ")}"
         md << "  - resolved: #{result[:walked].join(" -> ")}" if result[:walked] && result[:walked].size > 1
         md << "  - C library symbols linked in statically: #{Linkage.counts_text(result[:embedded_counts])}" if result[:embedded_counts]
-        md << "  - ldd closure (evidence; LLVM's own libraries): #{result[:closure].join(", ")}" if result[:closure]
+      end
+      @tool_results.select { |result| result[:llvm_libraries] }.each do |result|
+        md << ""
+        md << "### Known exception: LLVM's own libraries"
+        md << ""
+        md << "#{result[:name]} links libLLVM, which in turn loads the libraries below. They are not judged by this gate; " \
+              "they are listed so the exception stays visible."
+        md << ""
+        md << "- #{result[:llvm_libraries].join(", ")}"
+        md << "- full load closure: #{result[:closure].join(", ")}"
       end
       md << ""
       md << "## Positive controls (must FAIL)"
@@ -604,9 +691,10 @@ module VisionGate
       @control_results.each do |control|
         result = control[:result]
         detail = if result
-                   "checker said #{result[:pass] ? "PASS" : "FAIL"}; libraries #{result[:libraries].map { |name| File.basename(name) }.join(", ")}; imports #{Linkage.counts_text(result[:counts])}"
+                   "checker said #{result[:pass] ? "PASS" : "FAIL"}; libraries #{result[:libraries].map { |name| File.basename(name) }.join(", ")}; imports #{Linkage.counts_text(result[:counts])}; " \
+                   "defined symbols #{result[:defined_symbol_count]}; problems: #{result[:problems].join("; ")}"
                  else
-                   "did not build (see controls/)"
+                   "did not build or strip (see controls/)"
                  end
         md << "- #{control[:name]}: #{detail} -> #{control[:as_expected] ? "as expected" : "NOT AS EXPECTED"}"
       end
@@ -629,6 +717,12 @@ module VisionGate
       opts.on("--work DIR", "scratch directory for apps and builds") { |value| options[:work] = value }
       opts.on("--cells LIST", "comma-separated subset of #{ALL_CELLS.map(&:first).join(",")}") { |value| options[:cells] = value.split(",") }
       opts.on("--jobs N", Integer, "parallel builds (default: from CPUs and memory)") { |value| options[:jobs] = value }
+      opts.on("--tool KIND:LABEL=PATH", "a tool binary to check (KIND app or homebrew); repeatable") do |value|
+        kind, rest = value.split(":", 2)
+        label, path = rest.to_s.split("=", 2)
+        abort "--tool takes app:LABEL=PATH or homebrew:LABEL=PATH, got #{value}" unless %w[app homebrew].include?(kind) && label && path
+        (options[:tools] ||= []) << [kind.to_sym, label, File.expand_path(path)]
+      end
       opts.on("--expect-compiler-version VERSION", "e.g. 1.22.3-incremental-8") { |value| options[:expect_compiler_version] = value }
       opts.on("--start-databases MODE", %w[docker native], "start TLS 1.3-only servers: docker or native") { |value| options[:start_databases] = value.to_sym }
       opts.on("--pg-image REF", "PostgreSQL image (docker mode)") { |value| options[:pg_image] = value }
@@ -652,5 +746,10 @@ end
 
 if $PROGRAM_NAME == __FILE__
   options = VisionGate.parse(ARGV)
-  exit(VisionGate::Gate.new(options).run ? 0 : 1)
+  begin
+    gate = VisionGate::Gate.new(options)
+  rescue ArgumentError => error
+    abort "vision gate: #{error.message}"
+  end
+  exit(gate.run ? 0 : 1)
 end

@@ -163,12 +163,39 @@ script [`scripts/vision_gate.rb`](scripts/vision_gate.rb)) must be green for:
 - `Vision gate linux-x86_64`
 
 It runs on `release: published` (after waiting for the archives to upload) and
-on pull requests that change the gate. Each job installs crystal-alpha from a
-pinned `crimson-knight/homebrew-agent-crystal` commit, verifies the CLI archive
-sha256, and runs every generated-app cell (sqlite, pg, mysql, each with and
-without `--tls`) against TLS 1.3-only PostgreSQL 17 and MySQL 8.4 servers.
-Each platform uploads its evidence as `vision-gate-<target>`, with
+on pull requests that change the gate, the release recipe or the CLI source.
+Each job installs crystal-alpha from a pinned
+`crimson-knight/homebrew-agent-crystal` commit, with Homebrew and homebrew/core
+at pinned commits (`HOMEBREW_NO_INSTALL_FROM_API=1`, so every dependency and its
+bottle sha256 come from those commits; `compiler-install.txt` records each
+version and bottle sha256). It installs amber and minecart from their Homebrew
+bottles at a pinned `amberframework/homebrew-amber_cli` commit and checks those
+binaries, and checks amber and amber-lsp from the release archive (verified by
+sha256), or on a pull request, built from the pull request's source with the
+release recipe (`scripts/build_release_binaries.sh`, the script `release.yml`
+runs). It then runs every generated-app cell (sqlite, pg, mysql, each with and
+without `--tls`) against TLS 1.3-only PostgreSQL 17 and MySQL 8.4 servers; each
+`--tls` app must complete a TLS 1.3 handshake with the chain verified and refuse
+TLS 1.2. Each platform uploads its evidence as `vision-gate-<target>`, with
 `gate/summary.md` at the top.
+
+The tap update waits for a green gate: push the new `amber_cli` formula to
+`amberframework/homebrew-amber_cli` only after all three jobs pass for the
+release.
+
+What the gate checks for crystal-alpha is the compiler binary itself: the
+libraries it names may be LLVM, the C++ runtime, libffi and the OS layer, and it
+holds 0 symbols from the seven families. LLVM's own libraries (libz, libzstd,
+libxml2, libedit, ncurses) are a known exception, listed in the summary under
+"Known exception: LLVM's own libraries".
+
+v2.0.19, the release current when the gate was added, was built before the
+release recipe moved to the released crystal-alpha, so its archive `amber`
+fails the tool check on every platform. The first release built by the current
+`release.yml` is the first that can pass. On Linux, apps built with the
+`crystal-alpha` wrapper from agent-crystal 1.22.3-incremental-8 carry a RUNPATH
+into Homebrew (the wrapper exports `LD_RUN_PATH`); the gate fails those cells
+until the agent-crystal formula stops writing it.
 
 Dispatch it against a new compiler release before adopting it:
 

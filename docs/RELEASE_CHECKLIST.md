@@ -57,9 +57,12 @@ Homebrew formula pins Amber and Minecart source archives and checksums.
    ARM64 Linux, and x86-64 Linux. It generates sqlite, pg, and mysql apps, each
    with and without `--tls`, with a Post scaffold and a mailer; builds them with
    `--release --no-debug` only; and proves each links only the OS layer, serves
-   HTTPS over TLS 1.3, holds every database connection over TLS 1.3, and
-   completes a Post round trip. It also checks `amber`, `minecart`, and
-   `crystal-alpha` themselves, and a `-Duse_pcre2` control that must fail.
+   HTTPS over TLS 1.3 and refuses TLS 1.2, holds every database connection over
+   TLS 1.3, and completes a Post round trip. It also checks `amber` and
+   `amber-lsp` from the release archive, `amber`, `amber-lsp` and `minecart` as
+   the pinned Homebrew bottles install them, `crystal-alpha` itself (LLVM's own
+   libraries are a listed known exception), and a `-Duse_pcre2` control that
+   must fail. Push the tap update only after the gate is green.
 2. Re-run it against a new compiler release before adopting that compiler:
    `gh workflow run vision-gate.yml -R amberframework/amber_cli -f compiler_version=<agent-crystal version> -f tap_commit=<40-hex crimson-knight/homebrew-agent-crystal commit>`.
    For a new CLI release, also pass `-f cli_tag=vX.Y.Z` and the three
