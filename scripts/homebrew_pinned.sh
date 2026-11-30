@@ -15,6 +15,12 @@
 
 export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_ANALYTICS=1 HOMEBREW_NO_ENV_HINTS=1
 export HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 HOMEBREW_NO_INSTALL_FROM_API=1
+# Download with the system curl. A runner image can carry a Homebrew curl that
+# links closure members (zstd, lz4) which homebrew_install_pinned removes and
+# re-pours, and that curl stops working the moment they are gone.
+if [[ -x /usr/bin/curl ]]; then
+  export HOMEBREW_CURL_PATH=/usr/bin/curl
+fi
 
 if [[ "$(uname -s)" == Darwin ]]; then
   HOMEBREW_PINNED_PREFIX=/opt/homebrew
@@ -78,6 +84,7 @@ homebrew_setup() { # brew_commit core_commit
   fi
   if [[ -n "${GITHUB_ENV:-}" ]]; then
     echo "HOMEBREW_NO_INSTALL_FROM_API=1" >> "$GITHUB_ENV"
+    [[ -n "${HOMEBREW_CURL_PATH:-}" ]] && echo "HOMEBREW_CURL_PATH=$HOMEBREW_CURL_PATH" >> "$GITHUB_ENV"
   fi
 }
 
