@@ -24,6 +24,8 @@ module VisionGate
     # PKCS#8 PrivateKeyInfo for an EC key, built by hand: Ruby 2.6's OpenSSL
     # binding writes only the SEC1 form.
     def pkcs8_pem(key)
+      return key.private_to_pem if key.respond_to?(:private_to_pem)
+
       sec1 = key.to_der
       algorithm = OpenSSL::ASN1::Sequence([
         OpenSSL::ASN1::ObjectId("id-ecPublicKey"),
@@ -58,7 +60,10 @@ module VisionGate
     end
 
     # An EC key object holding only the public point, as Certificate#public_key= wants.
+    # Keys are immutable on OpenSSL 3, so newer Ruby bindings read it back from DER.
     def public_key_of(key)
+      return OpenSSL::PKey.read(key.public_to_der) if key.respond_to?(:public_to_der)
+
       public_only = OpenSSL::PKey::EC.new(key.group)
       public_only.public_key = key.public_key
       public_only
