@@ -81,9 +81,9 @@ env:
   # dependency formula and its bottle sha256 come from these commits.
   BREW_COMMIT: f0d978b35cf8803c7f3ac877e051949767470cd1
   CORE_COMMIT: 47c8ff00cad50e517123a6e5b5f17187e39a8a62
-  # amberframework/homebrew-amber_cli: amber_cli 2.0.19_1 and minecart
-  # 2025.11.25.10_3, bottles verified by Homebrew against the formula sha256.
-  AMBER_CLI_TAP_COMMIT: 367423340074d38e7ae545efcd01f5c057a4d73d
+  # amberframework/homebrew-amber_cli: amber_cli 2.0.20 and minecart
+  # 2025.11.25.10_5, bottles verified by Homebrew against the formula sha256.
+  AMBER_CLI_TAP_COMMIT: 49064b6a14f0b1dc080a68dc121d50410a9c1618
   PG_IMAGE: postgres:17.12@sha256:87c8b42f423b45d5247e6aa8fdb2e7762fec164c68a50fe3eb07e7bfcaf4dbcf
   MYSQL_IMAGE: mysql:8.4.13@sha256:8c233bad33d520a7aae1c1e619c3a9775f4a1ba2d463d692fada04ec7f40be00
   PG_MACOS_URL: https://get.enterprisedb.com/postgresql/postgresql-17.12-1-osx-binaries.zip
