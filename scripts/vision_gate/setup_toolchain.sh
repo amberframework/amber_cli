@@ -66,7 +66,7 @@ brew --version
 
 brew tap "$tap" >/dev/null 2>&1 || brew tap "$tap"
 tap_repository="$(brew --repository "$tap")"
-pin_repository "$tap_repository" "https://github.com/$tap" "$tap_commit"
+pin_repository "$tap_repository" https://github.com/crimson-knight/homebrew-agent-crystal "$tap_commit"
 if ! grep -Fq "version \"$compiler_version\"" "$tap_repository/Formula/agent-crystal.rb"; then
   echo "the formula at $tap_commit does not name version $compiler_version" >&2
   grep -n '^  version' "$tap_repository/Formula/agent-crystal.rb" >&2 || true
