@@ -13,6 +13,16 @@ on:
         required: true
         type: string
 
+env:
+  # agent-crystal from crimson-knight/homebrew-agent-crystal at a pinned tap commit,
+  # installed with Homebrew 7.0.17 at a pinned Homebrew/brew commit.
+  COMPILER_VERSION: 1.22.3-incremental-8
+  TAP_COMMIT: 59ef17af643cdad4d0e9bb32765f2084a2b2a4ad
+  BREW_COMMIT: f0d978b35cf8803c7f3ac877e051949767470cd1
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  # Minecart asks this compiler for its version; agent-crystal installs no `crystal`.
+  CRYSTAL: crystal-alpha
+
 jobs:
   build:
     name: Build ${{ matrix.target }}
@@ -25,12 +35,15 @@ jobs:
           - target: darwin-arm64
             os: macos-26
             runner_arch: arm64
+            baseline_cpu: apple-m1
           - target: linux-x86_64
             os: ubuntu-24.04
             runner_arch: x86_64
+            baseline_cpu: x86-64
           - target: linux-arm64
             os: ubuntu-24.04-arm
             runner_arch: aarch64
+            baseline_cpu: generic
     
     steps:
     - name: Checkout code
@@ -48,8 +61,12 @@ jobs:
         fi
         printf 'Verified runner architecture: %s\n' "$actual_arch"
 
-    - name: Install hash-verified Crystal
-      run: scripts/install_pinned_crystal.sh "${{ matrix.target }}"
+    # The released crystal-alpha (agent-crystal), poured from its bottle at a pinned
+    # tap commit; Homebrew checks the bottle against the sha256 in the formula.
+    # Its standard library needs no C libraries beyond the OS layer, which is what
+    # lets the archives pass the vision gate's linkage check below.
+    - name: Install the released crystal-alpha
+      run: bash scripts/install_released_crystal_alpha.sh "$BREW_COMMIT" "$TAP_COMMIT" "$COMPILER_VERSION" "$RUNNER_TEMP/compiler-install.txt"
 
     - name: Verify release versions agree
       run: |
@@ -63,26 +80,37 @@ jobs:
     
     - name: Build pinned Minecart
       run: scripts/install_pinned_minecart.sh
-      env:
-        CRYSTAL: crystal-alpha
 
+    # As the Homebrew formula installs them: the CLI needs no shard's postinstall
+    # step or executables.
     - name: Install dependencies
-      run: minecart install --frozen --production --skip-ai-docs
+      run: minecart install --frozen --production --skip-ai-docs --skip-postinstall --skip-executables
     
-    # -Dwithout_openssl: the CLI calls no OpenSSL (Beryl does its cryptography,
-    # Grant and crystal-mysql their TLS), so the flag keeps the standard
-    # library from linking libssl and libcrypto. The language server is unchanged.
-    - name: Build binaries (Linux)
-      if: startsWith(matrix.target, 'linux-')
+    # No extra flags, as generated apps build: the released compiler's standard
+    # library brings in no C library beyond the OS layer. crystal-alpha tunes code
+    # for the build machine unless told otherwise, so each archive targets its
+    # architecture's baseline CPU, as the Homebrew bottles do.
+    #
+    # On Linux the crystal-alpha wrapper exports LD_RUN_PATH with the Homebrew
+    # library directories, which the linker writes into the binary as RUNPATH. A
+    # release archive must load libc from the system, even on a machine that has
+    # Homebrew, so Linux builds call the compiler behind the wrapper with the
+    # wrapper's CRYSTAL_PATH and no LD_RUN_PATH.
+    - name: Build binaries
+      env:
+        CRYSTAL_OPTS: --mcpu ${{ matrix.baseline_cpu }}
       run: |
-        crystal-alpha build src/amber_cli.cr -Dwithout_openssl -o amber --release --static
-        crystal-alpha build src/amber_lsp.cr -o amber-lsp --release --static
-
-    - name: Build binaries (macOS ARM64)
-      if: matrix.target == 'darwin-arm64'
-      run: |
-        crystal-alpha build src/amber_cli.cr -Dwithout_openssl -o amber --release
-        crystal-alpha build src/amber_lsp.cr -o amber-lsp --release
+        compiler=crystal-alpha
+        if [[ "$RUNNER_OS" == Linux ]]; then
+          compiler="$(brew --cellar agent-crystal)/$COMPILER_VERSION/libexec/agent-crystal-bin"
+          CRYSTAL_PATH="$(crystal-alpha env CRYSTAL_PATH)"
+          export CRYSTAL_PATH
+          unset LD_RUN_PATH
+          echo "compiler=$compiler CRYSTAL_PATH=$CRYSTAL_PATH"
+        fi
+        "$compiler" --version
+        "$compiler" build src/amber_cli.cr -o amber --release
+        "$compiler" build src/amber_lsp.cr -o amber-lsp --release
 
     - name: Verify binaries
       run: |
@@ -91,15 +119,44 @@ jobs:
         file amber-lsp
         test -x amber-lsp
 
-    - name: Reject retired OpenSSL linkage (macOS)
-      if: matrix.target == 'darwin-arm64'
+    # The vision gate's linkage checker: on macOS only /usr/lib/libSystem.B.dylib;
+    # on Linux only libc, libm, libgcc_s, the loader and the vDSO (or fully static);
+    # and no PCRE2, libyaml, zlib, libiconv, GMP, OpenSSL or libsqlite3 symbols,
+    # imported or linked in.
+    - name: Check linkage
       run: |
-        otool -L amber
-        otool -L amber-lsp
-        ! otool -L amber amber-lsp | grep -F 'openssl@1.1'
-        # The CLI links no OpenSSL and no C SQLite library: SQLite migrations run
-        # on Grant's own engine, as generated SQLite apps do.
-        ! otool -L amber | grep -E 'libssl|libcrypto|libsqlite3'
+        status=0
+        for binary in amber amber-lsp; do
+          ruby scripts/vision_gate/linkage.rb --kind tool "$binary" linkage-evidence || status=1
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            ldd "$binary" || true
+            # The archive runs on any glibc Linux: the system loader, and no
+            # search path into the build machine's Homebrew.
+            interpreter="$(readelf -l "$binary" | sed -n 's/.*program interpreter: \(.*\)]/\1/p')"
+            echo "interpreter=${interpreter:-none (static)}"
+            if [[ -n "$interpreter" && ! "$interpreter" =~ ^/lib(64)?/ld-linux ]]; then
+              echo "$binary uses the loader $interpreter, not the system loader" >&2
+              status=1
+            fi
+            if readelf -d "$binary" | grep -E 'RPATH|RUNPATH'; then
+              echo "$binary carries a library search path" >&2
+              status=1
+            fi
+          else
+            otool -L "$binary"
+          fi
+        done
+        exit "$status"
+
+    - name: Upload linkage evidence
+      if: always()
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+      with:
+        name: linkage-evidence-${{ matrix.target }}
+        path: |
+          linkage-evidence
+          ${{ runner.temp }}/compiler-install.txt
+        if-no-files-found: warn
 
     - name: Smoke test generated Amber V2 web app
       run: scripts/smoke_generated_web.sh ./amber

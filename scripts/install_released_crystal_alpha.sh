@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Installs the released compiler for the vision gate from pinned sources:
+# Installs the released compiler (crystal-alpha, the agent-crystal formula) from
+# pinned sources. The release workflow and the vision gate share this installer:
 #   1. Homebrew itself at a pinned Homebrew/brew commit (installed at that commit
 #      where the runner has none, as on ubuntu-24.04-arm);
 #   2. the crimson-knight/agent-crystal tap at a pinned commit, whose formula must
@@ -7,9 +8,10 @@
 #   3. agent-crystal poured from its bottle; Homebrew checks the bottle against the
 #      sha256 in the formula and refuses a mismatch. --force-bottle makes a missing
 #      bottle fail instead of building from source;
-#   4. pcre2, only for the gate's positive control (-Duse_pcre2).
+#   4. pcre2, only when INSTALL_PCRE2_CONTROL=1, for the vision gate's positive
+#      control (-Duse_pcre2). Release builds leave it unset.
 #
-# usage: setup_toolchain.sh BREW_COMMIT TAP_COMMIT COMPILER_VERSION EVIDENCE_FILE
+# usage: install_released_crystal_alpha.sh BREW_COMMIT TAP_COMMIT COMPILER_VERSION EVIDENCE_FILE
 set -euo pipefail
 
 brew_commit="$1"
@@ -87,7 +89,9 @@ if [[ "$installed" != "agent-crystal $compiler_version" ]]; then
   echo "installed: $installed; expected agent-crystal $compiler_version" >&2
   exit 1
 fi
-brew install --force-bottle pcre2
+if [[ "${INSTALL_PCRE2_CONTROL:-0}" == 1 ]]; then
+  brew install --force-bottle pcre2
+fi
 
 crystal_version="$(crystal-alpha --version)"
 if [[ "$crystal_version" != *"Crystal ${compiler_version%%-*} "* ]]; then

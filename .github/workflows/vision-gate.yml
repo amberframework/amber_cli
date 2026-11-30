@@ -139,7 +139,7 @@ jobs:
           mkdir -p "$OUT"
 
       - name: Install crystal-alpha from the pinned tap
-        run: bash scripts/vision_gate/setup_toolchain.sh "$BREW_COMMIT" "$TAP_COMMIT" "$COMPILER_VERSION" "$OUT/compiler-install.txt"
+        run: INSTALL_PCRE2_CONTROL=1 bash scripts/install_released_crystal_alpha.sh "$BREW_COMMIT" "$TAP_COMMIT" "$COMPILER_VERSION" "$OUT/compiler-install.txt"
 
       - name: Download and verify the Amber CLI release archive
         env:
