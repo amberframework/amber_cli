@@ -595,7 +595,7 @@ module VisionGate
         md << ""
         md << "- #{result[:name]}: #{result[:problems].empty? ? "no problems" : result[:problems].join("; ")}"
         md << "  - resolved: #{result[:walked].join(" -> ")}" if result[:walked] && result[:walked].size > 1
-        md << "  - carried inside the static binary (information only): #{Linkage.counts_text(result[:embedded_counts])}" if result[:embedded_counts]
+        md << "  - C library symbols linked in statically: #{Linkage.counts_text(result[:embedded_counts])}" if result[:embedded_counts]
         md << "  - ldd closure (evidence; LLVM's own libraries): #{result[:closure].join(", ")}" if result[:closure]
       end
       md << ""

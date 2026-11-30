@@ -202,10 +202,12 @@ module VisionGate
       result[:counts].each do |family, count|
         result[:problems] << "#{count} #{family} imports" if count > 0
       end
-      if result[:static]
-        # A fully static binary imports nothing; what it carries inside is shown
-        # for information only.
-        result[:embedded_counts] = family_counts(defined_symbols(binary))
+      # A C library linked statically shows up as defined symbols, not imports
+      # (a static binary imports nothing at all). The bar is zero native
+      # libraries, linked dynamically or statically, so any count above 0 fails.
+      result[:embedded_counts] = family_counts(defined_symbols(binary))
+      result[:embedded_counts].each do |family, count|
+        result[:problems] << "#{count} #{family} symbols linked in statically" if count > 0
       end
       result[:pass] = result[:problems].empty?
 
@@ -232,7 +234,7 @@ module VisionGate
       lines << "libraries=#{(result[:libraries] || []).join(", ")}"
       lines << "direct_libraries=#{(result[:direct_libraries] || []).join(", ")}"
       lines << "imports #{counts_text(result[:counts] || {})}"
-      lines << "embedded_symbols (information only) #{counts_text(result[:embedded_counts])}" if result[:embedded_counts]
+      lines << "embedded_symbols #{counts_text(result[:embedded_counts])}" if result[:embedded_counts]
       result[:problems].each { |problem| lines << "problem=#{problem}" }
       lines << "linkage=#{result[:pass] ? "PASS" : "FAIL"}"
       lines.join("\n") + "\n"
