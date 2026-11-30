@@ -20,6 +20,8 @@ env:
   TAP_COMMIT: 59ef17af643cdad4d0e9bb32765f2084a2b2a4ad
   BREW_COMMIT: f0d978b35cf8803c7f3ac877e051949767470cd1
   HOMEBREW_NO_AUTO_UPDATE: 1
+  # Minecart asks this compiler for its version; agent-crystal installs no `crystal`.
+  CRYSTAL: crystal-alpha
 
 jobs:
   build:
@@ -78,11 +80,9 @@ jobs:
     
     - name: Build pinned Minecart
       run: scripts/install_pinned_minecart.sh
-      env:
-        CRYSTAL: crystal-alpha
 
     # As the Homebrew formula installs them: the CLI needs no shard's postinstall
-    # step or executables, and crystal-alpha installs no `crystal` for them to call.
+    # step or executables.
     - name: Install dependencies
       run: minecart install --frozen --production --skip-ai-docs --skip-postinstall --skip-executables
     
