@@ -93,9 +93,10 @@ module VisionGate
       output = s_client("-tls1_2", "openssl-s_client-tls1_2.txt")
       negotiated = (output[/^\s*Protocol\s*:\s*(\S+)/, 1] || output[/New, (TLSv[0-9.]+)/, 1]).to_s
       cipher = (output[/^\s*Cipher\s*:\s*(\S+)/, 1] || output[/Cipher is (\S+)/, 1]).to_s
-      # A refused handshake ends with "Cipher is (NONE)" (or no cipher line) and a
-      # nonzero exit; a completed TLS 1.2 handshake names TLSv1.2 and a cipher.
-      accepted = @last_s_client_ok && negotiated == "TLSv1.2" && !cipher.empty? && cipher != "(NONE)" && cipher != "0000"
+      # A refused handshake ends with "Cipher is (NONE)" (or no cipher line); a
+      # completed TLS 1.2 handshake names TLSv1.2 and a cipher, whatever s_client's
+      # exit status after it.
+      accepted = negotiated == "TLSv1.2" && !cipher.empty? && cipher != "(NONE)" && cipher != "0000"
       @facts["tls12_handshake"] = accepted ? "accepted" : "refused"
       @facts["tls12_detail"] = "exit=#{@last_s_client_ok ? 0 : "nonzero"} protocol=#{negotiated.empty? ? "none" : negotiated} cipher=#{cipher.empty? ? "none" : cipher}"
     end

@@ -204,6 +204,9 @@ module VisionGate
     def check(binary, kind, evidence_dir = nil)
       kind = :app if kind == :tool
       kind = kind.to_sym
+      # Each kind other than :app is more lenient, so an unknown kind is refused
+      # rather than judged as one of them.
+      raise ArgumentError, "unknown linkage kind #{kind.inspect}" unless [:app, :homebrew, :compiler].include?(kind)
       result = { binary: binary, kind: kind, problems: [] }
       unless File.file?(binary)
         result[:problems] << "no binary at #{binary}"

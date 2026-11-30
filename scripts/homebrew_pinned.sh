@@ -121,9 +121,18 @@ homebrew_state() { # formula...
 # the closure match the version pinned at the tap commits (a runner image can carry
 # a different version of a dependency), and fails unless all of them do.
 homebrew_install_pinned() { # formula...
-  brew install --force-bottle "$@"
   local closure state name pinned installed poured sha
   closure="$(homebrew_closure "$@")"
+  # A keg the runner image already carries was never checked against the pinned
+  # bottle sha256, even when its version matches. Remove every closure member that
+  # is installed, so each one is poured, and its bottle hash-checked, in this run.
+  for name in $closure; do
+    if brew list --formula --versions "$name" >/dev/null 2>&1; then
+      echo "removing preinstalled $name so its pinned bottle is poured and verified"
+      brew uninstall --ignore-dependencies --force "$name"
+    fi
+  done
+  brew install --force-bottle "$@"
   # shellcheck disable=SC2086
   state="$(homebrew_state $closure)"
   while read -r name pinned installed poured sha; do
