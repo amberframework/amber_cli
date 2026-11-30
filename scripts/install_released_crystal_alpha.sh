@@ -14,6 +14,10 @@
 #   4. pcre2, only when INSTALL_PCRE2_CONTROL=1, for the vision gate's positive
 #      control (-Duse_pcre2). Release builds leave it unset.
 #
+# COMPILER_VERSION is the installed package version: the formula version, plus
+# _<revision> when the formula has a revision (1.22.3-incremental-8_2 is version
+# 1.22.3-incremental-8, revision 2), as `brew list --versions` and the keg folder show it.
+#
 # usage: install_released_crystal_alpha.sh BREW_COMMIT CORE_COMMIT TAP_COMMIT COMPILER_VERSION EVIDENCE_FILE
 set -euo pipefail
 
@@ -31,9 +35,21 @@ formula="$tap/agent-crystal"
 homebrew_setup "$brew_commit" "$core_commit"
 homebrew_pin_tap "$tap" https://github.com/crimson-knight/homebrew-agent-crystal "$tap_commit"
 tap_repository="$(brew --repository "$tap")"
-if ! grep -Fq "version \"$compiler_version\"" "$tap_repository/Formula/agent-crystal.rb"; then
-  echo "the formula at $tap_commit does not name version $compiler_version" >&2
-  grep -n '^  version' "$tap_repository/Formula/agent-crystal.rb" >&2 || true
+formula_file="$tap_repository/Formula/agent-crystal.rb"
+formula_version="$compiler_version"
+formula_revision=""
+if [[ "$compiler_version" =~ ^(.+)_([1-9][0-9]*)$ ]]; then
+  formula_version="${BASH_REMATCH[1]}"
+  formula_revision="${BASH_REMATCH[2]}"
+fi
+if ! grep -Fxq "  version \"$formula_version\"" "$formula_file"; then
+  echo "the formula at $tap_commit does not name version $formula_version" >&2
+  grep -n '^  version' "$formula_file" >&2 || true
+  exit 1
+fi
+if [[ -n "$formula_revision" ]] && ! grep -Fxq "  revision $formula_revision" "$formula_file"; then
+  echo "the formula at $tap_commit does not name revision $formula_revision" >&2
+  grep -n '^  revision' "$formula_file" >&2 || true
   exit 1
 fi
 if brew trust --help >/dev/null 2>&1; then
