@@ -33,12 +33,15 @@ jobs:
           - target: darwin-arm64
             os: macos-26
             runner_arch: arm64
+            baseline_cpu: apple-m1
           - target: linux-x86_64
             os: ubuntu-24.04
             runner_arch: x86_64
+            baseline_cpu: x86-64
           - target: linux-arm64
             os: ubuntu-24.04-arm
             runner_arch: aarch64
+            baseline_cpu: generic
     
     steps:
     - name: Checkout code
@@ -78,12 +81,18 @@ jobs:
       env:
         CRYSTAL: crystal-alpha
 
+    # As the Homebrew formula installs them: the CLI needs no shard's postinstall
+    # step or executables, and crystal-alpha installs no `crystal` for them to call.
     - name: Install dependencies
-      run: minecart install --frozen --production --skip-ai-docs
+      run: minecart install --frozen --production --skip-ai-docs --skip-postinstall --skip-executables
     
     # No extra flags, as generated apps build: the released compiler's standard
-    # library brings in no C library beyond the OS layer.
+    # library brings in no C library beyond the OS layer. crystal-alpha tunes code
+    # for the build machine unless told otherwise, so each archive targets its
+    # architecture's baseline CPU, as the Homebrew bottles do.
     - name: Build binaries
+      env:
+        CRYSTAL_OPTS: --mcpu ${{ matrix.baseline_cpu }}
       run: |
         crystal-alpha build src/amber_cli.cr -o amber --release
         crystal-alpha build src/amber_lsp.cr -o amber-lsp --release
