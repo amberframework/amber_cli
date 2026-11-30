@@ -1,0 +1,238 @@
+name: Vision gate
+
+# One script (scripts/vision_gate.rb) proves the zero-native-library end state on
+# each platform: every app the released Amber CLI generates (sqlite, pg, mysql,
+# each with and without --tls, each with a scaffold and a mailer) builds with the
+# released crystal-alpha and links only the OS layer, runs in production with
+# TLS 1.3 to the browser and to its database, and the tool binaries themselves
+# link only the OS layer. A positive control proves the checker can fail.
+#
+# Run it against a new compiler release:
+#   gh workflow run vision-gate.yml -R amberframework/amber_cli \
+#     -f compiler_version=1.22.3-incremental-8 -f tap_commit=<40-hex tap commit>
+# and against a new CLI release:
+#   gh workflow run vision-gate.yml -R amberframework/amber_cli -f cli_tag=v2.0.20 \
+#     -f sha256_darwin_arm64=... -f sha256_linux_arm64=... -f sha256_linux_x86_64=...
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      cli_tag:
+        description: 'Amber CLI release tag'
+        required: false
+        default: 'v2.0.19'
+      sha256_darwin_arm64:
+        description: 'sha256 of amber_cli-darwin-arm64.tar.gz'
+        required: false
+        default: '8a6e0e6a325808b1ee0c290b407a36495c1c8c25c51eb3ee433ac9cb3bc47bfe'
+      sha256_linux_arm64:
+        description: 'sha256 of amber_cli-linux-arm64.tar.gz'
+        required: false
+        default: 'ecd800781b46830f0bc54b549973072383ee5686750bda8ce2dbe2cd5922c696'
+      sha256_linux_x86_64:
+        description: 'sha256 of amber_cli-linux-x86_64.tar.gz'
+        required: false
+        default: '19edb22cb2bf95d31b4c7d15f3f13ae218bbb70434d180c3b948f81303ba4e4f'
+      compiler_version:
+        description: 'agent-crystal formula version'
+        required: false
+        default: '1.22.3-incremental-8'
+      tap_commit:
+        description: 'crimson-knight/homebrew-agent-crystal commit (40 hex)'
+        required: false
+        default: '59ef17af643cdad4d0e9bb32765f2084a2b2a4ad'
+  pull_request:
+    paths:
+      - 'scripts/vision_gate.rb'
+      - 'scripts/vision_gate/**'
+      - '.github/workflows/vision-gate.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vision-gate-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CLI_TAG: ${{ github.event.release.tag_name || inputs.cli_tag || 'v2.0.19' }}
+  SHA256_DARWIN_ARM64: ${{ inputs.sha256_darwin_arm64 || '8a6e0e6a325808b1ee0c290b407a36495c1c8c25c51eb3ee433ac9cb3bc47bfe' }}
+  SHA256_LINUX_ARM64: ${{ inputs.sha256_linux_arm64 || 'ecd800781b46830f0bc54b549973072383ee5686750bda8ce2dbe2cd5922c696' }}
+  SHA256_LINUX_X86_64: ${{ inputs.sha256_linux_x86_64 || '19edb22cb2bf95d31b4c7d15f3f13ae218bbb70434d180c3b948f81303ba4e4f' }}
+  COMPILER_VERSION: ${{ inputs.compiler_version || '1.22.3-incremental-8' }}
+  TAP_COMMIT: ${{ inputs.tap_commit || '59ef17af643cdad4d0e9bb32765f2084a2b2a4ad' }}
+  # Homebrew 7.0.17.
+  BREW_COMMIT: f0d978b35cf8803c7f3ac877e051949767470cd1
+  PG_IMAGE: postgres:17.12@sha256:87c8b42f423b45d5247e6aa8fdb2e7762fec164c68a50fe3eb07e7bfcaf4dbcf
+  MYSQL_IMAGE: mysql:8.4.13@sha256:8c233bad33d520a7aae1c1e619c3a9775f4a1ba2d463d692fada04ec7f40be00
+  PG_MACOS_URL: https://get.enterprisedb.com/postgresql/postgresql-17.12-1-osx-binaries.zip
+  PG_MACOS_SHA256: d63c6ff9251ed4bcb5742a8fcf5b23b64deaa1946f4164c411a5fb03d0c44380
+  MYSQL_MACOS_URL: https://cdn.mysql.com/Downloads/MySQL-8.4/mysql-8.4.13-macos15-arm64.tar.gz
+  MYSQL_MACOS_ARCHIVE_URL: https://cdn.mysql.com/archives/mysql-8.4/mysql-8.4.13-macos15-arm64.tar.gz
+  MYSQL_MACOS_SHA256: f324f8950e24d4147470bbc6a6ef0b90ef93b91d3fc74154b3d2ba085b44912a
+  HOMEBREW_NO_AUTO_UPDATE: 1
+
+jobs:
+  # A release event fires before release.yml has uploaded the archives.
+  release-assets:
+    name: Wait for the release archives
+    if: github.event_name == 'release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Wait until every archive and checksum is attached
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for _ in $(seq 1 110); do
+            names="$(gh release view "$CLI_TAG" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name')"
+            missing=0
+            for target in darwin-arm64 linux-arm64 linux-x86_64; do
+              grep -Fxq "amber_cli-$target.tar.gz" <<<"$names" || missing=1
+              grep -Fxq "amber_cli-$target.tar.gz.sha256" <<<"$names" || missing=1
+            done
+            if [[ "$missing" == 0 ]]; then echo "all archives attached"; exit 0; fi
+            sleep 30
+          done
+          echo "the release archives did not appear" >&2
+          exit 1
+
+  gate:
+    name: Vision gate ${{ matrix.target }}
+    needs: [release-assets]
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: darwin-arm64
+            os: macos-26
+            runner_arch: arm64
+          - target: linux-arm64
+            os: ubuntu-24.04-arm
+            runner_arch: aarch64
+          - target: linux-x86_64
+            os: ubuntu-24.04
+            runner_arch: x86_64
+    env:
+      OUT: ${{ github.workspace }}/vision-gate-out
+    steps:
+      - name: Check out the gate
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Verify runner architecture
+        run: |
+          actual="$(uname -m)"
+          if [[ "$actual" != "${{ matrix.runner_arch }}" ]]; then
+            echo "runner architecture mismatch: expected ${{ matrix.runner_arch }}, got $actual" >&2
+            exit 1
+          fi
+          echo "runner architecture: $actual"
+          mkdir -p "$OUT"
+
+      - name: Install crystal-alpha from the pinned tap
+        run: bash scripts/vision_gate/setup_toolchain.sh "$BREW_COMMIT" "$TAP_COMMIT" "$COMPILER_VERSION" "$OUT/compiler-install.txt"
+
+      - name: Download and verify the Amber CLI release archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          archive="amber_cli-${{ matrix.target }}.tar.gz"
+          case "${{ matrix.target }}" in
+            darwin-arm64) expected="$SHA256_DARWIN_ARM64" ;;
+            linux-arm64) expected="$SHA256_LINUX_ARM64" ;;
+            linux-x86_64) expected="$SHA256_LINUX_X86_64" ;;
+          esac
+          if [[ "${{ github.event_name }}" == release ]]; then
+            # A new release's sums are not committed yet: take the published checksum.
+            expected="$(gh release download "$CLI_TAG" -R "$GITHUB_REPOSITORY" -p "$archive.sha256" -O - | cut -d' ' -f1)"
+          fi
+          mkdir -p "$RUNNER_TEMP/cli-download" "$RUNNER_TEMP/cli"
+          gh release download "$CLI_TAG" -R "$GITHUB_REPOSITORY" -p "$archive" -D "$RUNNER_TEMP/cli-download"
+          if command -v sha256sum >/dev/null 2>&1; then
+            actual="$(sha256sum "$RUNNER_TEMP/cli-download/$archive" | cut -d' ' -f1)"
+          else
+            actual="$(shasum -a 256 "$RUNNER_TEMP/cli-download/$archive" | cut -d' ' -f1)"
+          fi
+          if [[ "$actual" != "$expected" ]]; then
+            echo "sha256 mismatch for $archive: expected $expected, got $actual" >&2
+            exit 1
+          fi
+          tar -xzf "$RUNNER_TEMP/cli-download/$archive" -C "$RUNNER_TEMP/cli"
+          (cd "$RUNNER_TEMP/cli" && if command -v sha256sum >/dev/null 2>&1; then sha256sum --check checksums.txt; else shasum -a 256 -c checksums.txt; fi)
+          {
+            echo "cli_tag=$CLI_TAG"
+            echo "archive=$archive sha256=$actual"
+            cat "$RUNNER_TEMP/cli/checksums.txt"
+            "$RUNNER_TEMP/cli/amber" --version
+          } | tee "$OUT/cli-install.txt"
+
+      - name: Build the pinned Minecart
+        env:
+          CRYSTAL: crystal-alpha
+        run: |
+          scripts/install_pinned_minecart.sh
+          echo "minecart=$RUNNER_TEMP/amber-pinned-minecart/bin/minecart" | tee "$OUT/minecart-install.txt"
+
+      - name: Check the database image digests (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          for image in "$PG_IMAGE" "$MYSQL_IMAGE"; do
+            platforms="$(docker manifest inspect "$image" | ruby -rjson -e 'puts JSON.parse(STDIN.read)["manifests"].map { |m| p = m["platform"]; "#{p["os"]}/#{p["architecture"]}" }.uniq')"
+            echo "$image: $(echo $platforms)"
+            grep -Fxq linux/arm64 <<<"$platforms"
+            grep -Fxq linux/amd64 <<<"$platforms"
+            docker pull --quiet "$image"
+          done
+          docker version --format 'docker client {{.Client.Version}} server {{.Server.Version}}' | tee "$OUT/docker.txt"
+
+      - name: Download and verify PostgreSQL and MySQL (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          bash scripts/vision_gate/fetch_verified.sh "$PG_MACOS_SHA256" "$RUNNER_TEMP/db-download/postgresql.zip" "$PG_MACOS_URL"
+          bash scripts/vision_gate/fetch_verified.sh "$MYSQL_MACOS_SHA256" "$RUNNER_TEMP/db-download/mysql.tar.gz" "$MYSQL_MACOS_URL" "$MYSQL_MACOS_ARCHIVE_URL"
+          mkdir -p "$RUNNER_TEMP/pg" "$RUNNER_TEMP/mysql"
+          unzip -q "$RUNNER_TEMP/db-download/postgresql.zip" -d "$RUNNER_TEMP/pg"
+          tar -xzf "$RUNNER_TEMP/db-download/mysql.tar.gz" -C "$RUNNER_TEMP/mysql" --strip-components 1
+          "$RUNNER_TEMP/pg/pgsql/bin/postgres" --version
+          "$RUNNER_TEMP/mysql/bin/mysqld" --version
+          rm -rf "$RUNNER_TEMP/db-download"
+
+      - name: Run the vision gate
+        run: |
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            ruby_command=/usr/bin/ruby
+            databases=(--start-databases native --pg-dir "$RUNNER_TEMP/pg/pgsql" --mysql-dir "$RUNNER_TEMP/mysql")
+          else
+            ruby_command=ruby
+            databases=(--start-databases docker)
+          fi
+          "$ruby_command" scripts/vision_gate.rb \
+            --amber "$RUNNER_TEMP/cli/amber" \
+            --minecart "$RUNNER_TEMP/amber-pinned-minecart/bin/minecart" \
+            --crystal "$(command -v crystal-alpha)" \
+            --expect-compiler-version "$COMPILER_VERSION" \
+            --out "$OUT/gate" \
+            --work "$RUNNER_TEMP/vision-gate-work" \
+            "${databases[@]}"
+
+      - name: Show the summary
+        if: always()
+        run: |
+          if [[ -f "$OUT/gate/summary.md" ]]; then
+            cat "$OUT/gate/summary.md"
+            cat "$OUT/gate/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload the evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: vision-gate-${{ matrix.target }}
+          path: vision-gate-out
+          retention-days: 30
+          if-no-files-found: warn

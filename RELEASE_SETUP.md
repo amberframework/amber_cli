@@ -12,7 +12,9 @@ A successful release means all of the following have been reviewed and run:
 3. The reviewed tap commit contains the Amber and Minecart source archive URLs
    and SHA-256 values. It is pushed only after both archives are available.
 4. Tap install validation passes on supported Homebrew platforms.
-5. On Apple Silicon macOS, x86_64 Linux, and ARM64 Linux, validation proves a clean
+5. The vision gate is green on all three platforms before announcing (see
+   [Vision gate](#vision-gate) below).
+6. On Apple Silicon macOS, x86_64 Linux, and ARM64 Linux, validation proves a clean
    machine can:
    - `brew install amberframework/amber_cli/amber_cli`
    - `brew test amber_cli`
@@ -149,6 +151,36 @@ It then starts the built application and probes the homepage plus the
 manifest-rendered CSS, JavaScript, image, and favicon URLs. It verifies asset
 MIME types, immutable cache headers, SRI, and gzip negotiation. The macOS job
 also rejects binaries linked to `openssl@1.1`.
+
+### Vision gate
+
+Vision gate green on all three platforms before announcing. The `Vision gate`
+workflow ([`.github/workflows/vision-gate.yml`](.github/workflows/vision-gate.yml),
+script [`scripts/vision_gate.rb`](scripts/vision_gate.rb)) must be green for:
+
+- `Vision gate darwin-arm64`
+- `Vision gate linux-arm64`
+- `Vision gate linux-x86_64`
+
+It runs on `release: published` (after waiting for the archives to upload) and
+on pull requests that change the gate. Each job installs crystal-alpha from a
+pinned `crimson-knight/homebrew-agent-crystal` commit, verifies the CLI archive
+sha256, and runs every generated-app cell (sqlite, pg, mysql, each with and
+without `--tls`) against TLS 1.3-only PostgreSQL 17 and MySQL 8.4 servers.
+Each platform uploads its evidence as `vision-gate-<target>`, with
+`gate/summary.md` at the top.
+
+Dispatch it against a new compiler release before adopting it:
+
+```bash
+gh workflow run vision-gate.yml -R amberframework/amber_cli \
+  -f compiler_version=1.22.3-incremental-8 \
+  -f tap_commit=<40-hex crimson-knight/homebrew-agent-crystal commit>
+```
+
+For a new CLI release, add `-f cli_tag=vX.Y.Z -f sha256_darwin_arm64=...
+-f sha256_linux_arm64=... -f sha256_linux_x86_64=...`, and commit those values
+as the workflow defaults once the release is green.
 
 ## Manual Recovery
 
