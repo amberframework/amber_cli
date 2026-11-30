@@ -723,7 +723,7 @@ module VisionGate
         abort "--tool takes app:LABEL=PATH or homebrew:LABEL=PATH, got #{value}" unless %w[app homebrew].include?(kind) && label && path
         (options[:tools] ||= []) << [kind.to_sym, label, File.expand_path(path)]
       end
-      opts.on("--expect-compiler-version VERSION", "e.g. 1.22.3-incremental-8") { |value| options[:expect_compiler_version] = value }
+      opts.on("--expect-compiler-version VERSION", "e.g. 1.22.3-incremental-8_2") { |value| options[:expect_compiler_version] = value }
       opts.on("--start-databases MODE", %w[docker native], "start TLS 1.3-only servers: docker or native") { |value| options[:start_databases] = value.to_sym }
       opts.on("--pg-image REF", "PostgreSQL image (docker mode)") { |value| options[:pg_image] = value }
       opts.on("--mysql-image REF", "MySQL image (docker mode)") { |value| options[:mysql_image] = value }

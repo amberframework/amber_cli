@@ -15,7 +15,7 @@ name: Vision gate
 #
 # Run it against a new compiler release:
 #   gh workflow run vision-gate.yml -R amberframework/amber_cli \
-#     -f compiler_version=1.22.3-incremental-8 -f tap_commit=<40-hex tap commit>
+#     -f compiler_version=1.22.3-incremental-8_2 -f tap_commit=<40-hex tap commit>
 # and against a new CLI release:
 #   gh workflow run vision-gate.yml -R amberframework/amber_cli -f cli_tag=v2.0.20 \
 #     -f sha256_darwin_arm64=... -f sha256_linux_arm64=... -f sha256_linux_x86_64=...
@@ -42,13 +42,13 @@ on:
         required: false
         default: '19edb22cb2bf95d31b4c7d15f3f13ae218bbb70434d180c3b948f81303ba4e4f'
       compiler_version:
-        description: 'agent-crystal formula version'
+        description: 'agent-crystal installed package version: version, plus _<revision> when the formula has one'
         required: false
-        default: '1.22.3-incremental-8'
+        default: '1.22.3-incremental-8_2'
       tap_commit:
         description: 'crimson-knight/homebrew-agent-crystal commit (40 hex)'
         required: false
-        default: '59ef17af643cdad4d0e9bb32765f2084a2b2a4ad'
+        default: '258b7e679d4beecb534816941f8f2b2ead291db0'
   pull_request:
     paths:
       - 'scripts/vision_gate.rb'
@@ -75,8 +75,8 @@ env:
   SHA256_DARWIN_ARM64: ${{ inputs.sha256_darwin_arm64 || '8a6e0e6a325808b1ee0c290b407a36495c1c8c25c51eb3ee433ac9cb3bc47bfe' }}
   SHA256_LINUX_ARM64: ${{ inputs.sha256_linux_arm64 || 'ecd800781b46830f0bc54b549973072383ee5686750bda8ce2dbe2cd5922c696' }}
   SHA256_LINUX_X86_64: ${{ inputs.sha256_linux_x86_64 || '19edb22cb2bf95d31b4c7d15f3f13ae218bbb70434d180c3b948f81303ba4e4f' }}
-  COMPILER_VERSION: ${{ inputs.compiler_version || '1.22.3-incremental-8' }}
-  TAP_COMMIT: ${{ inputs.tap_commit || '59ef17af643cdad4d0e9bb32765f2084a2b2a4ad' }}
+  COMPILER_VERSION: ${{ inputs.compiler_version || '1.22.3-incremental-8_2' }}
+  TAP_COMMIT: ${{ inputs.tap_commit || '258b7e679d4beecb534816941f8f2b2ead291db0' }}
   # Homebrew 7.0.17, and homebrew/core at a fixed commit (2026-11-30): every
   # dependency formula and its bottle sha256 come from these commits.
   BREW_COMMIT: f0d978b35cf8803c7f3ac877e051949767470cd1

@@ -17,8 +17,8 @@ env:
   # agent-crystal from crimson-knight/homebrew-agent-crystal at a pinned tap commit,
   # installed with Homebrew 7.0.17 at a pinned Homebrew/brew commit, its dependencies
   # (LLVM among them) from homebrew/core at a pinned commit.
-  COMPILER_VERSION: 1.22.3-incremental-8
-  TAP_COMMIT: 59ef17af643cdad4d0e9bb32765f2084a2b2a4ad
+  COMPILER_VERSION: 1.22.3-incremental-8_2
+  TAP_COMMIT: 258b7e679d4beecb534816941f8f2b2ead291db0
   BREW_COMMIT: f0d978b35cf8803c7f3ac877e051949767470cd1
   CORE_COMMIT: 47c8ff00cad50e517123a6e5b5f17187e39a8a62
   HOMEBREW_NO_AUTO_UPDATE: 1

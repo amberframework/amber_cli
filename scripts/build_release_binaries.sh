@@ -16,13 +16,13 @@
 #     wrapper's CRYSTAL_PATH and no LD_RUN_PATH.
 #
 # Requires crystal-alpha (agent-crystal COMPILER_VERSION, default
-# 1.22.3-incremental-8) and minecart (MINECART, default `minecart` on PATH).
+# 1.22.3-incremental-8_2) and minecart (MINECART, default `minecart` on PATH).
 #
 # usage: build_release_binaries.sh OUTPUT_DIR
 set -euo pipefail
 
 output_dir="${1:?usage: build_release_binaries.sh OUTPUT_DIR}"
-compiler_version="${COMPILER_VERSION:-1.22.3-incremental-8}"
+compiler_version="${COMPILER_VERSION:-1.22.3-incremental-8_2}"
 minecart="${MINECART:-minecart}"
 mkdir -p "$output_dir"
 

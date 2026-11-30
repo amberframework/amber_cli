@@ -192,16 +192,18 @@ libxml2, libedit, ncurses) are a known exception, listed in the summary under
 v2.0.19, the release current when the gate was added, was built before the
 release recipe moved to the released crystal-alpha, so its archive `amber`
 fails the tool check on every platform. The first release built by the current
-`release.yml` is the first that can pass. On Linux, apps built with the
-`crystal-alpha` wrapper from agent-crystal 1.22.3-incremental-8 carry a RUNPATH
-into Homebrew (the wrapper exports `LD_RUN_PATH`); the gate fails those cells
-until the agent-crystal formula stops writing it.
+`release.yml` is the first that can pass. On Linux, the `crystal-alpha` wrapper
+of agent-crystal 1.22.3-incremental-8 before formula revision 2 exported
+`LD_RUN_PATH`, so apps carried a RUNPATH into Homebrew; revision 2
+(crimson-knight/homebrew-agent-crystal#44) writes none, and the gate pins it.
+`compiler_version` is the installed package version, which carries the formula
+revision (`1.22.3-incremental-8_2`).
 
 Dispatch it against a new compiler release before adopting it:
 
 ```bash
 gh workflow run vision-gate.yml -R amberframework/amber_cli \
-  -f compiler_version=1.22.3-incremental-8 \
+  -f compiler_version=1.22.3-incremental-8_2 \
   -f tap_commit=<40-hex crimson-knight/homebrew-agent-crystal commit>
 ```
 
