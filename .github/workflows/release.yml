@@ -1,7 +1,7 @@
 name: Build and Release Binaries
 
 permissions:
-  contents: write
+  contents: read
 
 on:
   release:
@@ -12,6 +12,18 @@ on:
         description: 'Git ref to build (tag or branch)'
         required: true
         type: string
+
+env:
+  # agent-crystal from crimson-knight/homebrew-agent-crystal at a pinned tap commit,
+  # installed with Homebrew 7.0.17 at a pinned Homebrew/brew commit, its dependencies
+  # (LLVM among them) from homebrew/core at a pinned commit.
+  COMPILER_VERSION: 1.22.3-incremental-8_2
+  TAP_COMMIT: 258b7e679d4beecb534816941f8f2b2ead291db0
+  BREW_COMMIT: f0d978b35cf8803c7f3ac877e051949767470cd1
+  CORE_COMMIT: 47c8ff00cad50e517123a6e5b5f17187e39a8a62
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  # Minecart asks this compiler for its version; agent-crystal installs no `crystal`.
+  CRYSTAL: crystal-alpha
 
 jobs:
   build:
@@ -25,12 +37,15 @@ jobs:
           - target: darwin-arm64
             os: macos-26
             runner_arch: arm64
+            baseline_cpu: apple-m1
           - target: linux-x86_64
             os: ubuntu-24.04
             runner_arch: x86_64
+            baseline_cpu: x86-64
           - target: linux-arm64
             os: ubuntu-24.04-arm
             runner_arch: aarch64
+            baseline_cpu: generic
     
     steps:
     - name: Checkout code
@@ -48,8 +63,12 @@ jobs:
         fi
         printf 'Verified runner architecture: %s\n' "$actual_arch"
 
-    - name: Install hash-verified Crystal
-      run: scripts/install_pinned_crystal.sh "${{ matrix.target }}"
+    # The released crystal-alpha (agent-crystal), poured from its bottle at a pinned
+    # tap commit; Homebrew checks the bottle against the sha256 in the formula.
+    # Its standard library needs no C libraries beyond the OS layer, which is what
+    # lets the archives pass the vision gate's linkage check below.
+    - name: Install the released crystal-alpha
+      run: bash scripts/install_released_crystal_alpha.sh "$BREW_COMMIT" "$CORE_COMMIT" "$TAP_COMMIT" "$COMPILER_VERSION" "$RUNNER_TEMP/compiler-install.txt"
 
     - name: Verify release versions agree
       run: |
@@ -63,26 +82,13 @@ jobs:
     
     - name: Build pinned Minecart
       run: scripts/install_pinned_minecart.sh
-      env:
-        CRYSTAL: crystal-alpha
 
-    - name: Install dependencies
-      run: minecart install --frozen --production --skip-ai-docs
-    
-    # -Dwithout_openssl: the CLI calls no OpenSSL (Beryl does its cryptography,
-    # Grant and crystal-mysql their TLS), so the flag keeps the standard
-    # library from linking libssl and libcrypto. The language server is unchanged.
-    - name: Build binaries (Linux)
-      if: startsWith(matrix.target, 'linux-')
-      run: |
-        crystal-alpha build src/amber_cli.cr -Dwithout_openssl -o amber --release --static
-        crystal-alpha build src/amber_lsp.cr -o amber-lsp --release --static
-
-    - name: Build binaries (macOS ARM64)
-      if: matrix.target == 'darwin-arm64'
-      run: |
-        crystal-alpha build src/amber_cli.cr -Dwithout_openssl -o amber --release
-        crystal-alpha build src/amber_lsp.cr -o amber-lsp --release
+    # The release recipe (scripts/build_release_binaries.sh, which the vision gate
+    # also builds pull requests with): dependencies as the Homebrew formula installs
+    # them, no extra flags, the architecture's baseline CPU, and on Linux the
+    # compiler called behind its wrapper so no Homebrew RUNPATH is written in.
+    - name: Build binaries
+      run: bash scripts/build_release_binaries.sh .
 
     - name: Verify binaries
       run: |
@@ -91,15 +97,28 @@ jobs:
         file amber-lsp
         test -x amber-lsp
 
-    - name: Reject retired OpenSSL linkage (macOS)
-      if: matrix.target == 'darwin-arm64'
+    # The vision gate's linkage checker: on macOS only /usr/lib/libSystem.B.dylib;
+    # on Linux a dynamic binary loading only libc, libm, libgcc_s, the loader and
+    # the vDSO, through the system loader and with no RPATH or RUNPATH; a full symbol
+    # table; and no PCRE2, libyaml, zlib, libiconv, GMP, OpenSSL or libsqlite3
+    # symbols, imported or linked in.
+    - name: Check linkage
       run: |
-        otool -L amber
-        otool -L amber-lsp
-        ! otool -L amber amber-lsp | grep -F 'openssl@1.1'
-        # The CLI links no OpenSSL and no C SQLite library: SQLite migrations run
-        # on Grant's own engine, as generated SQLite apps do.
-        ! otool -L amber | grep -E 'libssl|libcrypto|libsqlite3'
+        status=0
+        for binary in amber amber-lsp; do
+          ruby scripts/vision_gate/linkage.rb --kind tool "$binary" linkage-evidence || status=1
+        done
+        exit "$status"
+
+    - name: Upload linkage evidence
+      if: always()
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+      with:
+        name: linkage-evidence-${{ matrix.target }}
+        path: |
+          linkage-evidence
+          ${{ runner.temp }}/compiler-install.txt
+        if-no-files-found: warn
 
     - name: Smoke test generated Amber V2 web app
       run: scripts/smoke_generated_web.sh ./amber
@@ -181,6 +200,8 @@ jobs:
     needs: [build, package-source]
     runs-on: ubuntu-24.04
     if: github.event_name == 'release'
+    permissions:
+      contents: write
 
     steps:
     - name: Checkout release source
@@ -240,7 +261,7 @@ jobs:
         cat dist/release-notes.md
 
     - name: Upload release assets
-      uses: softprops/action-gh-release@c12583777ecdfd3be55c69cf75464299dc01057e # v3
+      uses: softprops/action-gh-release@3d0d9888cb7fd7b750713d6e236d1fcb99157228 # v3 (the commit tag object c12583777ecd points to)
       with:
         files: |
           artifacts/amber_cli-darwin-arm64/amber_cli-darwin-arm64.tar.gz

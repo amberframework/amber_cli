@@ -49,7 +49,29 @@ Homebrew formula pins Amber and Minecart source archives and checksums.
    Slang for a new V2 app.
 3. Verify all release/download links and commands from a clean shell.
 
+## 5. Vision gate
+
+1. Vision gate green on all three platforms before announcing. The
+   `Vision gate` workflow (`.github/workflows/vision-gate.yml`, script
+   `scripts/vision_gate.rb`) runs on `release: published` for macOS arm64,
+   ARM64 Linux, and x86-64 Linux. It generates sqlite, pg, and mysql apps, each
+   with and without `--tls`, with a Post scaffold and a mailer; builds them with
+   `--release --no-debug` only; and proves each links only the OS layer, serves
+   HTTPS over TLS 1.3 and refuses TLS 1.2, holds every database connection over
+   TLS 1.3, and completes a Post round trip. It also checks `amber` and
+   `amber-lsp` from the release archive, `amber`, `amber-lsp` and `minecart` as
+   the pinned Homebrew bottles install them, `crystal-alpha` itself (LLVM's own
+   libraries are a listed known exception), and a `-Duse_pcre2` control that
+   must fail. Push the tap update only after the gate is green.
+2. Re-run it against a new compiler release before adopting that compiler:
+   `gh workflow run vision-gate.yml -R amberframework/amber_cli -f compiler_version=<agent-crystal version> -f tap_commit=<40-hex crimson-knight/homebrew-agent-crystal commit>`.
+   For a new CLI release, also pass `-f cli_tag=vX.Y.Z` and the three
+   `sha256_*` archive values, then commit them as the workflow defaults.
+3. Download each platform artifact (`vision-gate-<target>`) and keep its
+   `gate/summary.md` with the release record.
+
 Do not mark the beta complete if macOS, x86-64 Linux, or ARM64 Linux cannot
-install the CLI and complete the generated web-app and asset smoke. Record a
+install the CLI and complete the generated web-app and asset smoke, or if the
+vision gate is red on any of them. Record a
 Windows CI failure as a failed generated-app release gate; Windows packaging
 remains a separate open item.

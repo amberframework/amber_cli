@@ -11,8 +11,14 @@ PACKAGE_ROOT="$OUTPUT_DIR/package"
 
 test "$VERSION" = "$(awk '/^version:/ { print $2; exit }' shard.yml)"
 test -z "$(git status --porcelain)" || { echo "Commit the reviewed source before packaging it" >&2; exit 1; }
-command -v crystal-alpha >/dev/null 2>&1 || { echo "crystal-alpha is required" >&2; exit 1; }
+command -v crystal-alpha >/dev/null 2>&1 || { echo "crystal-alpha is required (scripts/install_released_crystal_alpha.sh)" >&2; exit 1; }
+# The release workflow builds with agent-crystal 1.22.3-incremental-8_2; a stock
+# Crystal links C libraries the archives must not carry.
+# scripts/build_release_binaries.sh refuses any other keg.
+export COMPILER_VERSION="${COMPILER_VERSION:-1.22.3-incremental-8_2}"
 test -s shard.lock
+# Minecart asks this compiler for its version; agent-crystal installs no `crystal`.
+export CRYSTAL="${CRYSTAL:-crystal-alpha}"
 export CRYSTAL_CACHE_DIR="$PWD/.crystal-cache"
 
 echo "Building Amber CLI v${VERSION}"
@@ -22,7 +28,6 @@ mkdir -p "$BUILD_DIR" "$PACKAGE_ROOT/share/amber_cli/api"
 
 OS=$(uname -s | tr '[:upper:]' '[:lower:]')
 ARCH=$(uname -m)
-PLATFORM_FLAG=""
 
 case "$OS" in
   darwin)
@@ -42,7 +47,6 @@ case "$OS" in
         exit 1
         ;;
     esac
-    PLATFORM_FLAG="--static"
     CHECKSUM_CMD=(sha256sum)
     ;;
   *)
@@ -53,26 +57,21 @@ esac
 
 echo "Building for target: $TARGET"
 
-echo "Installing dependencies..."
-if command -v minecart >/dev/null 2>&1; then
-  minecart install --frozen --production --skip-ai-docs
-else
+# The release recipe, shared with the release workflow and the vision gate.
+if ! command -v minecart >/dev/null 2>&1; then
   command -v shards-alpha >/dev/null 2>&1 || { echo "minecart or shards-alpha is required" >&2; exit 1; }
-  shards-alpha install --production --frozen
+  export MINECART=shards-alpha
 fi
+bash scripts/build_release_binaries.sh "$BUILD_DIR"
 
-echo "Compiling amber..."
-if [ -n "$PLATFORM_FLAG" ]; then
-  crystal-alpha build src/amber_cli.cr -o "$BUILD_DIR/amber" --release "$PLATFORM_FLAG"
-else
-  crystal-alpha build src/amber_cli.cr -o "$BUILD_DIR/amber" --release
-fi
-
-echo "Compiling amber-lsp..."
-if [ -n "$PLATFORM_FLAG" ]; then
-  crystal-alpha build src/amber_lsp.cr -o "$BUILD_DIR/amber-lsp" --release "$PLATFORM_FLAG"
-else
-  crystal-alpha build src/amber_lsp.cr -o "$BUILD_DIR/amber-lsp" --release
+echo "Checking linkage..."
+ruby scripts/vision_gate/linkage.rb --kind tool "$BUILD_DIR/amber"
+ruby scripts/vision_gate/linkage.rb --kind tool "$BUILD_DIR/amber-lsp"
+if [ "$OS" = linux ]; then
+  if readelf -d "$BUILD_DIR/amber" "$BUILD_DIR/amber-lsp" | grep -E 'RPATH|RUNPATH'; then
+    echo "a release binary carries a library search path" >&2
+    exit 1
+  fi
 fi
 
 "$BUILD_DIR/amber" --version
