@@ -306,3 +306,122 @@ jobs:
 
     - name: Check what the generated app links
       run: scripts/check_generated_app_linkage.sh ./amber "$RUNNER_TEMP/generated-app-linkage"
+
+  # `amber new my_game --type game` writes a game that builds and holds the
+  # Amber Game Kit's budget on GitHub's macos-26 arm64 runner, as the kit's own
+  # sample game does. The kit's toolchain action runs from a checkout of the kit
+  # at the generator's pin (it reads toolchain.lock.json and tooling/ from the
+  # workspace root), so amber_cli is checked out beside it in amber_cli/.
+  generated-game:
+    name: Generated game build, 3-minute playtest, budget (hosted)
+    runs-on: macos-26
+    timeout-minutes: 60
+
+    steps:
+    - name: Check out the Amber Game Kit at the generator's pin
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        repository: amberframework/amber_game_kit
+        ref: 5b03a7382d9ec97afbf90a6eabe683116fa573f2
+        persist-credentials: false
+
+    - name: Check out amber_cli
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        path: amber_cli
+        persist-credentials: false
+
+    - name: The kit checkout is the commit the generator pins
+      run: |
+        set -euo pipefail
+        generator=amber_cli/src/amber_cli/generators/game_app.cr
+        pinned="$(/usr/bin/ruby -e 'puts File.read(ARGV[0])[/KIT_COMMIT\s+= "(\h{40})"/, 1]' "$generator")"
+        checked_out="$(git rev-parse HEAD)"
+        echo "generator pins $pinned; checked out $checked_out"
+        test -n "$pinned" && test "$pinned" = "$checked_out"
+        grep -q "amber_game_kit/.github/actions/kit-toolchain@$pinned" amber_cli/.github/workflows/ci.yml
+
+    - name: Install the kit's pinned toolchain
+      uses: amberframework/amber_game_kit/.github/actions/kit-toolchain@5b03a7382d9ec97afbf90a6eabe683116fa573f2
+
+    - name: The embedded sample game matches the kit's release tarball (sha256-checked)
+      run: |
+        set -euo pipefail
+        generator=amber_cli/src/amber_cli/generators/game_app.cr
+        tag="$(/usr/bin/ruby -e 'puts File.read(ARGV[0])[/KIT_RELEASE_TAG = "(v[\d.]+)"/, 1]' "$generator")"
+        sha256="$(/usr/bin/ruby -e 'puts File.read(ARGV[0])[/KIT_TARBALL_SHA256 = "(\h{64})"/, 1]' "$generator")"
+        version="${tag#v}"
+        archive="$RUNNER_TEMP/amber_game_kit-$version.tar.gz"
+        curl -fsSL --retry 3 -o "$archive" \
+          "https://github.com/amberframework/amber_game_kit/releases/download/$tag/amber_game_kit-$version.tar.gz"
+        echo "$sha256  $archive" | shasum -a 256 -c -
+        mkdir -p "$RUNNER_TEMP/kit_release"
+        tar -xzf "$archive" -C "$RUNNER_TEMP/kit_release"
+        release_game="$RUNNER_TEMP/kit_release/amber_game_kit-$version/sample_game"
+        # The generator writes these itself: both manifests, both locks, the relay/public link.
+        rm "$release_game/shard.yml" "$release_game/shard.lock" "$release_game/relay/shard.yml" \
+          "$release_game/relay/shard.lock" "$release_game/relay/public/sample_game"
+        diff -r "$release_game" amber_cli/src/amber_cli/templates/game/sample_game
+
+    - name: Build amber from this pull request with crystal-alpha
+      working-directory: amber_cli
+      run: |
+        minecart install --frozen --skip-ai-docs
+        crystal-alpha build src/amber_cli.cr -Dwithout_openssl --no-debug -o "$RUNNER_TEMP/amber"
+
+    - name: amber new my_game --type game
+      working-directory: ${{ runner.temp }}
+      run: ./amber new my_game --type game --skip-agent-setup
+
+    - name: First run, build only (frozen installs, wasm, page modules, relay)
+      working-directory: ${{ runner.temp }}/my_game
+      run: /usr/bin/ruby tooling/first_run.rb --build-only
+
+    - name: First run serves the game at the printed link
+      working-directory: ${{ runner.temp }}/my_game
+      run: |
+        set -euo pipefail
+        mkdir -p build
+        /usr/bin/ruby tooling/first_run.rb > build/first_run.log 2>&1 &
+        first_run=$!
+        for attempt in $(seq 1 120); do
+          grep -q "Press Control-C" build/first_run.log && break
+          kill -0 "$first_run" 2>/dev/null || { cat build/first_run.log; exit 1; }
+          sleep 1
+        done
+        cat build/first_run.log
+        curl -fsS -o /dev/null -w "GET http://127.0.0.1:4232/my_game/ -> %{http_code}\n" http://127.0.0.1:4232/my_game/
+        kill -INT "$first_run"
+        wait "$first_run" || true
+        # Control-C stops the relay too, so the playtest below can serve on its port.
+        for attempt in $(seq 1 10); do
+          curl -s -o /dev/null http://127.0.0.1:4232/my_game/ || exit 0
+          sleep 1
+        done
+        echo "the relay still answers after first_run stopped"; exit 1
+
+    - name: 3-minute playtest and budget check (one rerun on a miss)
+      working-directory: ${{ runner.temp }}/my_game
+      run: |
+        set +e
+        for attempt in 1 2; do
+          /usr/bin/ruby lib/amber_game_kit/tooling/playtest.rb --minutes 3 --runner hosted --run "hosted-3m-$attempt" --serve
+          played=$?
+          /usr/bin/ruby lib/amber_game_kit/tooling/hosted_runner_calibration.rb report "build/playtest/hosted-3m-$attempt.json" --label "attempt $attempt" || true
+          if [ "$played" -eq 0 ] && /usr/bin/ruby lib/amber_game_kit/tooling/budget_check.rb "build/playtest/hosted-3m-$attempt.json" --runner hosted; then
+            exit 0
+          fi
+          echo "attempt $attempt missed; the kit's CI allows one automatic rerun"
+        done
+        exit 1
+
+    - name: Keep the playtest runs and logs
+      if: always()
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+      with:
+        name: generated-game-playtest
+        path: |
+          ${{ runner.temp }}/my_game/build/playtest/
+          ${{ runner.temp }}/my_game/build/serve.log
+          ${{ runner.temp }}/my_game/build/first_run.log
+        if-no-files-found: ignore
