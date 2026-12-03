@@ -183,5 +183,57 @@ describe AmberCLI::Generators::GameApp do
         end
       end
     end
+
+    it "describes the accepted name forms in the refusal" do
+      expect_raises(AmberCLI::Generators::GameApp::InvalidGameName, /MyGame becomes my_game/) do
+        AmberCLI::Generators::GameApp::GameIdentity.from_project_name("2fast")
+      end
+    end
+
+    it "refuses a name whose module is a standard library type, naming the clash" do
+      {"time" => "Time", "process" => "Process", "random" => "Random"}.each do |project_name, constant_name|
+        error = expect_raises(AmberCLI::Generators::GameApp::InvalidGameName) do
+          AmberCLI::Generators::GameApp::GameIdentity.from_project_name(project_name)
+        end
+        message = error.message.to_s
+        message.should contain("#{constant_name} is already a top-level Crystal type")
+        message.should contain("such as #{project_name}_game")
+      end
+    end
+
+    it "refuses a name whose relay module is already a top-level type" do
+      expect_raises(AmberCLI::Generators::GameApp::InvalidGameName, /AmberGameKitRelay|AmberGameKit/) do
+        AmberCLI::Generators::GameApp::GameIdentity.from_project_name("amber_game_kit")
+      end
+    end
+
+    it "refuses a name whose page global the browser already defines, naming the clash" do
+      {"window", "performance"}.each do |project_name|
+        expect_raises(AmberCLI::Generators::GameApp::InvalidGameName, /window\.#{project_name} is a browser page global/) do
+          AmberCLI::Generators::GameApp::GameIdentity.from_project_name(project_name)
+        end
+      end
+    end
+
+    it "accepts json, whose module Json clashes with nothing" do
+      AmberCLI::Generators::GameApp::GameIdentity.from_project_name("json").pascal_name.should eq("Json")
+    end
+
+    it "accepts a name that clashes with nothing" do
+      AmberCLI::Generators::GameApp::GameIdentity.from_project_name("time_trial").pascal_name.should eq("TimeTrial")
+    end
+
+    it "renames the kit's lowercase prose to plain game" do
+      identity = AmberCLI::Generators::GameApp::GameIdentity.from_project_name("space_race")
+
+      identity.rename("# The sample game's relay").should eq("# The game's relay")
+      identity.rename("<title>Sample Game</title>").should eq("<title>Space Race</title>")
+    end
+
+    it "builds its replacement table and pattern once" do
+      identity = AmberCLI::Generators::GameApp::GameIdentity.from_project_name("space_race")
+
+      identity.replacements.should be(identity.replacements)
+    end
   end
 end

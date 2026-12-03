@@ -113,12 +113,34 @@ module AmberCLI::Generators
     # Paths written executable.
     LIST_OF_EXECUTABLE_PATHS = ["tooling/first_run.rb"]
 
-    # Names a game cannot take: they clash with the shards it requires or with
-    # the spec framework.
-    LIST_OF_RESERVED_NAMES = %w[amber amber_game_kit spec json log]
+    # Every top-level constant the compiler knows while it builds amber_cli: the
+    # standard library's types and modules (Time, Process, Random, ...). A game's
+    # rules module `<Pascal>` and its relay module `<Pascal>Relay` sit at the top
+    # level, so a name that reuses one of these either fails to compile
+    # ("Time is not a module, it's a struct") or reopens a stdlib module.
+    LIST_OF_COMPILER_TOP_LEVEL_CONSTANTS = {{ @top_level.constants.map(&.stringify) }}
+
+    # Top-level constants a game loads that amber_cli does not: the shards the
+    # game requires and stdlib modules outside amber_cli's own requires.
+    LIST_OF_GAME_TOP_LEVEL_CONSTANTS = %w[
+      Amber AmberGameKit Spec Log JSON YAML HTTP URI XML CSV ECR UUID Base64 Digest Crypto OpenSSL
+      Compress Socket OptionParser WebSocket Benchmark Colorize Termios Semantic SemanticVersion
+    ]
+
+    # Browser globals the page would replace with `window.<camelName> = {...}`
+    # (some are read-only and throw in a module's strict mode; others are what
+    # the kit's probe, logging and invite code use).
+    LIST_OF_RESERVED_PAGE_GLOBALS = %w[
+      window document location top self parent frames name length history navigator performance
+      console crypto origin status event screen opener closed external globalThis amberGameKitProbe
+    ]
+
+    # Raised when the game cannot be written; the message says why and what to do.
+    class GenerationRefused < Exception
+    end
 
     # Raised for a project name the game cannot carry.
-    class InvalidGameName < Exception
+    class InvalidGameName < GenerationRefused
     end
 
     # The new game's name in each spelling the sample game's files use.
@@ -128,21 +150,34 @@ module AmberCLI::Generators
       getter camel_name : String
       getter kebab_name : String
       getter title : String
+      # Sample-game spelling => this game's spelling, built once.
+      getter replacements : Hash(String, String)
+
+      @replacement_pattern : Regex
 
       # Answers the identity for a project name such as `my_game`, `my-game` or
-      # `MyGame`; raises `InvalidGameName` for one a Crystal module, a shard and
-      # a URL path cannot all carry.
+      # `MyGame`; raises `InvalidGameName`, naming the clash, for one that a
+      # Crystal module, a shard, a URL path and a page global cannot all carry.
       def self.from_project_name(project_name : String) : GameIdentity
         snake_name = project_name.underscore.tr("-", "_")
         unless snake_name.matches?(/\A[a-z][a-z0-9]*(_[a-z0-9]+)*\z/)
-          raise InvalidGameName.new("'#{project_name}' cannot name a game: use lowercase letters, digits and " \
-                                    "single underscores or dashes, starting with a letter (for example my_game)")
+          raise InvalidGameName.new("'#{project_name}' cannot name a game: use letters, digits and single " \
+                                    "underscores or dashes, starting with a letter (my_game, my-game and " \
+                                    "MyGame all work; MyGame becomes my_game)")
         end
-        if LIST_OF_RESERVED_NAMES.includes?(snake_name)
-          raise InvalidGameName.new("'#{project_name}' cannot name a game: it clashes with the #{snake_name} " \
-                                    "the game requires; pick another name")
+        identity = new(snake_name)
+        if clash = identity.top_level_clash
+          raise InvalidGameName.new("'#{project_name}' cannot name a game: #{clash} is already a top-level " \
+                                    "Crystal type (standard library or a shard the game requires), so the " \
+                                    "game's module would clash with it; pick another name such as " \
+                                    "#{snake_name}_game")
         end
-        new(snake_name)
+        if LIST_OF_RESERVED_PAGE_GLOBALS.includes?(identity.camel_name)
+          raise InvalidGameName.new("'#{project_name}' cannot name a game: window.#{identity.camel_name} is a " \
+                                    "browser page global the game's page would replace; pick another name such " \
+                                    "as #{snake_name}_game")
+        end
+        identity
       end
 
       def initialize(@snake_name : String)
@@ -151,37 +186,50 @@ module AmberCLI::Generators
         @camel_name = list_of_words.first + list_of_words.skip(1).map(&.capitalize).join
         @kebab_name = list_of_words.join('-')
         @title = list_of_words.map(&.capitalize).join(' ')
-      end
-
-      # Sample-game spelling => this game's spelling. The rules prefix appears
-      # only quoted (`prefix: "sample"`), so it is matched with its quotes.
-      def replacements : Hash(String, String)
-        {
-          "SampleGame"   => pascal_name,
-          "sampleGame"   => camel_name,
-          "sample_game"  => snake_name,
-          "sample-game"  => kebab_name,
-          "Sample Game"  => title,
-          "sample game"  => title,
-          "\"sample\""   => "\"#{snake_name}\"",
+        # The rules prefix appears only quoted (`prefix: "sample"`), so it is
+        # matched with its quotes; lowercase prose ("the sample game's relay")
+        # reads as plain "game".
+        @replacements = {
+          "SampleGame"   => @pascal_name,
+          "sampleGame"   => @camel_name,
+          "sample_game"  => @snake_name,
+          "sample-game"  => @kebab_name,
+          "Sample Game"  => @title,
+          "sample game"  => "game",
+          "\"sample\""   => "\"#{@snake_name}\"",
           "../tooling/"  => "lib/amber_game_kit/tooling/",
           "@kit_commit@" => KIT_COMMIT,
         }
+        @replacement_pattern = Regex.union(@replacements.keys)
+      end
+
+      # The top-level constant the game's rules module or relay module would
+      # reuse, if any.
+      def top_level_clash : String?
+        {pascal_name, "#{pascal_name}Relay"}.find do |module_name|
+          LIST_OF_COMPILER_TOP_LEVEL_CONSTANTS.includes?(module_name) ||
+            LIST_OF_GAME_TOP_LEVEL_CONSTANTS.includes?(module_name)
+        end
       end
 
       # Answers *text* with every sample-game spelling replaced in one pass,
       # so a name that contains "sample" is never renamed twice.
       def rename(text : String) : String
-        table = replacements
-        text.gsub(Regex.union(table.keys)) { |found| table[found] }
+        text.gsub(@replacement_pattern) { |found| @replacements[found] }
       end
     end
 
     getter path : String
     getter identity : GameIdentity
 
+    # Raises `InvalidGameName` for a name the game cannot carry and
+    # `GenerationRefused` for a *path* that already holds files, before anything
+    # is written.
     def initialize(@path : String, project_name : String)
       @identity = GameIdentity.from_project_name(project_name)
+      if Dir.exists?(@path) && !Dir.empty?(@path)
+        raise GenerationRefused.new("#{@path} already exists and is not empty; a game starts in a new or empty directory.")
+      end
     end
 
     def generate : Nil
