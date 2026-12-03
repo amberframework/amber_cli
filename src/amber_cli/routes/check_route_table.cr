@@ -55,7 +55,7 @@ module AmberCLI::Routes
         if ARGV.includes?("--json")
           STDOUT.puts report.to_json
         else
-          report.print_text(STDOUT)
+          report.print_text(STDOUT, relative_to: Dir.current)
         end
         exit report.exit_status
 
