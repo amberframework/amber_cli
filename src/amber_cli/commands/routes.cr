@@ -15,9 +15,11 @@ require "./build"
 # ## Options
 # - `--json` - Output routes in JSON format
 # - `--filter` - Filter routes by pattern
-# - `--check` - Audit the compiled route table for duplicate, shadowed and
-#   dropped routes (exit 1) and for ambiguous overlaps, redundant HEAD or
-#   OPTIONS routes and ignored parameter rules (warnings)
+# - `--check` - Audit the compiled route table. Exits 1 on a route no request
+#   reaches (a duplicate, a shadowed route, a route with two globs, a route a
+#   later glob replaced, or a parameter rule that accepts no segment), and 2
+#   when the audit could not build or run. Ambiguous overlaps, redundant HEAD
+#   or OPTIONS routes and ignored parameter rules are warnings.
 #
 # ## Examples
 # ```
@@ -65,7 +67,7 @@ module AmberCLI::Commands
         @json_output = true
       end
 
-      option_parser.on("--check", "Audit the compiled route table; exit 1 on a duplicate, shadowed or dropped route") do
+      option_parser.on("--check", "Audit the compiled route table; exit 1 when a route can never be reached, 2 when the audit could not run") do
         @parsed_options["check"] = true
         @checks_route_table = true
       end
@@ -103,12 +105,18 @@ module AmberCLI::Commands
     # line-by-line listing below cannot: resources, namespaces, constraint
     # blocks and the order routes are drawn in.
     private def run_route_audit : Nil
-      entry_point = AmberCLI::Commands::BuildCommand.new("build").entry_point
-      status = AmberCLI::Routes::CheckRouteTable.new(Dir.current, entry_point, Amber::CLI.crystal_compiler_command, json_output).perform
+      status = AmberCLI::Routes::CheckRouteTable.new(Dir.current, audited_entry_point, Amber::CLI.crystal_compiler_command, json_output).perform
       exit status unless status == 0
     rescue ex : AmberCLI::Routes::RouteAuditBuildError
-      error ex.message || "The route audit could not run."
+      # Standard error, so `--check --json` keeps standard output pure JSON.
+      STDERR.puts "Error: #{ex.message || "The route audit could not run."}".colorize.red
       exit AmberCLI::Routes::CheckRouteTable::COULD_NOT_RUN_STATUS
+    end
+
+    private def audited_entry_point : String
+      AmberCLI::Commands::BuildCommand.new("build").entry_point
+    rescue ex : YAML::ParseException
+      raise AmberCLI::Routes::RouteAuditBuildError.new("Could not read the entry point from shard.yml: #{ex.message}")
     end
 
     private def parse_routes

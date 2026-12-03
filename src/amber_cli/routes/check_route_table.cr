@@ -31,23 +31,27 @@ module AmberCLI::Routes
     # not 1, because a program that crashes while loading the app exits 1.
     PROGRAM_ROUTE_ERRORS_STATUS = 3
 
+    # This run's own folder under `PROGRAM_DIRECTORY`, so two runs at once
+    # never share a program or binary. Removed when the run ends.
+    getter program_directory : String
+
     def initialize(@app_root : String, @entry_point : String, @compiler_command : String, @json_output : Bool)
+      @program_directory = File.join(@app_root, PROGRAM_DIRECTORY, "run-#{Random::Secure.hex(6)}")
     end
 
     # Builds and runs the audit program, and returns the command's exit
     # status: 0 for a clean table, 1 when it holds an error. Raises
-    # `RouteAuditBuildError` when the program could not be built or run.
+    # `RouteAuditBuildError`, and nothing else, when the program could not be
+    # written, built or run.
     def perform : Int32
-      program_directory = File.join(@app_root, PROGRAM_DIRECTORY)
-      Dir.mkdir_p(program_directory)
-      program_path = File.join(program_directory, "route_audit.cr")
-      binary_path = File.join(program_directory, "route_audit")
-      File.write(program_path, program_source)
+      program_path = File.join(@program_directory, "route_audit.cr")
+      binary_path = File.join(@program_directory, "route_audit")
 
+      write_program(program_path)
       build_program(program_path, binary_path)
-      list_of_arguments = @json_output ? ["--json"] : [] of String
-      status = Process.run(binary_path, list_of_arguments, output: :inherit, error: :inherit, chdir: @app_root)
-      status_for(status.exit_code?)
+      status_for(run_program(binary_path))
+    ensure
+      remove_program_directory
     end
 
     # Maps the audit program's exit to the command's: 0 stays 0,
@@ -66,7 +70,7 @@ module AmberCLI::Routes
     end
 
     # The audit program: the entry point's requires, rewritten to reach the
-    # same files from `PROGRAM_DIRECTORY`, then the audit.
+    # same files from `#program_directory`, then the audit.
     def program_source : String
       String.build do |io|
         io << "# Written by `amber routes --check`; rebuilt on every run.\n"
@@ -87,24 +91,49 @@ module AmberCLI::Routes
     end
 
     # The entry point's top-level `require` lines, with relative paths
-    # rewritten from the entry point's folder to `PROGRAM_DIRECTORY`.
+    # rewritten from the entry point's folder to `#program_directory`.
     def list_of_entry_point_requires : Array(String)
       entry_point_path = File.join(@app_root, @entry_point)
       entry_point_directory = File.dirname(entry_point_path)
-      program_directory = File.join(@app_root, PROGRAM_DIRECTORY)
+
+      unless File.file?(entry_point_path)
+        raise RouteAuditBuildError.new("There is no entry point at #{@entry_point}. Run `amber routes --check` in the app's root folder, the one that holds shard.yml.")
+      end
 
       File.read_lines(entry_point_path).compact_map do |line|
         if required = line.match(/\Arequire\s+"([^"]+)"/)
           required_path = required[1]
           if required_path.starts_with?('.')
             absolute = File.expand_path(required_path, entry_point_directory)
-            relative = Path[absolute].relative_to(program_directory).to_s
+            relative = Path[absolute].relative_to(@program_directory).to_s
             "require \"#{relative.starts_with?('.') ? relative : "./#{relative}"}\""
           else
             "require \"#{required_path}\""
           end
         end
       end
+    end
+
+    private def write_program(program_path : String) : Nil
+      source = program_source
+      Dir.mkdir_p(@program_directory)
+      File.write(program_path, source)
+    rescue ex : File::Error | IO::Error
+      raise RouteAuditBuildError.new("Could not write the route audit program to #{PROGRAM_DIRECTORY}: #{ex.message}")
+    end
+
+    private def remove_program_directory : Nil
+      FileUtils.rm_rf(@program_directory)
+    rescue File::Error
+      # Left behind under tmp/, which generated apps ignore.
+    end
+
+    # Returns the program's exit code, or `nil` when a signal stopped it.
+    private def run_program(binary_path : String) : Int32?
+      list_of_arguments = @json_output ? ["--json"] : [] of String
+      Process.run(binary_path, list_of_arguments, output: :inherit, error: :inherit, chdir: @app_root).exit_code?
+    rescue ex : File::Error | IO::Error
+      raise RouteAuditBuildError.new("Could not start the route audit program: #{ex.message}")
     end
 
     private def build_program(program_path : String, binary_path : String) : Nil

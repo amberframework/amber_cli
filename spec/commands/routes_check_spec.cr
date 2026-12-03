@@ -26,9 +26,9 @@ describe AmberCLI::Routes::CheckRouteTable do
         check = AmberCLI::Routes::CheckRouteTable.new(root, "src/pet_tracker.cr", "crystal-alpha", json_output: false)
 
         check.list_of_entry_point_requires.should eq [
-          %(require "../../config/*"),
-          %(require "../../src/controllers/application_controller"),
-          %(require "../../src/controllers/**"),
+          %(require "../../../config/*"),
+          %(require "../../../src/controllers/application_controller"),
+          %(require "../../../src/controllers/**"),
           %(require "amber"),
         ]
       end
@@ -57,7 +57,33 @@ describe AmberCLI::Routes::CheckRouteTable do
 
         error = expect_raises(AmberCLI::Routes::RouteAuditBuildError) { check.perform }
         error.message.to_s.should contain "2.0.0-beta.18"
+        Dir.exists?(check.program_directory).should be_false
       end
+    end
+
+    it "says it could not run when the entry point is missing" do
+      with_app_root do |root|
+        check = AmberCLI::Routes::CheckRouteTable.new(root, "src/elsewhere.cr", "crystal-alpha", json_output: false)
+
+        expect_raises(AmberCLI::Routes::RouteAuditBuildError, /no entry point at src\/elsewhere.cr/) { check.perform }
+      end
+    end
+
+    it "says it could not run when it cannot write its program" do
+      with_app_root do |root|
+        File.write(File.join(root, "tmp"), "a file where the tmp folder would go")
+        check = AmberCLI::Routes::CheckRouteTable.new(root, "src/pet_tracker.cr", "crystal-alpha", json_output: false)
+
+        expect_raises(AmberCLI::Routes::RouteAuditBuildError, /Could not write the route audit program/) { check.perform }
+      end
+    end
+
+    it "gives each run its own folder" do
+      first = AmberCLI::Routes::CheckRouteTable.new("/app", "src/app.cr", "crystal-alpha", json_output: false)
+      second = AmberCLI::Routes::CheckRouteTable.new("/app", "src/app.cr", "crystal-alpha", json_output: false)
+
+      first.program_directory.should start_with "/app/tmp/amber_route_audit/run-"
+      first.program_directory.should_not eq second.program_directory
     end
   end
 end
