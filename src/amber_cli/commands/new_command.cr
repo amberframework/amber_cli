@@ -209,17 +209,33 @@ module AmberCLI::Commands
       setup_project_agent_loop(full_path_name)
     end
 
-    private def execute_game(full_path_name : String, project_name : String)
-      if Dir.exists?(full_path_name) && !Dir.empty?(full_path_name)
-        error "#{full_path_name} already exists and is not empty; a game starts in a new or empty directory."
-        exit(1)
-      end
+    # The options given that only a web app uses, as typed, so `--type game`
+    # can say it leaves them out.
+    def list_of_options_the_game_ignores : Array(String)
+      list_of_options = [] of String
+      list_of_options << "-d #{database}" if @parsed_options.has_key?("database")
+      list_of_options << "--tls" if @parsed_options.has_key?("tls")
+      list_of_options << "--no-deps" if @parsed_options.has_key?("no_deps")
+      list_of_options
+    end
 
+    # Prints why the command cannot go on and exits 1.
+    protected def refuse(message : String) : NoReturn
+      error message
+      exit(1)
+    end
+
+    private def execute_game(full_path_name : String, project_name : String)
       begin
         generator = AmberCLI::Generators::GameApp.new(full_path_name, project_name)
-      rescue invalid_name : AmberCLI::Generators::GameApp::InvalidGameName
-        error invalid_name.message.to_s
-        exit(1)
+      rescue refusal : AmberCLI::Generators::GameApp::GenerationRefused
+        refuse(refusal.message.to_s)
+      end
+
+      list_of_ignored_options = list_of_options_the_game_ignores
+      unless list_of_ignored_options.empty?
+        warning "--type game ignores #{list_of_ignored_options.join(", ")}: a game has no database or TLS " \
+                "listener of its own, and tooling/first_run.rb installs its shards."
       end
 
       info "Creating new co-op browser game: #{generator.identity.snake_name}"
