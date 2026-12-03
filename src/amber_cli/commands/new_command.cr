@@ -1032,11 +1032,11 @@ SPEC
       write_text(File.join(path, "spec/controllers/home_controller_spec.cr"), spec_content)
     end
 
-    # The CI gate `amber routes --check` also runs: the spec fails when a
-    # route is a duplicate, is shadowed by an earlier route, or was dropped
-    # from the router's tree. It is pending on an Amber without the audit.
-    private def create_route_table_spec(path : String)
-      spec_content = <<-SPEC
+    # The CI gate `amber routes --check` also runs, as a spec in the new
+    # app: it fails when a route is a duplicate, is shadowed by earlier
+    # routes, or never matches. It is pending on an Amber without the audit.
+    def self.route_table_spec_content : String
+      <<-SPEC
 require "./spec_helper"
 
 # Every route here can be reached: none repeats an earlier route, none is
@@ -1054,8 +1054,10 @@ describe "Route table" do
   {% end %}
 end
 SPEC
+    end
 
-      write_text(File.join(path, "spec/route_table_spec.cr"), spec_content)
+    private def create_route_table_spec(path : String)
+      write_text(File.join(path, "spec/route_table_spec.cr"), NewCommand.route_table_spec_content)
     end
 
     private def create_seeds_file(path : String)

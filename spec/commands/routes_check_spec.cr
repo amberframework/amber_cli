@@ -42,7 +42,7 @@ describe AmberCLI::Routes::CheckRouteTable do
 
         source.should_not contain "Amber::Server.start"
         source.should contain "Amber::Router::RouteAudit::AuditRouteTable.new(Amber::Server.router).perform"
-        source.should contain "exit report.exit_status"
+        source.should contain "exit(report.has_errors? ? 3 : 0)"
       end
     end
   end
@@ -51,7 +51,7 @@ describe AmberCLI::Routes::CheckRouteTable do
     it "says which Amber it needs when the app's Amber has no route audit" do
       with_app_root do |root|
         compiler = File.join(root, "fake_compiler")
-        File.write(compiler, "#!/bin/sh\necho \"Error: undefined constant Amber::Router::RouteAudit\"\nexit 1\n")
+        File.write(compiler, "#!/bin/sh\necho \"Error: undefined constant Amber::Router::RouteAudit::AuditRouteTable\"\nexit 1\n")
         File.chmod(compiler, 0o755)
         check = AmberCLI::Routes::CheckRouteTable.new(root, "src/pet_tracker.cr", compiler, json_output: false)
 
@@ -62,10 +62,33 @@ describe AmberCLI::Routes::CheckRouteTable do
   end
 end
 
+describe "AmberCLI::Routes::CheckRouteTable#status_for" do
+  check = AmberCLI::Routes::CheckRouteTable.new("/app", "src/app.cr", "crystal-alpha", json_output: false)
+
+  it "keeps a clean table at 0 and reports route errors as 1" do
+    check.status_for(0).should eq 0
+    check.status_for(AmberCLI::Routes::CheckRouteTable::PROGRAM_ROUTE_ERRORS_STATUS).should eq 1
+  end
+
+  it "treats a crash while loading the app as could-not-run, not as route errors" do
+    expect_raises(AmberCLI::Routes::RouteAuditBuildError, /failed while loading the app/) { check.status_for(1) }
+    expect_raises(AmberCLI::Routes::RouteAuditBuildError, /stopped by a signal/) { check.status_for(nil) }
+  end
+end
+
+describe "AmberCLI::Routes::CheckRouteTable with no compiler" do
+  it "says it could not start the compiler" do
+    with_app_root do |root|
+      check = AmberCLI::Routes::CheckRouteTable.new(root, "src/pet_tracker.cr", File.join(root, "no_such_compiler"), json_output: false)
+      expect_raises(AmberCLI::Routes::RouteAuditBuildError, /Could not start the compiler/) { check.perform }
+    end
+  end
+end
+
 describe AmberCLI::Commands::RoutesCommand do
   it "accepts --check" do
     command = AmberCLI::Commands::RoutesCommand.new("routes")
     command.option_parser.parse(["--check"])
-    command.check_route_table?.should be_true
+    command.checks_route_table?.should be_true
   end
 end

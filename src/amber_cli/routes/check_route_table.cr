@@ -24,11 +24,19 @@ module AmberCLI::Routes
     # Exit status when the program could not be built or run.
     COULD_NOT_RUN_STATUS = 2
 
+    # Exit status when the route table holds an error.
+    ROUTE_ERRORS_STATUS = 1
+
+    # What the audit program exits with when the table holds an error. It is
+    # not 1, because a program that crashes while loading the app exits 1.
+    PROGRAM_ROUTE_ERRORS_STATUS = 3
+
     def initialize(@app_root : String, @entry_point : String, @compiler_command : String, @json_output : Bool)
     end
 
-    # Builds and runs the audit program, and returns its exit status: 0 for a
-    # clean table, 1 when it holds an error, 2 when it could not run.
+    # Builds and runs the audit program, and returns the command's exit
+    # status: 0 for a clean table, 1 when it holds an error. Raises
+    # `RouteAuditBuildError` when the program could not be built or run.
     def perform : Int32
       program_directory = File.join(@app_root, PROGRAM_DIRECTORY)
       Dir.mkdir_p(program_directory)
@@ -39,7 +47,22 @@ module AmberCLI::Routes
       build_program(program_path, binary_path)
       list_of_arguments = @json_output ? ["--json"] : [] of String
       status = Process.run(binary_path, list_of_arguments, output: :inherit, error: :inherit, chdir: @app_root)
-      status.exit_code
+      status_for(status.exit_code?)
+    end
+
+    # Maps the audit program's exit to the command's: 0 stays 0,
+    # `PROGRAM_ROUTE_ERRORS_STATUS` becomes 1, and anything else (the app
+    # raised while loading, or the program was killed) raises, so it ends
+    # as `COULD_NOT_RUN_STATUS`.
+    def status_for(program_exit_code : Int32?) : Int32
+      case program_exit_code
+      when 0                           then 0
+      when PROGRAM_ROUTE_ERRORS_STATUS then ROUTE_ERRORS_STATUS
+      when nil
+        raise RouteAuditBuildError.new("The route audit program was stopped by a signal before it finished.")
+      else
+        raise RouteAuditBuildError.new("The route audit program failed while loading the app (exit #{program_exit_code}); its error is printed above.")
+      end
     end
 
     # The audit program: the entry point's requires, rewritten to reach the
@@ -57,7 +80,7 @@ module AmberCLI::Routes
         else
           report.print_text(STDOUT, relative_to: Dir.current)
         end
-        exit report.exit_status
+        exit(report.has_errors? ? #{PROGRAM_ROUTE_ERRORS_STATUS} : 0)
 
         CRYSTAL
       end
@@ -86,12 +109,16 @@ module AmberCLI::Routes
 
     private def build_program(program_path : String, binary_path : String) : Nil
       compiler_output = IO::Memory.new
-      status = Process.run(@compiler_command, ["build", program_path, "-o", binary_path, "--no-debug"],
-        output: compiler_output, error: compiler_output, chdir: @app_root)
+      begin
+        status = Process.run(@compiler_command, ["build", program_path, "-o", binary_path, "--no-debug"],
+          output: compiler_output, error: compiler_output, chdir: @app_root)
+      rescue ex : File::NotFoundError | IO::Error
+        raise RouteAuditBuildError.new("Could not start the compiler `#{@compiler_command}`: #{ex.message}. Install crystal-alpha, or set CRYSTAL to the compiler to use.")
+      end
       return if status.success?
 
       output = compiler_output.to_s
-      if output.includes?("RouteAudit")
+      if output.includes?("undefined constant Amber::Router::RouteAudit")
         raise RouteAuditBuildError.new("This app's Amber has no route audit. `amber routes --check` needs Amber 2.0.0-beta.18 or later; update the amber pin in shard.yml.")
       end
       raise RouteAuditBuildError.new("The route audit program did not build (#{@compiler_command} exit #{status.exit_code}):\n#{output}")

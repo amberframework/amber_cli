@@ -53,7 +53,7 @@ module AmberCLI::Commands
     property current_pipe : String?
     property current_scope : String?
     getter json_output : Bool = false
-    getter? check_route_table : Bool = false
+    getter? checks_route_table : Bool = false
 
     def help_description : String
       "Prints all defined application routes"
@@ -67,7 +67,7 @@ module AmberCLI::Commands
 
       option_parser.on("--check", "Audit the compiled route table; exit 1 on a duplicate, shadowed or dropped route") do
         @parsed_options["check"] = true
-        @check_route_table = true
+        @checks_route_table = true
       end
 
       option_parser.separator ""
@@ -81,7 +81,7 @@ module AmberCLI::Commands
     end
 
     def execute
-      if check_route_table?
+      if checks_route_table?
         run_route_audit
         return
       end
