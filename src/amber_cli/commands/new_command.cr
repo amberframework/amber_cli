@@ -412,6 +412,7 @@ module AmberCLI::Commands
       create_views(path, name)
       create_spec_helper(path, name)
       create_home_controller_spec(path)
+      create_route_table_spec(path)
       create_seeds_file(path)
       create_keep_files(path)
       create_public_files(path)
@@ -1029,6 +1030,32 @@ end
 SPEC
 
       write_text(File.join(path, "spec/controllers/home_controller_spec.cr"), spec_content)
+    end
+
+    # The CI gate `amber routes --check` also runs: the spec fails when a
+    # route is a duplicate, is shadowed by an earlier route, or was dropped
+    # from the router's tree. It is pending on an Amber without the audit.
+    private def create_route_table_spec(path : String)
+      spec_content = <<-SPEC
+require "./spec_helper"
+
+# Every route here can be reached: none repeats an earlier route, none is
+# hidden behind an earlier route that matches all its requests, and none was
+# dropped from the router's tree. `amber routes --check` prints the details.
+describe "Route table" do
+  {% if Amber::Router.has_constant?("RouteAudit") %}
+    it "has no duplicate, shadowed or dropped routes" do
+      report = Amber::Router::RouteAudit::AuditRouteTable.new(Amber::Server.router).perform
+      report.list_of_findings.select(&.error?).map(&.to_s).should eq [] of String
+    end
+  {% else %}
+    pending "has no duplicate, shadowed or dropped routes (needs Amber 2.0.0-beta.18 or later)" do
+    end
+  {% end %}
+end
+SPEC
+
+      write_text(File.join(path, "spec/route_table_spec.cr"), spec_content)
     end
 
     private def create_seeds_file(path : String)

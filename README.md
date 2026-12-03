@@ -218,7 +218,7 @@ build:
 | `amber new APP --type web` | Supported | Create the beta web application |
 | `amber watch` | Supported | Rebuild and restart during development |
 | `amber build` | Supported | Build the release binary with crystal-alpha; `--target-tier` tunes it for a known deploy CPU |
-| `amber routes` | Supported | Inspect application routes |
+| `amber routes` | Supported | Inspect application routes; `--check` fails on duplicate, shadowed or dropped routes (needs Amber 2.0.0-beta.18) |
 | `amber pipelines` | Supported | Inspect configured pipelines |
 | `amber generate` | Mixed | Model, scaffold, migration, and core generators supported; auth and API preview |
 | `amber database` | Supported | Apply, roll back, inspect, redo, and seed the generated database |
