@@ -114,6 +114,9 @@ module AmberCLI::Commands
     end
 
     private def audited_entry_point : String
+      unless File.exists?(Amber::CLI::Config::SHARD_YML)
+        raise AmberCLI::Routes::RouteAuditBuildError.new("There is no shard.yml here. Run `amber routes --check` in the app's root folder, the one that holds shard.yml.")
+      end
       AmberCLI::Commands::BuildCommand.new("build").entry_point
     rescue ex : YAML::ParseException
       raise AmberCLI::Routes::RouteAuditBuildError.new("Could not read the entry point from shard.yml: #{ex.message}")
