@@ -1,6 +1,7 @@
 require "../core/base_command"
 require "../pinned_releases"
 require "../generators/native_app"
+require "../generators/game_app"
 require "../static_assets"
 require "./setup_agent_command"
 require "./check_amber_agent_setup_command"
@@ -10,13 +11,13 @@ require "./check_amber_agent_setup_command"
 #
 # ## Usage
 # ```
-# amber new [app_name] -d [pg | mysql | sqlite] -t ecr --type [web | native] --tls --no-deps
+# amber new [app_name] -d [pg | mysql | sqlite] -t ecr --type [web | native | game] --tls --no-deps
 # ```
 #
 # ## Options
 # - `-d, --database` - Database type (pg, mysql, sqlite)
 # - `-t, --template` - Template language (ECR is the only V2 engine)
-# - `--type` - Application type: web (default) or native (cross-platform desktop/mobile)
+# - `--type` - Application type: web (default), native (cross-platform desktop/mobile) or game (co-op browser game)
 # - `--tls` - Serve HTTPS from the app itself: adds `require "amber/tls"` (TLS 1.3 only, on Beryl; no OpenSSL)
 # - `--no-deps` - Skip dependency installation
 # - `--skip-agent-setup` - Skip Claude Code and Codex hooks
@@ -32,6 +33,9 @@ require "./check_amber_agent_setup_command"
 # # Create a native cross-platform app (macOS, iOS, Android)
 # amber new my_native_app --type native
 #
+# # Create a co-op browser game on the Amber Game Kit
+# amber new my_game --type game
+#
 # # Create a web app that serves HTTPS itself (server.ssl)
 # amber new my_shop --tls
 #
@@ -40,7 +44,7 @@ require "./check_amber_agent_setup_command"
 # ```
 module AmberCLI::Commands
   class NewCommand < AmberCLI::Core::BaseCommand
-    VALID_APP_TYPES = %w[web native]
+    VALID_APP_TYPES = %w[web native game]
     VALID_DATABASES = %w[pg mysql sqlite]
     VALID_TEMPLATES = %w[ecr]
 
@@ -89,7 +93,7 @@ module AmberCLI::Commands
         @template = tmpl
       end
 
-      option_parser.on("--type=TYPE", "Application type: web (default), native (cross-platform)") do |type|
+      option_parser.on("--type=TYPE", "Application type: web (default), native (cross-platform), game (co-op browser game)") do |type|
         unless VALID_APP_TYPES.includes?(type)
           error "Invalid app type '#{type}'. Valid types: #{VALID_APP_TYPES.join(", ")}"
           exit(1)
@@ -126,12 +130,16 @@ module AmberCLI::Commands
       option_parser.separator "  native  Preview: cross-platform native app (macOS, iOS, Android)"
       option_parser.separator "          Uses Asset Pipeline UI, FSDD process managers,"
       option_parser.separator "          crystal-audio, and platform build scripts."
+      option_parser.separator "  game    Co-op browser game on the Amber Game Kit: Crystal rules in"
+      option_parser.separator "          WebAssembly, an Amber V2 relay, invites, device saves,"
+      option_parser.separator "          a performance budget and a 3-minute playtest."
       option_parser.separator ""
       option_parser.separator "Examples:"
       option_parser.separator "  amber new my_app"
       option_parser.separator "  amber new my_app -d mysql -t ecr"
       option_parser.separator "  amber new my_shop --tls"
       option_parser.separator "  amber new my_native_app --type native"
+      option_parser.separator "  amber new my_game --type game"
       option_parser.separator "  amber new . -d sqlite"
     end
 
@@ -162,6 +170,8 @@ module AmberCLI::Commands
 
       if app_type == "native"
         execute_native(full_path_name, project_name)
+      elsif app_type == "game"
+        execute_game(full_path_name, project_name)
       else
         execute_web(full_path_name, project_name)
       end
@@ -196,6 +206,35 @@ module AmberCLI::Commands
       info "Test suite:"
       info "  ./mobile/run_all_tests.sh          # L1 + L2 tests"
       info "  ./mobile/run_all_tests.sh --e2e    # Full E2E tests"
+      setup_project_agent_loop(full_path_name)
+    end
+
+    private def execute_game(full_path_name : String, project_name : String)
+      if Dir.exists?(full_path_name) && !Dir.empty?(full_path_name)
+        error "#{full_path_name} already exists and is not empty; a game starts in a new or empty directory."
+        exit(1)
+      end
+
+      begin
+        generator = AmberCLI::Generators::GameApp.new(full_path_name, project_name)
+      rescue invalid_name : AmberCLI::Generators::GameApp::InvalidGameName
+        error invalid_name.message.to_s
+        exit(1)
+      end
+
+      info "Creating new co-op browser game: #{generator.identity.snake_name}"
+      info "Type: game (Amber Game Kit #{AmberCLI::Generators::GameApp::KIT_COMMIT[0, 7]})"
+      info "Location: #{full_path_name}"
+      generator.generate
+
+      success "Successfully created #{generator.identity.snake_name}!"
+      puts ""
+      info "To play it:"
+      info "  cd #{application_name}" unless application_name == "."
+      info "  /usr/bin/ruby tooling/first_run.rb   # install, build, start, print the link"
+      puts ""
+      info "README.md says how to install the pinned toolchain, play with a friend,"
+      info "change the rules, page, relay messages and budget, and run the 3-minute playtest."
       setup_project_agent_loop(full_path_name)
     end
 

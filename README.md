@@ -225,6 +225,7 @@ build:
 | `amber assets build` | Supported | Fingerprint `app/assets/` into generated `public/assets/` output |
 | `amber assets check` | Supported | Verify manifest, bytes, integrity, MIME, and compressed output without changing it |
 | `amber new APP --type native` | Preview | Not part of the beta platform guarantee |
+| `amber new APP --type game` | Preview | Co-op browser game on the [Amber Game Kit](https://github.com/amberframework/amber_game_kit); see the [game guide](docs/guides/game.md) |
 | `amber setup:lsp` | Available | Register only the project-local Claude `amber-lsp` plugin |
 | `amber setup:agent` (`amber agent`) | Available | Set up Claude Code and Codex in any Crystal project |
 | `amber doctor` | Available | Check LSP readiness, hook trust, ignore rules, and API lookup status |

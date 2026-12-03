@@ -220,6 +220,26 @@ describe AmberCLI::Commands::NewCommand do
       command.remaining_arguments.should eq(["my_app"])
     end
 
+    it "accepts --type game" do
+      command = AmberCLI::Commands::NewCommand.new("new")
+      args = ["my_game", "--type", "game"]
+
+      command.option_parser.unknown_args do |unknown_args, _|
+        command.remaining_arguments.concat(unknown_args)
+      end
+      command.option_parser.parse(args)
+
+      command.app_type.should eq("game")
+      command.remaining_arguments.should eq(["my_game"])
+    end
+
+    it "accepts --type=game with equals syntax" do
+      command = AmberCLI::Commands::NewCommand.new("new")
+      command.option_parser.parse(["my_game", "--type=game"])
+
+      command.app_type.should eq("game")
+    end
+
     it "accepts --type=native with equals syntax" do
       command = AmberCLI::Commands::NewCommand.new("new")
       args = ["my_app", "--type=native"]
