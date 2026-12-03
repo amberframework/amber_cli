@@ -201,6 +201,23 @@ describe AmberCLI::Commands::NewCommand do
     end
   end
 
+  describe ".route_table_spec_content" do
+    it "runs the route audit in the new app's own spec suite" do
+      content = AmberCLI::Commands::NewCommand.route_table_spec_content
+
+      content.should start_with %(require "./spec_helper")
+      content.should contain "Amber::Router::RouteAudit::AuditRouteTable.new(Amber::Server.router).perform"
+      content.should contain ".select(&.error?)"
+    end
+
+    it "is pending, not failing, on an Amber without the audit" do
+      content = AmberCLI::Commands::NewCommand.route_table_spec_content
+
+      content.should contain %({% if Amber::Router.has_constant?("RouteAudit") %})
+      content.should contain %(pending "has no duplicate, shadowed or dropped routes (needs Amber 2.0.0-beta.18 or later)")
+    end
+  end
+
   describe "#setup_command_options" do
     it "accepts --type web (default)" do
       command = AmberCLI::Commands::NewCommand.new("new")

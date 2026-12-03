@@ -1,6 +1,9 @@
 require "../core/base_command"
 require "json"
 require "../helpers/helpers"
+require "../helpers/resolve_crystal_compiler_command"
+require "../routes/check_route_table"
+require "./build"
 
 # The `routes` command displays all defined routes in your Amber application.
 #
@@ -12,6 +15,11 @@ require "../helpers/helpers"
 # ## Options
 # - `--json` - Output routes in JSON format
 # - `--filter` - Filter routes by pattern
+# - `--check` - Audit the compiled route table. Exits 1 on a route no request
+#   reaches (a duplicate, a shadowed route, a route with two globs, a route a
+#   later glob replaced, or a parameter rule that accepts no segment), and 2
+#   when the audit could not build or run. Ambiguous overlaps, redundant HEAD
+#   or OPTIONS routes and ignored parameter rules are warnings.
 #
 # ## Examples
 # ```
@@ -23,6 +31,9 @@ require "../helpers/helpers"
 #
 # # Filter routes containing "api"
 # amber routes --filter api
+#
+# # Fail CI when a route can never be reached
+# amber routes --check
 # ```
 module AmberCLI::Commands
   class RoutesCommand < AmberCLI::Core::BaseCommand
@@ -44,6 +55,7 @@ module AmberCLI::Commands
     property current_pipe : String?
     property current_scope : String?
     getter json_output : Bool = false
+    getter? checks_route_table : Bool = false
 
     def help_description : String
       "Prints all defined application routes"
@@ -55,15 +67,30 @@ module AmberCLI::Commands
         @json_output = true
       end
 
+      option_parser.on("--check", "Audit the compiled route table; exit 1 when a route can never be reached, 2 when the audit could not run") do
+        @parsed_options["check"] = true
+        @checks_route_table = true
+      end
+
       option_parser.separator ""
       option_parser.separator "Usage: amber routes [options]"
       option_parser.separator ""
       option_parser.separator "Examples:"
       option_parser.separator "  amber routes"
       option_parser.separator "  amber routes --json"
+      option_parser.separator "  amber routes --check"
+      option_parser.separator "  amber routes --check --json"
     end
 
     def execute
+      if checks_route_table?
+        run_route_audit
+      else
+        list_routes
+      end
+    end
+
+    private def list_routes : Nil
       parse_routes
       if json_output
         print_routes_json
@@ -74,6 +101,33 @@ module AmberCLI::Commands
       error "Not valid project root directory."
       info "Run `amber routes` in project root directory."
       exit!(error: true)
+    end
+
+    # Builds the app with Amber's route audit and exits with its status. The
+    # audit reads the route table the app really draws, so it sees what the
+    # line-by-line listing below cannot: resources, namespaces, constraint
+    # blocks and the order routes are drawn in.
+    private def run_route_audit : Nil
+      status = AmberCLI::Routes::CheckRouteTable.new(Dir.current, audited_entry_point, Amber::CLI.crystal_compiler_command, json_output).perform
+      exit status unless status == 0
+    rescue ex : AmberCLI::Routes::RouteAuditBuildError
+      # Standard error, so `--check --json` keeps standard output pure JSON.
+      STDERR.puts "Error: #{ex.message || "The route audit could not run."}".colorize.red
+      exit AmberCLI::Routes::CheckRouteTable::COULD_NOT_RUN_STATUS
+    rescue ex : Exception
+      # Anything else that stops the check is also could-not-run, never
+      # "route errors".
+      STDERR.puts "Error: the route audit could not run: #{ex.class}: #{ex.message}".colorize.red
+      exit AmberCLI::Routes::CheckRouteTable::COULD_NOT_RUN_STATUS
+    end
+
+    private def audited_entry_point : String
+      unless File.exists?(Amber::CLI::Config::SHARD_YML)
+        raise AmberCLI::Routes::RouteAuditBuildError.new("There is no shard.yml here. Run `amber routes --check` in the app's root folder, the one that holds shard.yml.")
+      end
+      AmberCLI::Commands::BuildCommand.new("build").entry_point
+    rescue ex : YAML::ParseException
+      raise AmberCLI::Routes::RouteAuditBuildError.new("Could not read the entry point from shard.yml: #{ex.message}")
     end
 
     private def parse_routes
