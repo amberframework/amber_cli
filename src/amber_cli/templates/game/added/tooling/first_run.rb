@@ -19,6 +19,9 @@ require "json"
 require "net/http"
 require "uri"
 
+# Each line reaches a log or a pipe as it is printed, not when the run ends.
+$stdout.sync = true
+
 module FirstRun
   GAME_ROOT = File.expand_path("..", __dir__)
   KIT_TOOLING = File.join(GAME_ROOT, "lib", "amber_game_kit", "tooling")
