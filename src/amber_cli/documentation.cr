@@ -56,7 +56,7 @@ module AmberCLI::Documentation
   #
   # - `-d, --database=DATABASE` - Database engine (pg, mysql, sqlite)
   # - `-t, --template=TEMPLATE` - Template engine (`ecr` only in V2)
-  # - `--type=TYPE` - Application type (`web` supported, `native` preview)
+  # - `--type=TYPE` - Application type (`web` supported, `native` and `game` preview)
   # - `-y, --assume-yes` - Skip interactive prompts
   # - `--tls` - Serve HTTPS from the app itself: adds `require "amber/tls"`,
   #   TLS 1.3 only, on Beryl (no OpenSSL). Without it the app has no TLS.
@@ -94,7 +94,12 @@ module AmberCLI::Documentation
   # The web template pins Amber `2.0.0-beta.17`, uses ECR, and includes Grant,
   # Grant-powered database commands, and the selected database driver. Model,
   # scaffold, and migration generators are supported. API-resource,
-  # authentication, and native generators are preview surfaces during the beta.
+  # authentication, native and game generators are preview surfaces during the beta.
+  #
+  # `--type game` writes a co-op browser game on the Amber Game Kit (Crystal
+  # rules in WebAssembly, an Amber V2 relay, invites, device saves, a
+  # performance budget and a 3-minute playtest); `/usr/bin/ruby tooling/first_run.rb`
+  # installs, builds and starts it. See docs/guides/game.md.
   class NewCommand
   end
 

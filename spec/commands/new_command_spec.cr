@@ -237,6 +237,26 @@ describe AmberCLI::Commands::NewCommand do
       command.remaining_arguments.should eq(["my_app"])
     end
 
+    it "accepts --type game" do
+      command = AmberCLI::Commands::NewCommand.new("new")
+      args = ["my_game", "--type", "game"]
+
+      command.option_parser.unknown_args do |unknown_args, _|
+        command.remaining_arguments.concat(unknown_args)
+      end
+      command.option_parser.parse(args)
+
+      command.app_type.should eq("game")
+      command.remaining_arguments.should eq(["my_game"])
+    end
+
+    it "accepts --type=game with equals syntax" do
+      command = AmberCLI::Commands::NewCommand.new("new")
+      command.option_parser.parse(["my_game", "--type=game"])
+
+      command.app_type.should eq("game")
+    end
+
     it "accepts --type=native with equals syntax" do
       command = AmberCLI::Commands::NewCommand.new("new")
       args = ["my_app", "--type=native"]
@@ -661,5 +681,69 @@ describe AmberCLI::Commands::NewCommand do
         File.file?(File.join(destination, ".codex/hooks.json")).should be_false
       end
     end
+  end
+end
+
+# Records a refusal instead of ending the spec process.
+class RefusalRecordingNewCommand < AmberCLI::Commands::NewCommand
+  class Refused < Exception
+  end
+
+  protected def refuse(message : String) : NoReturn
+    raise Refused.new(message)
+  end
+end
+
+private def run_new_game_command(list_of_arguments : Array(String)) : Nil
+  command = RefusalRecordingNewCommand.new("new")
+  command.option_parser.unknown_args do |unknown_args, _|
+    command.remaining_arguments.concat(unknown_args)
+  end
+  command.option_parser.parse(list_of_arguments)
+  command.validate_arguments
+  command.execute
+end
+
+describe "amber new --type game" do
+  it "refuses a directory that already holds files and writes nothing into it" do
+    SpecHelper.within_temp_directory do |temp_dir|
+      target = File.join(temp_dir, "space_race")
+      Dir.mkdir_p(target)
+      File.write(File.join(target, "notes.txt"), "mine")
+
+      expect_raises(RefusalRecordingNewCommand::Refused, /already exists and is not empty/) do
+        run_new_game_command([target, "--type", "game", "--skip-agent-setup"])
+      end
+      Dir.children(target).should eq(["notes.txt"])
+    end
+  end
+
+  it "refuses a name the game cannot carry and writes nothing" do
+    SpecHelper.within_temp_directory do |temp_dir|
+      {"2fast" => /cannot name a game/, "time" => /Time is already a top-level Crystal type/}.each do |project_name, message|
+        target = File.join(temp_dir, project_name)
+
+        expect_raises(RefusalRecordingNewCommand::Refused, message) do
+          run_new_game_command([target, "--type", "game", "--skip-agent-setup"])
+        end
+        File.exists?(target).should be_false
+      end
+    end
+  end
+end
+
+describe "AmberCLI::Commands::NewCommand#list_of_options_the_game_ignores" do
+  it "names the web-only options given with --type game" do
+    command = AmberCLI::Commands::NewCommand.new("new")
+    command.option_parser.parse(["my_game", "--type", "game", "-d", "pg", "--tls", "--no-deps"])
+
+    command.list_of_options_the_game_ignores.should eq(["-d pg", "--tls", "--no-deps"])
+  end
+
+  it "names nothing when only game options are given" do
+    command = AmberCLI::Commands::NewCommand.new("new")
+    command.option_parser.parse(["my_game", "--type", "game"])
+
+    command.list_of_options_the_game_ignores.should be_empty
   end
 end

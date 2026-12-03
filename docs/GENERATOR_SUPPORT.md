@@ -16,6 +16,7 @@ without adding an unreleased ecosystem dependency.
 | `generate api` | Preview | Includes a persistence-backed model |
 | `generate auth` | Preview | Requires a compatible persistence/auth stack |
 | `new --type native` | Preview | Has a separate multi-platform dependency and validation matrix |
+| `new --type game` | Preview | Writes the Amber Game Kit v0.1.1 sample game under the new name, both `shard.lock` files pinned to the kit commit, and `tooling/first_run.rb`; CI generates one, builds it and holds it to the kit's 3-minute playtest and hosted budget on macos-26. See [the game guide](guides/game.md) |
 
 Preview does not mean removed. It means the CLI may generate the files, but the
 Amber beta release does not promise production-ready behavior without review.
