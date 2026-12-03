@@ -1,0 +1,12 @@
+/lib/
+/build/
+/web/wasm/
+/web/kit/
+/relay/lib/
+/relay/bin/
+# minecart install output (AI docs, audit log)
+/.minecart/
+/.claude/skills/
+/.claude/.ai-docs-info.yml
+/relay/.minecart/
+/relay/.claude/
