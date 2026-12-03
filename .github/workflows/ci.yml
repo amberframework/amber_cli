@@ -361,7 +361,11 @@ jobs:
         # The generator writes these itself: both manifests, both locks, the relay/public link.
         rm "$release_game/shard.yml" "$release_game/shard.lock" "$release_game/relay/shard.yml" \
           "$release_game/relay/shard.lock" "$release_game/relay/public/sample_game"
-        diff -r "$release_game" amber_cli/src/amber_cli/templates/game/sample_game
+        # amber_cli stores each .cr file as .cr.template, out of its own docs and format checks.
+        stored_game="$RUNNER_TEMP/stored_game"
+        cp -R amber_cli/src/amber_cli/templates/game/sample_game "$stored_game"
+        find "$stored_game" -name '*.cr.template' -exec sh -c 'mv "$1" "${1%.template}"' _ {} \;
+        diff -r "$release_game" "$stored_game"
 
     - name: Build amber from this pull request with crystal-alpha
       working-directory: amber_cli

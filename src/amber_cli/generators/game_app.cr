@@ -9,7 +9,9 @@
 #
 # Moving to a new kit release is one place: copy the release's `sample_game/`
 # over `templates/game/sample_game/` (leaving out its two `shard.yml`, two
-# `shard.lock` and the `relay/public/sample_game` link, which this class writes),
+# `shard.lock` and the `relay/public/sample_game` link, which this class writes,
+# and adding `.template` to each `.cr` file so `crystal docs`, the formatter and
+# ameba leave the game's Crystal out of amber_cli's own, as `.cr.ecr` does),
 # update `LIST_OF_SAMPLE_GAME_PATHS` if files were added or removed, update
 # `KIT_COMMIT`, `KIT_RELEASE_TAG`, `KIT_TARBALL_SHA256`, `KIT_VERSION` and the
 # checksum in `KIT_LOCKED_SHARD` (and the relay's Amber pin when the kit's
@@ -52,7 +54,8 @@ module AmberCLI::Generators
     TEMPLATE_SNAKE_NAME = "sample_game"
 
     # Every file of the kit's sample game this generator writes, relative to
-    # the sample game's root (and to templates/game/sample_game/).
+    # the sample game's root (in templates/game/sample_game/ each `.cr` file is
+    # stored as `.cr.template`).
     LIST_OF_SAMPLE_GAME_PATHS = [
       "config/deploy.json",
       "config/performance_budget.json",
@@ -96,7 +99,8 @@ module AmberCLI::Generators
     {% begin %}
       SAMPLE_GAME_FILES = {
         {% for relative_path in LIST_OF_SAMPLE_GAME_PATHS %}
-          {{relative_path}} => {{ read_file("#{__DIR__}/../templates/game/sample_game/#{relative_path.id}") }},
+          {% stored_path = relative_path.ends_with?(".cr") ? "#{relative_path.id}.template" : relative_path %}
+          {{relative_path}} => {{ read_file("#{__DIR__}/../templates/game/sample_game/#{stored_path.id}") }},
         {% end %}
       } of String => String
       ADDED_FILES = {

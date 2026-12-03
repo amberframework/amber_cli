@@ -152,7 +152,7 @@ describe AmberCLI::Generators::GameApp do
       template_root = File.expand_path("../../src/amber_cli/templates/game/sample_game", __DIR__)
       list_of_template_files = Dir.glob(File.join(template_root, "**", "*"), match: File::MatchOptions::DotFiles)
         .reject { |file_path| File.directory?(file_path) }
-        .map(&.lchop("#{template_root}/"))
+        .map(&.lchop("#{template_root}/").rchop(".template"))
 
       list_of_template_files.sort.should eq(AmberCLI::Generators::GameApp::LIST_OF_SAMPLE_GAME_PATHS.sort)
     end
