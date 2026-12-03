@@ -381,6 +381,14 @@ jobs:
       working-directory: ${{ runner.temp }}/my_game
       run: /usr/bin/ruby tooling/first_run.rb --build-only
 
+    - name: The generated game's rules and relay specs pass
+      working-directory: ${{ runner.temp }}/my_game
+      run: |
+        set -euo pipefail
+        crystal-alpha spec
+        cd relay
+        crystal-alpha spec
+
     - name: First run serves the game at the printed link
       working-directory: ${{ runner.temp }}/my_game
       run: |
@@ -388,6 +396,9 @@ jobs:
         mkdir -p build
         /usr/bin/ruby tooling/first_run.rb > build/first_run.log 2>&1 &
         first_run=$!
+        # Whatever ends this step, first_run stops the relay and the dev server
+        # before the playtest needs the relay's port.
+        trap 'kill -INT "$first_run" 2>/dev/null || true; wait "$first_run" 2>/dev/null || true' EXIT
         for attempt in $(seq 1 120); do
           grep -q "Press Control-C" build/first_run.log && break
           kill -0 "$first_run" 2>/dev/null || { cat build/first_run.log; exit 1; }
