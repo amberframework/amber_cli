@@ -27,7 +27,10 @@ Homebrew formula pins Amber and Minecart source archives and checksums.
 7. Confirm the Windows x86-64 generated app passes its full CI smoke, including
    launch and asset probes. This is a generated-app release gate, with no
    Windows archive yet.
-8. Tag `v2.0.21`, publish the release, and wait for the binary and source
+8. Confirm the CI job "Generated game build, 3-minute playtest, budget
+   (hosted)" is green on the release commit: `amber new my_game --type game`
+   builds, runs its specs, and plays 3 minutes headless within the kit budget.
+9. Tag `v2.0.21`, publish the release, and wait for the binary and source
    archives and checksum files to upload. Compare the published source archive
    hash with the reviewed Homebrew formula before pushing the tap.
 
