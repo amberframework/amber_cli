@@ -85,9 +85,12 @@ module AmberCLI::Commands
     def execute
       if checks_route_table?
         run_route_audit
-        return
+      else
+        list_routes
       end
+    end
 
+    private def list_routes : Nil
       parse_routes
       if json_output
         print_routes_json
@@ -110,6 +113,11 @@ module AmberCLI::Commands
     rescue ex : AmberCLI::Routes::RouteAuditBuildError
       # Standard error, so `--check --json` keeps standard output pure JSON.
       STDERR.puts "Error: #{ex.message || "The route audit could not run."}".colorize.red
+      exit AmberCLI::Routes::CheckRouteTable::COULD_NOT_RUN_STATUS
+    rescue ex : Exception
+      # Anything else that stops the check is also could-not-run, never
+      # "route errors".
+      STDERR.puts "Error: the route audit could not run: #{ex.class}: #{ex.message}".colorize.red
       exit AmberCLI::Routes::CheckRouteTable::COULD_NOT_RUN_STATUS
     end
 

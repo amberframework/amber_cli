@@ -39,17 +39,25 @@ module AmberCLI::Routes
       @program_directory = File.join(@app_root, PROGRAM_DIRECTORY, "run-#{Random::Secure.hex(6)}")
     end
 
-    # Builds and runs the audit program, and returns the command's exit
-    # status: 0 for a clean table, 1 when it holds an error. Raises
-    # `RouteAuditBuildError`, and nothing else, when the program could not be
-    # written, built or run.
+    # Builds and runs the audit program, prints its report on standard
+    # output, and returns the command's exit status: 0 for a clean table, 1
+    # when it holds an error. Raises `RouteAuditBuildError`, and nothing
+    # else, when the program could not be written, built or run.
+    #
+    # The program writes the report to a file, and anything the app prints
+    # while loading goes to standard error, so `--json` output stays pure
+    # JSON.
     def perform : Int32
       program_path = File.join(@program_directory, "route_audit.cr")
       binary_path = File.join(@program_directory, "route_audit")
+      report_path = File.join(@program_directory, "report")
 
       write_program(program_path)
       build_program(program_path, binary_path)
-      status_for(run_program(binary_path))
+      status = status_for(run_program(binary_path, report_path))
+      STDOUT.print(read_report(report_path))
+      STDOUT.flush
+      status
     ensure
       remove_program_directory
     end
@@ -79,10 +87,12 @@ module AmberCLI::Routes
         io << <<-CRYSTAL
 
         report = Amber::Router::RouteAudit::AuditRouteTable.new(Amber::Server.router).perform
-        if ARGV.includes?("--json")
-          STDOUT.puts report.to_json
-        else
-          report.print_text(STDOUT, relative_to: Dir.current)
+        File.open(ARGV[0], "w") do |report_file|
+          if ARGV.includes?("--json")
+            report_file.puts report.to_json
+          else
+            report.print_text(report_file, relative_to: Dir.current)
+          end
         end
         exit(report.has_errors? ? #{PROGRAM_ROUTE_ERRORS_STATUS} : 0)
 
@@ -129,11 +139,21 @@ module AmberCLI::Routes
     end
 
     # Returns the program's exit code, or `nil` when a signal stopped it.
-    private def run_program(binary_path : String) : Int32?
-      list_of_arguments = @json_output ? ["--json"] : [] of String
-      Process.run(binary_path, list_of_arguments, output: :inherit, error: :inherit, chdir: @app_root).exit_code?
+    # What the app prints while loading goes to standard error.
+    private def run_program(binary_path : String, report_path : String) : Int32?
+      list_of_arguments = [report_path]
+      list_of_arguments << "--json" if @json_output
+      Process.run(binary_path, list_of_arguments, output: STDERR, error: :inherit, chdir: @app_root).exit_code?
     rescue ex : File::Error | IO::Error
       raise RouteAuditBuildError.new("Could not start the route audit program: #{ex.message}")
+    end
+
+    # The report the program wrote. Missing when the app ended the program
+    # itself (an `exit` while loading) before the audit ran.
+    private def read_report(report_path : String) : String
+      File.read(report_path)
+    rescue ex : File::Error | IO::Error
+      raise RouteAuditBuildError.new("The app ended the route audit program before the audit ran (an `exit` while loading?): #{ex.message}")
     end
 
     private def build_program(program_path : String, binary_path : String) : Nil
@@ -144,13 +164,17 @@ module AmberCLI::Routes
       rescue ex : File::NotFoundError | IO::Error
         raise RouteAuditBuildError.new("Could not start the compiler `#{@compiler_command}`: #{ex.message}. Install crystal-alpha, or set CRYSTAL to the compiler to use.")
       end
-      return if status.success?
+      exit_code = status.exit_code?
+      unless exit_code
+        raise RouteAuditBuildError.new("The compiler `#{@compiler_command}` was stopped by a signal before the route audit program was built.")
+      end
+      return if exit_code == 0
 
       output = compiler_output.to_s
       if output.includes?("undefined constant Amber::Router::RouteAudit")
         raise RouteAuditBuildError.new("This app's Amber has no route audit. `amber routes --check` needs Amber 2.0.0-beta.18 or later; update the amber pin in shard.yml.")
       end
-      raise RouteAuditBuildError.new("The route audit program did not build (#{@compiler_command} exit #{status.exit_code}):\n#{output}")
+      raise RouteAuditBuildError.new("The route audit program did not build (#{@compiler_command} exit #{exit_code}):\n#{output}")
     end
   end
 end

@@ -78,6 +78,43 @@ describe AmberCLI::Routes::CheckRouteTable do
       end
     end
 
+    it "says it could not run when a signal stops the compiler" do
+      with_app_root do |root|
+        compiler = File.join(root, "killed_compiler")
+        File.write(compiler, "#!/bin/sh\nkill -TERM $$\n")
+        File.chmod(compiler, 0o755)
+        check = AmberCLI::Routes::CheckRouteTable.new(root, "src/pet_tracker.cr", compiler, json_output: false)
+
+        expect_raises(AmberCLI::Routes::RouteAuditBuildError, /stopped by a signal/) { check.perform }
+      end
+    end
+
+    it "says it could not run when the app exits while loading, before the audit" do
+      with_app_root do |root|
+        # The "compiler" writes a program that exits 0 without a report, as
+        # an app that calls `exit` while loading would.
+        compiler = File.join(root, "fake_compiler")
+        File.write(compiler, "#!/bin/sh\nprintf '#!/bin/sh\\nexit 0\\n' > \"$4\"\nchmod +x \"$4\"\n")
+        File.chmod(compiler, 0o755)
+        check = AmberCLI::Routes::CheckRouteTable.new(root, "src/pet_tracker.cr", compiler, json_output: true)
+
+        expect_raises(AmberCLI::Routes::RouteAuditBuildError, /before the audit ran/) { check.perform }
+      end
+    end
+
+    it "keeps what the app prints while loading off standard output" do
+      with_app_root do |root|
+        # The "compiler" writes a program that prints a log line, then
+        # writes its report to the file named first and exits 0.
+        compiler = File.join(root, "fake_compiler")
+        File.write(compiler, "#!/bin/sh\nprintf '#!/bin/sh\\necho \"INFO - routes loaded\"\\necho \"{}\" > \"$1\"\\nexit 0\\n' > \"$4\"\nchmod +x \"$4\"\n")
+        File.chmod(compiler, 0o755)
+        check = AmberCLI::Routes::CheckRouteTable.new(root, "src/pet_tracker.cr", compiler, json_output: true)
+
+        check.perform.should eq 0
+      end
+    end
+
     it "gives each run its own folder" do
       first = AmberCLI::Routes::CheckRouteTable.new("/app", "src/app.cr", "crystal-alpha", json_output: false)
       second = AmberCLI::Routes::CheckRouteTable.new("/app", "src/app.cr", "crystal-alpha", json_output: false)
