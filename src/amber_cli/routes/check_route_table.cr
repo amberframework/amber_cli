@@ -35,7 +35,9 @@ module AmberCLI::Routes
     # never share a program or binary. Removed when the run ends.
     getter program_directory : String
 
-    def initialize(@app_root : String, @entry_point : String, @compiler_command : String, @json_output : Bool)
+    # *report_output* receives the report alone: standard output for the
+    # command, a buffer in specs.
+    def initialize(@app_root : String, @entry_point : String, @compiler_command : String, @json_output : Bool, @report_output : IO = STDOUT)
       @program_directory = File.join(@app_root, PROGRAM_DIRECTORY, "run-#{Random::Secure.hex(6)}")
     end
 
@@ -55,8 +57,8 @@ module AmberCLI::Routes
       write_program(program_path)
       build_program(program_path, binary_path)
       status = status_for(run_program(binary_path, report_path))
-      STDOUT.print(read_report(report_path))
-      STDOUT.flush
+      @report_output.print(read_report(report_path))
+      @report_output.flush
       status
     ensure
       remove_program_directory

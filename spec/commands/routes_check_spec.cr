@@ -109,9 +109,11 @@ describe AmberCLI::Routes::CheckRouteTable do
         compiler = File.join(root, "fake_compiler")
         File.write(compiler, "#!/bin/sh\nprintf '#!/bin/sh\\necho \"INFO - routes loaded\"\\necho \"{}\" > \"$1\"\\nexit 0\\n' > \"$4\"\nchmod +x \"$4\"\n")
         File.chmod(compiler, 0o755)
-        check = AmberCLI::Routes::CheckRouteTable.new(root, "src/pet_tracker.cr", compiler, json_output: true)
+        report_output = IO::Memory.new
+        check = AmberCLI::Routes::CheckRouteTable.new(root, "src/pet_tracker.cr", compiler, json_output: true, report_output: report_output)
 
         check.perform.should eq 0
+        report_output.to_s.should eq "{}\n"
       end
     end
 
