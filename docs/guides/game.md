@@ -33,13 +33,16 @@ Install them once per machine with [step 2 of the kit's guide](https://github.co
 
 `/usr/bin/ruby tooling/first_run.rb` runs on the Ruby every Mac ships and uses only its standard library. In order, it:
 
-1. runs `minecart install --frozen` at the root and in `relay/`;
-2. fetches the pinned WASI toolchain (`lib/amber_game_kit/tooling/fetch_wasm_toolchain.rb`);
-3. builds the rules to WebAssembly (`build_wasm.rb`) and copies the kit's page modules into `web/kit/` (`build_web.rb`);
-4. builds the relay with crystal-alpha into `relay/bin/relay`;
-5. starts the relay and the kit's dev server, and prints the link to open in two browser windows with a QR code of it.
+1. installs the game's shards with `minecart install --frozen`;
+2. installs the relay's shards the same way (both `shard.lock` files pin the same kit commit);
+3. fetches the pinned WASI toolchain (`lib/amber_game_kit/tooling/fetch_wasm_toolchain.rb`);
+4. builds the rules to WebAssembly (`build_wasm.rb`);
+5. copies the kit's page modules into `web/kit/` (`build_web.rb`);
+6. builds the relay with crystal-alpha into `relay/bin/relay`;
+7. starts the relay and the kit's dev server, and prints the link to open in two browser windows with a QR code of it.
 
-It stops with a plain message and exit status 1 at the first step that fails. `--build-only` stops after step 4.
+The script prints the same step numbers. It stops with a plain message and exit status 1 at the first step that fails, or when the dev server stops on its own. `--build-only` stops after step 6.
+Control-C while it builds stops it with exit status 130; Control-C while the game runs stops the relay and the dev server.
 
 ## Play with a friend
 
@@ -55,7 +58,7 @@ Joining from a phone on your own network during development is tracked in [amber
 /usr/bin/ruby lib/amber_game_kit/tooling/budget_check.rb build/playtest/first.json
 ```
 
-amber_cli's CI does the same on every pull request: the `Generated game` job builds `amber`, runs `amber new my_game --type game`, installs the kit's pinned toolchain, builds the game and runs the 3-minute playtest and budget check with `--runner hosted` (one rerun on a miss, as the kit's own CI allows).
+amber_cli's CI does the same on every pull request. The Crystal generator spec (`spec/generators/game_app_spec.cr`) checks what the generator writes. Building the game and playing it for 3 minutes happens in the `generated-game` CI job instead, because it needs the kit's pinned toolchain and Chrome. That job builds `amber` and runs `amber new my_game --type game`. It installs the kit's pinned toolchain, runs `first_run.rb`, and runs the game's own rules and relay specs. It then runs the 3-minute playtest and budget check with `--runner hosted`, with one rerun on a miss, as the kit's own CI allows.
 
 ## Moving to a new kit release
 

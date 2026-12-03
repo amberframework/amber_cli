@@ -3,18 +3,21 @@
 #
 #   /usr/bin/ruby tooling/first_run.rb [--build-only]
 #
-# 1. installs the root and relay/ shards with `minecart install --frozen`
-#    (both shard.lock files pin the same Amber Game Kit commit);
-# 2. fetches the pinned WASI toolchain (lib/amber_game_kit/tooling/fetch_wasm_toolchain.rb);
-# 3. builds the rules to WebAssembly (build_wasm.rb) and copies the kit's page
-#    modules into web/kit/ (build_web.rb);
-# 4. builds the relay with crystal-alpha into relay/bin/relay;
-# 5. starts the relay and the kit's dev server (dev_server.rb --relay), then
-#    prints the link to open in two browser windows and a QR code of it.
+# Step 1. installs the game's shards with `minecart install --frozen`;
+# Step 2. installs the relay's shards the same way (both shard.lock files pin
+#         the same Amber Game Kit commit);
+# Step 3. fetches the pinned WASI toolchain (lib/amber_game_kit/tooling/fetch_wasm_toolchain.rb);
+# Step 4. builds the rules to WebAssembly (build_wasm.rb);
+# Step 5. copies the kit's page modules into web/kit/ (build_web.rb);
+# Step 6. builds the relay with crystal-alpha into relay/bin/relay;
+# Step 7. starts the relay and the kit's dev server (dev_server.rb --relay),
+#         then prints the link to open in two browser windows and a QR code.
 #
-# --build-only stops after step 4. The script stops with a plain message and
-# exit status 1 at the first step that fails. It needs only Ruby's standard
-# library to start, so it runs on the /usr/bin/ruby every Mac ships (2.6).
+# --build-only stops after step 6. The script stops with a plain message and
+# exit status 1 at the first step that fails, and passes on the dev server's
+# failure. Control-C while it builds stops it with exit status 130; Control-C
+# while the game runs stops the relay and the dev server. It needs only Ruby's
+# standard library to start, so it runs on the /usr/bin/ruby every Mac ships (2.6).
 require "json"
 require "net/http"
 require "uri"
@@ -81,12 +84,21 @@ module FirstRun
     def perform
       link = game_link
       puts "", "== Step #{@number}: start the relay and the dev server"
-      pid = Process.spawn(RUBY, File.join(KIT_TOOLING, "dev_server.rb"), "--relay", chdir: GAME_ROOT)
-      wait_until_served(link, pid)
-      show_link(link)
-      trap("INT") { Process.kill("INT", pid) rescue nil }
-      trap("TERM") { Process.kill("TERM", pid) rescue nil }
-      Process.wait(pid)
+      @pid = Process.spawn(RUBY, File.join(KIT_TOOLING, "dev_server.rb"), "--relay", chdir: GAME_ROOT)
+      @is_reaped = false
+      @forwarded_signal = nil
+      # From here on a signal is passed to the dev server, which stops the
+      # relay it started, and first_run waits for it.
+      %w[INT TERM].each { |signal| trap(signal) { forward(signal) } }
+      begin
+        wait_until_served(link)
+        show_link(link)
+        _, status = Process.wait2(@pid)
+        @is_reaped = true
+        check_dev_server_status(status)
+      ensure
+        stop_dev_server unless @is_reaped
+      end
     end
 
     private
@@ -96,27 +108,51 @@ module FirstRun
       config.fetch("url") { raise StepFailed, "config/tooling.json has no url" }
     end
 
-    def wait_until_served(link, pid)
+    def forward(signal)
+      @forwarded_signal = signal
+      Process.kill(signal, @pid)
+    rescue SystemCallError
+      nil
+    end
+
+    def wait_until_served(link)
       deadline = Time.now + SERVE_TIMEOUT_SECONDS
       until answers?(link)
-        if Process.waitpid(pid, Process::WNOHANG)
+        raise Interrupt if @forwarded_signal
+        if Process.waitpid(@pid, Process::WNOHANG)
+          @is_reaped = true
           raise StepFailed, "step #{@number} (start the relay and the dev server) failed: the dev server " \
             "stopped before #{link} answered. Its output is above."
         end
         if Time.now > deadline
-          Process.kill("TERM", pid) rescue nil
           raise StepFailed, "step #{@number} (start the relay and the dev server) failed: #{link} did not " \
-            "answer within #{SERVE_TIMEOUT_SECONDS} s."
+            "answer with a page within #{SERVE_TIMEOUT_SECONDS} s."
         end
         sleep 0.5
       end
     end
 
+    # Only a page or a redirect counts: a 404 means the relay is up but is not
+    # serving the game (for example a missing relay/public/<game> link).
     def answers?(link)
       response = Net::HTTP.get_response(URI(link))
-      response.code.to_i < 500
+      (200..399).cover?(response.code.to_i)
     rescue SystemCallError, IOError, Net::OpenTimeout, Net::ReadTimeout
       false
+    end
+
+    # Stopped by the player: fine. Stopped on its own: its failure is ours.
+    def check_dev_server_status(status)
+      return if @forwarded_signal || status.success?
+
+      raise StepFailed, "step #{@number} (start the relay and the dev server) failed: the dev server " \
+        "stopped with status #{status.exitstatus || status.termsig}. Its output is above."
+    end
+
+    def stop_dev_server
+      Process.kill("TERM", @pid) rescue nil
+      Process.wait(@pid) rescue nil
+      @is_reaped = true
     end
 
     def show_link(link)
@@ -181,5 +217,8 @@ if $PROGRAM_NAME == __FILE__
   rescue FirstRun::StepFailed => e
     warn "", "first_run: #{e.message}"
     exit 1
+  rescue Interrupt, SignalException
+    warn "", "first_run: stopped."
+    exit 130
   end
 end
