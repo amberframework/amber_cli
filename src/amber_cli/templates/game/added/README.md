@@ -1,0 +1,57 @@
+# Sample Game
+
+A co-op browser game built on the [Amber Game Kit](https://github.com/amberframework/amber_game_kit) at commit `@kit_commit@`.
+You got one room, a walking player per phone or window, a lamp anyone can switch, the Invite panel with a room code and QR code, saves kept on each player's device, keyboard, gamepad, tilt and an on-screen thumb stick, an Amber V2 relay that seats players in rooms, a performance budget, playtest steps and a soak bot.
+
+| Part | Where |
+|---|---|
+| Rules (Crystal, compiled to WebAssembly) | `src/sample_game/` and `src/sample_game_wasm.cr` |
+| Page | `web/index.html`, `web/js/sample_game.js`, `web/css/`, settings in `web/game_config.js` |
+| Relay (Amber V2) | `relay/`, its messages in `relay/config/initializers/game_kit.cr` |
+| Budget, tooling and deploy settings | `config/performance_budget.json`, `config/tooling.json`, `config/deploy.json` |
+| Playtest steps and soak bot | `tooling/playtest_steps.rb`, `tooling/soak_bot.rb` |
+
+## Install the pinned toolchain
+
+The kit builds only with the exact crystal-alpha, minecart and Homebrew libraries its `toolchain.lock.json` names.
+Install them once per machine with step 2 of the kit's guide at the commit this game uses:
+https://github.com/amberframework/amber_game_kit/blob/@kit_commit@/docs/guide.md#2-install-the-pinned-toolchain
+
+## First run
+
+```sh
+/usr/bin/ruby tooling/first_run.rb
+```
+
+It installs the shards with `minecart install --frozen` (both `shard.lock` files pin the same kit commit), fetches the pinned WASI toolchain, builds the rules to WebAssembly, copies the kit's page modules into `web/kit/`, builds the relay with crystal-alpha, starts the relay and the dev server, and prints the link with a QR code.
+It stops with a plain message at the first step that fails. `--build-only` builds without starting anything.
+
+## Play with a friend
+
+Open the printed link (http://127.0.0.1:4232/sample_game/) in two browser windows.
+The first window opens a room and hosts it; press **Invite** there and open the join link in the second window.
+Press **Use** or <kbd>Space</kbd> in either window and both see the lamp change.
+
+Phones join by the QR code once the game is deployed: fill in `config/deploy.json`, then run `/usr/bin/ruby lib/amber_game_kit/tooling/deploy.rb`.
+Joining from a phone on your own network during development is tracked in [amber_game_kit#6](https://github.com/amberframework/amber_game_kit/issues/6).
+
+## Make it yours
+
+- Rules: `src/sample_game/world.cr`, `player_action.cr` and `room.cr`. Actions are declared once and the page reads them. Specs: `crystal-alpha spec`.
+- Page: `web/js/sample_game.js`, `web/css/sample_game.css`, and `web/game_config.js` for the game id, save keys, key and gamepad bindings and the invite text.
+- Relay messages: add your own kinds to `LIST_OF_GAME_KINDS` in `relay/config/initializers/game_kit.cr`; relay limits live in `relay/config/environments/<env>.yml`. Specs: `cd relay && crystal-alpha spec`.
+- Budget: lower any number in `config/performance_budget.json` (a game may only tighten the kit's budget).
+
+Rebuild after a change with `/usr/bin/ruby tooling/first_run.rb`.
+
+## Check it: the 3-minute playtest and the budget
+
+```sh
+/usr/bin/ruby lib/amber_game_kit/tooling/fetch_wasm_toolchain.rb --chrome
+/usr/bin/ruby lib/amber_game_kit/tooling/playtest.rb --minutes 3 --runner local --serve --run first
+/usr/bin/ruby lib/amber_game_kit/tooling/budget_check.rb build/playtest/first.json
+```
+
+The playtest plays the game in headless Chrome on the kit's reference phone profile: every action kind, a guest joining by the invite link, a reload and a dropped relay link.
+The budget check prints each measure, its value and its budget, and exits 1 on a miss.
+On a GitHub-hosted runner pass `--runner hosted` to both commands; the kit's hosted ceilings apply there.
