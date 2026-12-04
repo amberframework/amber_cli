@@ -88,9 +88,11 @@ module AmberCLI::Commands
     # body, from the end of its head, so a slow POST gives its slot back.
     REQUEST_BODY_TIMEOUT_SECONDS = 30
 
-    # `server.write_timeout_seconds`: a wall-clock deadline for writing each whole response,
-    # from its first write, so a client that stops reading, or reads slowly, gives its slot
-    # back.
+    # `server.write_timeout_seconds`: a progress deadline for writing each response. It
+    # starts at the response's first write and is extended by 30 seconds each time the
+    # client accepts another 64 KiB, so a large download or a stream that keeps moving goes
+    # on, while a client that stops reading, or reads slower than 64 KiB per 30 seconds,
+    # gives its slot back.
     WRITE_TIMEOUT_SECONDS = 30
 
     # `server.ssl` in an app made with `--tls`: AES-128-GCM and X25519 first, one
@@ -654,7 +656,10 @@ not stretch it:
   from the start of the connection (its TLS handshake included) or from the first
   byte of a later request;
 - each request body must arrive whole within #{REQUEST_BODY_TIMEOUT_SECONDS} seconds of its head (`server.request_body_timeout_seconds`);
-- each response must be written whole within #{WRITE_TIMEOUT_SECONDS} seconds of its first byte (`server.write_timeout_seconds`);
+- each response must keep moving: the client has #{WRITE_TIMEOUT_SECONDS} seconds from the first write to accept
+  64 KiB, and another #{WRITE_TIMEOUT_SECONDS} seconds for each 64 KiB after that (`server.write_timeout_seconds`),
+  so a large download or a stream goes on for as long as it moves, and a client that
+  stops reading is closed;
 - a keep-alive connection may wait #{KEEP_ALIVE_TIMEOUT_SECONDS} seconds for its next request (`server.keep_alive_timeout_seconds`).
 
 The app's own work on a request has no deadline, and a WebSocket keeps its connection
@@ -982,7 +987,8 @@ server:
   request_head_timeout_seconds: #{REQUEST_HEAD_TIMEOUT_SECONDS}
   # Each request body must arrive whole within this, from the end of its head.
   request_body_timeout_seconds: #{REQUEST_BODY_TIMEOUT_SECONDS}
-  # Each response must be written whole within this, from its first write.
+  # Each response must keep moving: the client has this long from the first write to
+  # accept 64 KiB, and this long again for each 64 KiB after that.
   write_timeout_seconds: #{WRITE_TIMEOUT_SECONDS}
   # A keep-alive connection may wait this long for its next request.
   keep_alive_timeout_seconds: #{KEEP_ALIVE_TIMEOUT_SECONDS}

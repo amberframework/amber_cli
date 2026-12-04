@@ -157,6 +157,8 @@ describe AmberCLI::Generators::GameApp do
         relay_max_connections.first.should be <= memory_ceiling
         # The open file budget stays above the limit, with 256 descriptors for everything else.
         (open_file_limit - 256).should be > relay_max_connections.first
+        # A connection that never finishes its head or upgrade gives its slot back.
+        list_of_unit_lines.should contain("Environment=AMBER_SERVER_REQUEST_HEAD_TIMEOUT_SECONDS=10")
         list_of_unit_lines.should contain("EnvironmentFile=#{service_directory}/app.env")
         list_of_unit_lines.should contain("ExecStart=#{service_directory}/current/relay")
         list_of_unit_lines.should contain("WorkingDirectory=#{service_directory}/current")
