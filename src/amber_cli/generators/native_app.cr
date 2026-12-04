@@ -365,7 +365,7 @@ setup: verify-lock
 
 verify-lock:
 #{lock_verification_recipe}
-	@echo "shard.lock records the pinned Amber, Grant and asset_pipeline releases (and crystal-mysql and Beryl when it carries them)"
+	@echo "shard.lock records the pinned Amber, Grant, asset_pipeline, Beryl and Mica releases (and crystal-mysql when it carries it)"
 
 # Every build starts here: the lock must pass, the shards must be installed,
 # and swiftc must be on hand.
