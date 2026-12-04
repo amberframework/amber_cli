@@ -71,7 +71,10 @@ class SampleGameSoakBot < AmberGameKit::Tooling::SoakBot
     # The Space presses of play may still be on their way to the host: wait
     # until each use this page sent is counted, so the tap's +1 is its own.
     is_settled = poll(5) { phone.eval("sampleGame.areOwnUsesAnswered") }
-    return failed("this player's earlier uses were not all counted by the host within 5 s (own count #{phone.eval("sampleGame.ownUseCount")})") unless is_settled
+    unless is_settled
+      return failed("this player's earlier uses were not all counted by the host within 5 s " \
+                    "(own count #{phone.eval("sampleGame.ownUseCount")}, sent #{phone.eval("sampleGame.ownUsesSent").inspect})")
+    end
     before = phone.eval("sampleGame.ownUseCount")
     room_before = phone.eval("sampleGame.useCount")
     phone.tap_element("#use-button")

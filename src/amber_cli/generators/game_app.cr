@@ -19,13 +19,13 @@
 # .github/workflows/ci.yml, which CI checks against `KIT_COMMIT`.
 module AmberCLI::Generators
   class GameApp
-    # amberframework/amber_game_kit release v0.1.1 (signed tag).
-    KIT_COMMIT      = "5b03a7382d9ec97afbf90a6eabe683116fa573f2"
-    KIT_RELEASE_TAG = "v0.1.1"
-    # sha256 of the release's source tarball amber_game_kit-0.1.1.tar.gz
-    # (`git archive --prefix=amber_game_kit-0.1.1/ v0.1.1 | gzip -n -9`), as the
+    # amberframework/amber_game_kit release v0.1.2 (signed tag).
+    KIT_COMMIT      = "200f02983ebfc4b91259eeeb479b79047a0ce448"
+    KIT_RELEASE_TAG = "v0.1.2"
+    # sha256 of the release's source tarball amber_game_kit-0.1.2.tar.gz
+    # (`git archive --prefix=amber_game_kit-0.1.2/ v0.1.2 | gzip -n -9`), as the
     # release notes publish it; CI checks templates/game/sample_game/ against it.
-    KIT_TARBALL_SHA256 = "2c4a04d4f1c77f193725b26e875fc48b3c7599645a3a89bfddb01f14106d9300"
+    KIT_TARBALL_SHA256 = "be6816e3fbdde1c99b3c4e6cf85ddf942a14cc4f12397c07d942c878eac779fb"
     # The version the kit's shard.yml names at KIT_COMMIT.
     KIT_VERSION = "0.1.0"
 
@@ -37,12 +37,12 @@ module AmberCLI::Generators
     # One entry of a shard.lock a generated game ships with.
     record LockedShard, shard_name : String, git : String, version : String, checksum : String
 
-    # The checksums are what Minecart 2025.11.25.10 recorded on 2026-12-03 for a
+    # The checksums are what Minecart 2025.11.25.10 recorded on 2026-12-04 for a
     # fresh `minecart install` of a root and a relay/ manifest pinned to these
     # commits (trust on first use, then checked against the kit's release
     # tarball); moving a pin means re-recording its checksum the same way.
     KIT_LOCKED_SHARD = LockedShard.new("amber_game_kit", "https://github.com/amberframework/amber_game_kit.git",
-      "#{KIT_VERSION}+git.commit.#{KIT_COMMIT}", "sha256-v2:d22ab41e15af71b92ad2cb4f18b256ac632dbfef418c51954b924751ed0ce936")
+      "#{KIT_VERSION}+git.commit.#{KIT_COMMIT}", "sha256-v2:aca7f0fc3515fa71ef0bcf5c47817ab1a33425df57c09b686e01915ffbdb7fd7")
     RELAY_AMBER_LOCKED_SHARD = LockedShard.new("amber", "https://github.com/amberframework/amber.git",
       "#{RELAY_AMBER_VERSION}+git.commit.#{RELAY_AMBER_COMMIT}", "sha256-v2:2968119b18f33f46c19ae337abad4078da27706001a0afd60334394a95647c8f")
 
@@ -85,6 +85,7 @@ module AmberCLI::Generators
       "web/css/sample_game.css",
       "web/game_config.js",
       "web/index.html",
+      "web/js/own_use_tally.js",
       "web/js/sample_game.js",
     ]
 
