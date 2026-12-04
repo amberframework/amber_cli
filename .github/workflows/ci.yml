@@ -322,7 +322,7 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         repository: amberframework/amber_game_kit
-        ref: 5b03a7382d9ec97afbf90a6eabe683116fa573f2
+        ref: 200f02983ebfc4b91259eeeb479b79047a0ce448
         persist-credentials: false
 
     - name: Check out amber_cli
@@ -342,7 +342,7 @@ jobs:
         grep -q "amber_game_kit/.github/actions/kit-toolchain@$pinned" amber_cli/.github/workflows/ci.yml
 
     - name: Install the kit's pinned toolchain
-      uses: amberframework/amber_game_kit/.github/actions/kit-toolchain@5b03a7382d9ec97afbf90a6eabe683116fa573f2
+      uses: amberframework/amber_game_kit/.github/actions/kit-toolchain@200f02983ebfc4b91259eeeb479b79047a0ce448
 
     - name: The embedded sample game matches the kit's release tarball (sha256-checked)
       run: |

@@ -656,7 +656,7 @@ module VisionGate
       md << "Each binary: libraries as listed, a full symbol table, and 0 symbols from each family, imported or linked in. " \
             "Release and app binaries on Linux also need the system loader and no RPATH/RUNPATH; " \
             "Homebrew bottles may carry a search path into the Homebrew prefix. " \
-            "crystal-alpha is checked as a binary: the libraries it names itself may be LLVM, the C++ runtime, libffi and the OS layer, " \
+            "crystal-alpha is checked as a binary: the libraries it names itself may be LLVM, the C++ runtime and the OS layer, " \
             "and the binary holds 0 symbols from the seven families."
       md << ""
       header = ["Tool", "Kind", "Binary", "sha256", "Libraries", "Defined symbols", *Linkage::FAMILIES.map(&:first), "Result"]
