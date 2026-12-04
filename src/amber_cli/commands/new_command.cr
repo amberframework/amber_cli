@@ -78,13 +78,19 @@ module AmberCLI::Commands
     # cannot hold every `max_connections` slot.
     KEEP_ALIVE_TIMEOUT_SECONDS = 60
 
-    # `server.request_head_timeout_seconds`: a deadline for each whole request head, so a
-    # client that sends nothing, or trickles its head a byte at a time, is closed and gives
-    # its slot back.
+    # `server.request_head_timeout_seconds`: a wall-clock deadline for each whole request
+    # head, from accept for the first request (TLS handshake included) and from the first
+    # byte of a later one, so a client that sends nothing, or trickles its head a byte at a
+    # time over HTTP or HTTPS, is closed and gives its slot back.
     REQUEST_HEAD_TIMEOUT_SECONDS = 10
 
-    # `server.write_timeout_seconds`: a client that stops reading a response is closed after
-    # this long, so it cannot hold a slot either.
+    # `server.request_body_timeout_seconds`: a wall-clock deadline for each whole request
+    # body, from the end of its head, so a slow POST gives its slot back.
+    REQUEST_BODY_TIMEOUT_SECONDS = 30
+
+    # `server.write_timeout_seconds`: a wall-clock deadline for writing each whole response,
+    # from its first write, so a client that stops reading, or reads slowly, gives its slot
+    # back.
     WRITE_TIMEOUT_SECONDS = 30
 
     # `server.ssl` in an app made with `--tls`: AES-128-GCM and X25519 first, one
@@ -640,13 +646,20 @@ The server fits the smallest droplet (1 vCPU, 512 MB) as generated. It holds at 
 an idle TLS connection costs about 61 KiB, and past about 4,000 of them a 512 MB host
 runs out of memory. Further clients wait in a listen backlog of #{LISTEN_BACKLOG}
 (`server.listen_backlog`) until a connection closes, and the server raises its open
-file limit to fit. Slow and idle clients give their slot back: each request head must
-arrive whole within #{REQUEST_HEAD_TIMEOUT_SECONDS} seconds (`server.request_head_timeout_seconds`, a deadline
-from the start of the connection or from the first byte of a later request, so sending
-it a byte at a time does not stretch it), a keep-alive connection may wait
-#{KEEP_ALIVE_TIMEOUT_SECONDS} seconds for its next request (`server.keep_alive_timeout_seconds`), and each
-write may take #{WRITE_TIMEOUT_SECONDS} seconds (`server.write_timeout_seconds`). The server logs these
-settings when it starts. Raise `max_connections` on a bigger host; 0 removes the limit.
+file limit to fit. Slow and idle clients give their slot back, over HTTP and HTTPS
+alike. Each connection has one wall-clock deadline at a time, and the server closes
+any connection past it, checking about every 250 ms; sending a byte at a time does
+not stretch it:
+- each request head must arrive whole within #{REQUEST_HEAD_TIMEOUT_SECONDS} seconds (`server.request_head_timeout_seconds`),
+  from the start of the connection (its TLS handshake included) or from the first
+  byte of a later request;
+- each request body must arrive whole within #{REQUEST_BODY_TIMEOUT_SECONDS} seconds of its head (`server.request_body_timeout_seconds`);
+- each response must be written whole within #{WRITE_TIMEOUT_SECONDS} seconds of its first byte (`server.write_timeout_seconds`);
+- a keep-alive connection may wait #{KEEP_ALIVE_TIMEOUT_SECONDS} seconds for its next request (`server.keep_alive_timeout_seconds`).
+
+The app's own work on a request has no deadline, and a WebSocket keeps its connection
+past all four. The server logs these settings when it starts. Raise `max_connections`
+on a bigger host; 0 removes the limit.
 #{tls_readme_note}
 Production writes no per-request log line. The edge proxy keeps access logs. The
 `Amber::Pipe::Logger` lines in `config/routes.cr` show where to turn it back on.
@@ -961,13 +974,18 @@ server:
   # a 1 vCPU, 512 MB host serving TLS (about 61 KiB per idle connection). Raise it on a
   # bigger host; 0 removes the limit.
   max_connections: #{MAX_CONNECTIONS}
-  # A keep-alive connection may wait this many seconds for its next request; each request
-  # head must arrive whole within the deadline below, so slow and idle clients give their
-  # slot back.
-  keep_alive_timeout_seconds: #{KEEP_ALIVE_TIMEOUT_SECONDS}
+  # Wall-clock deadlines in seconds, so slow and idle clients give their slot back; the
+  # server closes a connection past its deadline, over HTTP and HTTPS alike. The app's own
+  # work on a request has none, and a WebSocket keeps its connection past all four.
+  # Each request head must arrive whole within this, from the start of the connection
+  # or from the first byte of a later request.
   request_head_timeout_seconds: #{REQUEST_HEAD_TIMEOUT_SECONDS}
-  # Close a client that stops reading a response after this many seconds per write.
+  # Each request body must arrive whole within this, from the end of its head.
+  request_body_timeout_seconds: #{REQUEST_BODY_TIMEOUT_SECONDS}
+  # Each response must be written whole within this, from its first write.
   write_timeout_seconds: #{WRITE_TIMEOUT_SECONDS}
+  # A keep-alive connection may wait this long for its next request.
+  keep_alive_timeout_seconds: #{KEEP_ALIVE_TIMEOUT_SECONDS}
 #{ssl_settings}
 database:
   url: "#{database_url}"

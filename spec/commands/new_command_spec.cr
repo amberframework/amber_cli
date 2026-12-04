@@ -597,6 +597,7 @@ describe AmberCLI::Commands::NewCommand do
             server["listen_backlog"].as_i.should eq 4_096
             server["keep_alive_timeout_seconds"].as_i.should eq 60
             server["request_head_timeout_seconds"].as_i.should eq 10
+            server["request_body_timeout_seconds"].as_i.should eq 30
             server["write_timeout_seconds"].as_i.should eq 30
             # Round 28 AC5: divisor 1 costs 12 to 25 MiB, which a web app keeps for connections.
             server["gc_free_space_divisor"].as_i.should eq 0
@@ -604,7 +605,7 @@ describe AmberCLI::Commands::NewCommand do
           end
 
           readme = File.read(File.join(destination, "README.md"))
-          %w[server.max_connections server.listen_backlog server.gc_free_space_divisor server.keep_alive_timeout_seconds server.request_head_timeout_seconds server.write_timeout_seconds].each do |setting_name|
+          %w[server.max_connections server.listen_backlog server.gc_free_space_divisor server.keep_alive_timeout_seconds server.request_head_timeout_seconds server.request_body_timeout_seconds server.write_timeout_seconds].each do |setting_name|
             readme.should contain(setting_name)
           end
         end
