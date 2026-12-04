@@ -73,6 +73,16 @@ module AmberCLI::Commands
     # minutes later (Round 28, AC1). 3,000 leaves the app's own work room.
     MAX_CONNECTIONS = 3_000
 
+    # `server.keep_alive_timeout_seconds`: a keep-alive connection idle this long between
+    # requests is closed, so browsers that keep idle sockets (up to about 300 seconds)
+    # cannot hold every `max_connections` slot.
+    KEEP_ALIVE_TIMEOUT_SECONDS = 60
+
+    # `server.request_head_timeout_seconds`: a connection whose request does not arrive
+    # within this, read by read, is closed, so a client that connects and sends nothing
+    # cannot hold a slot.
+    REQUEST_HEAD_TIMEOUT_SECONDS = 10
+
     # `server.ssl` in an app made with `--tls`: AES-128-GCM and X25519 first, one
     # session ticket per full handshake (Round 28, AC1's tuned TLS 1.3 settings).
     TLS_CIPHER_SUITES        = ["TLS_AES_128_GCM_SHA256", "TLS_CHACHA20_POLY1305_SHA256", "TLS_AES_256_GCM_SHA384"]
@@ -626,7 +636,11 @@ The server fits the smallest droplet (1 vCPU, 512 MB) as generated. It holds at 
 an idle TLS connection costs about 61 KiB, and past about 4,000 of them a 512 MB host
 runs out of memory. Further clients wait in a listen backlog of #{LISTEN_BACKLOG}
 (`server.listen_backlog`) until a connection closes, and the server raises its open
-file limit to fit. Raise `max_connections` on a bigger host; 0 removes the limit.
+file limit to fit. A keep-alive connection idle for #{KEEP_ALIVE_TIMEOUT_SECONDS} seconds
+(`server.keep_alive_timeout_seconds`), or one whose request does not arrive within
+#{REQUEST_HEAD_TIMEOUT_SECONDS} seconds (`server.request_head_timeout_seconds`), is closed, so idle
+clients give their slot back. The server logs these settings when it starts. Raise
+`max_connections` on a bigger host; 0 removes the limit.
 #{tls_readme_note}
 Production writes no per-request log line. The edge proxy keeps access logs. The
 `Amber::Pipe::Logger` lines in `config/routes.cr` show where to turn it back on.
@@ -941,6 +955,10 @@ server:
   # a 1 vCPU, 512 MB host serving TLS (about 61 KiB per idle connection). Raise it on a
   # bigger host; 0 removes the limit.
   max_connections: #{MAX_CONNECTIONS}
+  # Close a keep-alive connection idle this many seconds between requests, and one whose
+  # request does not arrive within this many seconds, so idle clients give their slot back.
+  keep_alive_timeout_seconds: #{KEEP_ALIVE_TIMEOUT_SECONDS}
+  request_head_timeout_seconds: #{REQUEST_HEAD_TIMEOUT_SECONDS}
 #{ssl_settings}
 database:
   url: "#{database_url}"

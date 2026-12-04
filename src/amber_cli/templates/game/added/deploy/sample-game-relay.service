@@ -22,6 +22,10 @@ Restart=on-failure
 RestartSec=2
 # One descriptor per player's WebSocket, above systemd's soft default of 1,024.
 LimitNOFILE=65536
+# The players the relay holds at once: LimitNOFILE less 256 descriptors for its
+# listeners, logs and files. It replaces the 3,000 in config/environments/*.yml, which
+# is sized for a web app's idle TLS connections; Amber releases after 2.0.0-beta.17 read it.
+Environment=AMBER_SERVER_MAX_CONNECTIONS=65280
 NoNewPrivileges=true
 ProtectSystem=full
 ProtectHome=true

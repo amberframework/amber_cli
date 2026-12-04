@@ -590,21 +590,20 @@ describe AmberCLI::Commands::NewCommand do
           destination = File.join(temp_dir, "droplet_app")
           AmberCLI::Commands::NewCommand.new("new").parse_and_execute([destination, "--type=web", "--no-deps", "--skip-agent-setup"])
 
-          # Round 28 AC1: about 61 KiB per idle TLS connection; a 512 MB droplet ran out of memory past about 4,000.
-          AmberCLI::Commands::NewCommand::MAX_CONNECTIONS.should eq 3_000
-          AmberCLI::Commands::NewCommand::LISTEN_BACKLOG.should eq 4_096
-          # Round 28 AC5: divisor 1 costs 12 to 25 MiB, which a web app keeps for connections.
-          AmberCLI::Commands::NewCommand::GC_FREE_SPACE_DIVISOR.should eq 0
           %w[development test production].each do |environment_name|
             server = YAML.parse(File.read(File.join(destination, "config/environments/#{environment_name}.yml")))["server"]
+            # Round 28 AC1: about 61 KiB per idle TLS connection; a 512 MB droplet ran out of memory past about 4,000.
             server["max_connections"].as_i.should eq 3_000
             server["listen_backlog"].as_i.should eq 4_096
+            server["keep_alive_timeout_seconds"].as_i.should eq 60
+            server["request_head_timeout_seconds"].as_i.should eq 10
+            # Round 28 AC5: divisor 1 costs 12 to 25 MiB, which a web app keeps for connections.
             server["gc_free_space_divisor"].as_i.should eq 0
             server["ssl"]?.should be_nil
           end
 
           readme = File.read(File.join(destination, "README.md"))
-          %w[server.max_connections server.listen_backlog server.gc_free_space_divisor].each do |setting_name|
+          %w[server.max_connections server.listen_backlog server.gc_free_space_divisor server.keep_alive_timeout_seconds server.request_head_timeout_seconds].each do |setting_name|
             readme.should contain(setting_name)
           end
         end
