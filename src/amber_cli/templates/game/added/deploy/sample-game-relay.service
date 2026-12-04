@@ -20,12 +20,16 @@ Environment=GC_FREE_SPACE_DIVISOR=1
 ExecStart=/srv/sample_game/current/relay
 Restart=on-failure
 RestartSec=2
-# One descriptor per player's WebSocket, above systemd's soft default of 1,024.
+# One descriptor per player's WebSocket, well above the connection limit below and
+# systemd's soft default of 1,024.
 LimitNOFILE=65536
-# The players the relay holds at once: LimitNOFILE less 256 descriptors for its
-# listeners, logs and files. It replaces the 3,000 in config/environments/*.yml, which
-# is sized for a web app's idle TLS connections; Amber releases after 2.0.0-beta.17 read it.
-Environment=AMBER_SERVER_MAX_CONNECTIONS=65280
+# The players the relay holds at once, sized from memory on a 1 vCPU, 512 MB droplet:
+# Round 28 AC5 held 600 players with 189 MiB available at about 183 KiB a player, so
+# keeping the 32 MiB floor and 25 MiB for GC_FREE_SPACE_DIVISOR=1 leaves room for about
+# 1,338; 1,200 keeps a further 25 MiB in hand. Players past it wait in the listen backlog.
+# It replaces the 3,000 in config/environments/*.yml, which is sized for a web app's idle
+# TLS connections; Amber releases after 2.0.0-beta.17 read it. Raise it with the droplet.
+Environment=AMBER_SERVER_MAX_CONNECTIONS=1200
 NoNewPrivileges=true
 ProtectSystem=full
 ProtectHome=true

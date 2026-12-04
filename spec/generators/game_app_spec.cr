@@ -148,10 +148,15 @@ describe AmberCLI::Generators::GameApp do
         # Round 28 AC5: divisor 1 cut the relay's collections by 60% and its p99 by 19 to 61%.
         list_of_unit_lines.should contain("Environment=GC_FREE_SPACE_DIVISOR=1")
         list_of_unit_lines.should contain("LimitNOFILE=65536")
-        # The relay's connection limit fits its open file budget, less 256 for everything else.
+        # Round 28 AC5: 600 players left 189 MiB available at about 183 KiB a player, so a
+        # 512 MB droplet keeps its 32 MiB floor and the collector's 25 MiB up to about 1,338.
         open_file_limit = list_of_unit_lines.select(&.starts_with?("LimitNOFILE=")).last.split('=', 2).last.to_i
         relay_max_connections = list_of_unit_lines.compact_map { |line| line.match(/\AEnvironment=AMBER_SERVER_MAX_CONNECTIONS=(\d+)\z/).try(&.[1].to_i) }
-        relay_max_connections.should eq [open_file_limit - 256]
+        relay_max_connections.should eq [1_200]
+        memory_ceiling = 600 + ((189 - 32 - 25) * 1024) // 183
+        relay_max_connections.first.should be <= memory_ceiling
+        # The open file budget stays above the limit, with 256 descriptors for everything else.
+        (open_file_limit - 256).should be > relay_max_connections.first
         list_of_unit_lines.should contain("EnvironmentFile=#{service_directory}/app.env")
         list_of_unit_lines.should contain("ExecStart=#{service_directory}/current/relay")
         list_of_unit_lines.should contain("WorkingDirectory=#{service_directory}/current")
