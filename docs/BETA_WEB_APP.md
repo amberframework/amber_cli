@@ -1,7 +1,7 @@
 # Amber V2 Beta Web App
 
 This guide is the consumer smoke test for Amber CLI `2.0.21` and Amber
-`2.0.0-beta.17`. It is expected to pass on Apple Silicon macOS, x86_64 Linux,
+`2.0.0-beta.18`. It is expected to pass on Apple Silicon macOS, x86_64 Linux,
 and ARM64 Linux. Windows x86-64 runs the complete generated-app smoke in CI. A
 `shard.lock` written on Windows records different `sha256-v2:` values from one
 written on macOS or Linux, so a team on both needs a lock for each.
@@ -35,7 +35,7 @@ grep -E '^(template|database|model):' .amber.yml
 ```
 
 The dependency must be `amberframework/amber` at commit
-`500af63dc8b3b30d796b8564653b04b6181be813` (`v2.0.0-beta.17`); the
+`7e99952cc5c3643c0c40e947824df8856bb6ec1a` (`v2.0.0-beta.18`); the
 template must be `ecr`, the database must be `sqlite`, and the model layer must
 be `grant`. `shard.yml` must include Grant and Asset Pipeline pinned by commit,
 and no database driver shard unless you selected MySQL. Grant ships its own

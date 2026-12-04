@@ -37,8 +37,11 @@ module AmberCLI::Generators
 
     # The shard.lock every generated native app starts from, so `make setup`
     # installs with `--frozen` and Minecart checks every dependency's checksum
-    # before the build uses it. The Amber, Grant and asset_pipeline entries
-    # come from the release constants; the others are the commits above (and
+    # before the build uses it. The Amber, Grant, asset_pipeline, Beryl, Mica
+    # and crystal-mysql entries come from the release constants. Amber and
+    # crystal-mysql ask for Beryl, and Amber for Mica, by version only, so
+    # Minecart locks those two at their bare version. The others are the
+    # commits above (and
     # crystal-db 0.14.0, which pg, mysql and sqlite3 require). The checksums are
     # what Minecart 2025.11.25.9 recorded on 2026-11-28 for a fresh
     # `minecart install --strict-pinning` of these pins; moving a pin means
@@ -49,13 +52,15 @@ module AmberCLI::Generators
       LockedShard.new("asset_pipeline", "https://github.com/amberframework/asset_pipeline.git",
         "#{AmberCLI::AssetPipelineRelease::VERSION}+git.commit.#{AmberCLI::AssetPipelineRelease::COMMIT}", AmberCLI::AssetPipelineRelease::CHECKSUM),
       LockedShard.new("beryl", "https://github.com/amberframework/beryl.git",
-        "#{AmberCLI::BerylRelease::VERSION}+git.commit.#{AmberCLI::BerylRelease::COMMIT}", AmberCLI::BerylRelease::CHECKSUM),
+        AmberCLI::BerylRelease::VERSION, AmberCLI::BerylRelease::CHECKSUM),
       LockedShard.new("crystal-audio", "https://github.com/crimson-knight/crystal-audio.git",
         "0.1.0+git.commit.#{CRYSTAL_AUDIO_COMMIT}", "sha256-v2:09bc387831f6d1aa463aae10000228606a2e86268dff9a97bcf3a49901c633b0"),
       LockedShard.new("db", "https://github.com/crystal-lang/crystal-db.git",
         "0.14.0", "sha256-v2:1eb6f1bf214c7b5a8135b5fb626ef4d55fae66ac85ed1e01c45c3b079a72df4e"),
       LockedShard.new("grant", "https://github.com/crimson-knight/grant.git",
         "#{AmberCLI::GrantRelease::VERSION}+git.commit.#{AmberCLI::GrantRelease::COMMIT}", AmberCLI::GrantRelease::CHECKSUM),
+      LockedShard.new("mica", "https://github.com/amberframework/mica.git",
+        AmberCLI::MicaRelease::VERSION, AmberCLI::MicaRelease::CHECKSUM),
       LockedShard.new("mysql", "https://github.com/crimson-knight/crystal-mysql.git",
         "#{AmberCLI::CrystalMysqlRelease::VERSION}+git.commit.#{AmberCLI::CrystalMysqlRelease::COMMIT}", AmberCLI::CrystalMysqlRelease::CHECKSUM),
       LockedShard.new("pg", "https://github.com/will/crystal-pg.git",
@@ -434,13 +439,14 @@ MAKEFILE
     end
 
     # Make recipe lines that fail unless shard.lock locks each pinned release
-    # it carries at that release's commit with its recorded checksum
-    # (`sha256-v2:` from Minecart 2025.11.25.9 and newer, `git-tree:` before).
-    # Amber, Grant and asset_pipeline are always checked. crystal-mysql and
-    # Beryl are checked whenever shard.lock has an entry for them, so an app
-    # that drops the MySQL driver and runs `minecart update` (which removes
-    # both entries) still passes, and a lock that keeps either one holds it to
-    # its pin however shard.yml spells the dependency.
+    # it carries at that release's version, with its commit or bare, and with
+    # its recorded checksum (`sha256-v2:` from Minecart 2025.11.25.9 and
+    # newer, `git-tree:` before). Amber, Grant, asset_pipeline, Beryl and
+    # Mica are always checked. crystal-mysql is checked whenever shard.lock
+    # has an entry for it, so an app that drops the MySQL driver and runs
+    # `minecart update` (which removes the entry) still passes, and a lock
+    # that keeps it holds it to its pin however shard.yml spells the
+    # dependency.
     private def lock_verification_recipe : String
       String.build do |recipe|
         AmberCLI::LIST_OF_PINNED_RELEASES.each do |release|
@@ -454,12 +460,13 @@ MAKEFILE
     end
 
     # Shell commands that each fail with a message unless shard.lock locks
-    # `release` at its commit and records its checksum.
+    # `release` at its version, with its commit or bare, and records its
+    # checksum.
     private def lock_entry_checks(release : AmberCLI::PinnedRelease) : Array(String)
       entry = "grep -A3 -xF '  #{release.shard_name}:' shard.lock"
       [
-        "{ #{entry} | grep -qxF '    version: #{release.version}+git.commit.#{release.commit}' " \
-        "|| { echo \"shard.lock does not lock #{release.display_name} at commit #{release.commit}\"; exit 1; }; }",
+        "{ #{entry} | grep -qxF -e '#{release.version_line_with_commit}' -e '#{release.version_line_without_commit}' " \
+        "|| { echo \"shard.lock does not lock #{release.display_name} at v#{release.version} (commit #{release.commit})\"; exit 1; }; }",
         "{ #{entry} | grep -qxE '    checksum: (#{release.checksum}|git-tree:#{release.tree})' " \
         "|| { echo \"shard.lock does not record the #{release.display_name} checksum #{release.checksum}\"; exit 1; }; }",
       ]

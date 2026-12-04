@@ -17,8 +17,8 @@ shards:
 
   beryl:
     git: https://github.com/amberframework/beryl.git
-    version: 0.2.5+git.commit.cc0948fd41b9026ceed2a60e601b8e3088d9a6f2
-    checksum: git-tree:4c208fc48d770aa75a36942caeca90f814a761d0
+    version: 0.2.6
+    checksum: git-tree:0c3b7992429387318ade654d0122a7e941544846
 
   compiled_license:
     git: https://github.com/elorest/compiled_license.git
@@ -42,6 +42,6 @@ shards:
 
   mysql:
     git: https://github.com/crimson-knight/crystal-mysql.git
-    version: 0.19.0+git.commit.042276c90d2936a13002aec46e11d25830a7611b
-    checksum: git-tree:b27e74a9fab2cdeed535e1504ccc93b5de8c15f3
+    version: 0.20.0+git.commit.df3572c7f37b58a857d78fa5779a7bf46f2f2033
+    checksum: git-tree:72bf6aafeaff2a222bef897a8e1c7e03affeb051
 
