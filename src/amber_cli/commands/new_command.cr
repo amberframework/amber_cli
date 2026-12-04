@@ -56,6 +56,29 @@ module AmberCLI::Commands
     # 8 MiB; an app that prefers that trade raises the value per environment.
     GC_INITIAL_HEAP_MIB = 8
 
+    # `server.gc_free_space_divisor` in every generated environment file. 0 keeps the
+    # collector's own divisor. Divisor 1 cut a game relay's collections by 60% and its
+    # p99 by 19 to 61% for 12 to 25 MiB more memory (Round 28, AC5); a web app on a
+    # 512 MB host spends that memory on connections instead, about 200 to 400 idle TLS
+    # connections' worth, and the gain was measured on a relay, not on HTTP requests.
+    GC_FREE_SPACE_DIVISOR = 0
+
+    # `server.listen_backlog`: a burst of new clients overflows Crystal's own 128, and
+    # Linux drops the SYNs past it (Round 28, AC1 ran both listeners at 128).
+    LISTEN_BACKLOG = 4_096
+
+    # `server.max_connections`, sized for a 1 vCPU, 512 MB droplet serving TLS: each idle
+    # TLS connection costs the process about 61 KiB, the droplet has room for about 3,900
+    # to 4,300, and a server holding 4,500 was killed for running out of memory a few
+    # minutes later (Round 28, AC1). 3,000 leaves the app's own work room.
+    MAX_CONNECTIONS = 3_000
+
+    # `server.ssl` in an app made with `--tls`: AES-128-GCM and X25519 first, one
+    # session ticket per full handshake (Round 28, AC1's tuned TLS 1.3 settings).
+    TLS_CIPHER_SUITES        = ["TLS_AES_128_GCM_SHA256", "TLS_CHACHA20_POLY1305_SHA256", "TLS_AES_256_GCM_SHA384"]
+    TLS_KEY_EXCHANGE_GROUPS  = ["x25519", "secp256r1"]
+    TLS_SESSION_TICKET_COUNT = 1
+
     getter database : String = "sqlite"
     getter template : String = "ecr"
     getter app_type : String = "web"
@@ -595,7 +618,16 @@ in `config/environments/*.yml`, or `AMBER_SERVER_GC_INITIAL_HEAP_MIB`), so a bus
 does not collect over and over while its heap grows. 0 keeps the collector's own size.
 A larger value trades memory for less collector work: at 16 MiB the app peaks near
 24 MiB under load instead of 16 MiB, and JSON and form posts use less CPU per request.
+`server.gc_free_space_divisor` stays at #{GC_FREE_SPACE_DIVISOR}, the collector's own pace: 1 collects
+less often for 12 to 25 MiB more memory, which this app keeps for connections instead.
 
+The server fits the smallest droplet (1 vCPU, 512 MB) as generated. It holds at most
+#{MAX_CONNECTIONS} connections at once (`server.max_connections`, or `AMBER_SERVER_MAX_CONNECTIONS`):
+an idle TLS connection costs about 61 KiB, and past about 4,000 of them a 512 MB host
+runs out of memory. Further clients wait in a listen backlog of #{LISTEN_BACKLOG}
+(`server.listen_backlog`) until a connection closes, and the server raises its open
+file limit to fit. Raise `max_connections` on a bigger host; 0 removes the limit.
+#{tls_readme_note}
 Production writes no per-request log line. The edge proxy keeps access logs. The
 `Amber::Pipe::Logger` lines in `config/routes.cr` show where to turn it back on.
 
@@ -900,7 +932,16 @@ server:
   # The garbage collector starts with this much heap (MiB), so a busy server does not
   # collect over and over while its heap grows. 0 keeps the collector's own few hundred KiB.
   gc_initial_heap_mib: #{GC_INITIAL_HEAP_MIB}
-
+  # How often the collector runs: 0 keeps its own divisor (3). 1 collects about 60% less
+  # often for 12 to 25 MiB more memory; a web app keeps that memory for connections.
+  gc_free_space_divisor: #{GC_FREE_SPACE_DIVISOR}
+  # Connections the kernel queues before the server accepts them (Crystal's own is 128).
+  listen_backlog: #{LISTEN_BACKLOG}
+  # The most connections this process holds open; the rest wait in the backlog. Sized for
+  # a 1 vCPU, 512 MB host serving TLS (about 61 KiB per idle connection). Raise it on a
+  # bigger host; 0 removes the limit.
+  max_connections: #{MAX_CONNECTIONS}
+#{ssl_settings}
 database:
   url: "#{database_url}"
 
@@ -929,6 +970,39 @@ logging:
   severity: "#{severity}"
   colorize: true
 YML
+    end
+
+    # The `server.ssl` block of an app made with `--tls`: TLS 1.3 preferences tuned for
+    # a small server, ending in a blank line. An app without `--tls` gets only the
+    # blank line.
+    private def ssl_settings : String
+      return "" unless should_serve_tls
+
+      <<-YML
+        ssl:
+          # The HTTPS listener runs when AMBER_SERVER_SSL_KEY_FILE and
+          # AMBER_SERVER_SSL_CERT_FILE name a PEM key and certificate chain.
+          # AES-128-GCM and X25519 first cost the least CPU per record and per handshake.
+          cipher_suites: [#{TLS_CIPHER_SUITES.map(&.inspect).join(", ")}]
+          key_exchange_groups: [#{TLS_KEY_EXCHANGE_GROUPS.map(&.inspect).join(", ")}]
+          # One ticket lets a returning client resume without a full handshake.
+          session_ticket_count: #{TLS_SESSION_TICKET_COUNT}
+
+      YML
+    end
+
+    # What the README says about `server.ssl` in an app made with `--tls`.
+    private def tls_readme_note : String
+      return "" unless should_serve_tls
+
+      <<-NOTE
+
+      This app serves HTTPS itself, TLS 1.3 only, when `AMBER_SERVER_SSL_KEY_FILE` and
+      `AMBER_SERVER_SSL_CERT_FILE` name a PEM key and certificate chain. `server.ssl` in
+      `config/environments/*.yml` prefers AES-128-GCM and X25519, the cheapest cipher and
+      key exchange, and sends one session ticket per full handshake.
+
+      NOTE
     end
 
     private def create_home_controller(path : String, name : String)

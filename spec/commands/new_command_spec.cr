@@ -584,6 +584,51 @@ describe AmberCLI::Commands::NewCommand do
       end
     end
 
+    describe "defaults for the smallest droplet" do
+      it "writes the connection limit, listen backlog and collector pace into every environment" do
+        SpecHelper.within_temp_directory do |temp_dir|
+          destination = File.join(temp_dir, "droplet_app")
+          AmberCLI::Commands::NewCommand.new("new").parse_and_execute([destination, "--type=web", "--no-deps", "--skip-agent-setup"])
+
+          # Round 28 AC1: about 61 KiB per idle TLS connection; a 512 MB droplet ran out of memory past about 4,000.
+          AmberCLI::Commands::NewCommand::MAX_CONNECTIONS.should eq 3_000
+          AmberCLI::Commands::NewCommand::LISTEN_BACKLOG.should eq 4_096
+          # Round 28 AC5: divisor 1 costs 12 to 25 MiB, which a web app keeps for connections.
+          AmberCLI::Commands::NewCommand::GC_FREE_SPACE_DIVISOR.should eq 0
+          %w[development test production].each do |environment_name|
+            server = YAML.parse(File.read(File.join(destination, "config/environments/#{environment_name}.yml")))["server"]
+            server["max_connections"].as_i.should eq 3_000
+            server["listen_backlog"].as_i.should eq 4_096
+            server["gc_free_space_divisor"].as_i.should eq 0
+            server["ssl"]?.should be_nil
+          end
+
+          readme = File.read(File.join(destination, "README.md"))
+          %w[server.max_connections server.listen_backlog server.gc_free_space_divisor].each do |setting_name|
+            readme.should contain(setting_name)
+          end
+        end
+      end
+
+      it "writes TLS 1.3 preferences into an app made with --tls" do
+        SpecHelper.within_temp_directory do |temp_dir|
+          destination = File.join(temp_dir, "droplet_tls_app")
+          AmberCLI::Commands::NewCommand.new("new").parse_and_execute([destination, "--type=web", "--tls", "--no-deps", "--skip-agent-setup"])
+
+          %w[development test production].each do |environment_name|
+            server = YAML.parse(File.read(File.join(destination, "config/environments/#{environment_name}.yml")))["server"]
+            server["max_connections"].as_i.should eq 3_000
+            server["listen_backlog"].as_i.should eq 4_096
+            ssl = server["ssl"]
+            ssl["cipher_suites"].as_a.map(&.as_s).should eq ["TLS_AES_128_GCM_SHA256", "TLS_CHACHA20_POLY1305_SHA256", "TLS_AES_256_GCM_SHA384"]
+            ssl["key_exchange_groups"].as_a.map(&.as_s).should eq ["x25519", "secp256r1"]
+            ssl["session_ticket_count"].as_i.should eq 1
+          end
+          File.read(File.join(destination, "README.md")).should contain("AMBER_SERVER_SSL_KEY_FILE")
+        end
+      end
+    end
+
     it "loads ApplicationController before the controllers that sort ahead of it, and sockets after channels" do
       SpecHelper.within_temp_directory do |temp_dir|
         destination = File.join(temp_dir, "load_order")

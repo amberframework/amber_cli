@@ -66,7 +66,7 @@ describe AmberCLI::Generators::GameApp do
         game_config.should contain("Join my Space Race room")
         File.read(File.join(project_path, "web/js/space_race.js")).should contain("window.spaceRace = {")
         File.read(File.join(project_path, "tooling/soak_bot.rb")).should contain("class SpaceRaceSoakBot")
-        File.read(File.join(project_path, "config/deploy.json")).should contain(%q{"unit": "space-race-relay"})
+        File.read(File.join(project_path, "config/deploy.json")).should contain(%q{"unit": "space-race-relay.service"})
         File.read(File.join(project_path, "relay/config/routes.cr")).should contain(
           %q{websocket "/space_race/ws", AmberGameKit::Relay::GameSocket})
         File.read(File.join(project_path, "relay/src/relay.cr")).should contain("SpaceRaceRelay::LIST_OF_GAME_KINDS")
@@ -132,6 +132,27 @@ describe AmberCLI::Generators::GameApp do
         content.should contain("minecart install --frozen")
         content.should contain("dev_server.rb")
         content.should contain("amber_game_kit/issues/6")
+      end
+    end
+
+    it "ships the relay's systemd unit tuned for a small droplet, and names it in deploy.json" do
+      SpecHelper.within_temp_directory do |temp_dir|
+        project_path = generate_game(temp_dir)
+
+        deploy_config = JSON.parse(File.read(File.join(project_path, "config/deploy.json")))
+        deploy_config["unit"].as_s.should eq "space-race-relay.service"
+        unit = File.read(File.join(project_path, "deploy", deploy_config["unit"].as_s))
+        list_of_unit_lines = unit.lines.map(&.strip)
+        service_directory = deploy_config["srv_dir"].as_s
+
+        # Round 28 AC5: divisor 1 cut the relay's collections by 60% and its p99 by 19 to 61%.
+        list_of_unit_lines.should contain("Environment=GC_FREE_SPACE_DIVISOR=1")
+        list_of_unit_lines.should contain("LimitNOFILE=65536")
+        list_of_unit_lines.should contain("EnvironmentFile=#{service_directory}/app.env")
+        list_of_unit_lines.should contain("ExecStart=#{service_directory}/current/relay")
+        list_of_unit_lines.should contain("WorkingDirectory=#{service_directory}/current")
+        list_of_unit_lines.should contain("User=#{deploy_config["service_user"].as_s}")
+        File.read(File.join(project_path, "README.md")).should contain("GC_FREE_SPACE_DIVISOR=1")
       end
     end
 

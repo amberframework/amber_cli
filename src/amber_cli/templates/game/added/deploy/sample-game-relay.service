@@ -1,0 +1,31 @@
+# The relay's systemd unit. lib/amber_game_kit/tooling/deploy.rb installs it from each
+# release as /etc/systemd/system/sample-game-relay.service (config/deploy.json "unit").
+[Unit]
+Description=Sample Game relay (Amber Game Kit)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sample_game
+Group=sample_game
+WorkingDirectory=/srv/sample_game/current
+# AMBER_ENV, the port and the secret key base; deploy.rb writes it on the first deploy.
+EnvironmentFile=/srv/sample_game/app.env
+# The collector lets the heap grow to about twice the live data before it collects
+# (its own divisor is 3). On a 1 vCPU, 512 MB droplet that cut the relay's collections
+# by 60% and its p99 delivery latency by 19 to 61%, for 12 to 25 MiB more memory
+# (Round 28, AC5). A relay's ceiling is its delivery tail, not its memory.
+Environment=GC_FREE_SPACE_DIVISOR=1
+ExecStart=/srv/sample_game/current/relay
+Restart=on-failure
+RestartSec=2
+# One descriptor per player's WebSocket, above systemd's soft default of 1,024.
+LimitNOFILE=65536
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
