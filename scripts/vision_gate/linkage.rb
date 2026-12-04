@@ -38,7 +38,8 @@ module VisionGate
 
     # What is checked for the compiler (crystal-alpha's agent-crystal-bin) is the
     # binary itself: the libraries it names (ELF NEEDED entries, or otool -L) may be
-    # LLVM, the C++ runtime, libffi and the OS layer and nothing else, and the
+    # LLVM, the C++ runtime and the OS layer and nothing else (crystal-alpha has linked
+    # no libffi since incremental-9 removed the interpreter), and the
     # binary holds 0 symbols from the seven families, imported or linked in.
     #
     # Known exception: LLVM's own libraries. libLLVM in turn loads libz, libzstd,
@@ -51,7 +52,6 @@ module VisionGate
       /\Alibc\+\+(?:abi)?\.(?:1\.)?(?:so|dylib)(?:\.[0-9.]+)?\z/,
       /\Alibc\+\+\.1\.dylib\z/,
       /\Alibstdc\+\+\.so(?:\.[0-9.]+)?\z/,
-      /\Alibffi(?:\.\d+)?\.(?:so|dylib)(?:\.[0-9.]+)?\z/,
     ].freeze
 
     module_function

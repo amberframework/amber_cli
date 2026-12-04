@@ -184,7 +184,7 @@ The tap update waits for a green gate: push the new `amber_cli` formula to
 release.
 
 What the gate checks for crystal-alpha is the compiler binary itself: the
-libraries it names may be LLVM, the C++ runtime, libffi and the OS layer, and it
+libraries it names may be LLVM, the C++ runtime and the OS layer, and it
 holds 0 symbols from the seven families. LLVM's own libraries (libz, libzstd,
 libxml2, libedit, ncurses) are a known exception, listed in the summary under
 "Known exception: LLVM's own libraries".
@@ -203,7 +203,7 @@ Dispatch it against a new compiler release before adopting it:
 
 ```bash
 gh workflow run vision-gate.yml -R amberframework/amber_cli \
-  -f compiler_version=1.22.3-incremental-8_2 \
+  -f compiler_version=1.22.3-incremental-9 \
   -f tap_commit=<40-hex crimson-knight/homebrew-agent-crystal commit>
 ```
 
