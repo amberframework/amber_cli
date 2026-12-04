@@ -47,9 +47,25 @@ describe AmberCLI::Commands::NewCommand do
       checksum: #{AmberCLI::AssetPipelineRelease::CHECKSUM}
   LOCK
 
-    pinned_entries = "#{amber_lock_entry}\n#{grant_lock_entry}\n#{asset_pipeline_lock_entry}"
+    # Amber and crystal-mysql ask for Beryl, and Amber for Mica, by version
+    # only, so Minecart locks both at their bare version.
+    beryl_lock_entry = <<-LOCK
+    beryl:
+      git: https://github.com/amberframework/beryl.git
+      version: #{AmberCLI::BerylRelease::VERSION}
+      checksum: #{AmberCLI::BerylRelease::CHECKSUM}
+  LOCK
 
-    it "accepts a lock with Amber, Grant and asset_pipeline at their pinned commits and checksums" do
+    mica_lock_entry = <<-LOCK
+    mica:
+      git: https://github.com/amberframework/mica.git
+      version: #{AmberCLI::MicaRelease::VERSION}
+      checksum: #{AmberCLI::MicaRelease::CHECKSUM}
+  LOCK
+
+    pinned_entries = [amber_lock_entry, grant_lock_entry, asset_pipeline_lock_entry, beryl_lock_entry, mica_lock_entry].join("\n")
+
+    it "accepts a lock with Amber, Grant, asset_pipeline, Beryl and Mica at their pinned releases and checksums" do
       lock = "version: 2.0\nshards:\n#{pinned_entries}\n"
       AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "sqlite").should be_nil
     end
@@ -59,13 +75,27 @@ describe AmberCLI::Commands::NewCommand do
         .sub(AmberCLI::AmberRelease::CHECKSUM, "git-tree:#{AmberCLI::AmberRelease::TREE}")
         .sub(AmberCLI::GrantRelease::CHECKSUM, "git-tree:#{AmberCLI::GrantRelease::TREE}")
         .sub(AmberCLI::AssetPipelineRelease::CHECKSUM, "git-tree:#{AmberCLI::AssetPipelineRelease::TREE}")
+        .sub(AmberCLI::BerylRelease::CHECKSUM, "git-tree:#{AmberCLI::BerylRelease::TREE}")
+        .sub(AmberCLI::MicaRelease::CHECKSUM, "git-tree:#{AmberCLI::MicaRelease::TREE}")
       lock = "version: 2.0\nshards:\n#{older_entries}\n"
       AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "sqlite").should be_nil
     end
 
+    it "accepts Beryl locked at its commit, as when the app pins it by commit" do
+      lock = "version: 2.0\nshards:\n#{pinned_entries.sub("version: #{AmberCLI::BerylRelease::VERSION}\n", "version: #{AmberCLI::BerylRelease::VERSION}+git.commit.#{AmberCLI::BerylRelease::COMMIT}\n")}\n"
+      AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "sqlite").should be_nil
+    end
+
     it "rejects a lock that leaves out Grant" do
-      lock = "version: 2.0\nshards:\n#{amber_lock_entry}\n#{asset_pipeline_lock_entry}\n"
+      lock = "version: 2.0\nshards:\n#{[amber_lock_entry, asset_pipeline_lock_entry, beryl_lock_entry, mica_lock_entry].join("\n")}\n"
       AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "sqlite").should eq("Minecart did not lock Grant")
+    end
+
+    it "rejects a lock that leaves out Beryl or Mica" do
+      without_beryl = [amber_lock_entry, grant_lock_entry, asset_pipeline_lock_entry, mica_lock_entry].join("\n")
+      AmberCLI::Commands::NewCommand.minecart_lock_problem("version: 2.0\nshards:\n#{without_beryl}\n", "sqlite").should eq("Minecart did not lock Beryl")
+      without_mica = [amber_lock_entry, grant_lock_entry, asset_pipeline_lock_entry, beryl_lock_entry].join("\n")
+      AmberCLI::Commands::NewCommand.minecart_lock_problem("version: 2.0\nshards:\n#{without_mica}\n", "pg").should eq("Minecart did not lock Mica")
     end
 
     it "rejects a lock with asset_pipeline at another commit" do
@@ -73,6 +103,14 @@ describe AmberCLI::Commands::NewCommand do
       lock = "version: 2.0\nshards:\n#{pinned_entries.sub(AmberCLI::AssetPipelineRelease::COMMIT, other_commit)}\n"
       problem = AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "sqlite")
       problem.to_s.should contain("Minecart locked asset_pipeline at a revision other than v#{AmberCLI::AssetPipelineRelease::VERSION}")
+    end
+
+    it "rejects a lock with Beryl at another bare version, or at another commit" do
+      other_version = "version: 2.0\nshards:\n#{pinned_entries.sub("version: #{AmberCLI::BerylRelease::VERSION}\n", "version: 0.2.4\n")}\n"
+      AmberCLI::Commands::NewCommand.minecart_lock_problem(other_version, "sqlite").to_s
+        .should contain("Minecart locked Beryl at a revision other than v#{AmberCLI::BerylRelease::VERSION}")
+      other_commit = "version: 2.0\nshards:\n#{pinned_entries.sub("version: #{AmberCLI::BerylRelease::VERSION}\n", "version: #{AmberCLI::BerylRelease::VERSION}+git.commit.#{"5" * 40}\n")}\n"
+      AmberCLI::Commands::NewCommand.minecart_lock_problem(other_commit, "sqlite").to_s.should contain("Minecart locked Beryl")
     end
 
     {% unless flag?(:win32) %}
@@ -83,15 +121,25 @@ describe AmberCLI::Commands::NewCommand do
         problem.to_s.should contain("Minecart locked Grant")
         problem.to_s.should contain(AmberCLI::GrantRelease::CHECKSUM)
       end
-    {% end %}
 
-    {% unless flag?(:win32) %}
       it "rejects a lock whose Amber checksum differs from the pinned release" do
         other_checksum = "sha256-v2:#{"0" * 64}"
         lock = "version: 2.0\nshards:\n#{pinned_entries.sub(AmberCLI::AmberRelease::CHECKSUM, other_checksum)}\n"
         problem = AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "sqlite")
         problem.should_not be_nil
         problem.to_s.should contain(AmberCLI::AmberRelease::CHECKSUM)
+      end
+
+      # A bare version names no commit, so the checksum is all that holds the
+      # entry to the release.
+      it "rejects Beryl or Mica at their bare version with another checksum" do
+        other_checksum = "sha256-v2:#{"0" * 64}"
+        beryl_lock = "version: 2.0\nshards:\n#{pinned_entries.sub(AmberCLI::BerylRelease::CHECKSUM, other_checksum)}\n"
+        beryl_problem = AmberCLI::Commands::NewCommand.minecart_lock_problem(beryl_lock, "sqlite").to_s
+        beryl_problem.should contain("Minecart locked Beryl")
+        beryl_problem.should contain(AmberCLI::BerylRelease::CHECKSUM)
+        mica_lock = "version: 2.0\nshards:\n#{pinned_entries.sub(AmberCLI::MicaRelease::CHECKSUM, "git-tree:#{"4" * 40}")}\n"
+        AmberCLI::Commands::NewCommand.minecart_lock_problem(mica_lock, "pg").to_s.should contain("Minecart locked Mica")
       end
     {% end %}
 
@@ -112,7 +160,7 @@ describe AmberCLI::Commands::NewCommand do
       AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "sqlite").to_s.should contain("exactly one checksum")
     end
 
-    it "accepts a pg lock with Amber, Grant and asset_pipeline at their pinned commits and checksums" do
+    it "accepts a pg lock with the pinned releases at their pins and checksums" do
       lock = "version: 2.0\nshards:\n#{pinned_entries}\n"
       AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "pg").should be_nil
     end
@@ -125,48 +173,28 @@ describe AmberCLI::Commands::NewCommand do
         checksum: #{AmberCLI::CrystalMysqlRelease::CHECKSUM}
     LOCK
 
-      beryl_lock_entry = <<-LOCK
-      beryl:
-        git: https://github.com/amberframework/beryl.git
-        version: #{AmberCLI::BerylRelease::VERSION}+git.commit.#{AmberCLI::BerylRelease::COMMIT}
-        checksum: #{AmberCLI::BerylRelease::CHECKSUM}
-    LOCK
+      mysql_entries = "#{pinned_entries}\n#{mysql_lock_entry}"
 
-      mysql_entries = "#{pinned_entries}\n#{beryl_lock_entry}\n#{mysql_lock_entry}"
-
-      it "accepts a lock with crystal-mysql and Beryl at their pinned commits and checksums" do
+      it "accepts a lock with crystal-mysql at its pinned commit and checksum" do
         lock = "version: 2.0\nshards:\n#{mysql_entries}\n"
         AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "mysql").should be_nil
       end
 
-      it "accepts the git-tree checksums an older Minecart records for crystal-mysql and Beryl" do
-        older_entries = mysql_entries
-          .sub(AmberCLI::CrystalMysqlRelease::CHECKSUM, "git-tree:#{AmberCLI::CrystalMysqlRelease::TREE}")
-          .sub(AmberCLI::BerylRelease::CHECKSUM, "git-tree:#{AmberCLI::BerylRelease::TREE}")
+      it "accepts the git-tree checksum an older Minecart records for crystal-mysql" do
+        older_entries = mysql_entries.sub(AmberCLI::CrystalMysqlRelease::CHECKSUM, "git-tree:#{AmberCLI::CrystalMysqlRelease::TREE}")
         lock = "version: 2.0\nshards:\n#{older_entries}\n"
         AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "mysql").should be_nil
       end
 
       it "rejects a lock that leaves out crystal-mysql" do
-        lock = "version: 2.0\nshards:\n#{pinned_entries}\n#{beryl_lock_entry}\n"
+        lock = "version: 2.0\nshards:\n#{pinned_entries}\n"
         AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "mysql").should eq("Minecart did not lock crystal-mysql")
-      end
-
-      it "rejects a lock that leaves out Beryl" do
-        lock = "version: 2.0\nshards:\n#{pinned_entries}\n#{mysql_lock_entry}\n"
-        AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "mysql").should eq("Minecart did not lock Beryl")
       end
 
       it "rejects a lock with crystal-mysql at another commit" do
         lock = "version: 2.0\nshards:\n#{mysql_entries.sub(AmberCLI::CrystalMysqlRelease::COMMIT, "3" * 40)}\n"
         problem = AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "mysql")
         problem.to_s.should contain("Minecart locked crystal-mysql at a revision other than v#{AmberCLI::CrystalMysqlRelease::VERSION}")
-      end
-
-      it "rejects a lock with Beryl at another version" do
-        lock = "version: 2.0\nshards:\n#{mysql_entries.sub("version: #{AmberCLI::BerylRelease::VERSION}+", "version: 0.2.4+")}\n"
-        problem = AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "mysql")
-        problem.to_s.should contain("Minecart locked Beryl at a revision other than v#{AmberCLI::BerylRelease::VERSION}")
       end
 
       {% unless flag?(:win32) %}
@@ -177,22 +205,9 @@ describe AmberCLI::Commands::NewCommand do
           problem.to_s.should contain("Minecart locked crystal-mysql")
           problem.to_s.should contain(AmberCLI::CrystalMysqlRelease::CHECKSUM)
         end
-
-        it "rejects a lock whose Beryl checksum differs from the pinned release" do
-          other_checksum = "sha256-v2:#{"0" * 64}"
-          lock = "version: 2.0\nshards:\n#{mysql_entries.sub(AmberCLI::BerylRelease::CHECKSUM, other_checksum)}\n"
-          problem = AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "mysql")
-          problem.to_s.should contain("Minecart locked Beryl")
-          problem.to_s.should contain(AmberCLI::BerylRelease::CHECKSUM)
-        end
-
-        it "rejects a lock whose Beryl git-tree checksum names another tree" do
-          lock = "version: 2.0\nshards:\n#{mysql_entries.sub(AmberCLI::BerylRelease::CHECKSUM, "git-tree:#{"4" * 40}")}\n"
-          AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "mysql").to_s.should contain("Minecart locked Beryl")
-        end
       {% end %}
 
-      it "holds a SQLite or pg lock to Amber, Grant and asset_pipeline only" do
+      it "holds a SQLite or pg lock to the shared releases only" do
         lock = "version: 2.0\nshards:\n#{pinned_entries}\n"
         AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "sqlite").should be_nil
         AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "pg").should be_nil
@@ -508,7 +523,7 @@ describe AmberCLI::Commands::NewCommand do
 
           shard = File.read(File.join(destination, "shard.yml"))
           shard.should contain("github: crimson-knight/crystal-mysql")
-          shard.should contain("commit: 042276c90d2936a13002aec46e11d25830a7611b")
+          shard.should contain("commit: #{AmberCLI::CrystalMysqlRelease::COMMIT}")
 
           database_config = File.read(File.join(destination, "config/database.cr"))
           database_config.should contain(%(require "grant/adapter/mysql"))
@@ -580,6 +595,52 @@ describe AmberCLI::Commands::NewCommand do
           %w[DB_POOL_SIZE PAGE_CACHE_MB lean_read CompressedResponsePipe per-visitor process_count].each do |phrase|
             readme.should contain(phrase)
           end
+        end
+      end
+    end
+
+    describe "defaults for the smallest droplet" do
+      it "writes the connection limit, listen backlog and collector pace into every environment" do
+        SpecHelper.within_temp_directory do |temp_dir|
+          destination = File.join(temp_dir, "droplet_app")
+          AmberCLI::Commands::NewCommand.new("new").parse_and_execute([destination, "--type=web", "--no-deps", "--skip-agent-setup"])
+
+          %w[development test production].each do |environment_name|
+            server = YAML.parse(File.read(File.join(destination, "config/environments/#{environment_name}.yml")))["server"]
+            # Round 28 AC1: about 61 KiB per idle TLS connection; a 512 MB droplet ran out of memory past about 4,000.
+            server["max_connections"].as_i.should eq 3_000
+            server["listen_backlog"].as_i.should eq 4_096
+            server["keep_alive_timeout_seconds"].as_i.should eq 60
+            server["request_head_timeout_seconds"].as_i.should eq 10
+            server["request_body_timeout_seconds"].as_i.should eq 30
+            server["write_timeout_seconds"].as_i.should eq 30
+            # Round 28 AC5: divisor 1 costs 12 to 25 MiB, which a web app keeps for connections.
+            server["gc_free_space_divisor"].as_i.should eq 0
+            server["ssl"]?.should be_nil
+          end
+
+          readme = File.read(File.join(destination, "README.md"))
+          %w[server.max_connections server.listen_backlog server.gc_free_space_divisor server.keep_alive_timeout_seconds server.request_head_timeout_seconds server.request_body_timeout_seconds server.write_timeout_seconds].each do |setting_name|
+            readme.should contain(setting_name)
+          end
+        end
+      end
+
+      it "writes TLS 1.3 preferences into an app made with --tls" do
+        SpecHelper.within_temp_directory do |temp_dir|
+          destination = File.join(temp_dir, "droplet_tls_app")
+          AmberCLI::Commands::NewCommand.new("new").parse_and_execute([destination, "--type=web", "--tls", "--no-deps", "--skip-agent-setup"])
+
+          %w[development test production].each do |environment_name|
+            server = YAML.parse(File.read(File.join(destination, "config/environments/#{environment_name}.yml")))["server"]
+            server["max_connections"].as_i.should eq 3_000
+            server["listen_backlog"].as_i.should eq 4_096
+            ssl = server["ssl"]
+            ssl["cipher_suites"].as_a.map(&.as_s).should eq ["TLS_AES_128_GCM_SHA256", "TLS_CHACHA20_POLY1305_SHA256", "TLS_AES_256_GCM_SHA384"]
+            ssl["key_exchange_groups"].as_a.map(&.as_s).should eq ["x25519", "secp256r1"]
+            ssl["session_ticket_count"].as_i.should eq 1
+          end
+          File.read(File.join(destination, "README.md")).should contain("AMBER_SERVER_SSL_KEY_FILE")
         end
       end
     end

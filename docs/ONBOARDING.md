@@ -2,7 +2,7 @@
 
 This page takes a new developer from a bare machine to an Amber V2 app with
 checksum-verified dependencies, and with editor and coding-assistant rules active
-from the first edit. It covers Amber CLI 2.0.21, Amber 2.0.0-beta.17 and Minecart
+from the first edit. It covers Amber CLI 2.0.21, Amber 2.0.0-beta.18 and Minecart
 2025.11.25.9 on Apple Silicon macOS and Linux.
 
 ## What you get
@@ -13,7 +13,7 @@ from the first edit. It covers Amber CLI 2.0.21, Amber 2.0.0-beta.17 and Minecar
 | `amber-lsp` | Language server, API lookup and rule checks | Same formula |
 | `minecart` | Installs dependencies and verifies their checksums | Dependency of the formula |
 | Crystal | Compiles the app | Dependency of the formula |
-| Amber 2.0.0-beta.17 | The framework, its rule pack and its guides | Pinned in each new app |
+| Amber 2.0.0-beta.18 | The framework, its rule pack and its guides | Pinned in each new app |
 | Grant | The ORM and its tenancy rule pack | Pinned in each new app |
 | Asset Pipeline | CSS, JavaScript and image assets | Pinned in each new app |
 | grant | Database migrations (runs Micrate `.sql` files) | Built into `amber database` |
@@ -191,7 +191,7 @@ Pin the release commits and move the lock:
 dependencies:
   amber:
     github: amberframework/amber
-    commit: 500af63dc8b3b30d796b8564653b04b6181be813 # v2.0.0-beta.17
+    commit: 7e99952cc5c3643c0c40e947824df8856bb6ec1a # v2.0.0-beta.18
   grant:
     github: crimson-knight/grant
     commit: 90b542bc7e20828834ec945941b560a676e5d3ba # v0.30.0
@@ -202,7 +202,7 @@ dependencies:
 
 ```bash
 minecart update amber grant asset_pipeline
-grep -A3 '^  amber:' shard.lock   # checksum: sha256-v2:dad3f9d866f61dce2730da48897fcd16589edf30bf7c70e1810b57db9fa60e3a
+grep -A3 '^  amber:' shard.lock   # checksum: sha256-v2:60abb0e19283fd4c1d86257ceea0f0d35160c152ee9cf7a3ad97b78770266aec
 amber setup:agent
 ```
 

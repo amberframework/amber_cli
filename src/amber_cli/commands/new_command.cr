@@ -56,6 +56,51 @@ module AmberCLI::Commands
     # 8 MiB; an app that prefers that trade raises the value per environment.
     GC_INITIAL_HEAP_MIB = 8
 
+    # `server.gc_free_space_divisor` in every generated environment file. 0 keeps the
+    # collector's own divisor. Divisor 1 cut a game relay's collections by 60% and its
+    # p99 by 19 to 61% for 12 to 25 MiB more memory (Round 28, AC5); a web app on a
+    # 512 MB host spends that memory on connections instead, about 200 to 400 idle TLS
+    # connections' worth, and the gain was measured on a relay, not on HTTP requests.
+    GC_FREE_SPACE_DIVISOR = 0
+
+    # `server.listen_backlog`: a burst of new clients overflows Crystal's own 128, and
+    # Linux drops the SYNs past it (Round 28, AC1 ran both listeners at 128).
+    LISTEN_BACKLOG = 4_096
+
+    # `server.max_connections`, sized for a 1 vCPU, 512 MB droplet serving TLS: each idle
+    # TLS connection costs the process about 61 KiB, the droplet has room for about 3,900
+    # to 4,300, and a server holding 4,500 was killed for running out of memory a few
+    # minutes later (Round 28, AC1). 3,000 leaves the app's own work room.
+    MAX_CONNECTIONS = 3_000
+
+    # `server.keep_alive_timeout_seconds`: a keep-alive connection idle this long between
+    # requests is closed, so browsers that keep idle sockets (up to about 300 seconds)
+    # cannot hold every `max_connections` slot.
+    KEEP_ALIVE_TIMEOUT_SECONDS = 60
+
+    # `server.request_head_timeout_seconds`: a wall-clock deadline for each whole request
+    # head, from accept for the first request (TLS handshake included) and from the first
+    # byte of a later one, so a client that sends nothing, or trickles its head a byte at a
+    # time over HTTP or HTTPS, is closed and gives its slot back.
+    REQUEST_HEAD_TIMEOUT_SECONDS = 10
+
+    # `server.request_body_timeout_seconds`: a wall-clock deadline for each whole request
+    # body, from the end of its head, so a slow POST gives its slot back.
+    REQUEST_BODY_TIMEOUT_SECONDS = 30
+
+    # `server.write_timeout_seconds`: a progress deadline for writing each response. It
+    # starts at the response's first write and is extended by 30 seconds each time the
+    # client accepts another 64 KiB, so a large download or a stream that keeps moving goes
+    # on, while a client that stops reading, or reads slower than 64 KiB per 30 seconds,
+    # gives its slot back.
+    WRITE_TIMEOUT_SECONDS = 30
+
+    # `server.ssl` in an app made with `--tls`: AES-128-GCM and X25519 first, one
+    # session ticket per full handshake (Round 28, AC1's tuned TLS 1.3 settings).
+    TLS_CIPHER_SUITES        = ["TLS_AES_128_GCM_SHA256", "TLS_CHACHA20_POLY1305_SHA256", "TLS_AES_256_GCM_SHA384"]
+    TLS_KEY_EXCHANGE_GROUPS  = ["x25519", "secp256r1"]
+    TLS_SESSION_TICKET_COUNT = 1
+
     getter database : String = "sqlite"
     getter template : String = "ecr"
     getter app_type : String = "web"
@@ -364,10 +409,12 @@ module AmberCLI::Commands
     # Describes what is wrong with the `shard.lock` of an application generated
     # for `database`, or returns nil when each dependency entry carries exactly
     # one checksum and every release in `list_of_pinned_releases_for(database)`
-    # (Amber, Grant and asset_pipeline; crystal-mysql and Beryl as well for
+    # (Amber, Grant, asset_pipeline, Beryl and Mica; crystal-mysql as well for
     # `mysql`) is locked at its version and commit with its `sha256-v2:`
     # checksum, or with its `git-tree:` checksum from a Minecart older than
-    # 2025.11.25.9.
+    # 2025.11.25.9. A release that every dependency asks for by version only
+    # (Beryl and Mica) is locked at its bare version, and its checksum is then
+    # the entry's only pin.
     def self.minecart_lock_problem(lock : String, database : String) : String?
       entries = lock_entries(lock)
       if entries.empty? || entries.values.any? { |entry_lines| entry_lines.count { |line| LOCK_CHECKSUM_LINE.matches?(line) } != 1 }
@@ -387,16 +434,17 @@ module AmberCLI::Commands
       entry_lines = entries[release.shard_name]?
       return "Minecart did not lock #{release.display_name}" unless entry_lines
 
-      expected_version = "    version: #{release.version}+git.commit.#{release.commit}"
-      return nil if entry_lines.includes?(expected_version) && records_the_release_checksum?(entry_lines, release)
+      locks_the_version = entry_lines.includes?(release.version_line_with_commit) ||
+                          entry_lines.includes?(release.version_line_without_commit)
+      return nil if locks_the_version && records_the_release_checksum?(entry_lines, release)
 
       "Minecart locked #{release.display_name} at a revision other than v#{release.version} " \
       "(commit #{release.commit}, checksum #{release.checksum})"
     end
 
     # A Windows checkout can rewrite line endings and has no executable bit, so it
-    # hashes differently from the release. There the commit in the version line is
-    # the pin, and the entry still has to carry exactly one checksum.
+    # hashes differently from the release. There the version line is the pin, and
+    # the entry still has to carry exactly one checksum.
     private def self.records_the_release_checksum?(entry_lines : Array(String), release : PinnedRelease) : Bool
       {% if flag?(:win32) %}
         true
@@ -573,7 +621,7 @@ server database. Set `DATABASE_URL` to override the environment YAML URL.
 ## Production configuration
 
 Set at least `AMBER_SERVER_SECRET_KEY_BASE`. See the
-[Amber V2 beta guide](https://github.com/amberframework/amber/blob/v2.0.0-beta.17/docs/beta-installation.md).
+[Amber V2 beta guide](https://github.com/amberframework/amber/blob/v2.0.0-beta.18/docs/beta-installation.md).
 
 ## What is on by default
 
@@ -595,7 +643,32 @@ in `config/environments/*.yml`, or `AMBER_SERVER_GC_INITIAL_HEAP_MIB`), so a bus
 does not collect over and over while its heap grows. 0 keeps the collector's own size.
 A larger value trades memory for less collector work: at 16 MiB the app peaks near
 24 MiB under load instead of 16 MiB, and JSON and form posts use less CPU per request.
+`server.gc_free_space_divisor` stays at #{GC_FREE_SPACE_DIVISOR}, the collector's own pace: 1 collects
+less often for 12 to 25 MiB more memory, which this app keeps for connections instead.
 
+The server fits the smallest droplet (1 vCPU, 512 MB) as generated. It holds at most
+#{MAX_CONNECTIONS} connections at once (`server.max_connections`, or `AMBER_SERVER_MAX_CONNECTIONS`):
+an idle TLS connection costs about 61 KiB, and past about 4,000 of them a 512 MB host
+runs out of memory. Further clients wait in a listen backlog of #{LISTEN_BACKLOG}
+(`server.listen_backlog`) until a connection closes, and the server raises its open
+file limit to fit. Slow and idle clients give their slot back, over HTTP and HTTPS
+alike. Each connection has one wall-clock deadline at a time, and the server closes
+any connection past it, checking about every 250 ms; sending a byte at a time does
+not stretch it:
+- each request head must arrive whole within #{REQUEST_HEAD_TIMEOUT_SECONDS} seconds (`server.request_head_timeout_seconds`),
+  from the start of the connection (its TLS handshake included) or from the first
+  byte of a later request;
+- each request body must arrive whole within #{REQUEST_BODY_TIMEOUT_SECONDS} seconds of its head (`server.request_body_timeout_seconds`);
+- each response must keep moving: the client has #{WRITE_TIMEOUT_SECONDS} seconds from the first write to accept
+  64 KiB, and another #{WRITE_TIMEOUT_SECONDS} seconds for each 64 KiB after that (`server.write_timeout_seconds`),
+  so a large download or a stream goes on for as long as it moves, and a client that
+  stops reading is closed;
+- a keep-alive connection may wait #{KEEP_ALIVE_TIMEOUT_SECONDS} seconds for its next request (`server.keep_alive_timeout_seconds`).
+
+The app's own work on a request has no deadline, and a WebSocket keeps its connection
+past all four. The server logs these settings when it starts. Raise `max_connections`
+on a bigger host; 0 removes the limit.
+#{tls_readme_note}
 Production writes no per-request log line. The edge proxy keeps access logs. The
 `Amber::Pipe::Logger` lines in `config/routes.cr` show where to turn it back on.
 
@@ -900,7 +973,29 @@ server:
   # The garbage collector starts with this much heap (MiB), so a busy server does not
   # collect over and over while its heap grows. 0 keeps the collector's own few hundred KiB.
   gc_initial_heap_mib: #{GC_INITIAL_HEAP_MIB}
-
+  # How often the collector runs: 0 keeps its own divisor (3). 1 collects about 60% less
+  # often for 12 to 25 MiB more memory; a web app keeps that memory for connections.
+  gc_free_space_divisor: #{GC_FREE_SPACE_DIVISOR}
+  # Connections the kernel queues before the server accepts them (Crystal's own is 128).
+  listen_backlog: #{LISTEN_BACKLOG}
+  # The most connections this process holds open; the rest wait in the backlog. Sized for
+  # a 1 vCPU, 512 MB host serving TLS (about 61 KiB per idle connection). Raise it on a
+  # bigger host; 0 removes the limit.
+  max_connections: #{MAX_CONNECTIONS}
+  # Wall-clock deadlines in seconds, so slow and idle clients give their slot back; the
+  # server closes a connection past its deadline, over HTTP and HTTPS alike. The app's own
+  # work on a request has none, and a WebSocket keeps its connection past all four.
+  # Each request head must arrive whole within this, from the start of the connection
+  # or from the first byte of a later request.
+  request_head_timeout_seconds: #{REQUEST_HEAD_TIMEOUT_SECONDS}
+  # Each request body must arrive whole within this, from the end of its head.
+  request_body_timeout_seconds: #{REQUEST_BODY_TIMEOUT_SECONDS}
+  # Each response must keep moving: the client has this long from the first write to
+  # accept 64 KiB, and this long again for each 64 KiB after that.
+  write_timeout_seconds: #{WRITE_TIMEOUT_SECONDS}
+  # A keep-alive connection may wait this long for its next request.
+  keep_alive_timeout_seconds: #{KEEP_ALIVE_TIMEOUT_SECONDS}
+#{ssl_settings}
 database:
   url: "#{database_url}"
 
@@ -929,6 +1024,39 @@ logging:
   severity: "#{severity}"
   colorize: true
 YML
+    end
+
+    # The `server.ssl` block of an app made with `--tls`: TLS 1.3 preferences tuned for
+    # a small server, ending in a blank line. An app without `--tls` gets only the
+    # blank line.
+    private def ssl_settings : String
+      return "" unless should_serve_tls
+
+      <<-YML
+        ssl:
+          # The HTTPS listener runs when AMBER_SERVER_SSL_KEY_FILE and
+          # AMBER_SERVER_SSL_CERT_FILE name a PEM key and certificate chain.
+          # AES-128-GCM and X25519 first cost the least CPU per record and per handshake.
+          cipher_suites: [#{TLS_CIPHER_SUITES.map(&.inspect).join(", ")}]
+          key_exchange_groups: [#{TLS_KEY_EXCHANGE_GROUPS.map(&.inspect).join(", ")}]
+          # One ticket lets a returning client resume without a full handshake.
+          session_ticket_count: #{TLS_SESSION_TICKET_COUNT}
+
+      YML
+    end
+
+    # What the README says about `server.ssl` in an app made with `--tls`.
+    private def tls_readme_note : String
+      return "" unless should_serve_tls
+
+      <<-NOTE
+
+      This app serves HTTPS itself, TLS 1.3 only, when `AMBER_SERVER_SSL_KEY_FILE` and
+      `AMBER_SERVER_SSL_CERT_FILE` name a PEM key and certificate chain. `server.ssl` in
+      `config/environments/*.yml` prefers AES-128-GCM and X25519, the cheapest cipher and
+      key exchange, and sends one session ticket per full handshake.
+
+      NOTE
     end
 
     private def create_home_controller(path : String, name : String)

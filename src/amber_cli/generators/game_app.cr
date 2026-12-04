@@ -89,10 +89,12 @@ module AmberCLI::Generators
       "web/js/sample_game.js",
     ]
 
-    # Files amber_cli adds to every game (README, .gitignore, first run script).
+    # Files amber_cli adds to every game (README, .gitignore, the relay's systemd unit,
+    # first run script).
     LIST_OF_ADDED_PATHS = [
       ".gitignore",
       "README.md",
+      "deploy/sample-game-relay.service",
       "tooling/first_run.rb",
     ]
 
@@ -241,6 +243,7 @@ module AmberCLI::Generators
       write_shard_lock(File.join(path, "shard.lock"), LIST_OF_ROOT_LOCKED_SHARDS)
       write_shard_lock(File.join(path, "relay", "shard.lock"), LIST_OF_RELAY_LOCKED_SHARDS)
       link_relay_public_to_web
+      name_the_relay_unit_file_in_deploy_config
     end
 
     private def write_template_files(files : Hash(String, String)) : Nil
@@ -313,6 +316,20 @@ module AmberCLI::Generators
         end
       end
       File.write(lock_path, content)
+    end
+
+    # The kit's config/deploy.json names the unit without its `.service` suffix, and
+    # deploy.rb installs `deploy/<unit>` under exactly that name, which systemd does not
+    # load. The generated game ships `deploy/<kebab>-relay.service`, so its deploy.json
+    # names that file.
+    private def name_the_relay_unit_file_in_deploy_config : Nil
+      deploy_config_path = File.join(path, "config", "deploy.json")
+      relay_unit = %("unit": "#{identity.kebab_name}-relay")
+      deploy_config = File.read(deploy_config_path)
+      unless deploy_config.includes?(relay_unit)
+        raise GenerationRefused.new("config/deploy.json does not name the unit #{relay_unit}; the kit's sample changed")
+      end
+      File.write(deploy_config_path, deploy_config.sub(relay_unit, %("unit": "#{identity.kebab_name}-relay.service")))
     end
 
     # The relay serves the page from relay/public/<game>, a link to web/.

@@ -1,0 +1,45 @@
+# The relay's systemd unit. lib/amber_game_kit/tooling/deploy.rb installs it from each
+# release as /etc/systemd/system/sample-game-relay.service (config/deploy.json "unit").
+[Unit]
+Description=Sample Game relay (Amber Game Kit)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sample_game
+Group=sample_game
+WorkingDirectory=/srv/sample_game/current
+# AMBER_ENV, the port and the secret key base; deploy.rb writes it on the first deploy.
+EnvironmentFile=/srv/sample_game/app.env
+# The collector lets the heap grow to about twice the live data before it collects
+# (its own divisor is 3). On a 1 vCPU, 512 MB droplet that cut the relay's collections
+# by 60% and its p99 delivery latency by 19 to 61%, for 12 to 25 MiB more memory
+# (Round 28, AC5). A relay's ceiling is its delivery tail, not its memory.
+Environment=GC_FREE_SPACE_DIVISOR=1
+ExecStart=/srv/sample_game/current/relay
+Restart=on-failure
+RestartSec=2
+# One descriptor per player's WebSocket, well above the connection limit below and
+# systemd's soft default of 1,024.
+LimitNOFILE=65536
+# The most players the relay's memory allows at once on a 1 vCPU, 512 MB droplet:
+# Round 28 AC5 held 600 players with 189 MiB available at about 183 KiB a player, so
+# keeping the 32 MiB floor and 25 MiB for GC_FREE_SPACE_DIVISOR=1 leaves room for about
+# 1,338; 1,200 keeps a further 25 MiB in hand. Players past it wait in the listen backlog.
+# It replaces the 3,000 in config/environments/*.yml, which is sized for a web app's idle
+# TLS connections; Amber 2.0.0-beta.18 and later read it. Raise it with the droplet.
+Environment=AMBER_SERVER_MAX_CONNECTIONS=1200
+# A connection must send its whole request head, the WebSocket upgrade included, within
+# 10 seconds, so a phone that drops off mid-handshake or a client that sends nothing
+# gives its slot back; an upgraded WebSocket has no deadline from it. It takes effect
+# when the kit moves to an Amber with amberframework/amber#1506 (Amber
+# 2.0.0-beta.18 and later), as the connection limit above does.
+Environment=AMBER_SERVER_REQUEST_HEAD_TIMEOUT_SECONDS=10
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

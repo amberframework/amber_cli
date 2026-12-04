@@ -4,7 +4,7 @@
 [![Docs](https://img.shields.io/badge/docs-available-brightgreen.svg)](https://amberframework.github.io/amber_cli/)
 
 Amber CLI is the standalone command-line companion for Amber V2. CLI `2.0.21`
-creates the supported Amber `2.0.0-beta.17` ECR web application and includes
+creates the supported Amber `2.0.0-beta.18` ECR web application and includes
 development, generator, database, and LSP tooling. Its agent tooling also
 works in plain Crystal apps and shards; see
 [Agent tooling](#agent-tooling-for-any-crystal-project).
@@ -93,8 +93,8 @@ or a file under `app/assets/` changes. Open <http://127.0.0.1:3000>.
 
 The web template is deliberately small:
 
-- Amber from `amberframework/amber`, pinned to `2.0.0-beta.17` by commit
-  (`500af63dc8b3b30d796b8564653b04b6181be813`), with its checksum (`sha256-v2:dad3f9d866f61dce2730da48897fcd16589edf30bf7c70e1810b57db9fa60e3a`) checked in `shard.lock`
+- Amber from `amberframework/amber`, pinned to `2.0.0-beta.18` by commit
+  (`7e99952cc5c3643c0c40e947824df8856bb6ec1a`), with its checksum (`sha256-v2:60abb0e19283fd4c1d86257ceea0f0d35160c152ee9cf7a3ad97b78770266aec`) checked in `shard.lock`
 - ECR views (Slang and Kilt are not supported in Amber V2)
 - typed development, test, and production YAML
 - branded homepage, controller spec, and fingerprinted CSS, JavaScript, SVG,
