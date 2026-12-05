@@ -79,7 +79,10 @@ module AmberCLI::Commands
     # (amberframework/amber#1540) and sits above how long common reverse proxies keep an
     # idle pooled upstream connection (Caddy 2 minutes, nginx `upstream` 60 s, AWS ALB
     # 60 s): a proxy that pools upstream connections must give up an idle one before the
-    # app does, or it can answer a client 502.
+    # app does, or it can answer a client 502. Cloudflare keeps an idle connection to its
+    # origin for 900 s and that cannot be changed, so an app Cloudflare reaches directly
+    # sets 905 or more; behind Cloudflare and Caddy, the app faces Caddy's 2-minute pool
+    # and 150 is safe.
     KEEP_ALIVE_TIMEOUT_SECONDS = 150
 
     # `server.request_head_timeout_seconds`: a wall-clock deadline for each whole request
@@ -999,6 +1002,8 @@ server:
   write_timeout_seconds: #{WRITE_TIMEOUT_SECONDS}
   # A keep-alive connection may wait this long for its next request. Behind a proxy
   # that pools upstream connections, keep it above the proxy's upstream idle timeout.
+  # Cloudflare proxying straight to this app holds idle connections 900 s: set 905 or
+  # more. Behind Cloudflare and Caddy, the app faces Caddy's 2 minutes, so 150 is safe.
   keep_alive_timeout_seconds: #{KEEP_ALIVE_TIMEOUT_SECONDS}
 #{ssl_settings}
 database:
