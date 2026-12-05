@@ -610,7 +610,7 @@ describe AmberCLI::Commands::NewCommand do
             # Round 28 AC1: about 61 KiB per idle TLS connection; a 512 MB droplet ran out of memory past about 4,000.
             server["max_connections"].as_i.should eq 3_000
             server["listen_backlog"].as_i.should eq 4_096
-            server["keep_alive_timeout_seconds"].as_i.should eq 60
+            server["keep_alive_timeout_seconds"].as_i.should eq 150
             server["request_head_timeout_seconds"].as_i.should eq 10
             server["request_body_timeout_seconds"].as_i.should eq 30
             server["write_timeout_seconds"].as_i.should eq 30
