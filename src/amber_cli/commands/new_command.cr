@@ -75,8 +75,12 @@ module AmberCLI::Commands
 
     # `server.keep_alive_timeout_seconds`: a keep-alive connection idle this long between
     # requests is closed, so browsers that keep idle sockets (up to about 300 seconds)
-    # cannot hold every `max_connections` slot.
-    KEEP_ALIVE_TIMEOUT_SECONDS = 60
+    # cannot hold every `max_connections` slot. 150 matches Amber's own default
+    # (amberframework/amber#1540) and sits above how long common reverse proxies keep an
+    # idle pooled upstream connection (Caddy 2 minutes, nginx `upstream` 60 s, AWS ALB
+    # 60 s): a proxy that pools upstream connections must give up an idle one before the
+    # app does, or it can answer a client 502.
+    KEEP_ALIVE_TIMEOUT_SECONDS = 150
 
     # `server.request_head_timeout_seconds`: a wall-clock deadline for each whole request
     # head, from accept for the first request (TLS handshake included) and from the first
@@ -993,7 +997,8 @@ server:
   # Each response must keep moving: the client has this long from the first write to
   # accept 64 KiB, and this long again for each 64 KiB after that.
   write_timeout_seconds: #{WRITE_TIMEOUT_SECONDS}
-  # A keep-alive connection may wait this long for its next request.
+  # A keep-alive connection may wait this long for its next request. Behind a proxy
+  # that pools upstream connections, keep it above the proxy's upstream idle timeout.
   keep_alive_timeout_seconds: #{KEEP_ALIVE_TIMEOUT_SECONDS}
 #{ssl_settings}
 database:

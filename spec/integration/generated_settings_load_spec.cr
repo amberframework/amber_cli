@@ -116,7 +116,7 @@ describe "Settings written by amber new" do
           loaded["request_head_timeout_seconds"].as_i.should eq(10)
           loaded["request_body_timeout_seconds"].as_i.should eq(30)
           loaded["write_timeout_seconds"].as_i.should eq(30)
-          loaded["keep_alive_timeout_seconds"].as_i.should eq(60)
+          loaded["keep_alive_timeout_seconds"].as_i.should eq(150)
           loaded["gc_free_space_divisor"].as_i.should eq(0)
         end
       end
