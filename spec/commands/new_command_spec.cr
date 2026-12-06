@@ -561,6 +561,14 @@ describe AmberCLI::Commands::NewCommand do
           lean_block.should contain("Amber::Pipe::Error.new")
           lean_block.should contain("Amber::Pipe::SecurityHeaders.new")
           lean_block.should_not contain("Session")
+          # The api and static pipelines carry the security headers too, so their
+          # responses, 404s and error pages included, are covered like web pages.
+          {"api", "static"}.each do |pipeline_name|
+            block_start = routes.index!("pipeline :#{pipeline_name} do")
+            pipeline_block = routes[block_start...routes.index!("\n  end\n", block_start)]
+            pipeline_block.should contain("plug Amber::Pipe::Error.new")
+            pipeline_block.should contain("plug Amber::Pipe::SecurityHeaders.new")
+          end
           routes.should contain("plug Amber::Pipe::Logger.new unless Amber.env.production?")
           routes.should_not contain("plug Amber::Pipe::Logger.new\n")
           routes.should contain("plug CompressedResponsePipe.new")
