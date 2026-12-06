@@ -96,7 +96,7 @@ module AmberCLI::Commands
       commands.each do |command|
         case command
         when "seed"
-          Amber::CLI::Helpers.run(seed_command, wait: true, shell: true)
+          Amber::CLI::Helpers.run(seed_command, wait: true)
           info "Seeded database"
         when "connect"
           connect_to_database

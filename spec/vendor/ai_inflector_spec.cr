@@ -1,4 +1,40 @@
 require "../spec_helper"
+require "http/server"
+
+private def with_loopback_ai_server(response_word : String, &)
+  request_mutex = Mutex.new
+  request_count = [0]
+  server = HTTP::Server.new do |context|
+    request_mutex.synchronize { request_count[0] += 1 }
+    context.response.content_type = "application/json"
+    context.response.print({choices: [{message: {content: response_word}}]}.to_json)
+  end
+  address = server.bind_tcp("127.0.0.1", 0)
+  spawn { server.listen }
+  Fiber.yield
+
+  url = "http://127.0.0.1:#{address.port}/v1/chat/completions"
+  AmberCLI::Vendor::Inflector::AITransformer.clear_cache
+  AmberCLI::Vendor::Inflector::AITransformer.configure do |config|
+    config.enabled = true
+    config.api_key = "test-key"
+    config.api_url = url
+    config.max_retries = 0
+  end
+
+  begin
+    yield -> { request_mutex.synchronize { request_count[0] } }
+  ensure
+    server.close
+    AmberCLI::Vendor::Inflector::AITransformer.clear_cache
+    AmberCLI::Vendor::Inflector::AITransformer.configure do |config|
+      config.enabled = false
+      config.api_key = nil
+      config.api_url = "https://api.openai.com/v1/chat/completions"
+      config.max_retries = 2
+    end
+  end
+end
 
 describe AmberCLI::Vendor::Inflector::AITransformer do
   describe "configuration" do
@@ -26,6 +62,28 @@ describe AmberCLI::Vendor::Inflector::AITransformer do
       AmberCLI::Vendor::Inflector::AITransformer.clear_cache
       stats = AmberCLI::Vendor::Inflector::AITransformer.cache_stats
       stats[:size].should eq(0)
+    end
+
+    it "caches transformed results and handles concurrent LRU cache access safely" do
+      with_loopback_ai_server("octopi") do |request_count|
+        first = AmberCLI::Vendor::Inflector::AITransformer.transform_with_ai("octopus", "plural")
+        first.should eq("octopi")
+        request_count.call.should eq(1)
+
+        channel = Channel(String?).new
+        20.times do
+          spawn do
+            value = AmberCLI::Vendor::Inflector::AITransformer.transform_with_ai("octopus", "plural")
+            AmberCLI::Vendor::Inflector::AITransformer.cache_stats
+            channel.send(value)
+          end
+        end
+
+        results = Array.new(20) { channel.receive }
+        results.all? { |value| value == "octopi" }.should be_true
+        request_count.call.should eq(1)
+        AmberCLI::Vendor::Inflector::AITransformer.cache_stats[:size].should eq(1)
+      end
     end
   end
 
