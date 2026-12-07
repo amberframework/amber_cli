@@ -816,3 +816,72 @@ describe "AmberCLI::Commands::NewCommand#list_of_options_the_game_ignores" do
     command.list_of_options_the_game_ignores.should be_empty
   end
 end
+
+# Generates for any name, so a spec can read what the generator writes for a
+# name the name rule would refuse.
+class NameRuleSkippingNewCommand < AmberCLI::Commands::NewCommand
+  protected def refuse_an_unusable_name(full_path_name : String, project_name : String) : Nil
+  end
+end
+
+LIST_OF_NAMES_WITH_YAML_PUNCTUATION = ["My App: Staging", "Shop #1", %(a'b"c), "two\nlines"]
+
+describe "amber new application names" do
+  it "refuses a name with YAML punctuation, a space or a line break, and writes nothing" do
+    SpecHelper.within_temp_directory do |temp_dir|
+      LIST_OF_NAMES_WITH_YAML_PUNCTUATION.each_with_index do |project_name, index|
+        target = File.join(temp_dir, "case_#{index}", project_name)
+        command = RefusalRecordingNewCommand.new("new")
+
+        expect_raises(RefusalRecordingNewCommand::Refused, /use letters, digits, underscores \(_\) and dashes \(-\), starting with a letter/) do
+          command.parse_and_execute([target, "--type=web", "--no-deps", "--skip-agent-setup"])
+        end
+        File.exists?(target).should be_false
+      end
+    end
+  end
+
+  it "refuses such a name for a native app too" do
+    SpecHelper.within_temp_directory do |temp_dir|
+      target = File.join(temp_dir, "Shop #1")
+
+      expect_raises(RefusalRecordingNewCommand::Refused, /cannot name an application/) do
+        RefusalRecordingNewCommand.new("new").parse_and_execute([target, "--type=native", "--skip-agent-setup"])
+      end
+      File.exists?(target).should be_false
+    end
+  end
+
+  it "accepts letters, digits, underscores and dashes" do
+    SpecHelper.within_temp_directory do |temp_dir|
+      target = File.join(temp_dir, "My-blog_2")
+
+      RefusalRecordingNewCommand.new("new").parse_and_execute([target, "--type=web", "--no-deps", "--skip-agent-setup"])
+
+      File.exists?(File.join(target, "src/My-blog_2.cr")).should be_true
+    end
+  end
+
+  it "writes each value into YAML as one value, whatever the name holds" do
+    SpecHelper.within_temp_directory do |temp_dir|
+      LIST_OF_NAMES_WITH_YAML_PUNCTUATION.each_with_index do |project_name, index|
+        target = File.join(temp_dir, "case_#{index}", project_name)
+
+        NameRuleSkippingNewCommand.new("new").parse_and_execute([target, "--type=web", "--no-deps", "--skip-agent-setup"])
+
+        {"development", "test", "production"}.each do |environment|
+          settings = YAML.parse(File.read(File.join(target, "config/environments/#{environment}.yml")))
+          settings["name"].as_s.should eq(project_name)
+          settings["session"]["key"].as_s.should eq("#{project_name}.session")
+          settings["database"]["url"].as_s.should eq("sqlite3:./db/#{project_name}_#{environment}.db")
+          settings["server"]["port"].as_i.should eq(3000)
+        end
+
+        shard = YAML.parse(File.read(File.join(target, "shard.yml")))
+        shard["name"].as_s.should eq(project_name)
+        shard["targets"][project_name]["main"].as_s.should eq("src/#{project_name}.cr")
+        YAML.parse(File.read(File.join(target, ".amber.yml")))["app"].as_s.should eq(project_name)
+      end
+    end
+  end
+end

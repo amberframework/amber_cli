@@ -1,4 +1,4 @@
-name: <%= @name %>
+name: <%= AmberCLI::Generators::YAMLScalar.quote(@name) %>
 
 # Set AMBER_SERVER_SECRET_KEY_BASE and AMBER_DATABASE_URL in production.
 server:
@@ -10,7 +10,7 @@ database:
   url: ""
 
 session:
-  key: <%= @name %>.session
+  key: <%= AmberCLI::Generators::YAMLScalar.quote("#{@name}.session") %>
   # signed_cookie and encrypted_cookie keep the session in the visitor's cookie
   # (4,096 bytes at most) and nothing on the server; the visitor can read, but not
   # change, a signed_cookie session. adapter and redis keep it on the server through

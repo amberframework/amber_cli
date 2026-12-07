@@ -2,6 +2,8 @@ require "../core/base_command"
 require "../pinned_releases"
 require "../generators/native_app"
 require "../generators/game_app"
+require "../generators/application_name"
+require "../generators/yaml_scalar"
 require "../static_assets"
 require "./setup_agent_command"
 require "./check_amber_agent_setup_command"
@@ -213,12 +215,7 @@ module AmberCLI::Commands
         full_path_name = File.expand_path(application_name, Dir.current)
       end
 
-      if full_path_name =~ /\s+/
-        error "Path and project name can't contain a space."
-        info "Replace spaces with underscores or dashes."
-        info "#{full_path_name} should be #{full_path_name.gsub(/\s+/, "_")}"
-        exit!(error: true)
-      end
+      refuse_an_unusable_name(full_path_name, project_name)
 
       if app_type == "native"
         execute_native(full_path_name, project_name)
@@ -269,6 +266,22 @@ module AmberCLI::Commands
       list_of_options << "--tls" if @parsed_options.has_key?("tls")
       list_of_options << "--no-deps" if @parsed_options.has_key?("no_deps")
       list_of_options
+    end
+
+    # Refuses, before anything is written, a web or native app name outside
+    # `Generators::ApplicationName`'s rule (a game checks its own, stricter
+    # rule) and a path with whitespace in it.
+    protected def refuse_an_unusable_name(full_path_name : String, project_name : String) : Nil
+      unless app_type == "game"
+        if problem = Generators::ApplicationName.problem_with(project_name)
+          refuse(problem)
+        end
+      end
+
+      if full_path_name =~ /\s+/
+        refuse("Path and project name can't contain a space. Replace spaces with underscores or dashes: " \
+               "#{full_path_name} should be #{full_path_name.gsub(/\s+/, "_")}")
+      end
     end
 
     # Prints why the command cannot go on and exits 1.
@@ -534,7 +547,7 @@ module AmberCLI::Commands
 
     private def create_shard_yml(path : String, name : String)
       shard_content = <<-SHARD
-name: #{name}
+name: #{yaml_scalar(name)}
 version: 0.1.0
 
 authors:
@@ -545,8 +558,8 @@ crystal: ">= 1.20.0, < 2.0"
 license: UNLICENSED
 
 targets:
-  #{name}:
-    main: src/#{name}.cr
+  #{yaml_scalar(name)}:
+    main: #{yaml_scalar("src/#{name}.cr")}
 
 dependencies:
   amber:
@@ -566,7 +579,7 @@ SHARD
 
     private def create_amber_yml(path : String, name : String)
       amber_content = <<-AMBER
-app: #{name}
+app: #{yaml_scalar(name)}
 type: web
 author: Your Name
 email: your.email@example.com
@@ -971,12 +984,12 @@ ROUTES
                                    host : String = "127.0.0.1",
                                    secret : String = Random::Secure.hex(32)) : String
       <<-YML
-name: #{name}
+name: #{yaml_scalar(name)}
 
 server:
-  host: #{host}
+  host: #{yaml_scalar(host)}
   port: 3000
-  secret_key_base: "#{secret}"
+  secret_key_base: #{yaml_scalar(secret)}
   # The garbage collector starts with this much heap (MiB), so a busy server does not
   # collect over and over while its heap grows. 0 keeps the collector's own few hundred KiB.
   gc_initial_heap_mib: #{GC_INITIAL_HEAP_MIB}
@@ -1007,10 +1020,10 @@ server:
   keep_alive_timeout_seconds: #{KEEP_ALIVE_TIMEOUT_SECONDS}
 #{ssl_settings}
 database:
-  url: "#{database_url}"
+  url: #{yaml_scalar(database_url)}
 
 session:
-  key: "#{name}.session"
+  key: #{yaml_scalar("#{name}.session")}
   # signed_cookie and encrypted_cookie keep the session in the visitor's cookie
   # (4,096 bytes at most) and nothing on the server; the visitor can read, but not
   # change, a signed_cookie session. adapter and redis keep it on the server through
@@ -1031,7 +1044,7 @@ static:
     Cache-Control: "no-cache"
 
 logging:
-  severity: "#{severity}"
+  severity: #{yaml_scalar(severity)}
   colorize: true
 YML
     end
@@ -1732,6 +1745,12 @@ ROBOTS
       error ex.message || "Asset compilation failed; the project files were kept."
       info "Run 'amber assets build' in #{path} after resolving the error."
       exit!(error: true)
+    end
+
+    # Every value written into a generated YAML file goes through the YAML
+    # library, so it reads back as the one value it was.
+    private def yaml_scalar(value : String) : String
+      Generators::YAMLScalar.quote(value)
     end
 
     private def write_text(path : String, content : String)

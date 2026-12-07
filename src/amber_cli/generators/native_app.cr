@@ -16,6 +16,7 @@
 require "../native/apple_shell_generator"
 require "../native/capability_manifest"
 require "../pinned_releases"
+require "./yaml_scalar"
 
 module AmberCLI::Generators
   class NativeApp
@@ -153,9 +154,9 @@ module AmberCLI::Generators
       pascal_name = name.split(/[-_]/).map(&.capitalize).join
 
       content = <<-SHARD
-name: #{name}
+name: #{YAMLScalar.quote(name)}
 version: 0.1.0
-description: #{pascal_name}, a native Amber V2 app
+description: #{YAMLScalar.quote("#{pascal_name}, a native Amber V2 app")}
 
 authors:
   - Your Name <your.email@example.com>
@@ -165,8 +166,8 @@ crystal: ">= 1.20.0, < 2.0"
 license: UNLICENSED
 
 targets:
-  #{name}:
-    main: src/#{name}.cr
+  #{YAMLScalar.quote(name)}:
+    main: #{YAMLScalar.quote("src/#{name}.cr")}
 
 dependencies:
   # Amber Framework V2 (patterns only, NO HTTP server for native apps)
@@ -221,7 +222,7 @@ SHARD
 
     private def create_amber_yml
       content = <<-AMBER
-app: #{name}
+app: #{YAMLScalar.quote(name)}
 author: Your Name
 email: your.email@example.com
 database: sqlite

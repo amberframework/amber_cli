@@ -70,9 +70,10 @@ describe AmberCLI::Generators::NativeApp do
         shard_content.should contain("crystal-audio:")
 
         # Must have correct project name
-        shard_content.should contain("name: my_app")
-        shard_content.should contain("description: MyApp, a native Amber V2 app")
-        shard_content.should contain("main: src/my_app.cr")
+        shard = YAML.parse(shard_content)
+        shard["name"].as_s.should eq("my_app")
+        shard["description"].as_s.should eq("MyApp, a native Amber V2 app")
+        shard["targets"]["my_app"]["main"].as_s.should eq("src/my_app.cr")
       end
     end
 
@@ -84,7 +85,7 @@ describe AmberCLI::Generators::NativeApp do
 
         amber_content = File.read(File.join(project_path, ".amber.yml"))
         amber_content.should contain("type: native")
-        amber_content.should contain("app: my_app")
+        YAML.parse(amber_content)["app"].as_s.should eq("my_app")
         amber_content.should contain("native_manifest: config/native.yml")
       end
     end

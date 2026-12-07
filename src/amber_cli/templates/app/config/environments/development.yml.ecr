@@ -1,4 +1,4 @@
-name: <%= @name %>
+name: <%= AmberCLI::Generators::YAMLScalar.quote(@name) %>
 
 server:
   host: 127.0.0.1
@@ -8,15 +8,15 @@ server:
 database:
 <% case @database
 when "mysql" -%>
-  url: mysql://localhost:3306/<%= database_name %>_development
+  url: <%= AmberCLI::Generators::YAMLScalar.quote("mysql://localhost:3306/#{database_name}_development") %>
 <% when "sqlite" -%>
-  url: sqlite3:./db/<%= database_name %>_development.db
+  url: <%= AmberCLI::Generators::YAMLScalar.quote("sqlite3:./db/#{database_name}_development.db") %>
 <% else -%>
-  url: postgres://localhost:5432/<%= database_name %>_development
+  url: <%= AmberCLI::Generators::YAMLScalar.quote("postgres://localhost:5432/#{database_name}_development") %>
 <% end -%>
 
 session:
-  key: <%= @name %>.session
+  key: <%= AmberCLI::Generators::YAMLScalar.quote("#{@name}.session") %>
   # signed_cookie and encrypted_cookie keep the session in the visitor's cookie
   # (4,096 bytes at most) and nothing on the server; the visitor can read, but not
   # change, a signed_cookie session. adapter and redis keep it on the server through
