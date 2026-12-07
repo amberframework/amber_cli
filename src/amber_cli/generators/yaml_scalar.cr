@@ -11,13 +11,20 @@ module AmberCLI::Generators
   # "name: #{YAMLScalar.quote("My App: Staging")}" # => name: "My App: Staging"
   # ```
   module YAMLScalar
-    # Answers *value* as a double-quoted YAML scalar, ready to follow a `key: `
-    # in a generated file.
+    # Answers *value* as a double-quoted YAML scalar on one line, ready to be a
+    # key or to follow a `key: ` in a generated file.
+    #
+    # The YAML library folds a long scalar, and only at a space, so each run of
+    # text between spaces is written by itself and the runs are joined again.
     def self.quote(value : String) : String
+      %("#{value.split(' ').join(' ') { |text| escape(text) }}")
+    end
+
+    private def self.escape(text : String) : String
       document = YAML.build do |yaml|
-        yaml.scalar(value, style: YAML::ScalarStyle::DOUBLE_QUOTED)
+        yaml.scalar(text, style: YAML::ScalarStyle::DOUBLE_QUOTED)
       end
-      document.lchop("--- ").chomp
+      document.lchop("--- ").chomp.lchop('"').rchop('"')
     end
   end
 end

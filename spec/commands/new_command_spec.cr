@@ -841,6 +841,22 @@ describe "amber new application names" do
     end
   end
 
+  it "says how to choose a name when the folder's name refuses `amber new .`" do
+    SpecHelper.within_temp_directory do |temp_dir|
+      {"web" => "example.com", "native" => "_blog", "game" => "2048"}.each do |app_type, folder_name|
+        folder = File.join(temp_dir, folder_name)
+        Dir.mkdir_p(folder)
+
+        Dir.cd(folder) do
+          expect_raises(RefusalRecordingNewCommand::Refused, /run `amber new <name>` from the parent folder/) do
+            RefusalRecordingNewCommand.new("new").parse_and_execute([".", "--type=#{app_type}", "--skip-agent-setup"])
+          end
+        end
+        Dir.children(folder).should be_empty
+      end
+    end
+  end
+
   it "refuses such a name for a native app too" do
     SpecHelper.within_temp_directory do |temp_dir|
       target = File.join(temp_dir, "Shop #1")

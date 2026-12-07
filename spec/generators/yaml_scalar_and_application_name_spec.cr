@@ -13,6 +13,15 @@ describe AmberCLI::Generators::YAMLScalar do
         document["session"]["key"].as_s.should eq(value)
       end
     end
+
+    it "keeps a long value on one line, so it also works as a key" do
+      ["word " * 60, "  two  spaces " * 30, %(a "quote" \\ and\ta\nbreak ) * 20].each do |value|
+        quoted = AmberCLI::Generators::YAMLScalar.quote(value)
+
+        quoted.lines.size.should eq(1)
+        YAML.parse("#{quoted}: #{quoted}\n").as_h.should eq({YAML::Any.new(value) => YAML::Any.new(value)})
+      end
+    end
   end
 end
 

@@ -1,3 +1,4 @@
+require "yaml"
 require "../core/base_command"
 require "../helpers/process_runner"
 require "../helpers/resolve_crystal_compiler_command"
@@ -108,19 +109,31 @@ module AmberCLI::Commands
       end
     end
 
-    private def get_app_name
-      if File.exists?(".amber.yml")
-        content = File.read(".amber.yml")
-        if match = content.match(/app:\s*(.+)/)
-          return match[1].strip
-        end
+    # The keys of `.amber.yml` (`app`) and `shard.yml` (`name`) that name the app.
+    # :nodoc:
+    struct ProjectFile
+      include YAML::Serializable
+
+      getter app : String?
+      getter name : String?
+    end
+
+    private def read_project_file(path : String) : ProjectFile?
+      return nil unless File.exists?(path)
+
+      ProjectFile.from_yaml(File.read(path))
+    rescue ex : YAML::ParseException
+      warning "Could not read the app name from #{path}: #{ex.message}"
+      nil
+    end
+
+    private def get_app_name : String
+      if app_name = read_project_file(".amber.yml").try(&.app).presence
+        return app_name
       end
 
-      if File.exists?("shard.yml")
-        content = File.read("shard.yml")
-        if match = content.match(/name:\s*(.+)/)
-          return match[1].strip
-        end
+      if shard_name = read_project_file("shard.yml").try(&.name).presence
+        return shard_name
       end
 
       File.basename(Dir.current)

@@ -268,13 +268,22 @@ module AmberCLI::Commands
       list_of_options
     end
 
+    # `amber new .` names the app after the current folder, so a refusal of that
+    # name says how to give another one.
+    private def with_folder_name_advice(message : String) : String
+      return message unless application_name == "."
+
+      "#{message} `amber new .` takes the app's name from this folder; to choose the name, " \
+      "run `amber new <name>` from the parent folder."
+    end
+
     # Refuses, before anything is written, a web or native app name outside
     # `Generators::ApplicationName`'s rule (a game checks its own, stricter
     # rule) and a path with whitespace in it.
     protected def refuse_an_unusable_name(full_path_name : String, project_name : String) : Nil
       unless app_type == "game"
         if problem = Generators::ApplicationName.problem_with(project_name)
-          refuse(problem)
+          refuse(with_folder_name_advice(problem))
         end
       end
 
@@ -293,6 +302,8 @@ module AmberCLI::Commands
     private def execute_game(full_path_name : String, project_name : String)
       begin
         generator = AmberCLI::Generators::GameApp.new(full_path_name, project_name)
+      rescue refusal : AmberCLI::Generators::GameApp::InvalidGameName
+        refuse(with_folder_name_advice("#{refusal.message}."))
       rescue refusal : AmberCLI::Generators::GameApp::GenerationRefused
         refuse(refusal.message.to_s)
       end
@@ -1747,8 +1758,8 @@ ROBOTS
       exit!(error: true)
     end
 
-    # Every value written into a generated YAML file goes through the YAML
-    # library, so it reads back as the one value it was.
+    # Writes a name, host, secret, URL or key through the YAML library, so it
+    # reads back as the one value it was.
     private def yaml_scalar(value : String) : String
       Generators::YAMLScalar.quote(value)
     end
