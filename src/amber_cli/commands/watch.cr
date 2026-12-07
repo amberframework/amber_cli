@@ -127,11 +127,11 @@ module AmberCLI::Commands
     end
 
     private def get_default_build_command
-      "#{Process.quote(Amber::CLI.crystal_compiler_command)} build src/#{@name}.cr -o bin/#{@name}"
+      "#{Process.quote(Amber::CLI.crystal_compiler_command)} build #{Process.quote("src/#{@name}.cr")} -o #{Process.quote("bin/#{@name}")}"
     end
 
     private def get_default_run_command
-      "./bin/#{@name}"
+      Process.quote("./bin/#{@name}")
     end
 
     private def get_default_watch_files

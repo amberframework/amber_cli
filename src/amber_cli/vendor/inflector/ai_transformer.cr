@@ -178,9 +178,12 @@ module AmberCLI::Vendor::Inflector::AITransformer
     client = HTTP::Client.new(URI.parse(@@config.api_url))
     client.connect_timeout = @@config.timeout
     client.read_timeout = @@config.timeout
-
-    response = client.post(@@config.api_url, headers: headers, body: body)
-    response.body
+    begin
+      response = client.post(@@config.api_url, headers: headers, body: body)
+      response.body
+    ensure
+      client.close
+    end
   end
 
   # Parse AI service response
