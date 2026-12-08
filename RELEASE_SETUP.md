@@ -61,7 +61,16 @@ with the exact source archive SHA-256 values after the release assets exist.
 
 ### 1. Update the version
 
-Update `shard.yml` to the release version you want to publish.
+Set `version:` in `shard.yml` to the release version you want to publish, then run:
+
+```bash
+ruby scripts/version_references.rb write
+```
+
+It updates `AmberCLI::VERSION`, the beta contract check, the README and the
+guides listed in [`scripts/version_references.yml`](scripts/version_references.yml).
+CI runs `ruby scripts/version_references.rb check` on every pull request. Update
+`docs/ONBOARDING.md` by hand; the script leaves it out.
 
 ### 2. Run the local release build
 
