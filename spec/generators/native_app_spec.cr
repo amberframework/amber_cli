@@ -180,7 +180,15 @@ describe AmberCLI::Generators::NativeApp do
         makefile_content.should contain("BUILD_DIR := $(PROJECT_DIR)/build/macos")
 
         # Must have crystal-audio symlink in setup
-        makefile_content.should contain("ln -sf crystal-audio lib/crystal_audio")
+        makefile_content.should contain("\tln -s crystal-audio lib/crystal_audio\n")
+
+        # Setup runs again after a build: Minecart refuses files it did not install
+        makefile_content.should contain("\t@rm -f lib/crystal_audio $(CA_EXT_DIR)/*.o\n\t$(SHARDS) install --frozen\n")
+
+        # A fresh clone has no bin/
+        makefile_content.should contain("\nmacos: ext | bin\n")
+        makefile_content.should contain("\nmacos-release: ext | bin\n")
+        makefile_content.should contain("\nbin:\n\tmkdir -p bin\n")
 
         # Must have build targets
         makefile_content.should contain("macos:")

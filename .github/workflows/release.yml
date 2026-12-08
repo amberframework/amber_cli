@@ -254,7 +254,7 @@ jobs:
           for target in darwin-arm64 linux-x86_64 linux-arm64; do
             archive="amber_cli-${target}.tar.gz"
             checksum_file="artifacts/amber_cli-${target}/${archive}.sha256"
-            (cd "artifacts/amber_cli-${target}" && sha256sum --check "${archive}.sha256")
+            (cd "artifacts/amber_cli-${target}" && sha256sum --check "${archive}.sha256") >&2
             printf "| \`%s\` | \`%s\` |\n" "$archive" "$(cut -d' ' -f1 < "$checksum_file")"
           done
         } > dist/release-notes.md

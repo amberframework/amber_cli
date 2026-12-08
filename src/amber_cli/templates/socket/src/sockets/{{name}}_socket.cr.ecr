@@ -3,9 +3,12 @@ struct <%= class_name %>Socket < Amber::WebSockets::ClientSocket
   channel "<%= field.name.underscore %>_room:*", <%= field.name.capitalize %>Channel
   <%- end -%>
 
-  def on_connect
-    # do some authentication here
-    # return true or false, if false the socket will be closed
+  # Accepts everyone. A WebSocket handshake runs no pipes, so a pipe in
+  # config/routes.cr does not protect this socket: authenticate here.
+  # Return true to allow the connection; false closes it with code 1008.
+  # To accept only a signed-in visitor:
+  #   !session["user_id"]?.nil?
+  def on_connect : Bool
     true
   end
 end

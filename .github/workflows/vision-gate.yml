@@ -17,7 +17,7 @@ name: Vision gate
 #   gh workflow run vision-gate.yml -R amberframework/amber_cli \
 #     -f compiler_version=1.22.3-incremental-9 -f tap_commit=<40-hex tap commit>
 # and against a new CLI release:
-#   gh workflow run vision-gate.yml -R amberframework/amber_cli -f cli_tag=v2.0.21 \
+#   gh workflow run vision-gate.yml -R amberframework/amber_cli -f cli_tag=v2.0.22 \
 #     -f sha256_darwin_arm64=... -f sha256_linux_arm64=... -f sha256_linux_x86_64=...
 
 on:
@@ -28,19 +28,19 @@ on:
       cli_tag:
         description: 'Amber CLI release tag'
         required: false
-        default: 'v2.0.21'
+        default: 'v2.0.22'
       sha256_darwin_arm64:
         description: 'sha256 of amber_cli-darwin-arm64.tar.gz'
         required: false
-        default: '0fe35420af0f210c30522dd9d028359ed0f097ec5680fc9ef9d7fd23079a4528'
+        default: '016fc6e5622c7915d2a24ca2f541627e06d6bf1271573918cb3fffa3bdd99a14'
       sha256_linux_arm64:
         description: 'sha256 of amber_cli-linux-arm64.tar.gz'
         required: false
-        default: 'a09150088d996b65954a7f504f32186e91c636a72cddbb45b2cbcd55e3166114'
+        default: '1ed38acbddfd8c18a3614952d8c4a50ff874a7ff3f135ddbf41548efddf65403'
       sha256_linux_x86_64:
         description: 'sha256 of amber_cli-linux-x86_64.tar.gz'
         required: false
-        default: 'fa519320b08ff126705e558fe679c169d6e7198124dabbef2ccce6e38b8455f9'
+        default: '0c4e98bb390bd1b816084b4b028bbfe0d76aa643d6ab8c85df1d90fe69712a6c'
       compiler_version:
         description: 'agent-crystal installed package version: version, plus _<revision> when the formula has one'
         required: false
@@ -71,10 +71,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  CLI_TAG: ${{ github.event.release.tag_name || inputs.cli_tag || 'v2.0.21' }}
-  SHA256_DARWIN_ARM64: ${{ inputs.sha256_darwin_arm64 || '0fe35420af0f210c30522dd9d028359ed0f097ec5680fc9ef9d7fd23079a4528' }}
-  SHA256_LINUX_ARM64: ${{ inputs.sha256_linux_arm64 || 'a09150088d996b65954a7f504f32186e91c636a72cddbb45b2cbcd55e3166114' }}
-  SHA256_LINUX_X86_64: ${{ inputs.sha256_linux_x86_64 || 'fa519320b08ff126705e558fe679c169d6e7198124dabbef2ccce6e38b8455f9' }}
+  CLI_TAG: ${{ github.event.release.tag_name || inputs.cli_tag || 'v2.0.22' }}
+  SHA256_DARWIN_ARM64: ${{ inputs.sha256_darwin_arm64 || '016fc6e5622c7915d2a24ca2f541627e06d6bf1271573918cb3fffa3bdd99a14' }}
+  SHA256_LINUX_ARM64: ${{ inputs.sha256_linux_arm64 || '1ed38acbddfd8c18a3614952d8c4a50ff874a7ff3f135ddbf41548efddf65403' }}
+  SHA256_LINUX_X86_64: ${{ inputs.sha256_linux_x86_64 || '0c4e98bb390bd1b816084b4b028bbfe0d76aa643d6ab8c85df1d90fe69712a6c' }}
   COMPILER_VERSION: ${{ inputs.compiler_version || '1.22.3-incremental-9' }}
   TAP_COMMIT: ${{ inputs.tap_commit || 'e8907f00cbf3f3fc76b6aa254c2a0ee76d7f9c1f' }}
   # Homebrew 7.0.17, and homebrew/core at a fixed commit (2026-11-30): every
