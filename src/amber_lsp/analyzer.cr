@@ -132,14 +132,7 @@ module AmberLSP
       project_root = @project_root
       return file_path unless project_root
 
-      canonical_root = LibraryRulePacks::DetermineProjectRulePackState.canonical_path(project_root, Dir.current)
-      canonical_file = LibraryRulePacks::DetermineProjectRulePackState.canonical_path(file_path, canonical_root)
-      separator = File::SEPARATOR.to_s
-      root_prefix = canonical_root.ends_with?(separator) ? canonical_root : "#{canonical_root}#{separator}"
-
-      return file_path unless canonical_file.starts_with?(root_prefix)
-
-      canonical_file[root_prefix.size..]
+      LibraryRulePacks::DetermineProjectRulePackState.path_inside_project(file_path, project_root) || file_path
     end
   end
 end

@@ -257,6 +257,61 @@ describe "AmberLSP Grant tenancy rule pack v2" do
     end
   end
 
+  it "warns and exits 0 for a controller whose own model is broken, until the code is an error or the model is fixed" do
+    with_tempdir do |root|
+      install_tenancy_fixture_app(root, "row_app")
+      File.write(
+        File.join(root, "shard.yml"),
+        "name: broken_dependency_app\nversion: 0.1.0\ndependencies:\n  grant:\n    github: amberframework/grant\n",
+      )
+      model_file_path = File.join(root, "src", "models", "invoice.cr")
+      broken_model = "class Invoice < Grant::Base\n  multitenant :account_id\n  column account_id : Int64\n"
+      File.write(model_file_path, broken_model)
+      controller_file_path = File.join(root, "src", "controllers", "invoices_controller.cr")
+      Dir.mkdir_p(File.dirname(controller_file_path))
+      File.write(controller_file_path, "Invoice.unscoped.all\n")
+
+      warned_output = IO::Memory.new
+      AmberLSP::CheckFileForDiagnostics.new(controller_file_path, warned_output).perform.should eq(0)
+      warned_output.to_s.should contain("warning: grant/unparseable-project-source: Skipped unparseable project source src/models/invoice.cr:4:")
+      warned_output.to_s.should_not contain("grant/chained-unscoped-in-request-code")
+
+      configuration_path = File.join(root, ".amber-lsp.yml")
+      File.write(configuration_path, "rules:\n  grant/unparseable-project-source:\n    severity: error\n")
+      strict_output = IO::Memory.new
+      AmberLSP::CheckFileForDiagnostics.new(controller_file_path, strict_output).perform.should eq(1)
+      strict_output.to_s.should contain("error: grant/unparseable-project-source:")
+
+      File.delete(configuration_path)
+      File.write(model_file_path, "#{broken_model}end\n")
+      fixed_output = IO::Memory.new
+      AmberLSP::CheckFileForDiagnostics.new(controller_file_path, fixed_output).perform.should eq(1)
+      fixed_output.to_s.should contain("grant/chained-unscoped-in-request-code")
+      fixed_output.to_s.should_not contain("grant/unparseable-project-source")
+    end
+  end
+
+  it "runs path-based rules on a controller symlinked from outside the project" do
+    with_tempdir do |outer|
+      root = File.join(outer, "app")
+      Dir.mkdir_p(root)
+      install_tenancy_fixture_app(root, "row_app")
+      File.write(
+        File.join(root, "shard.yml"),
+        "name: linked_controller_app\nversion: 0.1.0\ndependencies:\n  grant:\n    github: amberframework/grant\n",
+      )
+      shared_file_path = File.join(outer, "shared_invoices.cr")
+      File.write(shared_file_path, "Invoice.unscoped.all\n")
+      controller_file_path = File.join(root, "src", "controllers", "invoices_controller.cr")
+      Dir.mkdir_p(File.dirname(controller_file_path))
+      File.symlink(shared_file_path, controller_file_path)
+
+      output = IO::Memory.new
+      AmberLSP::CheckFileForDiagnostics.new(controller_file_path, output).perform.should eq(1)
+      output.to_s.should contain("grant/chained-unscoped-in-request-code")
+    end
+  end
+
   it "keeps checking a clean file and reports syntax_repro.cr without failing coverage (#102)" do
     with_tempdir do |root|
       install_tenancy_fixture_app(root, "row_app")

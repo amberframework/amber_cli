@@ -379,12 +379,8 @@ module AmberLSP::LibraryRulePacks
     end
 
     private def project_relative_path(file_path : String) : String
-      project_root = canonical_project_root
-      absolute_file_path = canonical_project_file_path(file_path)
-      prefix = project_root.ends_with?(File::SEPARATOR) ? project_root : "#{project_root}#{File::SEPARATOR}"
-      return absolute_file_path unless absolute_file_path.starts_with?(prefix)
-
-      absolute_file_path[prefix.size..]
+      DetermineProjectRulePackState.path_inside_project(file_path, @project_context.root_path) ||
+        canonical_project_file_path(file_path)
     end
 
     private def canonical_project_root : String
