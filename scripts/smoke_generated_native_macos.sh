@@ -35,6 +35,11 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# An empty compiler cache, so every macro program the app needs (the ECR helper)
+# is built and linked here as on a developer's first build.
+export CRYSTAL_CACHE_DIR="$smoke_root/crystal-cache"
+mkdir "$CRYSTAL_CACHE_DIR"
+
 "$cli_path" new "$app_path" --type native --skip-agent-setup
 test -s "$app_path/shard.lock"
 

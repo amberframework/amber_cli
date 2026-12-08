@@ -341,11 +341,16 @@ MACOS_FRAMEWORKS := #{MACOS_FRAMEWORKS.map { |framework| "-framework #{framework
 # toolchain's back-deployment libraries).
 SWIFT_LINK_FLAGS = -L/usr/lib/swift -L$(SWIFT_TOOLCHAIN_LIB) -Wl,-rpath,/usr/lib/swift
 
-# Full link flags for macOS
+# Everything the app links on macOS besides its Crystal code. `make ext` writes
+# it to LINK_FLAGS_FILE, and the @[Link] annotation on LibMacOSAppHost
+# (src/platform/macos_app_host.cr) reads that file when the app links. Keep it
+# out of --link-flags: the compiler passes those to every macro program it
+# builds, such as the ECR helper, which cannot link the app's bridges.
+LINK_FLAGS_FILE := $(BUILD_DIR)/link_flags
 MACOS_LINK_FLAGS = $(AP_BRIDGE) $(AP_SWIFTKIT_BRIDGE) $(APP_BRIDGE) $(CA_EXT_OBJS) \\
 	-Wl,-force_load,$(SWIFTKIT_LIB) $(MACOS_FRAMEWORKS) $(SWIFT_LINK_FLAGS)
 
-.PHONY: all setup verify-lock check-setup macos macos-release ext ext-app ext-ap ext-swiftkit ext-audio run clean spec
+.PHONY: all setup verify-lock check-setup macos macos-release ext ext-app ext-ap ext-swiftkit ext-audio link-flags run clean spec
 
 all: macos
 
@@ -379,16 +384,17 @@ check-setup: verify-lock
 # CRITICAL: -Dmacos flag is REQUIRED. Asset Pipeline gates AppKit renderer on it.
 # Do NOT rely on auto-detection — Crystal does not auto-set platform flags.
 macos: ext
-	MACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN) $(CRYSTAL) build src/#{name}.cr -o $(BIN) -Dmacos \\
-		--link-flags="$(MACOS_LINK_FLAGS)"
+	MACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN) $(CRYSTAL) build src/#{name}.cr -o $(BIN) -Dmacos
 
 macos-release: ext
-	MACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN) $(CRYSTAL) build src/#{name}.cr -o $(BIN) -Dmacos --release \\
-		--link-flags="$(MACOS_LINK_FLAGS)"
+	MACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN) $(CRYSTAL) build src/#{name}.cr -o $(BIN) -Dmacos --release
 
 # --- Native extensions ---
 
-ext: check-setup ext-ap ext-app ext-swiftkit ext-audio
+ext: check-setup ext-ap ext-app ext-swiftkit ext-audio link-flags
+
+link-flags: | $(OBJ_DIR)
+	@echo '$(MACOS_LINK_FLAGS)' > $(LINK_FLAGS_FILE)
 
 $(OBJ_DIR):
 	mkdir -p $(OBJ_DIR)
@@ -498,7 +504,8 @@ Amber V2 patterns, Asset Pipeline cross-platform UI, and crystal-audio.
 
 Use `crystal-alpha` (NOT `crystal`) for all builds. **CRITICAL:** You MUST pass platform flags:
 ```bash
-crystal-alpha build src/#{name}.cr -o bin/#{name} -Dmacos --link-flags="..."
+make ext   # bridges, SwiftKit and build/macos/link_flags
+crystal-alpha build src/#{name}.cr -o bin/#{name} -Dmacos
 ```
 Platform flags: `-Dmacos`, `-Dios`, `-Dandroid` (NOT auto-detected by Crystal).
 
@@ -1091,6 +1098,10 @@ OBJC
 # creates the NSApplication, its menus and the window on the main thread,
 # calls back into Crystal once for the root NSView, and runs the AppKit event
 # loop until the window closes or the user quits.
+#
+# The annotation links the bridges, SwiftKit and frameworks that `make ext`
+# lists in build/macos/link_flags.
+@[Link(ldflags: "`cat \#{__DIR__}/../../build/macos/link_flags`")]
 lib LibMacOSAppHost
   alias BuildRootView = Void* -> Void*
   alias SystemQuit = Void* -> Void

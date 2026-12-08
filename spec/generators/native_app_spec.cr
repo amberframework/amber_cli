@@ -161,9 +161,16 @@ describe AmberCLI::Generators::NativeApp do
         makefile_content.should contain("OBJC_FLAGS := -fno-objc-arc -mmacosx-version-min=$(MACOS_MIN)")
         makefile_content.should contain(".NOTPARALLEL:")
         makefile_content.should contain("MACOS_MIN := 26.0\n")
-        makefile_content.should contain("\tMACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN) $(CRYSTAL) build src/my_app.cr -o $(BIN) -Dmacos \\\n")
-        makefile_content.should contain("\tMACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN) $(CRYSTAL) build src/my_app.cr -o $(BIN) -Dmacos --release \\\n")
-        makefile_content.should contain("ext: check-setup ext-ap ext-app ext-swiftkit ext-audio")
+        makefile_content.should contain("\tMACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN) $(CRYSTAL) build src/my_app.cr -o $(BIN) -Dmacos\n")
+        makefile_content.should contain("\tMACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN) $(CRYSTAL) build src/my_app.cr -o $(BIN) -Dmacos --release\n")
+        makefile_content.should contain("ext: check-setup ext-ap ext-app ext-swiftkit ext-audio link-flags\n")
+
+        # The compiler passes --link-flags to macro programs, which cannot link
+        # the app's bridges, so the app's own source names them instead.
+        makefile_content.should_not contain("--link-flags=")
+        makefile_content.should contain("\t@echo '$(MACOS_LINK_FLAGS)' > $(LINK_FLAGS_FILE)\n")
+        File.read(File.join(project_path, "src/platform/macos_app_host.cr"))
+          .should contain(%q(@[Link(ldflags: "`cat #{__DIR__}/../../build/macos/link_flags`")]) + "\nlib LibMacOSAppHost\n")
         makefile_content.should contain("check-setup: verify-lock")
         makefile_content.should contain("-Wl,-force_load,$(SWIFTKIT_LIB)")
         makefile_content.should contain("$(AP_SWIFTKIT_BRIDGE)")
