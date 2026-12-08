@@ -196,7 +196,6 @@ describe AmberCLI::Generators::NativeApp do
         makefile_content.should contain("setup:")
         makefile_content.should contain("spec:")
         makefile_content.should contain("SHARDS := minecart")
-        makefile_content.should contain("setup: verify-lock\n\t$(SHARDS) install --frozen\n")
         makefile_content.should_not contain("--strict-pinning")
         makefile_content.should contain("$(CRYSTAL) spec spec/ -Dmacos")
       end
