@@ -363,6 +363,7 @@ module AmberCLI::Commands
       info "  amber database migrate"
       info "  amber watch"
       info "  # Choose -d pg or -d mysql when you need a server database."
+      info "  # Before production, set AMBER_SERVER_SECRET_KEY_BASE to the output of: openssl rand -hex 32"
       setup_project_agent_loop(full_path_name)
     end
 
@@ -651,7 +652,15 @@ server database. Set `DATABASE_URL` to override the environment YAML URL.
 
 ## Production configuration
 
-Set at least `AMBER_SERVER_SECRET_KEY_BASE`. See the
+The server needs a secret to sign login cookies. Make one once:
+
+```bash
+openssl rand -hex 32
+```
+
+Set the result as `AMBER_SERVER_SECRET_KEY_BASE` before the first production
+start, the same value for every process and host of this app. Keep it out of
+version control. Amber reads the secret from that exact name. See the
 [Amber V2 beta guide](https://github.com/amberframework/amber/blob/v2.0.0-beta.19/docs/beta-installation.md).
 
 ## What is on by default
@@ -1000,7 +1009,7 @@ name: #{yaml_scalar(name)}
 server:
   host: #{yaml_scalar(host)}
   port: 3000
-  secret_key_base: #{yaml_scalar(secret)}
+#{secret_key_base_setting(secret)}
   # The garbage collector starts with this much heap (MiB), so a busy server does not
   # collect over and over while its heap grows. 0 keeps the collector's own few hundred KiB.
   gc_initial_heap_mib: #{GC_INITIAL_HEAP_MIB}
@@ -1058,6 +1067,17 @@ logging:
   severity: #{yaml_scalar(severity)}
   colorize: true
 YML
+    end
+
+    # The `server.secret_key_base` line. Production ships without a secret, so a
+    # comment above its line says where the secret comes from.
+    private def secret_key_base_setting(secret : String) : String
+      setting = "  secret_key_base: #{yaml_scalar(secret)}"
+      return setting unless secret.empty?
+
+      "  # Signs login cookies. Run `openssl rand -hex 32` once and set the result as\n" \
+      "  # AMBER_SERVER_SECRET_KEY_BASE, the same value for every process and host.\n" \
+      "#{setting}"
     end
 
     # The `server.ssl` block of an app made with `--tls`: TLS 1.3 preferences tuned for
