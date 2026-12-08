@@ -88,6 +88,52 @@ describe AmberLSP::Controller do
         File.read(file_path).should eq(clean_content)
       end
     end
+
+    it "publishes crystal/syntax-error on broken didOpen and clears it on valid didChange" do
+      with_tempdir do |project|
+        Dir.mkdir_p(File.join(project, "src"))
+        File.write(File.join(project, "shard.yml"), <<-YAML)
+          name: amber_lsp_syntax_controller_spec
+          version: 0.1.0
+          dependencies:
+            amber:
+              github: amberframework/amber
+        YAML
+
+        file_path = File.join(project, "src/syntax_repro.cr")
+        broken_content = "p(begin\n\"abc\nend)\n"
+        File.write(file_path, broken_content)
+        uri = "file://#{file_path}"
+
+        messages = [
+          {"jsonrpc" => "2.0", "id" => 1, "method" => "initialize", "params" => {"rootUri" => "file://#{project}"}},
+          {"jsonrpc" => "2.0", "method" => "initialized", "params" => {} of String => String},
+          {"jsonrpc" => "2.0", "method" => "textDocument/didOpen", "params" => {"textDocument" => {"uri" => uri, "text" => broken_content}}},
+          {"jsonrpc" => "2.0", "method" => "textDocument/didChange", "params" => {"textDocument" => {"uri" => uri, "version" => 2}, "contentChanges" => [{"text" => "x = 1\n"}]}},
+          {"jsonrpc" => "2.0", "id" => 2, "method" => "shutdown"},
+          {"jsonrpc" => "2.0", "method" => "exit"},
+        ]
+
+        AmberLSP::Rules::RuleRegistry.clear
+        responses = run_lsp_session(messages)
+        log_failures = responses.select do |response|
+          response["method"]?.try(&.as_s?) == "window/logMessage" &&
+            response["params"]["message"].as_s.includes?("amber-lsp: failed")
+        end
+        log_failures.should be_empty
+
+        diagnostics_notifications = responses.select do |response|
+          response["method"]?.try(&.as_s?) == "textDocument/publishDiagnostics"
+        end
+        diagnostics_notifications.size.should eq(2)
+        first_diags = diagnostics_notifications[0]["params"]["diagnostics"].as_a
+        first_diags.size.should eq(1)
+        first_diags[0]["code"].as_s.should eq("crystal/syntax-error")
+        first_diags[0]["range"]["start"]["line"].as_i.should eq(3)
+        first_diags[0]["range"]["start"]["character"].as_i.should eq(0)
+        diagnostics_notifications[1]["params"]["diagnostics"].as_a.should be_empty
+      end
+    end
   end
 
   describe "#handle coverage status" do

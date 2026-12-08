@@ -2,6 +2,14 @@ require "set"
 
 module AmberLSP::LibraryRulePacks
   class DetermineProjectRulePackState
+    record UnparseableProjectSource,
+      file_path : String,
+      line_number : Int32,
+      column_number : Int32,
+      message : String
+
+    getter list_of_unparseable_project_sources = [] of UnparseableProjectSource
+
     @uses_row_tenancy = false
     @uses_schema_tenancy = false
     @project_source_content_by_path = {} of String => String
@@ -9,13 +17,29 @@ module AmberLSP::LibraryRulePacks
     @list_of_model_declarations = [] of GrantTenancy::GrantTenantModelDeclaration
     @list_of_row_tenant_column_names = Set(String).new
 
+    def self.canonical_path(path : String, project_root : String) : String
+      return "" if path.empty?
+
+      expanded = File.expand_path(path, project_root)
+      return File.realpath(expanded) if File.exists?(expanded)
+
+      directory = File.dirname(expanded)
+      if Dir.exists?(directory)
+        File.join(File.realpath(directory), File.basename(expanded))
+      else
+        expanded
+      end
+    rescue File::Error
+      File.expand_path(path, project_root)
+    end
+
     def initialize(
       @project_context : AmberLSP::ProjectContext,
       @rule_pack : DescribeLibraryRulePack,
       @file_path : String,
       @file_content : String,
     )
-      load_project_source_content
+      load_project_source_content if requires_project_source_scan?
     end
 
     def mode_detected?(mode_name : String) : Bool
@@ -67,7 +91,7 @@ module AmberLSP::LibraryRulePacks
     end
 
     def list_of_tenant_column_declarations_for(file_path : String) : Array(Tuple(String, Crystal::ASTNode))
-      absolute_file_path = File.expand_path(file_path)
+      absolute_file_path = canonical_project_file_path(file_path)
       list_of_current_file_models = @list_of_model_declarations_by_file[absolute_file_path]?
       return [] of Tuple(String, Crystal::ASTNode) unless list_of_current_file_models
       return [] of Tuple(String, Crystal::ASTNode) if @list_of_row_tenant_column_names.empty?
@@ -108,17 +132,24 @@ module AmberLSP::LibraryRulePacks
       list_of_model_names
     end
 
+    private def requires_project_source_scan? : Bool
+      @rule_pack.modes_by_name.keys.any? { |mode_name| mode_name != "always" } ||
+        @rule_pack.list_of_rules.any? do |rule|
+          rule.check.check_kind.in?("project_conflict", "crystal_ast", "call_outside_block")
+        end
+    end
+
     private def load_project_source_content : Nil
       project_source_file_paths.each do |file_path|
         content = content_for(file_path)
         next unless content
 
-        absolute_file_path = File.expand_path(file_path)
+        absolute_file_path = canonical_project_file_path(file_path)
         @project_source_content_by_path[absolute_file_path] = content
         collect_project_declarations_from(absolute_file_path, content)
       end
 
-      current_file_path = File.expand_path(@file_path)
+      current_file_path = canonical_project_file_path(@file_path)
       if project_file_is_application_source?(current_file_path) &&
          !@project_source_content_by_path.has_key?(current_file_path)
         @project_source_content_by_path[current_file_path] = @file_content
@@ -127,14 +158,14 @@ module AmberLSP::LibraryRulePacks
     end
 
     private def project_source_file_paths : Array(String)
-      project_root = File.expand_path(@project_context.root_path)
+      project_root = canonical_project_root
       list_of_source_file_paths = Dir.glob(File.join(project_root, "src", "**", "*.cr"))
       list_of_source_file_paths.concat(Dir.glob(File.join(project_root, "config", "**", "*.cr")))
       list_of_source_file_paths.uniq.sort
     end
 
     private def content_for(file_path : String) : String?
-      if File.expand_path(file_path) == File.expand_path(@file_path)
+      if canonical_project_file_path(file_path) == canonical_project_file_path(@file_path)
         return @file_content
       end
 
@@ -156,10 +187,19 @@ module AmberLSP::LibraryRulePacks
 
         @list_of_row_tenant_column_names.add(tenant_column_name)
       end
+    rescue ex : GrantTenancy::ProjectSourceParseError
+      @list_of_unparseable_project_sources << UnparseableProjectSource.new(
+        ex.source_path,
+        ex.line_number,
+        ex.column_number,
+        ex.syntax_message,
+      )
     end
 
     private def project_file_is_application_source?(file_path : String) : Bool
-      project_root = File.expand_path(@project_context.root_path)
+      return false if file_path.empty?
+
+      project_root = canonical_project_root
       prefix = project_root.ends_with?(File::SEPARATOR) ? project_root : "#{project_root}#{File::SEPARATOR}"
       return false unless file_path.starts_with?(prefix)
 
@@ -216,11 +256,20 @@ module AmberLSP::LibraryRulePacks
     end
 
     private def project_relative_path(file_path : String) : String
-      project_root = File.expand_path(@project_context.root_path)
+      project_root = canonical_project_root
+      canonical_file = canonical_project_file_path(file_path)
       prefix = project_root.ends_with?(File::SEPARATOR) ? project_root : "#{project_root}#{File::SEPARATOR}"
-      return file_path unless file_path.starts_with?(prefix)
+      return canonical_file unless canonical_file.starts_with?(prefix)
 
-      file_path[prefix.size..]
+      canonical_file[prefix.size..]
+    end
+
+    private def canonical_project_root : String
+      self.class.canonical_path(@project_context.root_path, Dir.current)
+    end
+
+    private def canonical_project_file_path(file_path : String) : String
+      self.class.canonical_path(file_path, canonical_project_root)
     end
   end
 end
