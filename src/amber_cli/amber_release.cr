@@ -4,10 +4,10 @@ module AmberCLI
   # it. A release of Amber CLI that moves to a new Amber release changes all of
   # them together.
   module AmberRelease
-    VERSION = "2.0.0-beta.19"
-    COMMIT  = "c8c3b816c574ae718b7245c3c87d1e020b795daa"
-    TREE    = "5d2cd16c654f05bc27d3003d4089032ffd74b86f"
+    VERSION = "2.0.0-beta.20"
+    COMMIT  = "2ed335cb3b7eb8c482d367784f95821f6a1bb150"
+    TREE    = "2456f786963febb7b5da1b6c2cd7256772d35949"
     # What Minecart 2025.11.25.9 and newer record for this tree in `shard.lock`.
-    CHECKSUM = "sha256-v2:c7c0caccdbf738626613efeb983ef2856bfad47666e3817c3befec476432784a"
+    CHECKSUM = "sha256-v2:103c14923a1613647cb5c2d57b9a2e5014924e025df04596c71be498e379a1ac"
   end
 end

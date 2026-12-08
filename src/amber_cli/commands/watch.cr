@@ -190,6 +190,10 @@ module AmberCLI::Commands
       info "Run command: #{@run_command}"
       info "Press Ctrl+C to stop"
 
+      # Git ignores bin/, so a fresh clone has none, and the compiler does not
+      # create it.
+      Dir.mkdir_p("bin")
+
       # Handle interrupt signal
       Signal::INT.trap do
         puts "\nStopping watch process..."

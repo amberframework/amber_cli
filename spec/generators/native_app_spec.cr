@@ -180,7 +180,16 @@ describe AmberCLI::Generators::NativeApp do
         makefile_content.should contain("BUILD_DIR := $(PROJECT_DIR)/build/macos")
 
         # Must have crystal-audio symlink in setup
-        makefile_content.should contain("ln -sf crystal-audio lib/crystal_audio")
+        makefile_content.should contain("\tln -s crystal-audio lib/crystal_audio\n")
+
+        # Setup checks the lock first, and runs again after a build: Minecart
+        # refuses files it did not install
+        makefile_content.should contain("\nsetup: verify-lock\n\t@rm -f lib/crystal_audio $(CA_EXT_DIR)/*.o\n\t$(SHARDS) install --frozen\n")
+
+        # A fresh clone has no bin/
+        makefile_content.should contain("\nmacos: ext | bin\n")
+        makefile_content.should contain("\nmacos-release: ext | bin\n")
+        makefile_content.should contain("\nbin:\n\tmkdir -p bin\n")
 
         # Must have build targets
         makefile_content.should contain("macos:")
@@ -188,7 +197,6 @@ describe AmberCLI::Generators::NativeApp do
         makefile_content.should contain("setup:")
         makefile_content.should contain("spec:")
         makefile_content.should contain("SHARDS := minecart")
-        makefile_content.should contain("setup: verify-lock\n\t$(SHARDS) install --frozen\n")
         makefile_content.should_not contain("--strict-pinning")
         makefile_content.should contain("$(CRYSTAL) spec spec/ -Dmacos")
       end

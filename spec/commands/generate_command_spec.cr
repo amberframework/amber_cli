@@ -379,6 +379,16 @@ describe AmberCLI::Commands::GenerateCommand do
     end
   end
 
+  it "tells a generated socket to authenticate in on_connect, since a handshake runs no pipes" do
+    SpecHelper.within_temp_directory do
+      AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["channel", "Chat"])
+
+      socket = File.read("src/sockets/chat_socket.cr")
+      socket.should contain("A WebSocket handshake runs no pipes")
+      socket.should contain(%(#   !session["user_id"]?.nil?\n  def on_connect : Bool\n    true\n))
+    end
+  end
+
   it "names the authentication model after the argument when one is given" do
     SpecHelper.within_temp_directory do
       File.write(".amber.yml", "template: ecr\ndatabase: sqlite\nmodel: grant\n")

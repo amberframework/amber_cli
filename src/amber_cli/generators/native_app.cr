@@ -359,15 +359,14 @@ all: macos
 # Checks that shard.lock still pins the Amber, Grant and asset_pipeline
 # releases, and crystal-mysql and Beryl whenever it carries them, then
 # installs exactly what it records (Minecart checks each checksum). Any
-# mismatch stops before anything is fetched.
+# mismatch stops before anything is fetched. Minecart refuses a lib/ that holds
+# anything else, so what an earlier setup and build added goes first.
 setup: verify-lock
+	@rm -f lib/crystal_audio $(CA_EXT_DIR)/*.o
 	$(SHARDS) install --frozen
 	@# crystal-audio shard name has a hyphen but source uses underscore
 	@# Crystal's require resolution needs the underscore directory
-	@if [ ! -e lib/crystal_audio ]; then \\
-		ln -sf crystal-audio lib/crystal_audio; \\
-		echo "Created lib/crystal_audio symlink"; \\
-	fi
+	ln -s crystal-audio lib/crystal_audio
 
 verify-lock:
 #{lock_verification_recipe}
@@ -383,11 +382,15 @@ check-setup: verify-lock
 
 # CRITICAL: -Dmacos flag is REQUIRED. Asset Pipeline gates AppKit renderer on it.
 # Do NOT rely on auto-detection — Crystal does not auto-set platform flags.
-macos: ext
+macos: ext | bin
 	MACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN) $(CRYSTAL) build src/#{name}.cr -o $(BIN) -Dmacos
 
-macos-release: ext
+macos-release: ext | bin
 	MACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN) $(CRYSTAL) build src/#{name}.cr -o $(BIN) -Dmacos --release
+
+# Git ignores bin/, so a fresh clone has none, and the compiler does not create it.
+bin:
+	mkdir -p bin
 
 # --- Native extensions ---
 
@@ -505,6 +508,7 @@ Amber V2 patterns, Asset Pipeline cross-platform UI, and crystal-audio.
 Use `crystal-alpha` (NOT `crystal`) for all builds. **CRITICAL:** You MUST pass platform flags:
 ```bash
 make ext   # bridges, SwiftKit and build/macos/link_flags
+mkdir -p bin
 crystal-alpha build src/#{name}.cr -o bin/#{name} -Dmacos
 ```
 Platform flags: `-Dmacos`, `-Dios`, `-Dandroid` (NOT auto-detected by Crystal).

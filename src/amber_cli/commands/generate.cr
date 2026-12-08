@@ -357,7 +357,7 @@ RETRIES
 #   #{class_name}.new.enqueue(delay: 5.minutes)
 #   #{class_name}.new.enqueue(queue: "critical")
 #
-# See: https://github.com/amberframework/amber/blob/v2.0.0-beta.19/docs/guides/background-jobs.md
+# See: https://github.com/amberframework/amber/blob/v2.0.0-beta.20/docs/guides/background-jobs.md
 class #{class_name} < Amber::Jobs::Job
   include JSON::Serializable
 
@@ -455,7 +455,7 @@ METHOD
 #     .subject("Welcome!")
 #     .deliver
 #
-# See: https://github.com/amberframework/amber/blob/v2.0.0-beta.19/docs/guides/mailer.md
+# See: https://github.com/amberframework/amber/blob/v2.0.0-beta.20/docs/guides/mailer.md
 class #{class_name}Mailer < Amber::Mailer::Base
   def initialize(@user_name : String, @user_email : String)
   end
@@ -635,7 +635,8 @@ SPEC
       info "  1. Implement handle_message with your channel logic"
       info "  2. Configure the socket in config/routes.cr:"
       info "     websocket \"/#{file_name}\", #{class_name}Socket"
-      info "  3. Connect from the client using JavaScript WebSocket API"
+      info "  3. Authenticate in #{class_name}Socket#on_connect: a WebSocket handshake runs no pipes"
+      info "  4. Connect from the client using JavaScript WebSocket API"
     end
 
     private def channel_template
@@ -647,7 +648,7 @@ SPEC
 # Clients subscribe to this channel through a ClientSocket.
 # Messages sent to this channel are handled by `handle_message`.
 #
-# See: https://github.com/amberframework/amber/blob/v2.0.0-beta.19/docs/guides/websockets.md
+# See: https://github.com/amberframework/amber/blob/v2.0.0-beta.20/docs/guides/websockets.md
 class #{class_name}Channel < Amber::WebSockets::Channel
   # Called when a client subscribes to this channel.
   # Use this for authorization or sending initial state. To refuse the join:
@@ -673,8 +674,8 @@ CHANNEL
       <<-SOCKET
 # ClientSocket for #{class_name.underscore.gsub("_", " ")} WebSocket connections.
 #
-# Maps authenticated users to WebSocket connections and registers
-# channels that clients can subscribe to.
+# Registers the channels that clients can subscribe to, and decides in
+# `on_connect` who may connect.
 #
 # Configure in config/routes.cr:
 #   websocket "/#{file_name}", #{class_name}Socket
@@ -682,15 +683,16 @@ CHANNEL
 # A browser page on another origin gets 403 unless websockets.allowed_origins
 # lists that origin.
 #
-# See: https://github.com/amberframework/amber/blob/v2.0.0-beta.19/docs/guides/websockets.md
+# See: https://github.com/amberframework/amber/blob/v2.0.0-beta.20/docs/guides/websockets.md
 struct #{class_name}Socket < Amber::WebSockets::ClientSocket
   channel "#{file_name}:*", #{class_name}Channel
 
-  # Optional: implement authentication
+  # Accepts everyone. A WebSocket handshake runs no pipes, so a pipe in
+  # config/routes.cr does not protect this socket: authenticate here.
+  # Return true to allow the connection; false closes it with code 1008.
+  # To accept only a signed-in visitor:
+  #   !session["user_id"]?.nil?
   def on_connect : Bool
-    # Return true to allow the connection; false closes it with code 1008.
-    # Example: check session or token
-    #   return get_bearer_token? != nil
     true
   end
 end

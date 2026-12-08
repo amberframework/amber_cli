@@ -203,7 +203,7 @@ Dispatch it against a new compiler release before adopting it:
 
 ```bash
 gh workflow run vision-gate.yml -R amberframework/amber_cli \
-  -f compiler_version=1.22.3-incremental-9 \
+  -f compiler_version=1.22.3-incremental-10 \
   -f tap_commit=<40-hex crimson-knight/homebrew-agent-crystal commit>
 ```
 

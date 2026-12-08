@@ -17,8 +17,8 @@ env:
   # agent-crystal from crimson-knight/homebrew-agent-crystal at a pinned tap commit,
   # installed with Homebrew 7.0.17 at a pinned Homebrew/brew commit, its dependencies
   # (LLVM among them) from homebrew/core at a pinned commit.
-  COMPILER_VERSION: 1.22.3-incremental-9
-  TAP_COMMIT: e8907f00cbf3f3fc76b6aa254c2a0ee76d7f9c1f
+  COMPILER_VERSION: 1.22.3-incremental-10
+  TAP_COMMIT: 0f9253ae5b38c046ae06eebb09461812cb59d69a
   BREW_COMMIT: f0d978b35cf8803c7f3ac877e051949767470cd1
   CORE_COMMIT: 47c8ff00cad50e517123a6e5b5f17187e39a8a62
   HOMEBREW_NO_AUTO_UPDATE: 1
@@ -254,7 +254,7 @@ jobs:
           for target in darwin-arm64 linux-x86_64 linux-arm64; do
             archive="amber_cli-${target}.tar.gz"
             checksum_file="artifacts/amber_cli-${target}/${archive}.sha256"
-            (cd "artifacts/amber_cli-${target}" && sha256sum --check "${archive}.sha256")
+            (cd "artifacts/amber_cli-${target}" && sha256sum --check "${archive}.sha256") >&2
             printf "| \`%s\` | \`%s\` |\n" "$archive" "$(cut -d' ' -f1 < "$checksum_file")"
           done
         } > dist/release-notes.md
