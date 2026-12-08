@@ -43,7 +43,7 @@ $amberConfig = [System.IO.File]::ReadAllText($amberConfigPath)
 if (-not $manifest.Contains("github: amberframework/amber")) {
   throw "Generated shard.yml does not include Amber"
 }
-if (-not $manifest.Contains("commit: c8c3b816c574ae718b7245c3c87d1e020b795daa # v2.0.0-beta.19")) {
+if (-not $manifest.Contains("commit: 2ed335cb3b7eb8c482d367784f95821f6a1bb150 # v2.0.0-beta.20")) {
   throw "Generated shard.yml does not pin the supported Amber beta"
 }
 if (-not $manifest.Contains("github: crimson-knight/grant")) {
@@ -74,7 +74,7 @@ if (-not $amberConfig.Contains("database: sqlite") -or -not $amberConfig.Contain
 
 if ($FrameworkCommit) {
   $releasedRepository = "    github: amberframework/amber"
-  $releasedFramework = "    commit: c8c3b816c574ae718b7245c3c87d1e020b795daa # v2.0.0-beta.19"
+  $releasedFramework = "    commit: 2ed335cb3b7eb8c482d367784f95821f6a1bb150 # v2.0.0-beta.20"
   if (-not $manifest.Contains($releasedRepository)) {
     throw "Generated shard.yml does not contain the expected Amber repository"
   }
@@ -118,7 +118,7 @@ try {
     $expectedAmberCommit = $FrameworkCommit
     $expectedAmberGit = "https://github.com/$FrameworkRepository.git"
   } else {
-    $expectedAmberCommit = "c8c3b816c574ae718b7245c3c87d1e020b795daa"
+    $expectedAmberCommit = "2ed335cb3b7eb8c482d367784f95821f6a1bb150"
     $expectedAmberGit = "https://github.com/amberframework/amber.git"
   }
   if ($amberEntry -notmatch "(?m)^    git: $([regex]::Escape($expectedAmberGit))\r?$") {
