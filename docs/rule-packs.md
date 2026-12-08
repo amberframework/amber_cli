@@ -45,7 +45,25 @@ or `spec/` files for mode declarations. Row mode comes from each class body's
 `multitenant :column` macro, and the engine captures that tenant column per
 model. Schema mode comes from a `Grant::SchemaTenant.with(...)` call or a
 `schema_tenant_excluded` macro in a class body. Comments and string contents do
-not count as declarations, and an unparsable source file is skipped.
+not count as declarations.
+
+A project source file with a syntax error is skipped, and every other file is
+still checked. `amber-lsp --check FILE` reports it under two codes:
+
+| Code | Reported on | Default severity | Exit status |
+|---|---|---|---|
+| `crystal/syntax-error` | The broken file, at the error's line and column | `error` | 1 |
+| `<library>/unparseable-project-source`, such as `grant/unparseable-project-source` | Each other file the pack checks | `warning` | 0 when there are no errors |
+
+Models declared in a skipped file are unknown to the pack, so a controller that
+uses one can pass without its tenancy findings. A CI gate that checks only
+changed files can make that an error in `.amber-lsp.yml`:
+
+```yaml
+rules:
+  grant/unparseable-project-source:
+    severity: error
+```
 
 A mode named `always` is active in every project that has the shard installed.
 Amber's own pack uses it. An older `amber-lsp` that does not know a mode skips it.
