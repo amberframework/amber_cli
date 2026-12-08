@@ -6,12 +6,12 @@ module AmberLSP::LibraryRulePacks
     Log   = ::Log.for(self)
     USAGE = "Usage: amber-lsp context [--root DIR]\nPrints the library rule packs that apply to this project and the mode each one detected."
 
-    def initialize(@list_of_arguments : Array(String))
+    def initialize(@list_of_arguments : Array(String), @output : IO = STDOUT)
     end
 
     def perform : Int32
       if @list_of_arguments.includes?("--help") || @list_of_arguments.includes?("-h")
-        STDOUT.puts(USAGE)
+        @output.puts(USAGE)
         return 0
       end
 
@@ -27,9 +27,9 @@ module AmberLSP::LibraryRulePacks
       end
 
       if list_of_output_lines.empty?
-        STDOUT.puts("No library rule packs apply to this project.")
+        @output.puts("No library rule packs apply to this project.")
       else
-        STDOUT.puts(list_of_output_lines.join('\n'))
+        @output.puts(list_of_output_lines.join('\n'))
       end
       0
     rescue ex : ArgumentError | YAML::ParseException | IO::Error

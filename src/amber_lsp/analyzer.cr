@@ -1,5 +1,9 @@
+require "compiler/crystal/syntax"
+
 module AmberLSP
   class Analyzer
+    SYNTAX_ERROR_RULE_ID = "crystal/syntax-error"
+
     getter configuration : Configuration
     @project_root : String?
     @project_context : ProjectContext?
@@ -70,6 +74,7 @@ module AmberLSP
       return [] of Rules::Diagnostic if @configuration.excluded?(relative_file_path)
 
       diagnostics = [] of Rules::Diagnostic
+      diagnostics.concat(syntax_diagnostics_for(file_path, content))
       rules = Rules::RuleRegistry.rules_for_file(relative_file_path)
 
       rules.each do |rule|
@@ -104,16 +109,37 @@ module AmberLSP
       diagnostics
     end
 
+    private def syntax_diagnostics_for(file_path : String, content : String) : Array(Rules::Diagnostic)
+      return [] of Rules::Diagnostic unless file_path.ends_with?(".cr")
+      return [] of Rules::Diagnostic unless @configuration.rule_enabled?(SYNTAX_ERROR_RULE_ID)
+
+      Crystal::Parser.new(content).parse
+      [] of Rules::Diagnostic
+    rescue ex : Crystal::SyntaxException
+      line = Math.max(ex.line_number - 1, 0)
+      start_character = Math.max(ex.column_number - 1, 0)
+      end_character = start_character + Math.max(ex.size || 1, 1)
+      range = Rules::TextRange.new(
+        Rules::Position.new(line, start_character),
+        Rules::Position.new(line, end_character),
+      )
+      severity = @configuration.rule_severity(SYNTAX_ERROR_RULE_ID, Rules::Severity::Error)
+      message = ex.message || "invalid Crystal source"
+      [Rules::Diagnostic.new(range, severity, SYNTAX_ERROR_RULE_ID, message)]
+    end
+
     private def project_relative_path(file_path : String) : String
       project_root = @project_root
       return file_path unless project_root
 
+      canonical_root = LibraryRulePacks::DetermineProjectRulePackState.canonical_path(project_root, Dir.current)
+      canonical_file = LibraryRulePacks::DetermineProjectRulePackState.canonical_path(file_path, canonical_root)
       separator = File::SEPARATOR.to_s
-      root_prefix = project_root.ends_with?(separator) ? project_root : "#{project_root}#{separator}"
+      root_prefix = canonical_root.ends_with?(separator) ? canonical_root : "#{canonical_root}#{separator}"
 
-      return file_path unless file_path.starts_with?(root_prefix)
+      return file_path unless canonical_file.starts_with?(root_prefix)
 
-      file_path[root_prefix.size..]
+      canonical_file[root_prefix.size..]
     end
   end
 end

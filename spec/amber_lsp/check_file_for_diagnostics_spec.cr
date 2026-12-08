@@ -102,4 +102,28 @@ describe AmberLSP::CheckFileForDiagnostics do
       errors.to_s.should be_empty
     end
   end
+
+  it "returns one with a crystal/syntax-error diagnostic for a broken Crystal file" do
+    with_tempdir do |project|
+      Dir.mkdir_p(File.join(project, "src"))
+      File.write(File.join(project, "shard.yml"), <<-YAML)
+        name: amber_lsp_syntax_spec
+        version: 0.1.0
+        dependencies:
+          amber:
+            github: amberframework/amber
+      YAML
+      file_path = File.join(project, "src/syntax_repro.cr")
+      File.write(file_path, "p(begin\n\"abc\nend)\n")
+      output = IO::Memory.new
+      errors = IO::Memory.new
+
+      status = AmberLSP::CheckFileForDiagnostics.new(file_path, output, errors).perform
+
+      status.should eq(1)
+      output.to_s.lines[0].should eq("amber-lsp: covered 1 diagnostic, 1 error")
+      output.to_s.should contain("#{file_path}:4: error: crystal/syntax-error: Unterminated string literal")
+      errors.to_s.should be_empty
+    end
+  end
 end
