@@ -20,16 +20,15 @@ describe "AmberCLI pinned releases" do
     end
   end
 
-  # The CLI depends on every pinned release except Amber and Mica (the
-  # framework's own), at the same release, and its own shard.lock records each
+  # The CLI depends on every pinned release except Amber, with Mica
+  # through Grant, at the same release, and its own shard.lock records each
   # one by its git tree, which Minecart verified when it installed the CLI's
   # dependencies. A COMMIT or VERSION moved without its TREE (or the reverse)
   # fails here. crystal-mysql asks for Beryl by version, so the CLI does too,
   # and its lock records Beryl at its bare version.
   it "pins each release the CLI also depends on at the release and tree the CLI's shard.lock records" do
     list_of_cli_lock_lines = File.read_lines(File.join(__DIR__, "..", "shard.lock"))
-    list_of_framework_shard_names = ["amber", "mica"]
-    AmberCLI.list_of_pinned_releases_for("mysql").reject { |release| list_of_framework_shard_names.includes?(release.shard_name) }.each do |release|
+    AmberCLI.list_of_pinned_releases_for("mysql").reject { |release| release.shard_name == "amber" }.each do |release|
       entry_start = list_of_cli_lock_lines.index("  #{release.shard_name}:")
       fail "the CLI's shard.lock does not lock #{release.display_name}" unless entry_start
 

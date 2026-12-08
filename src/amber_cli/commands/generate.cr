@@ -357,7 +357,7 @@ RETRIES
 #   #{class_name}.new.enqueue(delay: 5.minutes)
 #   #{class_name}.new.enqueue(queue: "critical")
 #
-# See: https://github.com/amberframework/amber/blob/v2.0.0-beta.18/docs/guides/background-jobs.md
+# See: https://github.com/amberframework/amber/blob/v2.0.0-beta.19/docs/guides/background-jobs.md
 class #{class_name} < Amber::Jobs::Job
   include JSON::Serializable
 
@@ -455,7 +455,7 @@ METHOD
 #     .subject("Welcome!")
 #     .deliver
 #
-# See: https://github.com/amberframework/amber/blob/v2.0.0-beta.18/docs/guides/mailer.md
+# See: https://github.com/amberframework/amber/blob/v2.0.0-beta.19/docs/guides/mailer.md
 class #{class_name}Mailer < Amber::Mailer::Base
   def initialize(@user_name : String, @user_email : String)
   end
@@ -647,10 +647,11 @@ SPEC
 # Clients subscribe to this channel through a ClientSocket.
 # Messages sent to this channel are handled by `handle_message`.
 #
-# See: https://github.com/amberframework/amber/blob/v2.0.0-beta.18/docs/guides/websockets.md
+# See: https://github.com/amberframework/amber/blob/v2.0.0-beta.19/docs/guides/websockets.md
 class #{class_name}Channel < Amber::WebSockets::Channel
   # Called when a client subscribes to this channel.
-  # Use this for authorization or sending initial state.
+  # Use this for authorization or sending initial state. To refuse the join:
+  #   raise Amber::WebSockets::JoinRefused.new
   def handle_joined(client_socket, message)
   end
 
@@ -678,13 +679,16 @@ CHANNEL
 # Configure in config/routes.cr:
 #   websocket "/#{file_name}", #{class_name}Socket
 #
-# See: https://github.com/amberframework/amber/blob/v2.0.0-beta.18/docs/guides/websockets.md
+# A browser page on another origin gets 403 unless websockets.allowed_origins
+# lists that origin.
+#
+# See: https://github.com/amberframework/amber/blob/v2.0.0-beta.19/docs/guides/websockets.md
 struct #{class_name}Socket < Amber::WebSockets::ClientSocket
   channel "#{file_name}:*", #{class_name}Channel
 
   # Optional: implement authentication
   def on_connect : Bool
-    # Return true to allow connection, false to reject.
+    # Return true to allow the connection; false closes it with code 1008.
     # Example: check session or token
     #   return get_bearer_token? != nil
     true
@@ -1744,6 +1748,7 @@ class SessionController < ApplicationController
     #{variable_name} = #{class_name}.authenticate(params["email"]?, params["password"]?)
 
     if #{variable_name}
+      context.regenerate_session!
       session[:#{variable_name}_id] = #{variable_name}.id.to_s
       flash[:success] = "Welcome back!"
       redirect_to "/"
@@ -1755,7 +1760,7 @@ class SessionController < ApplicationController
   end
 
   def destroy
-    session.delete(:#{variable_name}_id)
+    session.destroy
     flash[:info] = "You have been logged out"
     redirect_to "/"
   end
@@ -1778,6 +1783,7 @@ class RegistrationController < ApplicationController
     #{variable_name}.password = password if password == params["password_confirmation"]?.to_s
 
     if #{variable_name}.save
+      context.regenerate_session!
       session[:#{variable_name}_id] = #{variable_name}.id.to_s
       flash[:success] = "Welcome! Your account has been created."
       redirect_to "/"

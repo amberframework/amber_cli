@@ -1,5 +1,5 @@
 name: amber_cli
-version: 2.0.21
+version: 2.0.22
 
 authors:
   - crimson-knight <crimsonknightstudios@gmail.com>
@@ -29,21 +29,21 @@ dependencies:
     github: crimson-knight/grant
     # `amber database` runs migrations on Grant: its PostgreSQL driver on
     # Beryl TLS 1.3 and its own SQLite engine, as generated SQLite apps do
-    # (v0.30.0).
-    commit: 90b542bc7e20828834ec945941b560a676e5d3ba
+    # (v0.31.0).
+    commit: 09632db4198bf62cca7a8517f8800600d54bd803
 
-  # The MySQL driver generated MySQL applications use (0.20.0, TLS 1.3 and the
-  # password exchanges on Beryl 0.2.6).
+  # The MySQL driver generated MySQL applications use (0.21.0, TLS 1.3 and the
+  # password exchanges on Beryl 0.2.9).
   mysql:
     github: crimson-knight/crystal-mysql
-    commit: df3572c7f37b58a857d78fa5779a7bf46f2f2033
+    commit: e6c287273a1cae8dc36d30d44e0584f9c5838069
 
   # Pure-Crystal cryptography (AES-CBC, HMAC) for `amber encrypt`, so the CLI
   # links no OpenSSL. crystal-mysql asks for Beryl by version, so the CLI does
-  # too; shard.lock holds it to tag v0.2.6 by its tree.
+  # too; shard.lock holds it to tag v0.2.9 by its tree.
   beryl:
     github: amberframework/beryl
-    version: "0.2.6"
+    version: "0.2.9"
 
   exception_page:
     github: crystal-loot/exception_page

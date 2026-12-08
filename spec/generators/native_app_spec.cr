@@ -70,9 +70,10 @@ describe AmberCLI::Generators::NativeApp do
         shard_content.should contain("crystal-audio:")
 
         # Must have correct project name
-        shard_content.should contain("name: my_app")
-        shard_content.should contain("description: MyApp, a native Amber V2 app")
-        shard_content.should contain("main: src/my_app.cr")
+        shard = YAML.parse(shard_content)
+        shard["name"].as_s.should eq("my_app")
+        shard["description"].as_s.should eq("MyApp, a native Amber V2 app")
+        shard["targets"]["my_app"]["main"].as_s.should eq("src/my_app.cr")
       end
     end
 
@@ -84,7 +85,7 @@ describe AmberCLI::Generators::NativeApp do
 
         amber_content = File.read(File.join(project_path, ".amber.yml"))
         amber_content.should contain("type: native")
-        amber_content.should contain("app: my_app")
+        YAML.parse(amber_content)["app"].as_s.should eq("my_app")
         amber_content.should contain("native_manifest: config/native.yml")
       end
     end
@@ -160,9 +161,16 @@ describe AmberCLI::Generators::NativeApp do
         makefile_content.should contain("OBJC_FLAGS := -fno-objc-arc -mmacosx-version-min=$(MACOS_MIN)")
         makefile_content.should contain(".NOTPARALLEL:")
         makefile_content.should contain("MACOS_MIN := 26.0\n")
-        makefile_content.should contain("\tMACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN) $(CRYSTAL) build src/my_app.cr -o $(BIN) -Dmacos \\\n")
-        makefile_content.should contain("\tMACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN) $(CRYSTAL) build src/my_app.cr -o $(BIN) -Dmacos --release \\\n")
-        makefile_content.should contain("ext: check-setup ext-ap ext-app ext-swiftkit ext-audio")
+        makefile_content.should contain("\tMACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN) $(CRYSTAL) build src/my_app.cr -o $(BIN) -Dmacos\n")
+        makefile_content.should contain("\tMACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN) $(CRYSTAL) build src/my_app.cr -o $(BIN) -Dmacos --release\n")
+        makefile_content.should contain("ext: check-setup ext-ap ext-app ext-swiftkit ext-audio link-flags\n")
+
+        # The compiler passes --link-flags to macro programs, which cannot link
+        # the app's bridges, so the app's own source names them instead.
+        makefile_content.should_not contain("--link-flags=")
+        makefile_content.should contain("\t@echo '$(MACOS_LINK_FLAGS)' > $(LINK_FLAGS_FILE)\n")
+        File.read(File.join(project_path, "src/platform/macos_app_host.cr"))
+          .should contain(%q(@[Link(ldflags: "`cat #{__DIR__}/../../build/macos/link_flags`")]) + "\nlib LibMacOSAppHost\n")
         makefile_content.should contain("check-setup: verify-lock")
         makefile_content.should contain("-Wl,-force_load,$(SWIFTKIT_LIB)")
         makefile_content.should contain("$(AP_SWIFTKIT_BRIDGE)")

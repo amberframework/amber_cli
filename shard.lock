@@ -17,8 +17,8 @@ shards:
 
   beryl:
     git: https://github.com/amberframework/beryl.git
-    version: 0.2.6
-    checksum: git-tree:0c3b7992429387318ade654d0122a7e941544846
+    version: 0.2.9
+    checksum: git-tree:690b1f26fff9a4f25939535e562cdfe9b6bbe22f
 
   compiled_license:
     git: https://github.com/elorest/compiled_license.git
@@ -37,11 +37,16 @@ shards:
 
   grant:
     git: https://github.com/crimson-knight/grant.git
-    version: 0.30.0+git.commit.90b542bc7e20828834ec945941b560a676e5d3ba
-    checksum: git-tree:ed45f0f25ac2c092cf6aba5c85fa90bc2955c863
+    version: 0.31.0+git.commit.09632db4198bf62cca7a8517f8800600d54bd803
+    checksum: git-tree:4d829767f52ce250d3c5b0c0bebdbc86ac9a962d
+
+  mica:
+    git: https://github.com/amberframework/mica.git
+    version: 0.10.1
+    checksum: git-tree:8ab4b363d241eb527710fbcda42bff6b23349579
 
   mysql:
     git: https://github.com/crimson-knight/crystal-mysql.git
-    version: 0.20.0+git.commit.df3572c7f37b58a857d78fa5779a7bf46f2f2033
-    checksum: git-tree:72bf6aafeaff2a222bef897a8e1c7e03affeb051
+    version: 0.21.0+git.commit.e6c287273a1cae8dc36d30d44e0584f9c5838069
+    checksum: git-tree:9d9bc6766ade7522457551d4d693615278b93391
 

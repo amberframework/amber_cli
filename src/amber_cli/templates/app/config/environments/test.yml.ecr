@@ -1,4 +1,4 @@
-name: <%= @name %>
+name: <%= AmberCLI::Generators::YAMLScalar.quote(@name) %>
 
 server:
   host: 127.0.0.1
@@ -8,19 +8,19 @@ server:
 database:
 <% case @database
 when "mysql" -%>
-  url: mysql://localhost:3306/<%= database_name %>_test
+  url: <%= AmberCLI::Generators::YAMLScalar.quote("mysql://localhost:3306/#{database_name}_test") %>
 <% when "sqlite" -%>
-  url: sqlite3:./db/<%= database_name %>_test.db
+  url: <%= AmberCLI::Generators::YAMLScalar.quote("sqlite3:./db/#{database_name}_test.db") %>
 <% else -%>
-  url: postgres://localhost:5432/<%= database_name %>_test
+  url: <%= AmberCLI::Generators::YAMLScalar.quote("postgres://localhost:5432/#{database_name}_test") %>
 <% end -%>
 
 session:
-  key: <%= @name %>.session
+  key: <%= AmberCLI::Generators::YAMLScalar.quote("#{@name}.session") %>
   # signed_cookie and encrypted_cookie keep the session in the visitor's cookie
   # (4,096 bytes at most) and nothing on the server; the visitor can read, but not
   # change, a signed_cookie session. adapter and redis keep it on the server through
-  # `adapter`, and only they let regenerate_session! issue a new session id.
+  # `adapter`, so signing out also ends every copy of the visitor's cookie.
   store: signed_cookie
   # memory, or an adapter the app registers with Amber::Adapters::AdapterFactory.
   # The memory adapter keeps at most session.max_memory_sessions (10,000 by default)
