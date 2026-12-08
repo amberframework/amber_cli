@@ -17,7 +17,6 @@ module Sentry
       @includes = Hash(String, Array(String)).new, # { "task1" => [ ... ], "task2" => [ ... ] }
       @excludes = Hash(String, Array(String)).new, # { "task1" => [ ... ], "task2" => [ ... ] }
     )
-      @app_running = false
       @file_timestamps = Hash(String, Int64).new
       @file_tasks = Hash(String, Array(String)).new
     end
@@ -127,7 +126,7 @@ module Sentry
       end
     end
 
-    protected def start_processes(task_to_start = :all, skip_build = false)
+    private def start_processes(task_to_start = :all, skip_build = false)
       if task_to_start == :all || task_to_start == "run"
         # handle run task first, exit immediately if it fails
         if (build_command_run = @build_commands["run"]) && (run_command_run = @run_commands["run"])
@@ -170,7 +169,7 @@ module Sentry
       run_commands(skip_build, task_to_start)
     end
 
-    protected def start_process(run_command_run) : Bool
+    private def start_process(run_command_run) : Bool
       process = Amber::CLI::Helpers.run(run_command_run, wait: false)
       case process
       when Process
@@ -188,7 +187,7 @@ module Sentry
       end
     end
 
-    protected def run_commands(skip_build, task_to_start)
+    private def run_commands(skip_build, task_to_start)
       @run_commands.each do |task, run_command|
         next if task == "run" # already handled
         next unless task_to_start == :all || task_to_start.to_s == task
@@ -211,7 +210,7 @@ module Sentry
       end
     end
 
-    protected def exit_on_failure : NoReturn
+    private def exit_on_failure : NoReturn
       exit 1
     end
 

@@ -20,7 +20,7 @@ private class TestableProcessRunner < Sentry::ProcessRunner
     end
   end
 
-  protected def exit_on_failure : NoReturn
+  private def exit_on_failure : NoReturn
     raise RecordedProcessRunnerExit.new("exited")
   end
 end
