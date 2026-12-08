@@ -12,10 +12,10 @@ PACKAGE_ROOT="$OUTPUT_DIR/package"
 test "$VERSION" = "$(awk '/^version:/ { print $2; exit }' shard.yml)"
 test -z "$(git status --porcelain)" || { echo "Commit the reviewed source before packaging it" >&2; exit 1; }
 command -v crystal-alpha >/dev/null 2>&1 || { echo "crystal-alpha is required (scripts/install_released_crystal_alpha.sh)" >&2; exit 1; }
-# The release workflow builds with agent-crystal 1.22.3-incremental-9; a stock
+# The release workflow builds with agent-crystal 1.22.3-incremental-10; a stock
 # Crystal links C libraries the archives must not carry.
 # scripts/build_release_binaries.sh refuses any other keg.
-export COMPILER_VERSION="${COMPILER_VERSION:-1.22.3-incremental-9}"
+export COMPILER_VERSION="${COMPILER_VERSION:-1.22.3-incremental-10}"
 test -s shard.lock
 # Minecart asks this compiler for its version; agent-crystal installs no `crystal`.
 export CRYSTAL="${CRYSTAL:-crystal-alpha}"

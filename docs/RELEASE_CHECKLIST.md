@@ -11,7 +11,7 @@ Homebrew formula pins Amber and Minecart source archives and checksums.
 
 ## 2. CLI release
 
-1. Confirm `shard.yml` and `AmberCLI::VERSION` both say `2.0.22`.
+1. Confirm `shard.yml` and `AmberCLI::VERSION` both say `2.0.23`.
 2. Generate a web app and verify it pins the framework prerelease.
 3. Verify the generated app pins the reviewed Asset Pipeline release exactly,
    has a Minecart SHA-256 checksum for every dependency, and has assistant
@@ -30,7 +30,7 @@ Homebrew formula pins Amber and Minecart source archives and checksums.
 8. Confirm the CI job "Generated game build, 3-minute playtest, budget
    (hosted)" is green on the release commit: `amber new my_game --type game`
    builds, runs its specs, and plays 3 minutes headless within the kit budget.
-9. Tag `v2.0.22`, publish the release, and wait for the binary and source
+9. Tag `v2.0.23`, publish the release, and wait for the binary and source
    archives and checksum files to upload. Compare the published source archive
    hash with the reviewed Homebrew formula before pushing the tap.
 

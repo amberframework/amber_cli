@@ -27,12 +27,12 @@ module AmberCLI
     end
   end
 
-  # The Grant release that `amber new` pins (tag `v0.31.0`).
+  # The Grant release that `amber new` pins (tag `v0.31.1`).
   module GrantRelease
-    VERSION  = "0.31.0"
-    COMMIT   = "09632db4198bf62cca7a8517f8800600d54bd803"
-    TREE     = "4d829767f52ce250d3c5b0c0bebdbc86ac9a962d"
-    CHECKSUM = "sha256-v2:aa105dbe0f59d9640669b5280aa2766d8ab3a38d7bcc5506de8d83d734e91ac0"
+    VERSION  = "0.31.1"
+    COMMIT   = "702e1c5b59ae18a11d4d0a853c274eab8baa758c"
+    TREE     = "d8342ec91961027c82d1a5f089b5ebf9533a6d01"
+    CHECKSUM = "sha256-v2:99e965561a434027c1ab9b7d4847d450b36bcb6d677bf16ad7f7997828b69a5f"
   end
 
   # The asset_pipeline release that `amber new` pins (tag `v0.41.0`).
@@ -43,31 +43,31 @@ module AmberCLI
     CHECKSUM = "sha256-v2:ebb059b9c5878f9368afb36a0936c592e3179a4ce96415726b91065beb1b29d0"
   end
 
-  # The crystal-mysql release `amber new -d mysql` pins (0.21.0, on Beryl
-  # 0.2.9); Grant ships its own PostgreSQL and SQLite drivers.
+  # The crystal-mysql release `amber new -d mysql` pins (0.21.1, on Beryl
+  # 0.2.10); Grant ships its own PostgreSQL and SQLite drivers.
   module CrystalMysqlRelease
-    VERSION  = "0.21.0"
-    COMMIT   = "e6c287273a1cae8dc36d30d44e0584f9c5838069"
-    TREE     = "9d9bc6766ade7522457551d4d693615278b93391"
-    CHECKSUM = "sha256-v2:8f7708fcb5cf5658112b462fa169559daf058eea5ce58b4edd645c3999748558"
+    VERSION  = "0.21.1"
+    COMMIT   = "a7f8bf8ca865783a8a8faa7c207ab5a13a2d09ee"
+    TREE     = "437096c9f9328271ab1a1f6046fa97c66e0f6140"
+    CHECKSUM = "sha256-v2:4179737803b56492a8416b1d890eee308929e38895ccbbae83b41e43d2c66e6d"
   end
 
-  # The Beryl release Amber depends on (tag `v0.2.9`), and crystal-mysql with
+  # The Beryl release Amber depends on (tag `v0.2.10`), and crystal-mysql with
   # it, so every generated app's lock records it.
   module BerylRelease
-    VERSION  = "0.2.9"
-    COMMIT   = "edb9f6d20c1df6df7951be5b95028fd1e45fc43e"
-    TREE     = "690b1f26fff9a4f25939535e562cdfe9b6bbe22f"
-    CHECKSUM = "sha256-v2:8d1b19dcb2bdd20bd17321e684ac9d1bf450eb0f6294ccf53019e11a011ddd60"
+    VERSION  = "0.2.10"
+    COMMIT   = "9a21a4b6ec97c81e07bc89ec1089742b19578eb5"
+    TREE     = "95187b723dab7cd67823a5ddb38dd6919933370c"
+    CHECKSUM = "sha256-v2:f7edf663b1b7dc537e60662ff7aa039b1186d636ae974696dd90523a435b11ad"
   end
 
-  # The Mica release Amber depends on (tag `v0.10.1`), so every generated
+  # The Mica release Amber depends on (tag `v0.10.2`), so every generated
   # app's lock records it.
   module MicaRelease
-    VERSION  = "0.10.1"
-    COMMIT   = "f2d24105fda0bd0cba556884e1c8d4cf433197fd"
-    TREE     = "8ab4b363d241eb527710fbcda42bff6b23349579"
-    CHECKSUM = "sha256-v2:f283dfc5c5f0886f99641ab9b25b5ea33732b1ef2654b50f6948a8dd23c6e6f8"
+    VERSION  = "0.10.2"
+    COMMIT   = "7c8c23aa75060b5c88e17ac24a225475422b5d08"
+    TREE     = "73974fb54f637ef3afae9a8a3b15bb782f397ea4"
+    CHECKSUM = "sha256-v2:113e9cc6ea0b29fd2ac1b394c863858b596824319ddb5016416548a1868373f9"
   end
 
   # The Boehm GC release a generated native app builds for iOS, and the
