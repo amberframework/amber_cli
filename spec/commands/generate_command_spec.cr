@@ -356,7 +356,11 @@ describe AmberCLI::Commands::GenerateCommand do
       migration.should contain("password_digest VARCHAR(255) NOT NULL")
       migration.should_not contain("hashed_password")
 
-      File.read("src/controllers/session_controller.cr").should contain("User.authenticate(")
+      session_controller = File.read("src/controllers/session_controller.cr")
+      session_controller.should contain("User.authenticate(")
+      session_controller.should contain("context.regenerate_session!\n      session[:user_id] = user.id.to_s")
+      session_controller.should contain("session.destroy")
+      File.read("src/controllers/registration_controller.cr").should contain("context.regenerate_session!\n      session[:user_id] = user.id.to_s")
       File.read("src/controllers/registration_controller.cr").should contain("user.password = password")
       ["src/views/session/new.ecr", "src/views/registration/new.ecr"].each do |view|
         contents = File.read(view)

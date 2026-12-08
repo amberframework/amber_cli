@@ -652,7 +652,7 @@ server database. Set `DATABASE_URL` to override the environment YAML URL.
 ## Production configuration
 
 Set at least `AMBER_SERVER_SECRET_KEY_BASE`. See the
-[Amber V2 beta guide](https://github.com/amberframework/amber/blob/v2.0.0-beta.18/docs/beta-installation.md).
+[Amber V2 beta guide](https://github.com/amberframework/amber/blob/v2.0.0-beta.19/docs/beta-installation.md).
 
 ## What is on by default
 
@@ -1038,7 +1038,7 @@ session:
   # signed_cookie and encrypted_cookie keep the session in the visitor's cookie
   # (4,096 bytes at most) and nothing on the server; the visitor can read, but not
   # change, a signed_cookie session. adapter and redis keep it on the server through
-  # `adapter`, and only they let regenerate_session! issue a new session id.
+  # `adapter`, so signing out also ends every copy of the visitor's cookie.
   store: "signed_cookie"
   # memory, or an adapter the app registers with Amber::Adapters::AdapterFactory.
   # The memory adapter keeps at most session.max_memory_sessions (10,000 by default)

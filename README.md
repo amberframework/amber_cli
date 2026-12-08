@@ -3,8 +3,8 @@
 [![GitHub release](https://img.shields.io/github/release/amberframework/amber_cli.svg)](https://github.com/amberframework/amber_cli/releases)
 [![Docs](https://img.shields.io/badge/docs-available-brightgreen.svg)](https://amberframework.github.io/amber_cli/)
 
-Amber CLI is the standalone command-line companion for Amber V2. CLI `2.0.21`
-creates the supported Amber `2.0.0-beta.18` ECR web application and includes
+Amber CLI is the standalone command-line companion for Amber V2. CLI `2.0.22`
+creates the supported Amber `2.0.0-beta.19` ECR web application and includes
 development, generator, database, and LSP tooling. Its agent tooling also
 works in plain Crystal apps and shards; see
 [Agent tooling](#agent-tooling-for-any-crystal-project).
@@ -42,13 +42,13 @@ are selected by the installed core catalog, not pinned by this tap.
 
 ### Direct release archive
 
-The CLI `2.0.21` release has `darwin-arm64`, `linux-x86_64`, and
+The CLI `2.0.22` release has `darwin-arm64`, `linux-x86_64`, and
 `linux-arm64` binary archives. A direct archive does not install Minecart or
 the native dependencies, so Homebrew is the beginner path. Windows x86-64 has
 no release archive.
 
 ```bash
-version=v2.0.21
+version=v2.0.22
 platform=darwin-arm64
 asset="amber_cli-${platform}.tar.gz"
 
@@ -93,14 +93,14 @@ or a file under `app/assets/` changes. Open <http://127.0.0.1:3000>.
 
 The web template is deliberately small:
 
-- Amber from `amberframework/amber`, pinned to `2.0.0-beta.18` by commit
-  (`7e99952cc5c3643c0c40e947824df8856bb6ec1a`), with its checksum (`sha256-v2:60abb0e19283fd4c1d86257ceea0f0d35160c152ee9cf7a3ad97b78770266aec`) checked in `shard.lock`
+- Amber from `amberframework/amber`, pinned to `2.0.0-beta.19` by commit
+  (`c8c3b816c574ae718b7245c3c87d1e020b795daa`), with its checksum (`sha256-v2:c7c0caccdbf738626613efeb983ef2856bfad47666e3817c3befec476432784a`) checked in `shard.lock`
 - ECR views (Slang and Kilt are not supported in Amber V2)
 - typed development, test, and production YAML
 - branded homepage, controller spec, and fingerprinted CSS, JavaScript, SVG,
   font, image, and general static-file support
 - a browser-native import map with a local JavaScript module entry point
-- Grant `v0.30.0` and asset_pipeline `v0.41.0`, pinned by commit and checked
+- Grant `v0.31.0` and asset_pipeline `v0.41.0`, pinned by commit and checked
   in `shard.lock` the same way, so the built app links no PCRE2; built with
   `-Dwithout_zlib -Dwithout_openssl`, it also links no libz and no OpenSSL
 - `src/<app>.cr` applies `logging.severity` from the environment file to
