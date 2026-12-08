@@ -508,6 +508,7 @@ Amber V2 patterns, Asset Pipeline cross-platform UI, and crystal-audio.
 Use `crystal-alpha` (NOT `crystal`) for all builds. **CRITICAL:** You MUST pass platform flags:
 ```bash
 make ext   # bridges, SwiftKit and build/macos/link_flags
+mkdir -p bin
 crystal-alpha build src/#{name}.cr -o bin/#{name} -Dmacos
 ```
 Platform flags: `-Dmacos`, `-Dios`, `-Dandroid` (NOT auto-detected by Crystal).

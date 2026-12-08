@@ -182,8 +182,9 @@ describe AmberCLI::Generators::NativeApp do
         # Must have crystal-audio symlink in setup
         makefile_content.should contain("\tln -s crystal-audio lib/crystal_audio\n")
 
-        # Setup runs again after a build: Minecart refuses files it did not install
-        makefile_content.should contain("\t@rm -f lib/crystal_audio $(CA_EXT_DIR)/*.o\n\t$(SHARDS) install --frozen\n")
+        # Setup checks the lock first, and runs again after a build: Minecart
+        # refuses files it did not install
+        makefile_content.should contain("\nsetup: verify-lock\n\t@rm -f lib/crystal_audio $(CA_EXT_DIR)/*.o\n\t$(SHARDS) install --frozen\n")
 
         # A fresh clone has no bin/
         makefile_content.should contain("\nmacos: ext | bin\n")
