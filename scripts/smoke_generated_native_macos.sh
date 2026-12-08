@@ -45,7 +45,7 @@ test -s "$app_path/shard.lock"
 
 (cd "$app_path" && crystal-alpha tool format --check src config spec)
 # A fresh clone has no bin/ (git ignores it), and setup runs again after a build.
-rmdir "$app_path/bin"
+rm -rf "$app_path/bin"
 (cd "$app_path" && make setup macos && make setup macos)
 test -x "$app_path/bin/$app_name"
 # The binary runs on the Makefile's oldest supported macOS, not only the build host's.
