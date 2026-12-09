@@ -1,0 +1,38 @@
+# Where this repository shows its current version. Read by
+# scripts/version_references.rb; RELEASE_SETUP.md has the release steps.
+# In every `text`, {version} stands for the version and the rest is literal.
+
+# The one place the version is typed.
+source: {path: shard.yml, text: "\nversion: {version}\n"}
+
+# Text that `write` updates. Each is in its file once, or `count:` times.
+references:
+  - {path: src/amber_cli.cr, text: 'VERSION = "{version}"'}
+  - {path: scripts/check_beta_contract.sh, text: 'test "$shard_version" = "{version}"'}
+  - {path: README.md, text: "companion for Amber V2. CLI `{version}`"}
+  - {path: README.md, text: "The CLI `{version}` release has"}
+  - {path: README.md, text: "\nversion=v{version}\n"}
+  - {path: docs/BETA_WEB_APP.md, text: "smoke test for Amber CLI `{version}`"}
+  - {path: docs/BETA_WEB_APP.md, text: "Amber CLI must be {version} or"}
+  - {path: docs/RELEASE_CHECKLIST.md, text: "`AmberCLI::VERSION` both say `{version}`"}
+  - {path: docs/RELEASE_CHECKLIST.md, text: "Tag `v{version}`, publish"}
+
+# Files searched for the current version, or its series such as 1.4.x, typed
+# anywhere else. docs/ONBOARDING.md is left out and updated by hand: its version
+# has to match the Homebrew tap commit it pins, which can trail shard.yml.
+scan:
+  - README.md
+  - RELEASE_SETUP.md
+  - .github/ISSUE_TEMPLATE/*.md
+  - docs/[^O]*.md
+  - docs/adr/*.md
+  - docs/guides/*.md
+  - src/amber_cli.cr
+  - scripts/check_beta_contract.sh
+
+# A version right after one of these words is history and stays as written.
+history_words: [since, before, until, added in, changed in, fixed in, new in]
+
+# Sentences, as {path, text}, whose numbers stay as written: another
+# project's version, or a past release.
+allowed_text: []
