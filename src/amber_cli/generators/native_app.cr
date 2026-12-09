@@ -408,7 +408,7 @@ $(OBJ_DIR):
 
 # Asset Pipeline ObjC bridges (cross-platform UI rendering)
 ext-ap: $(AP_BRIDGE)
-$(AP_BRIDGE): $(wildcard $(AP_NATIVE_DIR)/*.m $(AP_NATIVE_DIR)/*.h) | $(OBJ_DIR)
+$(AP_BRIDGE): $(AP_BRIDGE_BUILD) $(wildcard $(AP_NATIVE_DIR)/*.m $(AP_NATIVE_DIR)/*.h)
 	/usr/bin/ruby $(AP_BRIDGE_BUILD) --platform macos --minimum-os $(MACOS_MIN) --output $(AP_BRIDGE_DIR) > /dev/null
 
 # Application platform bridge (GCD helpers and the macOS app host)
@@ -1162,6 +1162,9 @@ class MacOSAppHost
   # reported as a null view, which makes `run` return 1.
   def render_root_view : Void*
     renderer = UI::AppKit::Renderer.new
+    # The root view goes into this live window: a view with no background stays
+    # clear, so dark mode shows the window's own background.
+    renderer.renders_for_a_live_window = true
     root_view = renderer.render(@build_view.call)
     @renderer = renderer
     @root_view = root_view
