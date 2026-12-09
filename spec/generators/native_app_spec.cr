@@ -173,7 +173,9 @@ describe AmberCLI::Generators::NativeApp do
           .should contain(%q(@[Link(ldflags: "`cat #{__DIR__}/../../build/macos/link_flags`")]) + "\nlib LibMacOSAppHost\n")
         makefile_content.should contain("check-setup: verify-lock")
         makefile_content.should contain("-Wl,-force_load,$(SWIFTKIT_LIB)")
-        makefile_content.should contain("$(AP_SWIFTKIT_BRIDGE)")
+        makefile_content.should contain("AP_BRIDGE := $(AP_BRIDGE_DIR)/libasset_pipeline_bridge.a")
+        makefile_content.should contain("/usr/bin/ruby $(AP_BRIDGE_BUILD) --platform macos --minimum-os $(MACOS_MIN) --output $(AP_BRIDGE_DIR)")
+        makefile_content.should_not contain("objc_bridge.o")
         makefile_content.should contain("-L/usr/lib/swift")
 
         # Build products stay out of lib/

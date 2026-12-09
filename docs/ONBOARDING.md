@@ -195,7 +195,7 @@ dependencies:
 ```
 
 ```bash
-minecart update amber grant asset_pipeline
+minecart update amber grant asset_pipeline mica
 grep -A3 '^  amber:' shard.lock   # checksum: sha256-v2:953a523467bd9427ef1cb2545c6d2cc60b2cb5ddb6e12cf8ea4585af7f3203d2
 amber setup:agent
 ```
