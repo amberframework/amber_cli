@@ -16,9 +16,15 @@ module AmberLSP::LibraryRulePacks
 
     def list_of_diagnostics_for(file_path : String, content : String) : Array(Rules::Diagnostic)
       relative_file_path = project_relative_path(file_path)
+      absolute_file_path = canonical_project_file_path(file_path)
       list_of_diagnostics = [] of Rules::Diagnostic
 
       @list_of_rule_packs.each do |rule_pack|
+        list_of_applicable_rules = rule_pack.list_of_rules.select do |rule|
+          @configuration.rule_enabled?(rule.rule_id) && rule_applies_to_file?(rule, relative_file_path)
+        end
+        next if list_of_applicable_rules.empty?
+
         project_state = DetermineProjectRulePackState.new(
           @project_context,
           rule_pack,
@@ -26,10 +32,11 @@ module AmberLSP::LibraryRulePacks
           content,
         )
 
-        rule_pack.list_of_rules.each do |rule|
-          next unless @configuration.rule_enabled?(rule.rule_id)
-          next unless rule_applies_to_file?(rule, relative_file_path)
+        list_of_diagnostics.concat(
+          unparseable_project_source_diagnostics_for(rule_pack, project_state, absolute_file_path)
+        )
 
+        list_of_applicable_rules.each do |rule|
           if rule.check.check_kind == "project_conflict"
             list_of_diagnostics.concat(
               project_conflict_diagnostics_for(rule, project_state)
@@ -49,6 +56,10 @@ module AmberLSP::LibraryRulePacks
     end
 
     private def rule_applies_to_file?(rule : DescribeLibraryRulePack::Rule, relative_file_path : String) : Bool
+      if rule.check.check_kind.in?("crystal_ast", "call_outside_block") && !relative_file_path.ends_with?(".cr")
+        return false
+      end
+
       applies = rule.list_of_applicable_globs.any? do |pattern|
         Rules::RuleRegistry.file_matches_pattern?(relative_file_path, pattern)
       end
@@ -302,6 +313,34 @@ module AmberLSP::LibraryRulePacks
       )
     end
 
+    private def unparseable_project_source_diagnostics_for(
+      rule_pack : DescribeLibraryRulePack,
+      project_state : DetermineProjectRulePackState,
+      absolute_file_path : String,
+    ) : Array(Rules::Diagnostic)
+      rule_prefix = rule_pack.library_shard_name.empty? ? rule_pack.pack_id : rule_pack.library_shard_name
+      diagnostic_code = "#{rule_prefix}/unparseable-project-source"
+      return [] of Rules::Diagnostic unless @configuration.rule_enabled?(diagnostic_code)
+
+      range = Rules::TextRange.new(
+        Rules::Position.new(0, 0),
+        Rules::Position.new(0, 0),
+      )
+
+      project_state.list_of_unparseable_project_sources.compact_map do |unparseable|
+        next if unparseable.file_path == absolute_file_path
+
+        relative_source_path = project_relative_path(unparseable.file_path)
+        message = "Skipped unparseable project source #{relative_source_path}:#{unparseable.line_number}:#{unparseable.column_number}: #{unparseable.message}; #{rule_pack.pack_id} project checks may be incomplete."
+        Rules::Diagnostic.new(
+          range,
+          Rules::Severity::Warning,
+          diagnostic_code,
+          message,
+        )
+      end
+    end
+
     private def diagnostic_at_start_of_file(
       rule : DescribeLibraryRulePack::Rule,
       severity : Rules::Severity,
@@ -340,12 +379,16 @@ module AmberLSP::LibraryRulePacks
     end
 
     private def project_relative_path(file_path : String) : String
-      project_root = File.expand_path(@project_context.root_path)
-      absolute_file_path = File.expand_path(file_path)
-      prefix = project_root.ends_with?(File::SEPARATOR) ? project_root : "#{project_root}#{File::SEPARATOR}"
-      return file_path unless absolute_file_path.starts_with?(prefix)
+      DetermineProjectRulePackState.path_inside_project(file_path, @project_context.root_path) ||
+        canonical_project_file_path(file_path)
+    end
 
-      absolute_file_path[prefix.size..]
+    private def canonical_project_root : String
+      DetermineProjectRulePackState.canonical_path(@project_context.root_path, Dir.current)
+    end
+
+    private def canonical_project_file_path(file_path : String) : String
+      DetermineProjectRulePackState.canonical_path(file_path, canonical_project_root)
     end
   end
 end

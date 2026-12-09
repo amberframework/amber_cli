@@ -2,12 +2,66 @@ require "set"
 
 module AmberLSP::LibraryRulePacks
   class DetermineProjectRulePackState
+    # A project source file that Crystal could not parse, and where parsing stopped.
+    record UnparseableProjectSource,
+      file_path : String,
+      line_number : Int32,
+      column_number : Int32,
+      message : String
+
+    getter list_of_unparseable_project_sources = [] of UnparseableProjectSource
+
     @uses_row_tenancy = false
     @uses_schema_tenancy = false
+    @canonical_project_root : String
+    @canonical_current_file_path : String
     @project_source_content_by_path = {} of String => String
+    @project_relative_path_by_source_path = {} of String => String
     @list_of_model_declarations_by_file = {} of String => Array(GrantTenancy::GrantTenantModelDeclaration)
     @list_of_model_declarations = [] of GrantTenancy::GrantTenantModelDeclaration
     @list_of_row_tenant_column_names = Set(String).new
+
+    # Returns the absolute path with symlinks resolved, reading a relative *path*
+    # from *project_root*. A missing file keeps its name under its resolved
+    # directory. Use it to tell whether two paths name the same file.
+    def self.canonical_path(path : String, project_root : String) : String
+      return "" if path.empty?
+
+      expanded = File.expand_path(path, project_root)
+      return File.realpath(expanded) if File.exists?(expanded)
+
+      directory = File.dirname(expanded)
+      if Dir.exists?(directory)
+        File.join(File.realpath(directory), File.basename(expanded))
+      else
+        expanded
+      end
+    rescue File::Error
+      File.expand_path(path, project_root)
+    end
+
+    # Returns the path below *project_root* that rule globs match, or nil when the
+    # file is outside the project. A symlinked file or directory inside the project
+    # keeps its project path; symlinks are resolved only when the path as written
+    # is outside the root.
+    def self.path_inside_project(file_path : String, project_root : String) : String?
+      return nil if file_path.empty?
+
+      expanded_root = File.expand_path(project_root)
+      expanded_file = File.expand_path(file_path, expanded_root)
+      if path = path_below(expanded_root, expanded_file)
+        return path
+      end
+
+      canonical_root = canonical_path(project_root, Dir.current)
+      path_below(canonical_root, expanded_file) ||
+        path_below(canonical_root, canonical_path(expanded_file, canonical_root))
+    end
+
+    private def self.path_below(root : String, file_path : String) : String?
+      prefix = root.ends_with?(File::SEPARATOR) ? root : "#{root}#{File::SEPARATOR}"
+      file_path[prefix.size..] if file_path.starts_with?(prefix)
+    end
 
     def initialize(
       @project_context : AmberLSP::ProjectContext,
@@ -15,7 +69,9 @@ module AmberLSP::LibraryRulePacks
       @file_path : String,
       @file_content : String,
     )
-      load_project_source_content
+      @canonical_project_root = DetermineProjectRulePackState.canonical_path(@project_context.root_path, Dir.current)
+      @canonical_current_file_path = DetermineProjectRulePackState.canonical_path(@file_path, @canonical_project_root)
+      load_project_source_content if requires_project_source_scan?
     end
 
     def mode_detected?(mode_name : String) : Bool
@@ -67,7 +123,7 @@ module AmberLSP::LibraryRulePacks
     end
 
     def list_of_tenant_column_declarations_for(file_path : String) : Array(Tuple(String, Crystal::ASTNode))
-      absolute_file_path = File.expand_path(file_path)
+      absolute_file_path = canonical_project_file_path(file_path)
       list_of_current_file_models = @list_of_model_declarations_by_file[absolute_file_path]?
       return [] of Tuple(String, Crystal::ASTNode) unless list_of_current_file_models
       return [] of Tuple(String, Crystal::ASTNode) if @list_of_row_tenant_column_names.empty?
@@ -97,7 +153,7 @@ module AmberLSP::LibraryRulePacks
       list_of_model_names = Set(String).new
 
       @project_source_content_by_path.each do |file_path, content|
-        relative_path = project_relative_path(file_path)
+        relative_path = @project_relative_path_by_source_path[file_path]
         next unless source_globs.any? { |pattern| Rules::RuleRegistry.file_matches_pattern?(relative_path, pattern) }
 
         list_of_model_names.concat(
@@ -108,37 +164,47 @@ module AmberLSP::LibraryRulePacks
       list_of_model_names
     end
 
+    private def requires_project_source_scan? : Bool
+      @rule_pack.modes_by_name.keys.any? { |mode_name| mode_name != "always" } ||
+        @rule_pack.list_of_rules.any? do |rule|
+          rule.check.check_kind.in?("project_conflict", "crystal_ast", "call_outside_block")
+        end
+    end
+
     private def load_project_source_content : Nil
       project_source_file_paths.each do |file_path|
-        content = content_for(file_path)
+        absolute_file_path = canonical_project_file_path(file_path)
+        content = content_for(absolute_file_path)
         next unless content
 
-        absolute_file_path = File.expand_path(file_path)
-        @project_source_content_by_path[absolute_file_path] = content
-        collect_project_declarations_from(absolute_file_path, content)
+        relative_path = self.class.path_inside_project(file_path, @canonical_project_root) || file_path
+        add_project_source(absolute_file_path, relative_path, content)
       end
 
-      current_file_path = File.expand_path(@file_path)
-      if project_file_is_application_source?(current_file_path) &&
-         !@project_source_content_by_path.has_key?(current_file_path)
-        @project_source_content_by_path[current_file_path] = @file_content
-        collect_project_declarations_from(current_file_path, @file_content)
+      return if @project_source_content_by_path.has_key?(@canonical_current_file_path)
+
+      current_relative_path = self.class.path_inside_project(@file_path, @project_context.root_path)
+      if current_relative_path && application_source_path?(current_relative_path)
+        add_project_source(@canonical_current_file_path, current_relative_path, @file_content)
       end
+    end
+
+    private def add_project_source(absolute_file_path : String, relative_path : String, content : String) : Nil
+      @project_source_content_by_path[absolute_file_path] = content
+      @project_relative_path_by_source_path[absolute_file_path] = relative_path
+      collect_project_declarations_from(absolute_file_path, content)
     end
 
     private def project_source_file_paths : Array(String)
-      project_root = File.expand_path(@project_context.root_path)
-      list_of_source_file_paths = Dir.glob(File.join(project_root, "src", "**", "*.cr"))
-      list_of_source_file_paths.concat(Dir.glob(File.join(project_root, "config", "**", "*.cr")))
+      list_of_source_file_paths = Dir.glob(File.join(@canonical_project_root, "src", "**", "*.cr"))
+      list_of_source_file_paths.concat(Dir.glob(File.join(@canonical_project_root, "config", "**", "*.cr")))
       list_of_source_file_paths.uniq.sort
     end
 
-    private def content_for(file_path : String) : String?
-      if File.expand_path(file_path) == File.expand_path(@file_path)
-        return @file_content
-      end
+    private def content_for(absolute_file_path : String) : String?
+      return @file_content if absolute_file_path == @canonical_current_file_path
 
-      File.read(file_path)
+      File.read(absolute_file_path)
     rescue IO::Error
       nil
     end
@@ -156,16 +222,18 @@ module AmberLSP::LibraryRulePacks
 
         @list_of_row_tenant_column_names.add(tenant_column_name)
       end
+    rescue ex : GrantTenancy::ProjectSourceParseError
+      @list_of_unparseable_project_sources << UnparseableProjectSource.new(
+        ex.source_path,
+        ex.line_number,
+        ex.column_number,
+        ex.syntax_message,
+      )
     end
 
-    private def project_file_is_application_source?(file_path : String) : Bool
-      project_root = File.expand_path(@project_context.root_path)
-      prefix = project_root.ends_with?(File::SEPARATOR) ? project_root : "#{project_root}#{File::SEPARATOR}"
-      return false unless file_path.starts_with?(prefix)
-
-      relative_path = file_path[prefix.size..]
+    private def application_source_path?(relative_path : String) : Bool
       (relative_path.starts_with?("src/") || relative_path.starts_with?("config/")) &&
-        file_path.ends_with?(".cr")
+        relative_path.ends_with?(".cr")
     end
 
     private def matching_model_declarations(model_reference_name : String) : Array(GrantTenancy::GrantTenantModelDeclaration)
@@ -215,12 +283,8 @@ module AmberLSP::LibraryRulePacks
       list_of_referenced_table_names.includes?(normalized_table_name.downcase)
     end
 
-    private def project_relative_path(file_path : String) : String
-      project_root = File.expand_path(@project_context.root_path)
-      prefix = project_root.ends_with?(File::SEPARATOR) ? project_root : "#{project_root}#{File::SEPARATOR}"
-      return file_path unless file_path.starts_with?(prefix)
-
-      file_path[prefix.size..]
+    private def canonical_project_file_path(file_path : String) : String
+      self.class.canonical_path(file_path, @canonical_project_root)
     end
   end
 end

@@ -36,6 +36,46 @@ private def with_loopback_ai_server(response_word : String, &)
   end
 end
 
+private def with_echoing_loopback_ai_server(&)
+  request_mutex = Mutex.new
+  request_count = [0]
+  server = HTTP::Server.new do |context|
+    body = context.request.body.try(&.gets_to_end) || ""
+    word = ""
+    if match = body.match(/Word: ([^\n\\"]+)/)
+      word = match[1].strip
+    end
+    request_mutex.synchronize { request_count[0] += 1 }
+    context.response.content_type = "application/json"
+    context.response.print({choices: [{message: {content: "#{word}_pl"}}]}.to_json)
+  end
+  address = server.bind_tcp("127.0.0.1", 0)
+  spawn { server.listen }
+  Fiber.yield
+
+  url = "http://127.0.0.1:#{address.port}/v1/chat/completions"
+  AmberCLI::Vendor::Inflector::AITransformer.clear_cache
+  AmberCLI::Vendor::Inflector::AITransformer.configure do |config|
+    config.enabled = true
+    config.api_key = "test-key"
+    config.api_url = url
+    config.max_retries = 0
+  end
+
+  begin
+    yield -> { request_mutex.synchronize { request_count[0] } }
+  ensure
+    server.close
+    AmberCLI::Vendor::Inflector::AITransformer.clear_cache
+    AmberCLI::Vendor::Inflector::AITransformer.configure do |config|
+      config.enabled = false
+      config.api_key = nil
+      config.api_url = "https://api.openai.com/v1/chat/completions"
+      config.max_retries = 2
+    end
+  end
+end
+
 describe AmberCLI::Vendor::Inflector::AITransformer do
   describe "configuration" do
     it "can be configured" do
@@ -83,6 +123,93 @@ describe AmberCLI::Vendor::Inflector::AITransformer do
         results.all? { |value| value == "octopi" }.should be_true
         request_count.call.should eq(1)
         AmberCLI::Vendor::Inflector::AITransformer.cache_stats[:size].should eq(1)
+      end
+    end
+
+    it "handles concurrent cache misses for distinct and duplicate cold keys safely" do
+      with_echoing_loopback_ai_server do |request_count|
+        distinct_channel = Channel(Tuple(Int32, String?)).new
+        24.times do |index|
+          spawn do
+            value = AmberCLI::Vendor::Inflector::AITransformer.transform_with_ai("miss_#{index}", "plural")
+            distinct_channel.send({index, value})
+          end
+        end
+
+        24.times do
+          index, value = distinct_channel.receive
+          value.should eq("miss_#{index}_pl")
+        end
+
+        request_count.call.should eq(24)
+        AmberCLI::Vendor::Inflector::AITransformer.cache_stats[:size].should eq(24)
+
+        stampede_channel = Channel(String?).new
+        16.times do
+          spawn do
+            stampede_channel.send(
+              AmberCLI::Vendor::Inflector::AITransformer.transform_with_ai("stampede", "plural")
+            )
+          end
+        end
+
+        stampede_results = Array.new(16) { stampede_channel.receive }
+        stampede_results.all? { |value| value == "stampede_pl" }.should be_true
+        AmberCLI::Vendor::Inflector::AITransformer.cache_stats[:size].should eq(25)
+      end
+    end
+
+    context "at the boundary: eviction at MAX_CACHE_SIZE" do
+      it "evicts the least-recently-used entry and stays bounded under concurrent misses at capacity" do
+        max_size = AmberCLI::Vendor::Inflector::AITransformer::MAX_CACHE_SIZE
+        with_echoing_loopback_ai_server do |request_count|
+          max_size.times do |index|
+            AmberCLI::Vendor::Inflector::AITransformer.transform_with_ai("item_#{index}", "plural")
+              .should eq("item_#{index}_pl")
+          end
+          AmberCLI::Vendor::Inflector::AITransformer.cache_stats[:size].should eq(max_size)
+
+          # Refresh item_0 so item_1 becomes the least-recently-used entry.
+          before_hit_requests = request_count.call
+          AmberCLI::Vendor::Inflector::AITransformer.transform_with_ai("item_0", "plural")
+            .should eq("item_0_pl")
+          request_count.call.should eq(before_hit_requests)
+
+          # One more distinct miss must evict item_1 while retaining refreshed item_0.
+          AmberCLI::Vendor::Inflector::AITransformer.transform_with_ai("item_#{max_size}", "plural")
+            .should eq("item_#{max_size}_pl")
+          stats = AmberCLI::Vendor::Inflector::AITransformer.cache_stats
+          stats[:size].should eq(max_size)
+          stats[:keys].should contain("item_0:plural")
+          stats[:keys].should contain("item_#{max_size}:plural")
+          stats[:keys].should_not contain("item_1:plural")
+
+          # Concurrent misses at capacity must keep the cache bounded at MAX_CACHE_SIZE.
+          overflow_channel = Channel(Tuple(String, String?)).new
+          20.times do |index|
+            spawn do
+              word = "overflow_#{index}"
+              value = AmberCLI::Vendor::Inflector::AITransformer.transform_with_ai(word, "plural")
+              overflow_channel.send({word, value})
+            end
+          end
+          10.times do
+            spawn do
+              word = "overflow_dup"
+              value = AmberCLI::Vendor::Inflector::AITransformer.transform_with_ai(word, "plural")
+              overflow_channel.send({word, value})
+            end
+          end
+
+          30.times do
+            word, value = overflow_channel.receive
+            value.should eq("#{word}_pl")
+          end
+
+          final_stats = AmberCLI::Vendor::Inflector::AITransformer.cache_stats
+          final_stats[:size].should eq(max_size)
+          final_stats[:keys].should contain("overflow_dup:plural")
+        end
       end
     end
   end

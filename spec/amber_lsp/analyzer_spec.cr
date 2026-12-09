@@ -192,5 +192,53 @@ describe AmberLSP::Analyzer do
         diagnostics.should be_empty
       end
     end
+
+    it "reports a crystal/syntax-error diagnostic with exact line and column for invalid Crystal source" do
+      analyzer = AmberLSP::Analyzer.new
+      diagnostics = analyzer.analyze("src/syntax_repro.cr", "p(begin\n\"abc\nend)\n")
+
+      diagnostics.size.should eq(1)
+      diagnostics[0].code.should eq("crystal/syntax-error")
+      diagnostics[0].severity.should eq(AmberLSP::Rules::Severity::Error)
+      diagnostics[0].range.start.line.should eq(3)
+      diagnostics[0].range.start.character.should eq(0)
+      diagnostics[0].message.should contain("Unterminated string literal")
+    end
+
+    it "does not emit crystal/syntax-error for non-Crystal files" do
+      analyzer = AmberLSP::Analyzer.new
+      diagnostics = analyzer.analyze("src/views/index.ecr", "<%= unclosed(\" %>")
+
+      diagnostics.should be_empty
+    end
+
+    it "keeps running line-based rules alongside crystal/syntax-error and allows empty or comment-only Crystal files" do
+      AmberLSP::Rules::RuleRegistry.register(MockTestRule.new)
+      analyzer = AmberLSP::Analyzer.new
+
+      analyzer.analyze("src/empty.cr", "").should be_empty
+      analyzer.analyze("src/comments.cr", "# just a comment\n").should be_empty
+
+      diagnostics = analyzer.analyze("src/broken.cr", "bad_pattern\n\"unterminated\n")
+      codes = diagnostics.map(&.code)
+      codes.should contain("crystal/syntax-error")
+      codes.should contain("mock/test-rule")
+    end
+
+    it "honors configuration disable and severity overrides for crystal/syntax-error" do
+      with_tempdir do |dir|
+        File.write(File.join(dir, ".amber-lsp.yml"), "rules:\n  crystal/syntax-error:\n    severity: warning\n")
+        analyzer = AmberLSP::Analyzer.new
+        analyzer.configure(AmberLSP::ProjectContext.new(dir, amber_project: true))
+
+        warn_diagnostics = analyzer.analyze(File.join(dir, "src", "broken.cr"), "p(begin\n\"abc\nend)\n")
+        warn_diagnostics.size.should eq(1)
+        warn_diagnostics[0].severity.should eq(AmberLSP::Rules::Severity::Warning)
+
+        File.write(File.join(dir, ".amber-lsp.yml"), "rules:\n  crystal/syntax-error:\n    enabled: false\n")
+        analyzer.configure(AmberLSP::ProjectContext.new(dir, amber_project: true))
+        analyzer.analyze(File.join(dir, "src", "broken.cr"), "p(begin\n\"abc\nend)\n").should be_empty
+      end
+    end
   end
 end

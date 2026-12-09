@@ -7,6 +7,7 @@ module Sentry
 
     property processes = Hash(String, Array(Process)).new
     property process_name : String
+    getter? app_running : Bool = false
 
     def initialize(
       @process_name : String,
@@ -16,7 +17,6 @@ module Sentry
       @includes = Hash(String, Array(String)).new, # { "task1" => [ ... ], "task2" => [ ... ] }
       @excludes = Hash(String, Array(String)).new, # { "task1" => [ ... ], "task2" => [ ... ] }
     )
-      @app_running = false
       @file_timestamps = Hash(String, Int64).new
       @file_tasks = Hash(String, Array(String)).new
     end
@@ -138,7 +138,7 @@ module Sentry
               log :run, "Building static assets..."
               unless before_build.call
                 log :run, "Static asset build failed; application compile skipped.", :red
-                exit 1 unless @app_running
+                exit_on_failure unless @app_running
                 return
               end
             end
@@ -146,39 +146,44 @@ module Sentry
             log :run, "Building..."
             time = Time.instant
             build_result = Amber::CLI::Helpers.run(build_command_run, wait: true, shell: true)
-            exit 1 unless build_result.is_a? Process::Status
+            exit_on_failure unless build_result.is_a? Process::Status
             if build_result.success?
               log :run, "Compiled in #{(Time.instant - time)}"
               stop_processes("run") if @app_running
               ok_to_run = true
             elsif !@app_running # first run
               log :run, "Compile time errors detected, exiting...", :red
-              exit 1
+              exit_on_failure
             end
           end
 
           if ok_to_run
-            start_process(run_command_run)
-            @app_running = true
+            @app_running = start_process(run_command_run)
           end
         else
           log :run, "Build or run commands missing for run task, exiting...", :red
-          exit 1
+          exit_on_failure
         end
       end
 
       run_commands(skip_build, task_to_start)
     end
 
-    private def start_process(run_command_run)
+    private def start_process(run_command_run) : Bool
       process = Amber::CLI::Helpers.run(run_command_run, wait: false)
-      if process.is_a? Process
+      case process
+      when Process
         @processes["run"] ||= Array(Process).new
         @processes["run"] << process
-      elsif process.is_a? Exception
+        true
+      when Exception
         log :run, "Could not run (#{process.message}), exiting...", :red
         log :run, "Please check your watch config and try again.", :red
-        exit 1
+        exit_on_failure
+      else
+        log :run, "Run command is empty, exiting...", :red
+        log :run, "Please check your watch config and try again.", :red
+        exit_on_failure
       end
     end
 
@@ -190,11 +195,7 @@ module Sentry
         if (build_command = @build_commands[task]?) && !skip_build
           log task, "Building..."
           build_result = Amber::CLI::Helpers.run(build_command, wait: true, shell: true)
-          next unless build_result.is_a? Process::Status
-
-          if build_result.success?
-            Amber::CLI::Helpers.run(build_command, wait: true, shell: true)
-          else
+          unless build_result.is_a?(Process::Status) && build_result.success?
             log task, "Build step failed."
             next # don't continue to run command step
           end
@@ -207,6 +208,10 @@ module Sentry
           @processes[task] << process
         end
       end
+    end
+
+    private def exit_on_failure : NoReturn
+      exit 1
     end
 
     private def get_timestamp(file : String)

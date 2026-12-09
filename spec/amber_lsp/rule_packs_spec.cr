@@ -192,32 +192,253 @@ describe "AmberLSP Grant tenancy rule pack v2" do
     end
   end
 
-  it "fails coverage when a row-tenant source file has a syntax error" do
+  it "reports a syntax error on the broken file and keeps checking valid files when another project source fails to parse" do
     with_tempdir do |root|
       install_tenancy_fixture_app(root, "row_app")
       File.write(
         File.join(root, "shard.yml"),
-        "name: malformed_model_app\nversion: 0.1.0\ndependencies:\n  grant:\n    github: amberframework/grant\n",
+        "name: malformed_model_app\nversion: 0.1.0\ndependencies:\n  amber:\n    github: amberframework/amber\n  grant:\n    github: amberframework/grant\n",
       )
       model_file_path = File.join(root, "src", "models", "invoice.cr")
       model_content = "class Invoice < Grant::Base\n  multitenant :account_id\n  column account_id : Int64\n"
       File.write(model_file_path, model_content)
-      controller_file_path = File.join(root, "src", "controllers", "invoices_controller.cr")
-      controller_content = "Invoice.unscoped.all\n"
+      valid_model_path = File.join(root, "src", "models", "order.cr")
+      File.write(
+        valid_model_path,
+        "class Order < Grant::Base\n  multitenant :account_id\n  column account_id : Int64\nend\n",
+      )
+      controller_file_path = File.join(root, "src", "controllers", "orders_controller.cr")
+      controller_content = "Order.unscoped.all\n"
       Dir.mkdir_p(File.dirname(controller_file_path))
       File.write(controller_file_path, controller_content)
 
-      coverage = AmberLSP::AnalyzeFileWithCoverage.new(controller_file_path, controller_content).perform
-      coverage.should be_a(AmberLSP::Coverage::Failed)
-      if failed = coverage.as?(AmberLSP::Coverage::Failed)
-        failed.error.should contain("#{model_file_path}:4:")
+      # Checking the broken file reports an ordinary syntax diagnostic, not a rule-pack crash.
+      broken_coverage = AmberLSP::AnalyzeFileWithCoverage.new(model_file_path, model_content).perform
+      broken_coverage.should be_a(AmberLSP::Coverage::Covered)
+      if covered = broken_coverage.as?(AmberLSP::Coverage::Covered)
+        syntax_diag = covered.list_of_diagnostics.find { |diagnostic| diagnostic.code == "crystal/syntax-error" }
+        syntax_diag.should_not be_nil
+        if diag = syntax_diag
+          diag.severity.should eq(AmberLSP::Rules::Severity::Error)
+          diag.range.start.line.should eq(3)
+        end
+        covered.list_of_diagnostics.none? { |diagnostic| diagnostic.code == "grant/unparseable-project-source" }.should be_true
       end
 
+      broken_output = IO::Memory.new
+      broken_exit = AmberLSP::CheckFileForDiagnostics.new(model_file_path, broken_output).perform
+      broken_exit.should eq(1)
+      broken_output.to_s.should contain("amber-lsp: covered")
+      broken_output.to_s.should contain("#{model_file_path}:4: error: crystal/syntax-error:")
+      broken_output.to_s.should_not contain("ProjectSourceParseError")
+
+      # Checking a valid file still catches real Grant tenancy findings on valid models
+      # and reports the unparseable sibling file as a separate warning diagnostic.
+      valid_coverage = AmberLSP::AnalyzeFileWithCoverage.new(controller_file_path, controller_content).perform
+      valid_coverage.should be_a(AmberLSP::Coverage::Covered)
+      if covered = valid_coverage.as?(AmberLSP::Coverage::Covered)
+        codes = covered.list_of_diagnostics.map(&.code)
+        codes.should contain("grant/chained-unscoped-in-request-code")
+        codes.should contain("grant/unparseable-project-source")
+        warning_diag = covered.list_of_diagnostics.find { |diagnostic| diagnostic.code == "grant/unparseable-project-source" }
+        warning_diag.should_not be_nil
+        if warn = warning_diag
+          warn.severity.should eq(AmberLSP::Rules::Severity::Warning)
+          warn.message.should contain("src/models/invoice.cr:4:")
+        end
+      end
+
+      valid_output = IO::Memory.new
+      valid_exit = AmberLSP::CheckFileForDiagnostics.new(controller_file_path, valid_output).perform
+      valid_exit.should eq(1)
+      valid_output.to_s.should contain("grant/chained-unscoped-in-request-code")
+      valid_output.to_s.should contain("warning: grant/unparseable-project-source:")
+      valid_output.to_s.should_not contain("amber-lsp: failed")
+    end
+  end
+
+  it "warns and exits 0 for a controller whose own model is broken, until the code is an error or the model is fixed" do
+    with_tempdir do |root|
+      install_tenancy_fixture_app(root, "row_app")
+      File.write(
+        File.join(root, "shard.yml"),
+        "name: broken_dependency_app\nversion: 0.1.0\ndependencies:\n  grant:\n    github: amberframework/grant\n",
+      )
+      model_file_path = File.join(root, "src", "models", "invoice.cr")
+      broken_model = "class Invoice < Grant::Base\n  multitenant :account_id\n  column account_id : Int64\n"
+      File.write(model_file_path, broken_model)
+      controller_file_path = File.join(root, "src", "controllers", "invoices_controller.cr")
+      Dir.mkdir_p(File.dirname(controller_file_path))
+      File.write(controller_file_path, "Invoice.unscoped.all\n")
+
+      warned_output = IO::Memory.new
+      AmberLSP::CheckFileForDiagnostics.new(controller_file_path, warned_output).perform.should eq(0)
+      warned_output.to_s.should contain("warning: grant/unparseable-project-source: Skipped unparseable project source src/models/invoice.cr:4:")
+      warned_output.to_s.should_not contain("grant/chained-unscoped-in-request-code")
+
+      configuration_path = File.join(root, ".amber-lsp.yml")
+      File.write(configuration_path, "rules:\n  grant/unparseable-project-source:\n    severity: error\n")
+      strict_output = IO::Memory.new
+      AmberLSP::CheckFileForDiagnostics.new(controller_file_path, strict_output).perform.should eq(1)
+      strict_output.to_s.should contain("error: grant/unparseable-project-source:")
+
+      File.delete(configuration_path)
+      File.write(model_file_path, "#{broken_model}end\n")
+      fixed_output = IO::Memory.new
+      AmberLSP::CheckFileForDiagnostics.new(controller_file_path, fixed_output).perform.should eq(1)
+      fixed_output.to_s.should contain("grant/chained-unscoped-in-request-code")
+      fixed_output.to_s.should_not contain("grant/unparseable-project-source")
+    end
+  end
+
+  it "runs path-based rules on a controller symlinked from outside the project" do
+    with_tempdir do |outer|
+      root = File.join(outer, "app")
+      Dir.mkdir_p(root)
+      install_tenancy_fixture_app(root, "row_app")
+      File.write(
+        File.join(root, "shard.yml"),
+        "name: linked_controller_app\nversion: 0.1.0\ndependencies:\n  grant:\n    github: amberframework/grant\n",
+      )
+      shared_file_path = File.join(outer, "shared_invoices.cr")
+      File.write(shared_file_path, "Invoice.unscoped.all\n")
+      controller_file_path = File.join(root, "src", "controllers", "invoices_controller.cr")
+      Dir.mkdir_p(File.dirname(controller_file_path))
+      File.symlink(shared_file_path, controller_file_path)
+
       output = IO::Memory.new
-      exit_code = AmberLSP::CheckFileForDiagnostics.new(controller_file_path, output).perform
-      exit_code.should eq(2)
-      output.to_s.should contain("amber-lsp: failed")
-      output.to_s.should contain("#{model_file_path}:4:")
+      AmberLSP::CheckFileForDiagnostics.new(controller_file_path, output).perform.should eq(1)
+      output.to_s.should contain("grant/chained-unscoped-in-request-code")
+    end
+  end
+
+  it "keeps checking a clean file and reports syntax_repro.cr without failing coverage (#102)" do
+    with_tempdir do |root|
+      install_tenancy_fixture_app(root, "row_app")
+      File.write(
+        File.join(root, "shard.yml"),
+        "name: syntax_repro_app\nversion: 0.1.0\ndependencies:\n  amber:\n    github: amberframework/amber\n  grant:\n    github: amberframework/grant\n",
+      )
+      broken_path = File.join(root, "src", "syntax_repro.cr")
+      ok_path = File.join(root, "src", "syntax_ok.cr")
+      File.write(broken_path, "p(begin\n\"abc\nend)\n")
+      File.write(ok_path, "x = 1\n")
+
+      broken_output = IO::Memory.new
+      broken_exit = AmberLSP::CheckFileForDiagnostics.new(broken_path, broken_output).perform
+      broken_exit.should eq(1)
+      broken_output.to_s.should contain("amber-lsp: covered 1 diagnostic, 1 error")
+      broken_output.to_s.should contain("#{broken_path}:4: error: crystal/syntax-error: Unterminated string literal")
+
+      ok_output = IO::Memory.new
+      ok_exit = AmberLSP::CheckFileForDiagnostics.new(ok_path, ok_output).perform
+      ok_exit.should eq(0)
+      ok_output.to_s.should contain("amber-lsp: covered 1 diagnostic, 0 errors")
+      ok_output.to_s.should contain("warning: grant/unparseable-project-source:")
+      ok_output.to_s.should contain("src/syntax_repro.cr:4:1")
+
+      context_output = IO::Memory.new
+      AmberLSP::LibraryRulePacks::PrintDetectedRulePackContexts.new(["--root", root], context_output).perform.should eq(0)
+      context_output.to_s.should contain("grant/tenancy (row)")
+    end
+  end
+
+  it "does not scan project sources or emit unparseable warnings for always-mode line_regex packs or non-Crystal targets" do
+    with_tempdir do |root|
+      install_tenancy_fixture_app(root, "row_app")
+      amber_pack_dir = File.join(root, "lib", "amber", ".amber-lsp", "packs")
+      Dir.mkdir_p(amber_pack_dir)
+      File.write(File.join(amber_pack_dir, "amber_v2.yml"), <<-YAML)
+        pack: amber/v2
+        library: amber
+        version: 2.0.0
+        modes:
+          always:
+            context: "Amber V2 rules."
+        rules:
+          - id: amber/no-legacy-render
+            modes: [always]
+            severity: warning
+            applies_to: ["**/*.cr"]
+            message: "Avoid render json:"
+            check:
+              kind: line_regex
+              pattern: "render json:"
+      YAML
+      File.write(
+        File.join(root, "shard.yml"),
+        "name: dual_pack_app\nversion: 0.1.0\ndependencies:\n  amber:\n    github: amberframework/amber\n  grant:\n    github: amberframework/grant\n",
+      )
+      File.write(File.join(root, "src", "syntax_repro.cr"), "p(begin\n\"abc\nend)\n")
+      ok_path = File.join(root, "src", "syntax_ok.cr")
+      File.write(ok_path, "render json: \"ok\"\n")
+      ecr_path = File.join(root, "src", "views", "index.ecr")
+      Dir.mkdir_p(File.dirname(ecr_path))
+      File.write(ecr_path, "<h1>Hello</h1>\n")
+
+      ok_coverage = AmberLSP::AnalyzeFileWithCoverage.new(ok_path).perform
+      ok_coverage.should be_a(AmberLSP::Coverage::Covered)
+      if covered = ok_coverage.as?(AmberLSP::Coverage::Covered)
+        codes = covered.list_of_diagnostics.map(&.code)
+        codes.should contain("amber/no-legacy-render")
+        codes.should contain("grant/unparseable-project-source")
+        codes.should_not contain("amber/unparseable-project-source")
+      end
+
+      ecr_coverage = AmberLSP::AnalyzeFileWithCoverage.new(ecr_path).perform
+      ecr_coverage.should be_a(AmberLSP::Coverage::Covered)
+      if covered = ecr_coverage.as?(AmberLSP::Coverage::Covered)
+        covered.list_of_diagnostics.should be_empty
+      end
+    end
+  end
+
+  it "canonicalizes symlinked roots, relative paths, unsaved buffers, and rule overrides for unparseable project sources" do
+    with_tempdir do |outer|
+      real_root = File.join(outer, "real_app")
+      link_root = File.join(outer, "link_app")
+      Dir.mkdir_p(real_root)
+      install_tenancy_fixture_app(real_root, "row_app")
+      File.write(
+        File.join(real_root, "shard.yml"),
+        "name: symlink_app\nversion: 0.1.0\ndependencies:\n  amber:\n    github: amberframework/amber\n  grant:\n    github: amberframework/grant\n",
+      )
+      broken_disk_path = File.join(real_root, "src", "syntax_repro.cr")
+      File.write(broken_disk_path, "p(begin\n\"abc\nend)\n")
+      File.symlink(real_root, link_root)
+
+      # Symlinked project root + realpath file suppresses self-warning on the broken file.
+      broken_coverage = AmberLSP::AnalyzeFileWithCoverage.new(broken_disk_path, File.read(broken_disk_path), link_root).perform
+      broken_coverage.should be_a(AmberLSP::Coverage::Covered)
+      if covered = broken_coverage.as?(AmberLSP::Coverage::Covered)
+        codes = covered.list_of_diagnostics.map(&.code)
+        codes.should contain("crystal/syntax-error")
+        codes.should_not contain("grant/unparseable-project-source")
+      end
+
+      # Fixing the broken file in an unsaved LSP buffer clears both syntax and sibling warnings.
+      fixed_coverage = AmberLSP::AnalyzeFileWithCoverage.new(broken_disk_path, "x = 1\n", link_root).perform
+      fixed_coverage.should be_a(AmberLSP::Coverage::Covered)
+      if covered = fixed_coverage.as?(AmberLSP::Coverage::Covered)
+        covered.list_of_diagnostics.should be_empty
+      end
+
+      # Relative file_path when Dir.current != project_root still suppresses self-warning.
+      analyzer = AmberLSP::Analyzer.new
+      analyzer.configure(AmberLSP::ProjectContext.detect(real_root))
+      rel_diagnostics = analyzer.analyze("src/syntax_repro.cr", File.read(broken_disk_path))
+      rel_diagnostics.map(&.code).should contain("crystal/syntax-error")
+      rel_diagnostics.map(&.code).should_not contain("grant/unparseable-project-source")
+
+      # Disabling grant/unparseable-project-source via .amber-lsp.yml suppresses the sibling warning.
+      File.write(File.join(real_root, ".amber-lsp.yml"), "rules:\n  grant/unparseable-project-source:\n    enabled: false\n")
+      ok_path = File.join(real_root, "src", "syntax_ok.cr")
+      File.write(ok_path, "x = 1\n")
+      disabled_coverage = AmberLSP::AnalyzeFileWithCoverage.new(ok_path).perform
+      disabled_coverage.should be_a(AmberLSP::Coverage::Covered)
+      if covered = disabled_coverage.as?(AmberLSP::Coverage::Covered)
+        covered.list_of_diagnostics.should be_empty
+      end
     end
   end
 
@@ -645,7 +866,7 @@ describe "AmberLSP Grant tenancy rule pack v2" do
     end
   end
 
-  it "fails coverage for malformed project Crystal files" do
+  it "keeps coverage and warns when a config Crystal file has a syntax error" do
     with_tempdir do |root|
       install_tenancy_fixture_app(root, "row_app")
       File.write(
@@ -662,9 +883,14 @@ describe "AmberLSP Grant tenancy rule pack v2" do
 
       coverage = AmberLSP::AnalyzeFileWithCoverage.new(file_path, content).perform
 
-      coverage.should be_a(AmberLSP::Coverage::Failed)
-      if failed = coverage.as?(AmberLSP::Coverage::Failed)
-        failed.error.should contain(broken_file_path)
+      coverage.should be_a(AmberLSP::Coverage::Covered)
+      if covered = coverage.as?(AmberLSP::Coverage::Covered)
+        warning_diag = covered.list_of_diagnostics.find { |diagnostic| diagnostic.code == "grant/unparseable-project-source" }
+        warning_diag.should_not be_nil
+        if warn = warning_diag
+          warn.severity.should eq(AmberLSP::Rules::Severity::Warning)
+          warn.message.should contain("config/broken.cr:2:")
+        end
       end
     end
   end

@@ -3,6 +3,19 @@ require "compiler/crystal/syntax"
 module AmberLSP::LibraryRulePacks::GrantTenancy
   # :nodoc:
   class ProjectSourceParseError < Exception
+    getter source_path : String
+    getter line_number : Int32
+    getter column_number : Int32
+    getter syntax_message : String
+
+    def initialize(
+      @source_path : String,
+      @line_number : Int32,
+      @column_number : Int32,
+      @syntax_message : String,
+    )
+      super("Crystal syntax error in #{@source_path}:#{@line_number}: #{@syntax_message}")
+    end
   end
 
   class CollectProjectGrantTenancyDeclarations < Crystal::Visitor
@@ -29,7 +42,10 @@ module AmberLSP::LibraryRulePacks::GrantTenancy
       collector
     rescue ex : Crystal::SyntaxException
       raise ProjectSourceParseError.new(
-        "Crystal syntax error in #{source_path}:#{ex.line_number}: #{ex.message || "invalid Crystal source"}",
+        source_path,
+        ex.line_number,
+        ex.column_number,
+        ex.message || "invalid Crystal source",
       )
     end
 

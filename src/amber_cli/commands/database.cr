@@ -96,8 +96,7 @@ module AmberCLI::Commands
       commands.each do |command|
         case command
         when "seed"
-          Amber::CLI::Helpers.run(seed_command, wait: true)
-          info "Seeded database"
+          run_seed
         when "connect"
           connect_to_database
         else
@@ -109,6 +108,28 @@ module AmberCLI::Commands
           AmberCLI::Database::RunDatabaseTask.new(command, database_url, environment, MIGRATIONS_DIR).perform
         end
       end
+    end
+
+    private def run_seed : Nil
+      result = Amber::CLI::Helpers.run(seed_command, wait: true)
+      if result.is_a?(Process::Status) && result.success?
+        info "Seeded database"
+        return
+      end
+
+      message = case result
+                when Process::Status
+                  if result.normal_exit?
+                    "Database seed failed with exit status #{result.exit_code}"
+                  else
+                    "Database seed failed"
+                  end
+                when Exception
+                  "Database seed failed: #{result.message}"
+                else
+                  "Database seed failed"
+                end
+      exit! message, error: true
     end
 
     # Runs db/seeds.cr with the compiler named by CRYSTAL, or crystal-alpha,
