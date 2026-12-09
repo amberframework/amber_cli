@@ -37,13 +37,13 @@ shards:
 
   grant:
     git: https://github.com/crimson-knight/grant.git
-    version: 0.31.1+git.commit.702e1c5b59ae18a11d4d0a853c274eab8baa758c
-    checksum: git-tree:d8342ec91961027c82d1a5f089b5ebf9533a6d01
+    version: 0.31.2+git.commit.4f8363ecfa22504dafa618554ec7b0a61ce9a5a3
+    checksum: git-tree:2dc37db7d925b99085b3c892ed1a87c0d3641529
 
   mica:
     git: https://github.com/amberframework/mica.git
-    version: 0.10.2
-    checksum: git-tree:73974fb54f637ef3afae9a8a3b15bb782f397ea4
+    version: 0.10.3
+    checksum: git-tree:fb6967c7951d876da257b79cf7dbaebaab362af1
 
   mysql:
     git: https://github.com/crimson-knight/crystal-mysql.git
