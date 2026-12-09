@@ -7,8 +7,8 @@ shards:
 
   asset_pipeline:
     git: https://github.com/amberframework/asset_pipeline.git
-    version: 0.41.0+git.commit.29afae38c14f82c61084dbf88cd0f2b8db169afd
-    checksum: git-tree:2fc15dbe66266765f8a4c6a4b0dd4a4c1cf75d62
+    version: 0.42.1+git.commit.86e3170302421fbb0d9f91a0f570f6940079cb49
+    checksum: git-tree:70e7063d101374e3de187c74db30aeef2c3a098b
 
   backtracer:
     git: https://github.com/sija/backtracer.cr.git

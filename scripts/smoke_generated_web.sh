@@ -46,11 +46,11 @@ grep -F 'AMBER_ENV=test crystal spec' "$script_dir/../src/amber_cli/templates/ap
 ! grep -F 'crystal-alpha' "$script_dir/../src/amber_cli/templates/app/.amber.yml.ecr"
 
 grep -F "github: amberframework/amber" "$app_path/shard.yml"
-grep -F "commit: 2ed335cb3b7eb8c482d367784f95821f6a1bb150 # v2.0.0-beta.20" "$app_path/shard.yml"
+grep -F "commit: 19ee27724652306fc28453f621a4110aaa3c56d1 # v2.0.0-beta.21" "$app_path/shard.yml"
 grep -F "github: crimson-knight/grant" "$app_path/shard.yml"
 grep -F "github: amberframework/asset_pipeline" "$app_path/shard.yml"
-grep -F "commit: 29afae38c14f82c61084dbf88cd0f2b8db169afd # v0.41.0" "$app_path/shard.yml"
-grep -F "commit: 702e1c5b59ae18a11d4d0a853c274eab8baa758c" "$app_path/shard.yml"
+grep -F "commit: 86e3170302421fbb0d9f91a0f570f6940079cb49 # v0.42.1" "$app_path/shard.yml"
+grep -F "commit: 4f8363ecfa22504dafa618554ec7b0a61ce9a5a3" "$app_path/shard.yml"
 ! grep -F "crystal-sqlite3" "$app_path/shard.yml"
 grep -F "template: ecr" "$app_path/.amber.yml"
 grep -F "database: sqlite" "$app_path/.amber.yml"
@@ -68,7 +68,7 @@ fi
 
 if [[ -n "$framework_commit" ]]; then
   sed -i.bak -E "s#    github: amberframework/amber#    github: ${framework_repository}#" "$app_path/shard.yml"
-  sed -i.bak -E "s/    commit: 2ed335cb3b7eb8c482d367784f95821f6a1bb150( # [^#]+)?$/    commit: ${framework_commit}/" "$app_path/shard.yml"
+  sed -i.bak -E "s/    commit: 19ee27724652306fc28453f621a4110aaa3c56d1( # [^#]+)?$/    commit: ${framework_commit}/" "$app_path/shard.yml"
   rm -f "$app_path/shard.yml.bak"
 fi
 
@@ -86,10 +86,10 @@ else
   minecart install --frozen
 fi
 test -s shard.lock
-grep -F "version: 0.31.1+git.commit.702e1c5b59ae18a11d4d0a853c274eab8baa758c" shard.lock
-grep -A3 '^  grant:$' shard.lock | grep -qE '^    checksum: (sha256-v2:99e965561a434027c1ab9b7d4847d450b36bcb6d677bf16ad7f7997828b69a5f|git-tree:d8342ec91961027c82d1a5f089b5ebf9533a6d01)$'
-grep -F "version: 0.41.0+git.commit.29afae38c14f82c61084dbf88cd0f2b8db169afd" shard.lock
-grep -A3 '^  asset_pipeline:$' shard.lock | grep -qE '^    checksum: (sha256-v2:ebb059b9c5878f9368afb36a0936c592e3179a4ce96415726b91065beb1b29d0|git-tree:2fc15dbe66266765f8a4c6a4b0dd4a4c1cf75d62)$'
+grep -F "version: 0.31.2+git.commit.4f8363ecfa22504dafa618554ec7b0a61ce9a5a3" shard.lock
+grep -A3 '^  grant:$' shard.lock | grep -qE '^    checksum: (sha256-v2:a9d45eef6d4aafbf99e075334a7f1bcc2bb8deebf3931ed1ff1b9c8e98e8ef22|git-tree:2dc37db7d925b99085b3c892ed1a87c0d3641529)$'
+grep -F "version: 0.42.1+git.commit.86e3170302421fbb0d9f91a0f570f6940079cb49" shard.lock
+grep -A3 '^  asset_pipeline:$' shard.lock | grep -qE '^    checksum: (sha256-v2:ac675c569ebb84bb87bcd96d473a7c76b476feca9a1c5351c3e31a02d5b2d6d1|git-tree:70e7063d101374e3de187c74db30aeef2c3a098b)$'
 grep -F "version: 0.14.0" shard.lock
 # Each shard entry carries exactly one checksum.
 awk '
@@ -103,14 +103,14 @@ if [[ -n "$framework_commit" ]]; then
   expected_amber_commit="$framework_commit"
   expected_amber_git="https://github.com/${framework_repository}.git"
 else
-  expected_amber_commit="2ed335cb3b7eb8c482d367784f95821f6a1bb150"
+  expected_amber_commit="19ee27724652306fc28453f621a4110aaa3c56d1"
   expected_amber_git="https://github.com/amberframework/amber.git"
 fi
 grep -qxF "    git: ${expected_amber_git}" <<<"$amber_entry"
 grep -qE "^    version: [^ ]+\+git\.commit\.${expected_amber_commit}$" <<<"$amber_entry"
 if [[ -z "$framework_commit" ]]; then
-  grep -qxF "    version: 2.0.0-beta.20+git.commit.2ed335cb3b7eb8c482d367784f95821f6a1bb150" <<<"$amber_entry"
-  grep -qxF "    checksum: sha256-v2:103c14923a1613647cb5c2d57b9a2e5014924e025df04596c71be498e379a1ac" <<<"$amber_entry"
+  grep -qxF "    version: 2.0.0-beta.21+git.commit.19ee27724652306fc28453f621a4110aaa3c56d1" <<<"$amber_entry"
+  grep -qxF "    checksum: sha256-v2:953a523467bd9427ef1cb2545c6d2cc60b2cb5ddb6e12cf8ea4585af7f3203d2" <<<"$amber_entry"
 fi
 "$cli_path" assets build
 "$cli_path" assets check

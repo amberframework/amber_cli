@@ -23,7 +23,7 @@ dependencies:
   # Stable static-asset compiler used by the CLI and generated applications.
   asset_pipeline:
     github: amberframework/asset_pipeline
-    commit: 29afae38c14f82c61084dbf88cd0f2b8db169afd # v0.41.0
+    commit: 86e3170302421fbb0d9f91a0f570f6940079cb49 # v0.42.1
 
   grant:
     github: crimson-knight/grant

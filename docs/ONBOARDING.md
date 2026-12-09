@@ -6,7 +6,7 @@ from the first edit, on Apple Silicon macOS and Linux. The tap commits below ins
 Amber CLI 2.0.21, the newest release with Homebrew bottles, with Minecart
 2025.11.25.10 and Crystal Alpha 1.22.3-incremental-10; apps it creates start on
 Amber 2.0.0-beta.17. [Upgrade an existing app](#upgrade-an-existing-app) moves an
-app to Amber 2.0.0-beta.20, which Amber CLI 2.0.23 and newer generate.
+app to Amber 2.0.0-beta.21, which Amber CLI 2.0.24 and newer generate.
 
 ## What you get
 
@@ -176,7 +176,7 @@ end
 ## Upgrade an existing app
 
 Pin the release commits and move the lock. If `shard.yml` lists `mica` or `beryl`, set
-them to `0.10.2` and `0.2.10`. A MySQL app also moves `mysql`
+them to `0.10.3` and `0.2.10`. A MySQL app also moves `mysql`
 (`github: crimson-knight/crystal-mysql`) to
 `commit: a7f8bf8ca865783a8a8faa7c207ab5a13a2d09ee # v0.21.1` and adds `mysql` to the
 `minecart update` line:
@@ -185,18 +185,18 @@ them to `0.10.2` and `0.2.10`. A MySQL app also moves `mysql`
 dependencies:
   amber:
     github: amberframework/amber
-    commit: 2ed335cb3b7eb8c482d367784f95821f6a1bb150 # v2.0.0-beta.20
+    commit: 19ee27724652306fc28453f621a4110aaa3c56d1 # v2.0.0-beta.21
   grant:
     github: crimson-knight/grant
-    commit: 702e1c5b59ae18a11d4d0a853c274eab8baa758c # v0.31.1
+    commit: 4f8363ecfa22504dafa618554ec7b0a61ce9a5a3 # v0.31.2
   asset_pipeline:
     github: amberframework/asset_pipeline
-    commit: 29afae38c14f82c61084dbf88cd0f2b8db169afd # v0.41.0
+    commit: 86e3170302421fbb0d9f91a0f570f6940079cb49 # v0.42.1
 ```
 
 ```bash
 minecart update amber grant asset_pipeline
-grep -A3 '^  amber:' shard.lock   # checksum: sha256-v2:103c14923a1613647cb5c2d57b9a2e5014924e025df04596c71be498e379a1ac
+grep -A3 '^  amber:' shard.lock   # checksum: sha256-v2:953a523467bd9427ef1cb2545c6d2cc60b2cb5ddb6e12cf8ea4585af7f3203d2
 amber setup:agent
 ```
 
@@ -210,4 +210,4 @@ notice about them. Since 2025.11.25.9, Minecart stops on a folder in `lib/` that
 `shard.lock` does not pin, and names it. Remove that folder and install again.
 
 Then read the release notes of each release you pass, such as
-[beta.20](https://github.com/amberframework/amber/releases/tag/v2.0.0-beta.20).
+[beta.21](https://github.com/amberframework/amber/releases/tag/v2.0.0-beta.21).
