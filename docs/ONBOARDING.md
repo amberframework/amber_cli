@@ -19,7 +19,7 @@ app to Amber 2.0.0-beta.20, which Amber CLI 2.0.23 and newer generate.
 | Amber V2 | The framework, its rule pack and its guides | Pinned in each new app |
 | Grant | The ORM and its tenancy rule pack; also runs migrations for `amber database` | Pinned in each new app |
 | Asset Pipeline | CSS, JavaScript and image assets | Pinned in each new app |
-| Mica | XML request bodies, when an app turns them on | Comes with Amber |
+| Mica | XML request bodies, when an app turns them on | Comes with Amber 2.0.0-beta.20 and newer |
 
 ## 1. Install the tools
 
@@ -144,7 +144,9 @@ go-to-definition and workspace symbols. It has no autocomplete yet.
 ## 5. Accept XML with Mica
 
 Amber links no XML library and answers XML requests with `415` until an app opts in.
-Mica comes with Amber, so `shard.yml` needs no entry for it. Register its XML reader
+Mica comes with Amber 2.0.0-beta.20 and newer, so `shard.yml` needs no entry for it.
+The app from steps 2 to 4 starts on Amber 2.0.0-beta.17, so move it first with
+[Upgrade an existing app](#upgrade-an-existing-app). Then register Mica's XML reader
 in `config/initializers/request_body_parsers.cr`:
 
 ```crystal
