@@ -483,6 +483,31 @@ describe AmberCLI::Commands::NewCommand do
       end
     end
 
+    it "says where the production secret comes from, under the name Amber reads" do
+      SpecHelper.within_temp_directory do |temp_dir|
+        destination = File.join(temp_dir, "secret_app")
+        AmberCLI::Commands::NewCommand.new("new").parse_and_execute([destination, "--type=web", "--no-deps", "--skip-agent-setup"])
+
+        production_text = File.read(File.join(destination, "config/environments/production.yml"))
+        YAML.parse(production_text)["server"]["secret_key_base"].as_s.should eq("")
+        development = YAML.parse(File.read(File.join(destination, "config/environments/development.yml")))
+        development["server"]["secret_key_base"].as_s.size.should eq(64)
+
+        [production_text, File.read(File.join(destination, "README.md"))].each do |text|
+          text.should contain("openssl rand -hex 32")
+          text.should contain("AMBER_SERVER_SECRET_KEY_BASE")
+          text.gsub("AMBER_SERVER_SECRET_KEY_BASE", "").should_not contain("SECRET_KEY_BASE")
+        end
+      end
+    end
+
+    it "ends its getting-started lines with how to make the production secret" do
+      list_of_lines = AmberCLI::Commands::NewCommand.list_of_getting_started_lines("my_app", false)
+      list_of_lines.first.should eq("  cd my_app")
+      list_of_lines.last.should contain("AMBER_SERVER_SECRET_KEY_BASE")
+      list_of_lines.last.should contain("openssl rand -hex 32")
+    end
+
     it "keeps the encryption key out of version control" do
       SpecHelper.within_temp_directory do |temp_dir|
         destination = File.join(temp_dir, "ignored_key_app")

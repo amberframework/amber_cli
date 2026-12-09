@@ -29,7 +29,9 @@ the app to target a server database.
 
 ## Production configuration
 
-Set at least `AMBER_SERVER_SECRET_KEY_BASE` and `AMBER_DATABASE_URL`. See the
+Run `openssl rand -hex 32` once and set the result as
+`AMBER_SERVER_SECRET_KEY_BASE`, the same value for every process and host of this
+app: Amber signs login cookies with it. Set `AMBER_DATABASE_URL` too. See the
 [Amber V2 beta guide](https://github.com/amberframework/amber/blob/v2.0.0-beta.20/docs/beta-installation.md).
 
 ## Tests

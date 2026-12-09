@@ -1,6 +1,7 @@
 name: <%= AmberCLI::Generators::YAMLScalar.quote(@name) %>
 
-# Set AMBER_SERVER_SECRET_KEY_BASE and AMBER_DATABASE_URL in production.
+# Set AMBER_SERVER_SECRET_KEY_BASE and AMBER_DATABASE_URL in production. Make the
+# secret once with `openssl rand -hex 32`; every process and host uses the same one.
 server:
   host: 0.0.0.0
   port: 3000

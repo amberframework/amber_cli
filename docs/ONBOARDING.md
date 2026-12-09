@@ -166,6 +166,9 @@ end
   Amber reads the client address and scheme only from listed proxies.
 - New apps plug `Amber::Pipe::SecurityHeaders` into the web, static and API
   pipelines. Tune it in the `security_headers` settings section.
+- Run `openssl rand -hex 32` once and set the result as
+  `AMBER_SERVER_SECRET_KEY_BASE`, the same value for every process and host.
+  Amber signs login cookies with it.
 - Set `AMBER_ENV=production` and run `amber database migrate` as a release step.
 - Amber V2 is a beta. See [Generator support](GENERATOR_SUPPORT.md) for which
   generators are release-gated and which are previews.
