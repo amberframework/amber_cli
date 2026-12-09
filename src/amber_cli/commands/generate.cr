@@ -2207,10 +2207,10 @@ FIELD
     <p>Please correct the following:</p>
     <ul>
       <% @errors.each do |error| %>
-        <li><%= error.field %>: <%= error.message || "is invalid" %></li>
+        <li><%= HTML.escape(error.field) %>: <%= HTML.escape(error.message || "is invalid") %></li>
       <% end %>
       <% @list_of_save_error_messages.each do |message| %>
-        <li><%= message %></li>
+        <li><%= HTML.escape(message) %></li>
       <% end %>
     </ul>
   </div>
