@@ -72,8 +72,8 @@ and accept the trust prompt. For Codex, trust `.codex/hooks.json`.
 
 It also prints one `[WARN]` line: Crystal Alpha 1.22.3-incremental-10 cannot yet document
 Mica 0.10.3, so `amber-lsp lookup` has no index for Mica, Amber and the app itself.
-Lookups of the standard library and the other shards work, and the doctor still ends
-with exit 0.
+Lookups of the standard library and the other shards work. The warning does not
+change the doctor exit code.
 
 ## 3. Run it
 
