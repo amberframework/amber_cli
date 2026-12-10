@@ -64,7 +64,11 @@ module DoctorCommandSpecHelper
   # Builds a project that is ready for Claude Code, puts a `codex` executable on
   # PATH, writes the given Codex user configuration (nil writes none), and runs
   # the doctor against it.
-  def self.run_doctor_for_claude_ready_project(project_root : String, codex_configuration : String?) : AmberCLI::Commands::DoctorReport
+  def self.run_doctor_for_claude_ready_project(
+    project_root : String,
+    codex_configuration : String?,
+    lookup_answer_json : String = lookup_answer_json("found", FRESH_LAYERS),
+  ) : AmberCLI::Commands::DoctorReport
     home_directory = File.join(project_root, "home")
     tools_directory = File.join(project_root, "tools")
     Dir.mkdir_p(home_directory)
@@ -85,10 +89,7 @@ module DoctorCommandSpecHelper
       "#!/bin/sh\n# #{AmberCLI::Agent::AgentSetupGuidance::REQUIRED_LOOKUP_INSTRUCTION}\nprintf '%s\\n' 'Amber agent setup is ready.'\nexit 0\n",
     )
     lsp_path = File.join(tools_directory, "amber-lsp")
-    write_executable(
-      lsp_path,
-      "#!/bin/sh\n[ \"$1 $2\" = 'lookup Dir.mkdir_p' ] || exit 2\nprintf '%s\\n' 'Amber API index is fresh'\n",
-    )
+    write_amber_lsp(lsp_path, lookup_answer_json)
     if configuration = codex_configuration
       Dir.mkdir_p(File.join(home_directory, ".codex"))
       File.write(File.join(home_directory, ".codex/config.toml"), configuration)
@@ -104,6 +105,73 @@ module DoctorCommandSpecHelper
       restore_environment("PATH", previous_path)
       restore_environment("AMBER_LSP_BIN", previous_lsp)
     end
+  end
+
+  # The index layers of a new web app whose every layer built.
+  FRESH_LAYERS = [
+    {"project", "my_app", "fresh", nil},
+    {"library", "amber", "fresh", nil},
+    {"library", "mica", "fresh", nil},
+    {"stdlib", "crystal", "fresh", nil},
+  ] of Tuple(String, String, String, String?)
+
+  # The layers a new 2.0.24 web app reported on agent-crystal 1.22.3-incremental-10:
+  # `crystal-alpha docs` stops on Mica 0.10.3's documented private constant, so the
+  # app, Amber and Mica layers have no index while the standard library is fresh.
+  MICA_DOCS_FAILURE = "Main docs entry src/mica.cr failed: crystal-alpha docs failed for mica: " \
+                      "Crystal built without LibXML2 support, HTML sanitization will be skipped\n" \
+                      "In src/mica/hpack/header.cr:19:13\n\n 19 | private TOKEN_BYTES = begin\n" \
+                      "              ^\nError: unexpected token: \"NEWLINE\""
+  MICA_DOCS_FAILURE_LAYERS = [
+    {"project", "my_app", "unavailable", MICA_DOCS_FAILURE.sub("src/mica.cr", "src/my_app.cr")},
+    {"library", "amber", "stale", MICA_DOCS_FAILURE.sub("src/mica.cr", "src/amber.cr")},
+    {"library", "grant", "fresh", nil},
+    {"library", "mica", "unavailable", MICA_DOCS_FAILURE},
+    {"stdlib", "crystal", "fresh", nil},
+  ] of Tuple(String, String, String, String?)
+
+  # The JSON `amber-lsp lookup Dir.mkdir_p --json` prints, with one layer state per tuple.
+  def self.lookup_answer_json(status : String, list_of_layers : Array(Tuple(String, String, String, String?))) : String
+    overall_freshness = if list_of_layers.any? { |layer| layer[2] == "unavailable" }
+                          "unavailable"
+                        elsif list_of_layers.any? { |layer| layer[2] == "stale" }
+                          "stale"
+                        else
+                          "fresh"
+                        end
+    {
+      "query"     => "Dir.mkdir_p",
+      "status"    => status,
+      "freshness" => overall_freshness,
+      "entries"   => [] of String,
+      "layers"    => list_of_layers.map do |layer_kind, layer_name, freshness, failure_reason|
+        {
+          "layer_kind"     => layer_kind,
+          "layer_name"     => layer_name,
+          "layer_key"      => "a" * 64,
+          "freshness"      => freshness,
+          "failure_reason" => failure_reason,
+        }
+      end,
+    }.to_json
+  end
+
+  # A stand-in amber-lsp that answers `lookup Dir.mkdir_p --json` with the given
+  # JSON, and the plain form with the one-line summary the real tool prints.
+  def self.write_amber_lsp(path : String, answer_json : String) : Nil
+    summary = begin
+      answer = JSON.parse(answer_json)
+      "amber-lsp lookup: #{answer["status"]} (#{answer["freshness"]})"
+    rescue JSON::ParseException
+      answer_json
+    end
+    Dir.mkdir_p(File.dirname(path))
+    File.write("#{path}.json", answer_json)
+    write_executable(
+      path,
+      "#!/bin/sh\n[ \"$1 $2\" = 'lookup Dir.mkdir_p' ] || exit 2\n" \
+      "if [ \"$3\" = '--json' ]; then cat '#{path}.json'; else printf '%s\\n' '#{summary}'; fi\n",
+    )
   end
 
   def self.restore_environment(name : String, value : String?) : Nil
@@ -228,9 +296,9 @@ describe "amber doctor" do
         "#!/bin/sh\n# #{AmberCLI::Agent::AgentSetupGuidance::REQUIRED_LOOKUP_INSTRUCTION}\nprintf '%s\\n' 'Amber agent setup is ready.'\nexit 0\n",
       )
       lsp_path = File.join(tools_directory, "amber-lsp")
-      DoctorCommandSpecHelper.write_executable(
+      DoctorCommandSpecHelper.write_amber_lsp(
         lsp_path,
-        "#!/bin/sh\n[ \"$1 $2\" = 'lookup Dir.mkdir_p' ] || exit 2\nprintf '%s\\n' 'Amber API index is fresh'\n",
+        DoctorCommandSpecHelper.lookup_answer_json("found", DoctorCommandSpecHelper::FRESH_LAYERS),
       )
 
       codex_settings_path = File.expand_path(File.join(File.realpath(project_root), ".codex/hooks.json"))
@@ -254,7 +322,8 @@ describe "amber doctor" do
         output.should contain("[PASS] Claude workspace trust is accepted")
         output.should contain("[PASS] Claude plugin amber-lsp@amber is enabled without errors.")
         output.should contain("[PASS] Codex project hooks are trusted")
-        output.should contain("[PASS] Amber API lookup index is fresh")
+        output.should contain("[PASS] amber-lsp lookup answers Dir.mkdir_p from a fresh index.")
+        output.should_not contain("[WARN]")
       ensure
         DoctorCommandSpecHelper.restore_environment("PATH", previous_path)
         DoctorCommandSpecHelper.restore_environment("AMBER_LSP_BIN", previous_lsp)
@@ -294,9 +363,9 @@ describe "amber doctor" do
         "#!/bin/sh\n# #{AmberCLI::Agent::AgentSetupGuidance::REQUIRED_LOOKUP_INSTRUCTION}\nprintf '%s\\n' 'Amber agent setup is ready.'\nexit 0\n",
       )
       lsp_path = File.join(tools_directory, "amber-lsp")
-      DoctorCommandSpecHelper.write_executable(
+      DoctorCommandSpecHelper.write_amber_lsp(
         lsp_path,
-        "#!/bin/sh\n[ \"$1 $2\" = 'lookup Dir.mkdir_p' ] || exit 2\nprintf '%s\\n' 'Amber API index is fresh'\n",
+        DoctorCommandSpecHelper.lookup_answer_json("found", DoctorCommandSpecHelper::FRESH_LAYERS),
       )
 
       codex_settings_path = File.expand_path(File.join(File.realpath(project_root), ".codex/hooks.json"))
@@ -366,6 +435,64 @@ describe "amber doctor" do
 
       report.exit_code.should eq(1)
       output.should contain("[FAIL] Codex project hooks are not all trusted")
+    end
+  end
+
+  describe "API lookup check" do
+    it "passes and warns when the standard library is fresh but crystal-alpha docs could not index Mica, Amber and the app" do
+      SpecHelper.within_temp_directory do |project_root|
+        answer_json = DoctorCommandSpecHelper.lookup_answer_json("found", DoctorCommandSpecHelper::MICA_DOCS_FAILURE_LAYERS)
+        report = DoctorCommandSpecHelper.run_doctor_for_claude_ready_project(project_root, nil, answer_json)
+        output = report.to_s
+
+        report.exit_code.should eq(0)
+        output.should_not contain("[FAIL]")
+        output.should contain("[PASS] amber-lsp lookup answers Dir.mkdir_p from a fresh standard library index.")
+        output.should contain("[WARN] amber-lsp has no fresh API index for my_app (unavailable), amber (stale), mica (unavailable);")
+        output.should contain("my_app: In src/mica/hpack/header.cr:19:13 Error: unexpected token: \"NEWLINE\"")
+        output.should_not contain("grant (")
+      end
+    end
+
+    it "fails when the standard library layer is stale" do
+      SpecHelper.within_temp_directory do |project_root|
+        list_of_layers = [{"stdlib", "crystal", "stale", "crystal-alpha docs failed"}] of Tuple(String, String, String, String?)
+        answer_json = DoctorCommandSpecHelper.lookup_answer_json("found", list_of_layers)
+        report = DoctorCommandSpecHelper.run_doctor_for_claude_ready_project(project_root, nil, answer_json)
+
+        report.exit_code.should eq(1)
+        report.to_s.should contain("[FAIL] amber-lsp lookup answered Dir.mkdir_p as found, but its standard library index is stale: crystal-alpha docs failed;")
+      end
+    end
+
+    it "fails when the answer has no standard library layer" do
+      SpecHelper.within_temp_directory do |project_root|
+        list_of_layers = [{"project", "my_app", "fresh", nil}] of Tuple(String, String, String, String?)
+        answer_json = DoctorCommandSpecHelper.lookup_answer_json("found", list_of_layers)
+        report = DoctorCommandSpecHelper.run_doctor_for_claude_ready_project(project_root, nil, answer_json)
+
+        report.exit_code.should eq(1)
+        report.to_s.should contain("[FAIL] amber-lsp lookup answered Dir.mkdir_p as found, but its standard library index is missing;")
+      end
+    end
+
+    it "fails when a fresh index does not find Dir.mkdir_p" do
+      SpecHelper.within_temp_directory do |project_root|
+        answer_json = DoctorCommandSpecHelper.lookup_answer_json("unknown", DoctorCommandSpecHelper::FRESH_LAYERS)
+        report = DoctorCommandSpecHelper.run_doctor_for_claude_ready_project(project_root, nil, answer_json)
+
+        report.exit_code.should eq(1)
+        report.to_s.should contain("[FAIL] amber-lsp lookup answered Dir.mkdir_p as unknown;")
+      end
+    end
+
+    it "fails when amber-lsp prints something other than a lookup answer" do
+      SpecHelper.within_temp_directory do |project_root|
+        report = DoctorCommandSpecHelper.run_doctor_for_claude_ready_project(project_root, nil, "Unknown command: lookup")
+
+        report.exit_code.should eq(1)
+        report.to_s.should contain("[FAIL] lookup not available in this build")
+      end
     end
   end
 end

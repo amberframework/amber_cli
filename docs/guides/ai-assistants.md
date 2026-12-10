@@ -130,3 +130,4 @@ Run `amber doctor`. Each failed item names its fix. The common ones:
 | Codex project hooks are not all trusted | Trust `.codex/hooks.json` in Codex. |
 | `[SKIP]` Codex has not opened this project | Nothing, if you use Claude Code only. Codex hook trust is checked once Codex has opened the project or reviewed one of its hooks. |
 | Hooks or instructions are out of date | Run `amber setup:agent`. |
+| `[WARN]` amber-lsp has no fresh API index for a shard or the app | Lookups of the APIs it names answer unknown, or from an older index, until `crystal-alpha docs` can document that code. Other lookups work, and the doctor still ends with exit 0. The compiler error after each name says what stopped it. |
