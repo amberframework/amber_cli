@@ -368,7 +368,7 @@ module AmberCLI::Commands
         list_of_lines << "  minecart assistant init"
       end
       list_of_lines << "  minecart install --frozen  # For later installs"
-      list_of_lines << "  crystal spec"
+      list_of_lines << "  crystal-alpha spec  # or crystal spec with Crystal 1.22.3 or later"
       list_of_lines << "  amber generate scaffold Pet name:string:required species:string:required"
       list_of_lines << "  amber database migrate"
       list_of_lines << "  amber watch"

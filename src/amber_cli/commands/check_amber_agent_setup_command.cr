@@ -73,6 +73,44 @@ module AmberCLI::Commands
     end
   end
 
+  # One index layer in the answer `amber-lsp lookup QUERY --json` prints.
+  struct LookupLayerState
+    include JSON::Serializable
+
+    getter layer_kind : String = ""
+    getter layer_name : String = ""
+    getter freshness : String = ""
+    getter failure_reason : String? = nil
+
+    def fresh? : Bool
+      freshness == "fresh"
+    end
+
+    # The compiler's location and error lines from the failure, without its notices.
+    def failure_summary : String
+      reason = failure_reason || return ""
+      list_of_key_lines = reason.lines.map(&.strip).select { |line| line.starts_with?("In ") || line.starts_with?("Error:") }
+      list_of_key_lines.empty? ? reason.lines.first.strip : list_of_key_lines.join(" ")
+    end
+  end
+
+  # The answer `amber-lsp lookup QUERY --json` prints, as far as the doctor reads it.
+  struct LookupAnswerSummary
+    include JSON::Serializable
+
+    getter status : String = ""
+    @[JSON::Field(key: "layers")]
+    getter list_of_layers : Array(LookupLayerState) = [] of LookupLayerState
+
+    def standard_library_layer : LookupLayerState?
+      list_of_layers.find { |layer| layer.layer_kind == "stdlib" }
+    end
+
+    def list_of_layers_without_a_fresh_index : Array(LookupLayerState)
+      list_of_layers.reject(&.fresh?)
+    end
+  end
+
   # Checks the project setup and the trust state each agent stores locally.
   class CheckAmberAgentSetupCommand < AmberCLI::Core::BaseCommand
     AGENT_HOOK_MODES = %w[session pre post stop]
@@ -117,7 +155,7 @@ module AmberCLI::Commands
       list_of_checks.concat(build_claude_plugin_checks)
       list_of_checks.concat(build_codex_trust_checks)
       list_of_checks.concat(build_ignored_settings_checks)
-      list_of_checks << check_api_lookup_index
+      list_of_checks.concat(build_api_lookup_checks)
       DoctorReport.new(list_of_checks)
     end
 
@@ -453,25 +491,66 @@ module AmberCLI::Commands
       end
     end
 
-    private def check_api_lookup_index : DoctorCheck
+    LOOKUP_PROBE_QUERY = "Dir.mkdir_p"
+
+    # Passes when amber-lsp finds a standard library method in a fresh standard
+    # library index. Other layers without a fresh index (a shard `crystal-alpha docs`
+    # cannot document, for one) are reported as a warning: lookups of their APIs
+    # answer unknown until the layer builds, while every other lookup keeps working.
+    private def build_api_lookup_checks : Array(DoctorCheck)
       unless @should_run_external_checks
-        return DoctorCheck.new("SKIP", "API lookup status check skipped by the doctor test harness.")
+        return [DoctorCheck.new("SKIP", "API lookup status check skipped by the doctor test harness.")]
       end
 
       binary = resolve_amber_lsp
-      return DoctorCheck.new("FAIL", "lookup not available in this build") unless binary
+      return [DoctorCheck.new("FAIL", "lookup not available in this build")] unless binary
 
-      exit_code, output, errors = run_process(binary, ["lookup", "Dir.mkdir_p"], @project_root)
-      combined_output = (output + errors).strip
-      if combined_output.empty? || combined_output.matches?(/(?i)(unknown (command|option)|unrecognized|no such command|lookup not available)/)
-        return DoctorCheck.new("FAIL", "lookup not available in this build")
+      _exit_code, output, errors = run_process(binary, ["lookup", LOOKUP_PROBE_QUERY, "--json"], @project_root)
+      answer = begin
+        LookupAnswerSummary.from_json(output)
+      rescue JSON::ParseException
+        combined_output = (output + errors).strip
+        detail = combined_output.empty? ? "" : ": #{combined_output.lines.first}"
+        return [DoctorCheck.new("FAIL", "lookup not available in this build#{detail}")]
       end
-      if exit_code == 0 && combined_output.matches?(/(?i)(fresh|current|up.to.date)/) && !combined_output.matches?(/(?i)(stale|out.of.date|missing)/)
-        DoctorCheck.new("PASS", "Amber API lookup index is fresh: #{combined_output}")
+
+      fix_hint = "check the API index with `amber-lsp lookup '#{LOOKUP_PROBE_QUERY}'`."
+      unless answer.status == "found"
+        return [DoctorCheck.new("FAIL", "amber-lsp lookup answered #{LOOKUP_PROBE_QUERY} as #{answer.status}; #{fix_hint}")]
+      end
+
+      standard_library_layer = answer.standard_library_layer
+      unless standard_library_layer
+        return [DoctorCheck.new("FAIL", "amber-lsp lookup answered #{LOOKUP_PROBE_QUERY} as found, but its standard library index is missing; #{fix_hint}")]
+      end
+      unless standard_library_layer.fresh?
+        layer_reason = standard_library_layer.failure_summary
+        detail = layer_reason.empty? ? standard_library_layer.freshness : "#{standard_library_layer.freshness}: #{layer_reason}"
+        return [DoctorCheck.new("FAIL", "amber-lsp lookup answered #{LOOKUP_PROBE_QUERY} as found, but its standard library index is #{detail}; #{fix_hint}")]
+      end
+
+      list_of_checks = [] of DoctorCheck
+      list_of_layers_without_a_fresh_index = answer.list_of_layers_without_a_fresh_index
+      if list_of_layers_without_a_fresh_index.empty?
+        list_of_checks << DoctorCheck.new("PASS", "amber-lsp lookup answers #{LOOKUP_PROBE_QUERY} from a fresh index.")
       else
-        detail = combined_output.empty? ? "amber-lsp lookup 'Dir.mkdir_p' did not confirm a fresh index" : combined_output
-        DoctorCheck.new("FAIL", "#{detail}; check the API index with `amber-lsp lookup 'Dir.mkdir_p'`.")
+        list_of_checks << DoctorCheck.new("PASS", "amber-lsp lookup answers #{LOOKUP_PROBE_QUERY} from a fresh standard library index.")
+        list_of_checks << describe_layers_without_a_fresh_index(list_of_layers_without_a_fresh_index)
       end
+      list_of_checks
+    end
+
+    private def describe_layers_without_a_fresh_index(list_of_layers : Array(LookupLayerState)) : DoctorCheck
+      layer_names = list_of_layers.map { |layer| "#{layer.layer_name} (#{layer.freshness})" }.join(", ")
+      list_of_reasons = list_of_layers.compact_map do |layer|
+        summary = layer.failure_summary
+        summary.empty? ? nil : "#{layer.layer_name}: #{summary}"
+      end
+      reasons = list_of_reasons.empty? ? "" : " #{list_of_reasons.join("; ")}."
+      DoctorCheck.new(
+        "WARN",
+        "amber-lsp has no fresh API index for #{layer_names}; lookups of those APIs may answer unknown or from an older index until `crystal-alpha docs` can document them.#{reasons}",
+      )
     end
 
     private def resolve_amber_lsp : String?

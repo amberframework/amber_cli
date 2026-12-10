@@ -175,8 +175,10 @@ end
 
 ## Upgrade an existing app
 
-Pin the release commits and move the lock. If `shard.yml` lists `mica` or `beryl`, set
-them to `0.10.3` and `0.2.10`. A MySQL app also moves `mysql`
+Pin the release commits and move the lock. If `shard.yml` lists `mica` or `beryl`, pin
+them by commit too: `mica` to `commit: 2bda8a6de14afd9f390928a2a117d8fa136f529c # v0.10.3`
+and `beryl` to `commit: 9a21a4b6ec97c81e07bc89ec1089742b19578eb5 # v0.2.10`. The update line
+always moves `mica`, which Amber depends on; add `beryl` to it if `shard.yml` lists it. A MySQL app also moves `mysql`
 (`github: crimson-knight/crystal-mysql`) to
 `commit: a7f8bf8ca865783a8a8faa7c207ab5a13a2d09ee # v0.21.1` and adds `mysql` to the
 `minecart update` line:

@@ -1,0 +1,21 @@
+{
+  "bundle_identifier": "consulting.agentc.amber-game-kit.sample-game",
+  "display_name": "Sample Game",
+  "executable_name": "sample_game",
+  "crystal_module": "SampleGame",
+  "entry_point": "src/sample_game_mac.cr",
+  "version": "0.1.0",
+  "build_number": "1",
+  "minimum_macos": "26.0",
+  "category": "public.app-category.casual-games",
+  "copyright": "AgentC Consulting LLC",
+  "window_scale": 3.0,
+  "frames_per_second": 60,
+  "relay_timing": {
+    "snapshot_every_ms": 66,
+    "input_every_ms": 100,
+    "input_keep_alive_ms": 1000,
+    "wait_for_host_ms": 60000,
+    "party_copy_every_ms": 30000
+  }
+}
