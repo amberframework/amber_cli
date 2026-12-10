@@ -21,7 +21,7 @@ require "./yaml_scalar"
 module AmberCLI::Generators
   class NativeApp
     # Every framework a generated app links on macOS: what asset_pipeline's
-    # objc_bridge.m, AssetPipelineSwiftKit and crystal-audio's extensions use.
+    # Apple bridge, AssetPipelineSwiftKit and crystal-audio's extensions use.
     MACOS_FRAMEWORKS = %w[
       AppKit Foundation QuartzCore CoreGraphics UserNotifications WebKit MapKit
       CoreLocation AVKit AVFoundation SwiftUI Combine AudioToolbox CoreAudio
@@ -301,11 +301,15 @@ OBJ_DIR := $(BUILD_DIR)/obj
 # older releases.
 MACOS_MIN := 26.0
 
-# Bridge object files
-# IMPORTANT: -fno-objc-arc is REQUIRED; the bridges manage their own memory.
+# Bridges
+# asset_pipeline's Apple bridge (every objc_bridge*.m, swiftkit_bridge.m and
+# app_host.m), archived by its own scripts/build_native_bridge.rb. The linker
+# takes only the members the app's Crystal code calls.
 AP_NATIVE_DIR := $(PROJECT_DIR)/lib/asset_pipeline/src/ui/native
-AP_BRIDGE := $(OBJ_DIR)/objc_bridge.o
-AP_SWIFTKIT_BRIDGE := $(OBJ_DIR)/swiftkit_bridge.o
+AP_BRIDGE_BUILD := $(PROJECT_DIR)/lib/asset_pipeline/scripts/build_native_bridge.rb
+AP_BRIDGE_DIR := $(BUILD_DIR)/asset_pipeline_bridge
+AP_BRIDGE := $(AP_BRIDGE_DIR)/libasset_pipeline_bridge.a
+# IMPORTANT: -fno-objc-arc is REQUIRED; the bridges manage their own memory.
 APP_BRIDGE := $(OBJ_DIR)/#{name}_platform_bridge.o
 APP_BRIDGE_SRC := $(PROJECT_DIR)/src/platform/#{name}_platform_bridge.m
 OBJC_FLAGS := -fno-objc-arc -mmacosx-version-min=$(MACOS_MIN)
@@ -330,7 +334,7 @@ CA_EXT_OBJS := $(CA_EXT_DIR)/block_bridge.o $(CA_EXT_DIR)/objc_helpers.o \\
 	$(CA_EXT_DIR)/audio_write_helper.o
 
 # Every framework the app links on macOS:
-#   asset_pipeline objc_bridge.m: AppKit, Foundation, QuartzCore, UserNotifications,
+#   asset_pipeline's Apple bridge: AppKit, Foundation, QuartzCore, UserNotifications,
 #     WebKit, MapKit, CoreLocation, AVKit, AVFoundation, CoreGraphics
 #   AssetPipelineSwiftKit: SwiftUI, Combine
 #   crystal-audio: AVFoundation, AudioToolbox, CoreAudio, CoreFoundation,
@@ -347,7 +351,7 @@ SWIFT_LINK_FLAGS = -L/usr/lib/swift -L$(SWIFT_TOOLCHAIN_LIB) -Wl,-rpath,/usr/lib
 # out of --link-flags: the compiler passes those to every macro program it
 # builds, such as the ECR helper, which cannot link the app's bridges.
 LINK_FLAGS_FILE := $(BUILD_DIR)/link_flags
-MACOS_LINK_FLAGS = $(AP_BRIDGE) $(AP_SWIFTKIT_BRIDGE) $(APP_BRIDGE) $(CA_EXT_OBJS) \\
+MACOS_LINK_FLAGS = $(AP_BRIDGE) $(APP_BRIDGE) $(CA_EXT_OBJS) \\
 	-Wl,-force_load,$(SWIFTKIT_LIB) $(MACOS_FRAMEWORKS) $(SWIFT_LINK_FLAGS)
 
 .PHONY: all setup verify-lock check-setup macos macos-release ext ext-app ext-ap ext-swiftkit ext-audio link-flags run clean spec
@@ -403,11 +407,9 @@ $(OBJ_DIR):
 	mkdir -p $(OBJ_DIR)
 
 # Asset Pipeline ObjC bridges (cross-platform UI rendering)
-ext-ap: $(AP_BRIDGE) $(AP_SWIFTKIT_BRIDGE)
-$(AP_BRIDGE): $(AP_NATIVE_DIR)/objc_bridge.m | $(OBJ_DIR)
-	clang -c $< -o $@ $(OBJC_FLAGS)
-$(AP_SWIFTKIT_BRIDGE): $(AP_NATIVE_DIR)/swiftkit_bridge.m | $(OBJ_DIR)
-	clang -c $< -o $@ $(OBJC_FLAGS)
+ext-ap: $(AP_BRIDGE)
+$(AP_BRIDGE): $(AP_BRIDGE_BUILD) $(wildcard $(AP_NATIVE_DIR)/*.m $(AP_NATIVE_DIR)/*.h)
+	/usr/bin/ruby $(AP_BRIDGE_BUILD) --platform macos --minimum-os $(MACOS_MIN) --output $(AP_BRIDGE_DIR) > /dev/null
 
 # Application platform bridge (GCD helpers and the macOS app host)
 ext-app: $(APP_BRIDGE)
@@ -1015,11 +1017,6 @@ int app_host_run_macos(const char *title, app_host_build_root_view_t build_root_
                                                        defer:NO];
     [window setReleasedWhenClosed:NO];
     [window setTitle:window_title];
-    // asset_pipeline v0.41.0 paints a light root under dark-mode labels, which
-    // hides the text (amberframework/asset_pipeline#40, fixed on main after
-    // 0.41.0); keep the window light until its AppKit renderer follows the
-    // system appearance.
-    [window setAppearance:[NSAppearance appearanceNamed:NSAppearanceNameAqua]];
 
     NSView *content = [[[NSView alloc] initWithFrame:frame] autorelease];
     [window setContentView:content];
@@ -1165,6 +1162,9 @@ class MacOSAppHost
   # reported as a null view, which makes `run` return 1.
   def render_root_view : Void*
     renderer = UI::AppKit::Renderer.new
+    # The root view goes into this live window: a view with no background stays
+    # clear, so dark mode shows the window's own background.
+    renderer.renders_for_a_live_window = true
     root_view = renderer.render(@build_view.call)
     @renderer = renderer
     @root_view = root_view

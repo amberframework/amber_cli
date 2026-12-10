@@ -10,7 +10,9 @@ Type=simple
 User=sample_game
 Group=sample_game
 WorkingDirectory=/srv/sample_game/current
-# AMBER_ENV, the port and the secret key base; deploy.rb writes it on the first deploy.
+# AMBER_ENV, the port and AMBER_SERVER_SECRET_KEY_BASE, which the relay needs to start;
+# deploy.rb writes the file, with a new secret, on the first deploy. A file made by hand
+# needs the same line, with the output of `openssl rand -hex 32`.
 EnvironmentFile=/srv/sample_game/app.env
 # The collector lets the heap grow to about twice the live data before it collects
 # (its own divisor is 3). On a 1 vCPU, 512 MB droplet that cut the relay's collections

@@ -15,13 +15,13 @@ targets:
 dependencies:
   amber:
     github: amberframework/amber
-    commit: 2ed335cb3b7eb8c482d367784f95821f6a1bb150 # v2.0.0-beta.20
+    commit: 19ee27724652306fc28453f621a4110aaa3c56d1 # v2.0.0-beta.21
   grant:
     github: crimson-knight/grant
-    commit: 702e1c5b59ae18a11d4d0a853c274eab8baa758c # v0.31.1
+    commit: 4f8363ecfa22504dafa618554ec7b0a61ce9a5a3 # v0.31.2
   asset_pipeline:
     github: amberframework/asset_pipeline
-    commit: 29afae38c14f82c61084dbf88cd0f2b8db169afd # v0.41.0
+    commit: 86e3170302421fbb0d9f91a0f570f6940079cb49 # v0.42.1
 <%# Grant ships its own Postgres and SQLite drivers; only MySQL needs a shard. -%>
 <% if @database == "mysql" -%>
   mysql:

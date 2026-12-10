@@ -352,18 +352,29 @@ module AmberCLI::Commands
       success "Successfully created #{project_name}!"
       puts ""
       info "To get started:"
-      info "  cd #{application_name}" unless application_name == "."
-      if should_skip_dependency_installation
-        info "  minecart install --strict-pinning"
-        info "  minecart assistant init"
+      NewCommand.list_of_getting_started_lines(application_name, should_skip_dependency_installation).each do |line|
+        info line
       end
-      info "  minecart install --frozen  # For later installs"
-      info "  crystal spec"
-      info "  amber generate scaffold Pet name:string:required species:string:required"
-      info "  amber database migrate"
-      info "  amber watch"
-      info "  # Choose -d pg or -d mysql when you need a server database."
       setup_project_agent_loop(full_path_name)
+    end
+
+    # The commands `amber new` prints after "To get started:", ending with how
+    # to make the production secret.
+    def self.list_of_getting_started_lines(application_name : String, dependencies_skipped : Bool) : Array(String)
+      list_of_lines = [] of String
+      list_of_lines << "  cd #{application_name}" unless application_name == "."
+      if dependencies_skipped
+        list_of_lines << "  minecart install --strict-pinning"
+        list_of_lines << "  minecart assistant init"
+      end
+      list_of_lines << "  minecart install --frozen  # For later installs"
+      list_of_lines << "  crystal spec"
+      list_of_lines << "  amber generate scaffold Pet name:string:required species:string:required"
+      list_of_lines << "  amber database migrate"
+      list_of_lines << "  amber watch"
+      list_of_lines << "  # Choose -d pg or -d mysql when you need a server database."
+      list_of_lines << "  # Before production, set AMBER_SERVER_SECRET_KEY_BASE to the output of: openssl rand -hex 32"
+      list_of_lines
     end
 
     private def setup_project_agent_loop(project_path : String) : Nil
@@ -651,8 +662,16 @@ server database. Set `DATABASE_URL` to override the environment YAML URL.
 
 ## Production configuration
 
-Set at least `AMBER_SERVER_SECRET_KEY_BASE`. See the
-[Amber V2 beta guide](https://github.com/amberframework/amber/blob/v2.0.0-beta.20/docs/beta-installation.md).
+The server needs a secret to sign login cookies. Make one once:
+
+```bash
+openssl rand -hex 32
+```
+
+Set the result as `AMBER_SERVER_SECRET_KEY_BASE` before the first production
+start, the same value for every process and host of this app. Keep it out of
+version control. Amber reads the secret from that exact name. See the
+[Amber V2 beta guide](https://github.com/amberframework/amber/blob/v2.0.0-beta.21/docs/beta-installation.md).
 
 ## What is on by default
 
@@ -1000,7 +1019,7 @@ name: #{yaml_scalar(name)}
 server:
   host: #{yaml_scalar(host)}
   port: 3000
-  secret_key_base: #{yaml_scalar(secret)}
+#{secret_key_base_setting(secret)}
   # The garbage collector starts with this much heap (MiB), so a busy server does not
   # collect over and over while its heap grows. 0 keeps the collector's own few hundred KiB.
   gc_initial_heap_mib: #{GC_INITIAL_HEAP_MIB}
@@ -1058,6 +1077,17 @@ logging:
   severity: #{yaml_scalar(severity)}
   colorize: true
 YML
+    end
+
+    # The `server.secret_key_base` line. Production ships without a secret, so a
+    # comment above its line says where the secret comes from.
+    private def secret_key_base_setting(secret : String) : String
+      setting = "  secret_key_base: #{yaml_scalar(secret)}"
+      return setting unless secret.empty?
+
+      "  # Signs login cookies. Run `openssl rand -hex 32` once and set the result as\n" \
+      "  # AMBER_SERVER_SECRET_KEY_BASE, the same value for every process and host.\n" \
+      "#{setting}"
     end
 
     # The `server.ssl` block of an app made with `--tls`: TLS 1.3 preferences tuned for

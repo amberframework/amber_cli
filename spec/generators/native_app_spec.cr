@@ -60,7 +60,7 @@ describe AmberCLI::Generators::NativeApp do
 
         # asset_pipeline is pinned by commit, the release amber_cli pins
         shard_content.should contain("asset_pipeline:")
-        shard_content.should contain("commit: 29afae38c14f82c61084dbf88cd0f2b8db169afd # v0.41.0")
+        shard_content.should contain("commit: 86e3170302421fbb0d9f91a0f570f6940079cb49 # v0.42.1")
         shard_content.should_not contain("version: ~>")
 
         # Release manifests must be reproducible; no mutable dependency branches.
@@ -173,7 +173,11 @@ describe AmberCLI::Generators::NativeApp do
           .should contain(%q(@[Link(ldflags: "`cat #{__DIR__}/../../build/macos/link_flags`")]) + "\nlib LibMacOSAppHost\n")
         makefile_content.should contain("check-setup: verify-lock")
         makefile_content.should contain("-Wl,-force_load,$(SWIFTKIT_LIB)")
-        makefile_content.should contain("$(AP_SWIFTKIT_BRIDGE)")
+        makefile_content.should contain("AP_BRIDGE := $(AP_BRIDGE_DIR)/libasset_pipeline_bridge.a")
+        makefile_content.should contain("/usr/bin/ruby $(AP_BRIDGE_BUILD) --platform macos --minimum-os $(MACOS_MIN) --output $(AP_BRIDGE_DIR)")
+        makefile_content.should contain("$(AP_BRIDGE): $(AP_BRIDGE_BUILD) $(wildcard $(AP_NATIVE_DIR)/*.m $(AP_NATIVE_DIR)/*.h)\n")
+        makefile_content.should contain("MACOS_LINK_FLAGS = $(AP_BRIDGE) $(APP_BRIDGE) $(CA_EXT_OBJS)")
+        makefile_content.should_not contain("objc_bridge.o")
         makefile_content.should contain("-L/usr/lib/swift")
 
         # Build products stay out of lib/
@@ -628,6 +632,7 @@ describe AmberCLI::Generators::NativeApp do
         host_content.should contain("@@running_host : MacOSAppHost? = nil")
         host_content.should contain("@@running_host = host")
         host_content.should contain("Box(MacOSAppHost).unbox(context).render_root_view")
+        host_content.should contain("renderer.renders_for_a_live_window = true\n")
         host_content.should contain("Box(MacOSAppHost).unbox(context).finish")
         host_content.should contain("return if @finished")
         host_content.should contain("Pointer(Void).null")

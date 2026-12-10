@@ -164,6 +164,7 @@ describe AmberCLI::Generators::GameApp do
         list_of_unit_lines.should contain("WorkingDirectory=#{service_directory}/current")
         list_of_unit_lines.should contain("User=#{deploy_config["service_user"].as_s}")
         File.read(File.join(project_path, "README.md")).should contain("GC_FREE_SPACE_DIVISOR=1")
+        File.read(File.join(project_path, "README.md")).should contain("#{service_directory}/app.env` with a new `AMBER_SERVER_SECRET_KEY_BASE`")
       end
     end
 
