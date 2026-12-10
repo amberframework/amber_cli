@@ -32,6 +32,7 @@ describe AmberCLI::Generators::GameApp do
           relay/shard.yml relay/shard.lock relay/src/relay.cr relay/config/routes.cr
           relay/config/initializers/game_kit.cr relay/spec/relay_spec.cr
           tooling/first_run.rb tooling/playtest_steps.rb tooling/soak_bot.rb
+          config/mac_app.json src/space_race_mac.cr mac/space_race/play_space_race_on_mac.cr spec/mac/spec_helper.cr
         ].each do |relative_path|
           File.exists?(File.join(project_path, relative_path)).should be_true, "missing #{relative_path}"
         end
@@ -118,6 +119,11 @@ describe AmberCLI::Generators::GameApp do
         end
         relay_lock = YAML.parse(File.read(relay_lock_path))
         relay_lock["shards"]["amber"]["version"].as_s.should end_with(AmberCLI::Generators::GameApp::RELAY_AMBER_COMMIT)
+        # Amber 2.0.0-beta.21 depends on Beryl and Mica, so --frozen needs both locked too.
+        relay_lock["shards"].as_h.keys.map(&.as_s).should eq %w[amber amber_game_kit beryl mica]
+        relay_lock["shards"]["beryl"]["checksum"].as_s.should eq(AmberCLI::Generators::GameApp::RELAY_BERYL_LOCKED_SHARD.checksum)
+        relay_lock["shards"]["mica"]["checksum"].as_s.should eq(AmberCLI::Generators::GameApp::RELAY_MICA_LOCKED_SHARD.checksum)
+        YAML.parse(File.read(root_lock_path))["shards"].as_h.keys.map(&.as_s).should eq %w[amber_game_kit]
       end
     end
 
@@ -165,6 +171,33 @@ describe AmberCLI::Generators::GameApp do
         list_of_unit_lines.should contain("User=#{deploy_config["service_user"].as_s}")
         File.read(File.join(project_path, "README.md")).should contain("GC_FREE_SPACE_DIVISOR=1")
         File.read(File.join(project_path, "README.md")).should contain("#{service_directory}/app.env` with a new `AMBER_SERVER_SECRET_KEY_BASE`")
+      end
+    end
+
+    # Amber 2.0.0-beta.21 refuses to start in production without a secret_key_base, and
+    # the relay's production.yml leaves it blank, so the relay's only source is the
+    # app.env deploy.rb writes under srv_dir and the unit reads.
+    it "supplies AMBER_SERVER_SECRET_KEY_BASE to the relay from the app.env deploy.rb writes, and the README's deploy steps name it" do
+      SpecHelper.within_temp_directory do |temp_dir|
+        project_path = generate_game(temp_dir)
+        deploy_config = JSON.parse(File.read(File.join(project_path, "config/deploy.json")))
+        environment_file = "#{deploy_config["srv_dir"].as_s}/app.env"
+        unit = File.read(File.join(project_path, "deploy", deploy_config["unit"].as_s))
+        list_of_unit_lines = unit.lines.map(&.strip)
+
+        # One required file: systemd skips a missing file only when its path starts with "-".
+        list_of_unit_lines.select(&.starts_with?("EnvironmentFile=")).should eq ["EnvironmentFile=#{environment_file}"]
+        list_of_unit_lines.any?(&.starts_with?("Environment=AMBER_SERVER_SECRET_KEY_BASE")).should be_false
+        unit.should contain("AMBER_SERVER_SECRET_KEY_BASE")
+        production = YAML.parse(File.read(File.join(project_path, "relay/config/environments/production.yml")))
+        production["server"]["secret_key_base"].as_s.should be_empty
+
+        readme = File.read(File.join(project_path, "README.md"))
+        deploy_steps = readme.split("\n## Deploy\n", 2).last.split("\n## ", 2).first
+        readme.should contain("\n## Deploy\n")
+        deploy_steps.should contain("`AMBER_SERVER_SECRET_KEY_BASE`")
+        deploy_steps.should contain("`EnvironmentFile=#{environment_file}`")
+        deploy_steps.should contain("openssl rand -hex 32")
       end
     end
 

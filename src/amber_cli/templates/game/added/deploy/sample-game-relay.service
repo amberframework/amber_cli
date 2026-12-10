@@ -10,9 +10,14 @@ Type=simple
 User=sample_game
 Group=sample_game
 WorkingDirectory=/srv/sample_game/current
-# AMBER_ENV, the port and AMBER_SERVER_SECRET_KEY_BASE, which the relay needs to start;
-# deploy.rb writes the file, with a new secret, on the first deploy. A file made by hand
-# needs the same line, with the output of `openssl rand -hex 32`.
+# The relay's secret reaches it from this file: AMBER_SERVER_SECRET_KEY_BASE, which
+# signs seat and reopen tokens. The relay's Amber (2.0.0-beta.21) refuses to start in
+# production without it, and production.yml leaves server.secret_key_base blank.
+# deploy.rb writes the file on the first deploy, when it is missing: AMBER_ENV=production,
+# AMBER_SERVER_HOST=127.0.0.1, AMBER_SERVER_PORT (config/deploy.json "plain_port"),
+# AMBER_SERVER_SECRET_KEY_BASE (`openssl rand -hex 32`) and AMBER_LOGGING_COLORIZE=false,
+# owned root:sample_game, mode 640. Later deploys keep it, so the secret stays the same.
+# A file made by hand needs the same lines, the secret from `openssl rand -hex 32`.
 EnvironmentFile=/srv/sample_game/app.env
 # The collector lets the heap grow to about twice the live data before it collects
 # (its own divisor is 3). On a 1 vCPU, 512 MB droplet that cut the relay's collections
@@ -29,14 +34,13 @@ LimitNOFILE=65536
 # Round 28 AC5 held 600 players with 189 MiB available at about 183 KiB a player, so
 # keeping the 32 MiB floor and 25 MiB for GC_FREE_SPACE_DIVISOR=1 leaves room for about
 # 1,338; 1,200 keeps a further 25 MiB in hand. Players past it wait in the listen backlog.
-# It replaces the 3,000 in config/environments/*.yml, which is sized for a web app's idle
-# TLS connections; Amber 2.0.0-beta.18 and later read it. Raise it with the droplet.
+# It replaces server.max_connections (2,000) in relay/config/environments/production.yml;
+# Amber 2.0.0-beta.18 and later read it. Raise it with the droplet.
 Environment=AMBER_SERVER_MAX_CONNECTIONS=1200
 # A connection must send its whole request head, the WebSocket upgrade included, within
 # 10 seconds, so a phone that drops off mid-handshake or a client that sends nothing
-# gives its slot back; an upgraded WebSocket has no deadline from it. It takes effect
-# when the kit moves to an Amber with amberframework/amber#1506 (Amber
-# 2.0.0-beta.18 and later), as the connection limit above does.
+# gives its slot back; an upgraded WebSocket has no deadline from it. Amber
+# 2.0.0-beta.18 and later read it (amberframework/amber#1506).
 Environment=AMBER_SERVER_REQUEST_HEAD_TIMEOUT_SECONDS=10
 NoNewPrivileges=true
 ProtectSystem=full

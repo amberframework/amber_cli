@@ -55,6 +55,7 @@ class SampleGamePlaytestSteps < AmberGameKit::Tooling::PlaytestSteps
   # The handoff and the return each open their own room with two or three
   # more phones, so they run once the measured play and resumes are over.
   def after_measurement(phone)
+    check_security_headers(phone)
     check_host_handoff
     check_former_guest_returns_to_a_hostless_room
     check_second_window_of_the_hosts_browser(phone)
@@ -167,6 +168,23 @@ class SampleGamePlaytestSteps < AmberGameKit::Tooling::PlaytestSteps
     guest.tap_element("#use-button")
     playtest.eventually("the guest's Use reaches the host's world", timeout: 10) { phone.eval("sampleGame.useCount") == before + 1 }
     guest.close
+  end
+
+  # The page this run loaded, joined by its invite link and played came with
+  # Amber's security headers, and so do its files.
+  def check_security_headers(phone)
+    ["./", "js/sample_game.js"].each do |path|
+      headers = phone.eval(<<~JS)
+        fetch(new URL(#{path.to_json}, document.baseURI), { cache: "no-store" }).then((response) => ({
+          sniffing: response.headers.get("x-content-type-options"),
+          framing: response.headers.get("x-frame-options"),
+          policy: response.headers.get("content-security-policy"),
+        }))
+      JS
+      playtest.check("#{path} is served with Amber's security headers", headers.to_json) do
+        headers["sniffing"] == "nosniff" && !headers["framing"].to_s.empty? && headers["policy"].to_s.include?("frame-ancestors")
+      end
+    end
   end
 
   # Design 5.4 handoff, in a room of its own so the measured host plays on:
@@ -310,8 +328,10 @@ class SampleGamePlaytestSteps < AmberGameKit::Tooling::PlaytestSteps
       host_window.eval("sampleGame.useCount") == stopped_use_count && plain_tab.eval("sampleGame.useCount") == use_count
     end
     host_window.navigate("about:blank")
+    closed_at = Time.now.utc
     plain_tab.close
-    playtest.eventually("the second window is promoted after the handoff grace and adopts world #{world_identifier}", timeout: 30) do
+    playtest.eventually("the second window is promoted after the handoff grace and adopts world #{world_identifier}", timeout: 30,
+                        detail: -> { promotion_state_of(second_window, closed_at) }) do
       second_window.eval("sampleGame.role === 'host' && sampleGame.adoption !== null && sampleGame.adoption !== 'refused' && sampleGame.worldIdentifier === #{world_identifier.to_json}")
     end
     host_window.navigate(game_url)
@@ -324,6 +344,15 @@ class SampleGamePlaytestSteps < AmberGameKit::Tooling::PlaytestSteps
     playtest.check("the second window still hosts room #{code}") { second_window.eval("sampleGame.role === 'host' && sampleGame.isLinkOpen") }
     second_window.close
     host_window.close
+  end
+
+  # What a screen that missed its promotion looks like, and when the host's tab
+  # was closed. Beside the relay's room log (build/serve.log, which CI prints
+  # after a miss) it tells a close the relay heard late (still a guest) from a
+  # world this screen did not take over (host, with the adoption it recorded).
+  def promotion_state_of(screen, closed_at)
+    state = screen.eval("JSON.stringify({ role: sampleGame.role, adoption: sampleGame.adoption, isSaveWriting: sampleGame.isSaveWriting, isLinkOpen: sampleGame.isLinkOpen, status: sampleGame.statusText })")
+    "host tab closed at #{closed_at.strftime("%H:%M:%S.%L")} UTC; #{state}"
   end
 
   # A phone that hosts its own world joins a friend's room from an invite and
@@ -569,8 +598,9 @@ class SampleGamePlaytestSteps < AmberGameKit::Tooling::PlaytestSteps
       phone.eval("sampleGame.isLinkOpen && sampleGame.role === 'guest' && sampleGame.code === #{code.to_json} && sampleGame.hasPartyCopy")
     end
     friend_tab.eval("sampleGame.flushSave()")
+    closed_at = Time.now.utc
     friend_tab.close
-    playtest.eventually("the phone is promoted in room #{code} and saves", timeout: 30) do
+    playtest.eventually("the phone is promoted in room #{code} and saves", timeout: 30, detail: -> { promotion_state_of(phone, closed_at) }) do
       phone.eval("sampleGame.role === 'host' && sampleGame.isSaveWriting")
     end
     2.times do

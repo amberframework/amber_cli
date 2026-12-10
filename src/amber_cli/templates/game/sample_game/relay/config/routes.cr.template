@@ -1,6 +1,7 @@
 Amber::Server.configure do
   pipeline :api do
     plug Amber::Pipe::Error.new
+    plug Amber::Pipe::SecurityHeaders.new
     plug Amber::Pipe::Logger.new unless Amber.env.production?
   end
 
@@ -8,6 +9,7 @@ Amber::Server.configure do
   # served at /sample_game/.
   pipeline :static do
     plug Amber::Pipe::Error.new
+    plug Amber::Pipe::SecurityHeaders.new
     plug Amber::Pipe::Static.new("./public")
   end
 

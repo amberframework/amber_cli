@@ -15,40 +15,50 @@
 # update `LIST_OF_SAMPLE_GAME_PATHS` if files were added or removed, update
 # `KIT_COMMIT`, `KIT_RELEASE_TAG`, `KIT_TARBALL_SHA256`, `KIT_VERSION` and the
 # checksum in `KIT_LOCKED_SHARD` (and the relay's Amber pin when the kit's
-# supported list moves), then the kit-toolchain `uses:` SHA in
-# .github/workflows/ci.yml, which CI checks against `KIT_COMMIT`.
+# supported list moves, with a locked entry for each shard that Amber itself
+# depends on), then the kit-toolchain `uses:` SHA in .github/workflows/ci.yml,
+# which CI checks against `KIT_COMMIT`.
 module AmberCLI::Generators
   class GameApp
-    # amberframework/amber_game_kit release v0.1.2 (signed tag).
-    KIT_COMMIT      = "200f02983ebfc4b91259eeeb479b79047a0ce448"
-    KIT_RELEASE_TAG = "v0.1.2"
-    # sha256 of the release's source tarball amber_game_kit-0.1.2.tar.gz
-    # (`git archive --prefix=amber_game_kit-0.1.2/ v0.1.2 | gzip -n -9`), as the
+    # amberframework/amber_game_kit release v0.1.3 (signed tag).
+    KIT_COMMIT      = "062da414d95bc8ac54ef6cf577310f02b16dfca2"
+    KIT_RELEASE_TAG = "v0.1.3"
+    # sha256 of the release's source tarball amber_game_kit-0.1.3.tar.gz
+    # (`git archive --prefix=amber_game_kit-0.1.3/ v0.1.3 | gzip -n -9`), as the
     # release notes publish it; CI checks templates/game/sample_game/ against it.
-    KIT_TARBALL_SHA256 = "be6816e3fbdde1c99b3c4e6cf85ddf942a14cc4f12397c07d942c878eac779fb"
+    KIT_TARBALL_SHA256 = "5e81e1ff681850ae699f3da44c1f835072f8111ee511d052824132c198734525"
     # The version the kit's shard.yml names at KIT_COMMIT.
-    KIT_VERSION = "0.1.0"
+    KIT_VERSION = "0.1.3"
 
     # The Amber V2 commit the relay pins: the one the kit's toolchain.lock.json
     # lists in list_of_supported_amber_commits (verify_toolchain.rb refuses others).
-    RELAY_AMBER_COMMIT  = "c49aa6549c95b77b591a9f373312ddafd1daf961"
-    RELAY_AMBER_VERSION = "2.0.0-beta.16"
+    RELAY_AMBER_COMMIT  = "19ee27724652306fc28453f621a4110aaa3c56d1"
+    RELAY_AMBER_VERSION = "2.0.0-beta.21"
 
     # One entry of a shard.lock a generated game ships with.
     record LockedShard, shard_name : String, git : String, version : String, checksum : String
 
-    # The checksums are what Minecart 2025.11.25.10 recorded on 2026-12-04 for a
+    # The checksums are what Minecart 2025.11.25.10 recorded on 2026-12-09 for a
     # fresh `minecart install` of a root and a relay/ manifest pinned to these
     # commits (trust on first use, then checked against the kit's release
-    # tarball); moving a pin means re-recording its checksum the same way.
+    # tarball; Amber's equals the one `amber new` writes for web apps, and
+    # Beryl's and Mica's equal the kit's own relay lock); moving a pin means
+    # re-recording its checksum the same way.
     KIT_LOCKED_SHARD = LockedShard.new("amber_game_kit", "https://github.com/amberframework/amber_game_kit.git",
-      "#{KIT_VERSION}+git.commit.#{KIT_COMMIT}", "sha256-v2:aca7f0fc3515fa71ef0bcf5c47817ab1a33425df57c09b686e01915ffbdb7fd7")
+      "#{KIT_VERSION}+git.commit.#{KIT_COMMIT}", "sha256-v2:5f762ecb0df152894e0b525b737c087530e495ca5ffde7abad91be6632cfcc76")
     RELAY_AMBER_LOCKED_SHARD = LockedShard.new("amber", "https://github.com/amberframework/amber.git",
-      "#{RELAY_AMBER_VERSION}+git.commit.#{RELAY_AMBER_COMMIT}", "sha256-v2:2968119b18f33f46c19ae337abad4078da27706001a0afd60334394a95647c8f")
+      "#{RELAY_AMBER_VERSION}+git.commit.#{RELAY_AMBER_COMMIT}", "sha256-v2:953a523467bd9427ef1cb2545c6d2cc60b2cb5ddb6e12cf8ea4585af7f3203d2")
 
-    # The root shard.lock pins only the kit; the relay's pins Amber and the kit.
+    # Amber 2.0.0-beta.21's own dependencies, at the versions its shard.yml pins.
+    RELAY_BERYL_LOCKED_SHARD = LockedShard.new("beryl", "https://github.com/amberframework/beryl.git",
+      "0.2.10", "sha256-v2:f7edf663b1b7dc537e60662ff7aa039b1186d636ae974696dd90523a435b11ad")
+    RELAY_MICA_LOCKED_SHARD = LockedShard.new("mica", "https://github.com/amberframework/mica.git",
+      "0.10.3", "sha256-v2:ef02311320ba955b07f7f4bde4c606fe32ad48f66f3349fe5bed4c265bf32a79")
+
+    # The root shard.lock pins only the kit; the relay's pins Amber, the kit and
+    # Amber's own dependencies, in Minecart's alphabetical order.
     LIST_OF_ROOT_LOCKED_SHARDS  = [KIT_LOCKED_SHARD]
-    LIST_OF_RELAY_LOCKED_SHARDS = [RELAY_AMBER_LOCKED_SHARD, KIT_LOCKED_SHARD]
+    LIST_OF_RELAY_LOCKED_SHARDS = [RELAY_AMBER_LOCKED_SHARD, KIT_LOCKED_SHARD, RELAY_BERYL_LOCKED_SHARD, RELAY_MICA_LOCKED_SHARD]
 
     # The name the kit's sample game carries, in the spelling of each file.
     TEMPLATE_SNAKE_NAME = "sample_game"
@@ -58,8 +68,12 @@ module AmberCLI::Generators
     # stored as `.cr.template`).
     LIST_OF_SAMPLE_GAME_PATHS = [
       "config/deploy.json",
+      "config/mac_app.json",
       "config/performance_budget.json",
       "config/tooling.json",
+      "mac/sample_game/build_room_draw_list.cr",
+      "mac/sample_game/play_sample_game_on_mac.cr",
+      "mac/sample_game/playtest_script.cr",
       "relay/config/application.cr",
       "relay/config/environments/development.yml",
       "relay/config/environments/production.yml",
@@ -72,9 +86,13 @@ module AmberCLI::Generators
       "relay/src/controllers/game_controller.cr",
       "relay/src/controllers/health_controller.cr",
       "relay/src/relay.cr",
+      "spec/mac/device_save_spec.cr",
+      "spec/mac/play_sample_game_on_mac_spec.cr",
+      "spec/mac/spec_helper.cr",
       "spec/spec_helper.cr",
       "spec/world_spec.cr",
       "src/sample_game.cr",
+      "src/sample_game_mac.cr",
       "src/sample_game/player_action.cr",
       "src/sample_game/room.cr",
       "src/sample_game/walker.cr",
