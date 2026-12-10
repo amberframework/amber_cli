@@ -398,6 +398,13 @@ jobs:
       working-directory: ${{ runner.temp }}/my_game
       run: /usr/bin/ruby tooling/first_run.rb --build-only
 
+    # The README's Deploy steps: deploy.rb writes <srv_dir>/app.env with the secret
+    # and the unit reads it. The relay starts with only those variables and the unit's
+    # Environment= lines, in production, and refuses to start without the secret.
+    - name: The relay boots in production with the app.env deploy.rb writes, and refuses without its secret
+      timeout-minutes: 5
+      run: amber_cli/scripts/check_generated_game_production_boot.sh "$RUNNER_TEMP/my_game"
+
     - name: The generated game's rules and relay specs pass
       working-directory: ${{ runner.temp }}/my_game
       run: |
@@ -408,23 +415,48 @@ jobs:
 
     - name: First run serves the game at the printed link
       working-directory: ${{ runner.temp }}/my_game
+      timeout-minutes: 20
       run: |
         set -euo pipefail
         mkdir -p build
+        # first_run rebuilds the rules and the relay before it serves: on kit v0.1.3
+        # with Amber 2.0.0-beta.21 that takes several minutes on a hosted runner,
+        # so it has up to 900 s to print its link. It runs in its own process group,
+        # as under a terminal: bash starts a background job without job control with
+        # SIGINT ignored, Ruby keeps an inherited ignore, and Control-C (INT to the
+        # group) would never reach it.
+        set -m
         /usr/bin/ruby tooling/first_run.rb > build/first_run.log 2>&1 &
         first_run=$!
-        # Whatever ends this step, first_run stops the relay and the dev server
-        # before the playtest needs the relay's port.
-        trap 'kill -INT "$first_run" 2>/dev/null || true; wait "$first_run" 2>/dev/null || true' EXIT
-        for attempt in $(seq 1 120); do
-          grep -q "Press Control-C" build/first_run.log && break
-          kill -0 "$first_run" 2>/dev/null || { cat build/first_run.log; exit 1; }
+        set +m
+        # Whatever ends this step, Control-C stops first_run, the dev server and the
+        # relay before the playtest needs the relay's port; a group that outlives 30 s
+        # is killed.
+        stop_first_run() {
+          kill -INT -- "-$first_run" 2>/dev/null || return 0
+          for attempt in $(seq 1 30); do
+            kill -0 "$first_run" 2>/dev/null || break
+            sleep 1
+          done
+          kill -KILL -- "-$first_run" 2>/dev/null || true
+          wait "$first_run" 2>/dev/null || true
+        }
+        trap stop_first_run EXIT
+        served=no
+        for attempt in $(seq 1 900); do
+          if grep -q "Press Control-C" build/first_run.log; then served=yes; break; fi
+          kill -0 "$first_run" 2>/dev/null || break
           sleep 1
         done
+        # first_run's log carries the dev server's and the relay's output.
         cat build/first_run.log
+        if [ "$served" != yes ]; then
+          echo "first_run did not serve the game within 900 s, or stopped first; its log, with the relay's, is above"
+          exit 1
+        fi
         curl -fsS -o /dev/null -w "GET http://127.0.0.1:4232/my_game/ -> %{http_code}\n" http://127.0.0.1:4232/my_game/
-        kill -INT "$first_run"
-        wait "$first_run" || true
+        stop_first_run
+        trap - EXIT
         # Control-C stops the relay too, so the playtest below can serve on its port.
         for attempt in $(seq 1 10); do
           curl -s -o /dev/null http://127.0.0.1:4232/my_game/ || exit 0
@@ -434,11 +466,14 @@ jobs:
 
     - name: 3-minute playtest and budget check (one rerun on a miss)
       working-directory: ${{ runner.temp }}/my_game
+      timeout-minutes: 20
       run: |
         set +e
         for attempt in 1 2; do
           /usr/bin/ruby lib/amber_game_kit/tooling/playtest.rb --minutes 3 --runner hosted --run "hosted-3m-$attempt" --serve
           played=$?
+          # playtest.rb serves with config/tooling.json serve_command and logs the relay to build/serve.log.
+          if [ "$played" -ne 0 ]; then tail -n 100 build/serve.log 2>/dev/null; fi
           /usr/bin/ruby lib/amber_game_kit/tooling/hosted_runner_calibration.rb report "build/playtest/hosted-3m-$attempt.json" --label "attempt $attempt" || true
           if [ "$played" -eq 0 ] && /usr/bin/ruby lib/amber_game_kit/tooling/budget_check.rb "build/playtest/hosted-3m-$attempt.json" --runner hosted; then
             exit 0
@@ -456,4 +491,5 @@ jobs:
           ${{ runner.temp }}/my_game/build/playtest/
           ${{ runner.temp }}/my_game/build/serve.log
           ${{ runner.temp }}/my_game/build/first_run.log
+          ${{ runner.temp }}/my_game/build/production_boot/*.log
         if-no-files-found: ignore
