@@ -632,7 +632,8 @@ describe AmberCLI::Generators::NativeApp do
         host_content.should contain("@@running_host : MacOSAppHost? = nil")
         host_content.should contain("@@running_host = host")
         host_content.should contain("Box(MacOSAppHost).unbox(context).render_root_view")
-        host_content.should contain("renderer.renders_for_a_live_window = true\n")
+        # The flag only takes effect when it is set before the first render.
+        host_content.should contain("renderer.renders_for_a_live_window = true\n    root_view = renderer.render(@build_view.call)\n")
         host_content.should contain("Box(MacOSAppHost).unbox(context).finish")
         host_content.should contain("return if @finished")
         host_content.should contain("Pointer(Void).null")

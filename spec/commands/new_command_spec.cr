@@ -504,6 +504,7 @@ describe AmberCLI::Commands::NewCommand do
     it "ends its getting-started lines with how to make the production secret" do
       list_of_lines = AmberCLI::Commands::NewCommand.list_of_getting_started_lines("my_app", false)
       list_of_lines.first.should eq("  cd my_app")
+      list_of_lines.should contain("  crystal-alpha spec  # or crystal spec with Crystal 1.22.3 or later")
       list_of_lines.last.should contain("AMBER_SERVER_SECRET_KEY_BASE")
       list_of_lines.last.should contain("openssl rand -hex 32")
     end
