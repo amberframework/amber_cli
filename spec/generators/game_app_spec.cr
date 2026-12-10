@@ -141,7 +141,7 @@ describe AmberCLI::Generators::GameApp do
       end
     end
 
-    it "ships the relay's systemd unit tuned for a small droplet, and names it in deploy.json" do
+    it "ships the relay's systemd unit at deploy.json's paths, leaving the relay's limits to production.yml" do
       SpecHelper.within_temp_directory do |temp_dir|
         project_path = generate_game(temp_dir)
 
@@ -150,27 +150,54 @@ describe AmberCLI::Generators::GameApp do
         unit = File.read(File.join(project_path, "deploy", deploy_config["unit"].as_s))
         list_of_unit_lines = unit.lines.map(&.strip)
         service_directory = deploy_config["srv_dir"].as_s
+        service_user = deploy_config["service_user"].as_s
 
-        # Round 28 AC5: divisor 1 cut the relay's collections by 60% and its p99 by 19 to 61%.
-        list_of_unit_lines.should contain("Environment=GC_FREE_SPACE_DIVISOR=1")
-        list_of_unit_lines.should contain("LimitNOFILE=65536")
-        # Round 28 AC5: 600 players left 189 MiB available at about 183 KiB a player, so a
-        # 512 MB droplet keeps its 32 MiB floor and the collector's 25 MiB up to about 1,338.
-        open_file_limit = list_of_unit_lines.select(&.starts_with?("LimitNOFILE=")).last.split('=', 2).last.to_i
-        relay_max_connections = list_of_unit_lines.compact_map { |line| line.match(/\AEnvironment=AMBER_SERVER_MAX_CONNECTIONS=(\d+)\z/).try(&.[1].to_i) }
-        relay_max_connections.should eq [1_200]
-        memory_ceiling = 600 + ((189 - 32 - 25) * 1024) // 183
-        relay_max_connections.first.should be <= memory_ceiling
-        # The open file budget stays above the limit, with 256 descriptors for everything else.
-        (open_file_limit - 256).should be > relay_max_connections.first
-        # A connection that never finishes its head or upgrade gives its slot back.
-        list_of_unit_lines.should contain("Environment=AMBER_SERVER_REQUEST_HEAD_TIMEOUT_SECONDS=10")
         list_of_unit_lines.should contain("EnvironmentFile=#{service_directory}/app.env")
         list_of_unit_lines.should contain("ExecStart=#{service_directory}/current/relay")
         list_of_unit_lines.should contain("WorkingDirectory=#{service_directory}/current")
-        list_of_unit_lines.should contain("User=#{deploy_config["service_user"].as_s}")
-        File.read(File.join(project_path, "README.md")).should contain("GC_FREE_SPACE_DIVISOR=1")
-        File.read(File.join(project_path, "README.md")).should contain("#{service_directory}/app.env` with a new `AMBER_SERVER_SECRET_KEY_BASE`")
+        list_of_unit_lines.should contain("User=#{service_user}")
+        list_of_unit_lines.should contain("Group=#{service_user}")
+        # The kit's production.yml (measured on Amber 2.0.0-beta.21) owns the connection
+        # limit, the request deadlines and the collector; an Environment= line would win over it.
+        list_of_unit_lines.select(&.starts_with?("Environment=")).should be_empty
+        production = YAML.parse(File.read(File.join(project_path, "relay/config/environments/production.yml")))
+        relay_max_connections = production["server"]["max_connections"].as_i
+        relay_max_connections.should eq 2_000
+        production["server"]["request_head_timeout_seconds"].as_i.should eq 10
+        production["server"]["gc_max_heap_mib"].as_i.should eq 192
+        # One descriptor per player's WebSocket, with 256 more for everything else.
+        open_file_limit = list_of_unit_lines.select(&.starts_with?("LimitNOFILE=")).last.split('=', 2).last.to_i
+        (open_file_limit - 256).should be > relay_max_connections
+
+        readme = File.read(File.join(project_path, "README.md"))
+        readme.should contain("#{service_directory}/app.env` with a new `AMBER_SERVER_SECRET_KEY_BASE`")
+        readme.should contain("`server.max_connections: 2000`")
+        readme.should contain("`gc_max_heap_mib: 192`")
+        readme.should_not contain("GC_FREE_SPACE_DIVISOR")
+        readme.should_not contain("AMBER_SERVER_MAX_CONNECTIONS")
+        # Step 1 names the deploy.json keys the unit's lines must match.
+        readme.should contain("`srv_dir` (`#{service_directory}`), `service_user` (`#{service_user}`) and `unit` must match `deploy/space-race-relay.service`")
+      end
+    end
+
+    it "gives the Mac app the neutral com.example identity, with no AgentC bundle identifier or copyright" do
+      SpecHelper.within_temp_directory do |temp_dir|
+        project_path = generate_game(temp_dir)
+        mac_app_config_text = File.read(File.join(project_path, "config/mac_app.json"))
+        mac_app_config = JSON.parse(mac_app_config_text)
+
+        mac_app_config["bundle_identifier"].as_s.should eq "com.example.space-race"
+        mac_app_config["display_name"].as_s.should eq "Space Race"
+        mac_app_config["executable_name"].as_s.should eq "space_race"
+        mac_app_config["crystal_module"].as_s.should eq "SpaceRace"
+        mac_app_config.as_h.has_key?("copyright").should be_false
+        mac_app_config_text.downcase.should_not contain("agentc")
+
+        readme = File.read(File.join(project_path, "README.md"))
+        readme.should contain("\n## Mac app\n")
+        readme.should contain("`config/mac_app.json`, set `bundle_identifier` to your own reverse-DNS name (it starts as `com.example.space-race`")
+        readme.should contain("lib/amber_game_kit/tooling/build_mac_app.rb --unsigned")
+        readme.should contain("#{AmberCLI::Generators::GameApp::KIT_COMMIT}/docs/guide.md#8-a-mac-app-from-the-same-rules")
       end
     end
 
@@ -209,6 +236,38 @@ describe AmberCLI::Generators::GameApp do
         readme.should start_with("# Space Race\n")
         readme.should contain(AmberCLI::Generators::GameApp::KIT_COMMIT)
         readme.should_not contain("@kit_commit@")
+      end
+    end
+  end
+
+  describe ".mac_app_config_with_owners_identity" do
+    it "rewrites the kit's renamed config/mac_app.json exactly as the kit ships it" do
+      identity = AmberCLI::Generators::GameApp::GameIdentity.from_project_name("space_race")
+      kit_mac_app_config = identity.rename(AmberCLI::Generators::GameApp::SAMPLE_GAME_FILES["config/mac_app.json"])
+
+      owners_mac_app_config = AmberCLI::Generators::GameApp.mac_app_config_with_owners_identity(kit_mac_app_config, identity)
+      owners_mac_app_config.should contain(%("bundle_identifier": "com.example.space-race",))
+      owners_mac_app_config.should_not contain("copyright")
+      JSON.parse(owners_mac_app_config).as_h.keys.size.should eq JSON.parse(kit_mac_app_config).as_h.keys.size - 1
+    end
+
+    it "refuses a config whose bundle identifier is not the kit's, naming the line" do
+      identity = AmberCLI::Generators::GameApp::GameIdentity.from_project_name("space_race")
+      kit_mac_app_config = identity.rename(AmberCLI::Generators::GameApp::SAMPLE_GAME_FILES["config/mac_app.json"])
+      changed = kit_mac_app_config.sub("consulting.agentc.amber-game-kit.space-race", "consulting.agentc.games.space-race")
+
+      expect_raises(AmberCLI::Generators::GameApp::GenerationRefused, /does not hold "bundle_identifier": "consulting\.agentc\.amber-game-kit\.space-race"/) do
+        AmberCLI::Generators::GameApp.mac_app_config_with_owners_identity(changed, identity)
+      end
+    end
+
+    it "refuses a config whose copyright is not the kit's, naming the line" do
+      identity = AmberCLI::Generators::GameApp::GameIdentity.from_project_name("space_race")
+      kit_mac_app_config = identity.rename(AmberCLI::Generators::GameApp::SAMPLE_GAME_FILES["config/mac_app.json"])
+      changed = kit_mac_app_config.sub("AgentC Consulting LLC", "AgentC Consulting, LLC")
+
+      expect_raises(AmberCLI::Generators::GameApp::GenerationRefused, /does not hold "copyright": "AgentC Consulting LLC"/) do
+        AmberCLI::Generators::GameApp.mac_app_config_with_owners_identity(changed, identity)
       end
     end
   end

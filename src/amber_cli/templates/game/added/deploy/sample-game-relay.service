@@ -1,5 +1,7 @@
 # The relay's systemd unit. lib/amber_game_kit/tooling/deploy.rb installs it from each
 # release as /etc/systemd/system/sample-game-relay.service (config/deploy.json "unit").
+# The paths and the user below must match config/deploy.json: /srv/sample_game is its
+# "srv_dir" and sample_game its "service_user". Change them here when you change them there.
 [Unit]
 Description=Sample Game relay (Amber Game Kit)
 After=network-online.target
@@ -19,29 +21,15 @@ WorkingDirectory=/srv/sample_game/current
 # owned root:sample_game, mode 640. Later deploys keep it, so the secret stays the same.
 # A file made by hand needs the same lines, the secret from `openssl rand -hex 32`.
 EnvironmentFile=/srv/sample_game/app.env
-# The collector lets the heap grow to about twice the live data before it collects
-# (its own divisor is 3). On a 1 vCPU, 512 MB droplet that cut the relay's collections
-# by 60% and its p99 delivery latency by 19 to 61%, for 12 to 25 MiB more memory
-# (Round 28, AC5). A relay's ceiling is its delivery tail, not its memory.
-Environment=GC_FREE_SPACE_DIVISOR=1
+# The relay's limits and collector settings (server.max_connections, the request
+# deadlines, gc_max_heap_mib) live in relay/config/environments/production.yml, measured
+# for this kit release on Amber 2.0.0-beta.21; an Environment= line here would override them.
 ExecStart=/srv/sample_game/current/relay
 Restart=on-failure
 RestartSec=2
-# One descriptor per player's WebSocket, well above the connection limit below and
-# systemd's soft default of 1,024.
+# One descriptor per player's WebSocket, well above production.yml's server.max_connections
+# (2,000) and systemd's soft default of 1,024.
 LimitNOFILE=65536
-# The most players the relay's memory allows at once on a 1 vCPU, 512 MB droplet:
-# Round 28 AC5 held 600 players with 189 MiB available at about 183 KiB a player, so
-# keeping the 32 MiB floor and 25 MiB for GC_FREE_SPACE_DIVISOR=1 leaves room for about
-# 1,338; 1,200 keeps a further 25 MiB in hand. Players past it wait in the listen backlog.
-# It replaces server.max_connections (2,000) in relay/config/environments/production.yml;
-# Amber 2.0.0-beta.18 and later read it. Raise it with the droplet.
-Environment=AMBER_SERVER_MAX_CONNECTIONS=1200
-# A connection must send its whole request head, the WebSocket upgrade included, within
-# 10 seconds, so a phone that drops off mid-handshake or a client that sends nothing
-# gives its slot back; an upgraded WebSocket has no deadline from it. Amber
-# 2.0.0-beta.18 and later read it (amberframework/amber#1506).
-Environment=AMBER_SERVER_REQUEST_HEAD_TIMEOUT_SECONDS=10
 NoNewPrivileges=true
 ProtectSystem=full
 ProtectHome=true

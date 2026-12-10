@@ -262,6 +262,7 @@ module AmberCLI::Generators
       write_shard_lock(File.join(path, "relay", "shard.lock"), LIST_OF_RELAY_LOCKED_SHARDS)
       link_relay_public_to_web
       name_the_relay_unit_file_in_deploy_config
+      give_the_mac_app_the_owners_identity
     end
 
     private def write_template_files(files : Hash(String, String)) : Nil
@@ -348,6 +349,32 @@ module AmberCLI::Generators
         raise GenerationRefused.new("config/deploy.json does not name the unit #{relay_unit}; the kit's sample changed")
       end
       File.write(deploy_config_path, deploy_config.sub(relay_unit, %("unit": "#{identity.kebab_name}-relay.service")))
+    end
+
+    # The kit's config/mac_app.json carries AgentC's reverse-DNS bundle identifier and
+    # copyright. build_mac_app.rb writes both into the app's Info.plist, and the Mac app
+    # keeps its device saves under the bundle identifier, so the generated game starts
+    # in the neutral `com.example.<kebab>` namespace amber_cli's native apps use, with no
+    # copyright (an optional key the README tells the owner to add).
+    private def give_the_mac_app_the_owners_identity : Nil
+      mac_app_config_path = File.join(path, "config", "mac_app.json")
+      File.write(mac_app_config_path, self.class.mac_app_config_with_owners_identity(File.read(mac_app_config_path), identity))
+    end
+
+    # Answers the renamed kit config/mac_app.json *kit_mac_app_config* with the bundle
+    # identifier `com.example.<kebab>` and without the copyright line. Raises
+    # `GenerationRefused` when either kit line is not there word for word, so a kit
+    # release that changes them is noticed instead of shipping AgentC's identity.
+    def self.mac_app_config_with_owners_identity(kit_mac_app_config : String, identity : GameIdentity) : String
+      kit_bundle_identifier = %("bundle_identifier": "consulting.agentc.amber-game-kit.#{identity.kebab_name}",)
+      kit_copyright = %(\n  "copyright": "AgentC Consulting LLC",)
+      {kit_bundle_identifier, kit_copyright}.each do |kit_line|
+        unless kit_mac_app_config.includes?(kit_line)
+          raise GenerationRefused.new("config/mac_app.json does not hold #{kit_line.strip}; the kit's sample changed")
+        end
+      end
+      owners_bundle_identifier = %("bundle_identifier": "com.example.#{identity.kebab_name}",)
+      kit_mac_app_config.sub(kit_bundle_identifier, owners_bundle_identifier).sub(kit_copyright, "")
     end
 
     # The relay serves the page from relay/public/<game>, a link to web/.
