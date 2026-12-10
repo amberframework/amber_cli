@@ -3,10 +3,9 @@
 This page takes a new developer from a bare machine to an Amber V2 app with
 checksum-verified dependencies, and with editor and coding-assistant rules active
 from the first edit, on Apple Silicon macOS and Linux. The tap commits below install
-Amber CLI 2.0.21, the newest release with Homebrew bottles, with Minecart
-2025.11.25.10 and Crystal Alpha 1.22.3-incremental-10; apps it creates start on
-Amber 2.0.0-beta.17. [Upgrade an existing app](#upgrade-an-existing-app) moves an
-app to Amber 2.0.0-beta.21, which Amber CLI 2.0.24 and newer generate.
+Amber CLI 2.0.25 with Minecart 2025.11.25.10 and Crystal Alpha 1.22.3-incremental-10;
+apps it creates start on Amber 2.0.0-beta.21. [Upgrade an existing app](#upgrade-an-existing-app)
+moves an older app to the same releases.
 
 ## What you get
 
@@ -38,15 +37,15 @@ brew tap amberframework/amber_cli
 brew trust --tap amberframework/amber_cli
 tap_path="$(brew --repo amberframework/amber_cli)"
 git -C "$tap_path" fetch origin
-git -C "$tap_path" checkout --detach 7a9ee091d3ab1b7d27a3d7e4ba93240f57489080
+git -C "$tap_path" checkout --detach 3514efee814ac622976c8e722f364cc6566f9760
 HOMEBREW_NO_AUTO_UPDATE=1 brew install amberframework/amber_cli/amber_cli
 ```
 
 Check the result:
 
 ```bash
-amber --version          # Amber CLI v2.0.21
-amber-lsp --version      # amber-lsp 1.0.0 (amber_cli 2.0.21, commit b70496c5e0e2)
+amber --version          # Amber CLI v2.0.25
+amber-lsp --version      # amber-lsp 1.0.0 (amber_cli 2.0.25, commit c79da832e4b0)
 minecart --version       # Minecart 2025.11.25.10
 brew list --versions agent-crystal   # agent-crystal 1.22.3-incremental-10
 ```
@@ -70,6 +69,11 @@ Commit everything it generated, including `shard.lock`, `.minecart-policy.yml`,
 `amber doctor` ends with exit 0 when the project is ready. It names the fix for
 each item it reports. On a new project it asks you to open it once in Claude Code
 and accept the trust prompt. For Codex, trust `.codex/hooks.json`.
+
+It also prints one `[WARN]` line: Crystal Alpha 1.22.3-incremental-10 cannot yet document
+Mica 0.10.3, so `amber-lsp lookup` has no index for Mica, Amber and the app itself.
+Lookups of the standard library and the other shards work, and the doctor still ends
+with exit 0.
 
 ## 3. Run it
 
@@ -144,9 +148,8 @@ go-to-definition and workspace symbols. It has no autocomplete yet.
 ## 5. Accept XML with Mica
 
 Amber links no XML library and answers XML requests with `415` until an app opts in.
-Mica comes with Amber 2.0.0-beta.20 and newer, so `shard.yml` needs no entry for it.
-The app from steps 2 to 4 starts on Amber 2.0.0-beta.17, so move it first with
-[Upgrade an existing app](#upgrade-an-existing-app). Then register Mica's XML reader
+Mica comes with Amber 2.0.0-beta.20 and newer, so `shard.yml` needs no entry for it;
+the app from steps 2 to 4 starts on Amber 2.0.0-beta.21. Register Mica's XML reader
 in `config/initializers/request_body_parsers.cr`:
 
 ```crystal
