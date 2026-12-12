@@ -1,109 +1,15 @@
-# GitHub Actions CI/CD Setup
+# Amber CLI checks and releases
 
-This directory contains the GitHub Actions workflows for the Amber CLI project, providing comprehensive continuous integration and deployment for Linux and macOS.
+The [GitHub Actions workflows](../../.github/workflows/) define the checks for this repository.
 
-## Workflows
+## Pull requests
 
-### 1. CI Workflow (`.github/workflows/ci.yml`)
+[CI](../../.github/workflows/ci.yml) runs on pull requests into `main` or `master` and on pushes to those branches. It checks version references, builds the CLI and language server, and runs the test suite on Ubuntu and macOS. The generated-app checks cover additional platforms. Open the failing job in the pull request’s Checks tab to find the command and its output.
 
-**Triggers:** Push to main/master branches, Pull Requests
+CI caches downloaded shards by operating system and lockfile. It installs the dependencies for each checkout so that an older cache cannot add unpinned files to `lib/`.
 
-**Purpose:** Ensures code quality and compatibility across platforms
+## Releases
 
-**Jobs:**
-- **test**: Runs on Ubuntu and macOS
-  - Installs Crystal using platform-specific methods
-  - Caches shard dependencies for faster builds
-  - Checks code formatting with `crystal tool format`
-  - Runs Ameba linter (with soft failure)
-  - Compiles the project to ensure no build errors
-  - Runs the full test suite with `crystal spec`
-  - Builds a release binary (Linux only)
+Follow the [release checklist](../RELEASE_CHECKLIST.md) to verify the framework pin, generated apps and platform requirements. Tag the reviewed commit and publish its GitHub release. Publication triggers the [release workflow](../../.github/workflows/release.yml), which builds the archives and uploads the assets to the published release. Check the uploaded checksums before updating the Homebrew formula.
 
-- **platform-specific**: Additional platform-specific testing
-  - Tests CLI functionality by running `--help` and `--version`
-  - Ensures the compiled binary works on each platform
-
-- **integration**: Runs integration tests if they exist
-  - Currently checks for and runs tests in `spec/integration/`
-
-### 2. Release Workflow (`.github/workflows/release.yml`)
-
-**Triggers:** Push to version tags (`v*`), Manual dispatch
-
-**Purpose:** Builds and publishes release binaries for all platforms
-
-**Features:**
-- Builds static binaries for Linux (fully portable)
-- Builds optimized binaries for macOS
-- Automatically creates GitHub releases with binaries attached
-- Generates release notes automatically
-
-### 3. Dependabot Configuration (`.github/dependabot.yml`)
-
-**Purpose:** Keeps GitHub Actions dependencies up to date
-
-**Features:**
-- Weekly updates for GitHub Actions
-- Ready for Crystal shards support when available
-
-## Platform-Specific Notes
-
-### Linux (Ubuntu Latest)
-- Uses the official Crystal installer script
-- Builds static binaries for maximum portability
-- Includes build-essential for static compilation
-
-### macOS (macOS Latest)
-- Installs Crystal via Homebrew
-- Builds standard dynamic binaries
-
-
-
-## Caching Strategy
-
-The workflows use GitHub Actions caching to speed up builds:
-- **Shard cache**: Caches `~/.cache/shards` based on `shard.lock` hash. `./lib` stays out of it, because Minecart stops on a shard in `lib/` that `shard.lock` does not pin, and an older cache can restore one
-- **OS-specific**: Separate caches for each operating system
-
-## Usage
-
-### For Contributors
-1. The CI workflow runs automatically on every push and pull request
-2. All tests must pass on all platforms before merging
-3. Code formatting and linting issues are reported but don't fail the build
-
-### For Releases
-1. Create a git tag with version format: `git tag v1.0.0`
-2. Push the tag: `git push origin v1.0.0`
-3. The release workflow automatically builds binaries for all platforms
-4. A GitHub release is created with the binaries attached
-
-### Manual Testing
-You can trigger the release workflow manually from the GitHub Actions tab for testing purposes.
-
-## Troubleshooting
-
-### Common Issues
-1. **Crystal installation fails**: Usually due to temporary network issues or package manager problems
-2. **Shard installation fails**: Often due to missing system dependencies
-
-### Debugging
-- Check the Actions tab in your GitHub repository for detailed logs
-- Each step shows its output and any error messages
-- Failed workflows will show which specific step failed
-
-## Adding New Tests
-
-To add new tests that run in CI:
-1. Add test files to the `spec/` directory
-2. Integration tests go in `spec/integration/`
-3. The workflows will automatically pick up and run new tests
-
-## Future Improvements
-
-1. **Code coverage reporting**: Add a code coverage tool
-2. **Performance benchmarks**: Track performance across releases
-3. **Docker builds**: Add containerized builds for additional consistency
-4. **Cross-compilation**: Explore Crystal's cross-compilation features
-5. **Shard dependency updates**: When Dependabot supports Crystal, enable automatic dependency updates 
+For a test build, open **Build and Release Binaries** in Actions, select **Run workflow**, and supply a branch or tag as the required `ref`. The upload to a published release runs only for the release event.
