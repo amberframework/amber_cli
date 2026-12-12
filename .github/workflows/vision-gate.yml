@@ -63,12 +63,12 @@ on:
       - 'shard.yml'
       - 'shard.lock'
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number > 0 && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.pull_request.number > 0 }}
+
 permissions:
   contents: read
-
-concurrency:
-  group: vision-gate-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CLI_TAG: ${{ github.event.release.tag_name || inputs.cli_tag || 'v2.0.25' }}

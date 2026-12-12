@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [ main, master ]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number > 0 && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.pull_request.number > 0 }}
+
 jobs:
   version-references:
     # Every place that shows the current version agrees with shard.yml
@@ -20,6 +24,8 @@ jobs:
       with:
         persist-credentials: false
 
+    - name: Test workflow concurrency
+      run: ruby scripts/ci_concurrency_test.rb
     - name: Check the version references
       run: ruby scripts/version_references.rb check
 
