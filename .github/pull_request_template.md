@@ -1,7 +1,17 @@
-<!-- The pull request check needs a link to an issue you claimed with /claim: write `Closes #N` (or `Part of #N`). For a typo or a broken link, write `No issue: <why, in a few words>` instead. A person decides the merge. -->
+<!-- Keep each heading. In Issue, link up to ten claimed issues. For a typo or broken link, replace the example with No issue: followed by at least three words on that line. -->
 
 ## Issue
 Closes #<!-- number -->
+
+## Scope
+<!-- Identify the behavior or documentation affected. -->
+
+## Files in reading order
+<!-- List each changed path and what changed there. -->
+
+## Boundaries
+| Input | Smallest valid | Largest valid | Outside or missing | Expected error |
+|---|---|---|---|---|
 
 ## Why
 
@@ -10,7 +20,7 @@ Closes #<!-- number -->
 
 ## What Changed
 
-- 
+-
 
 ## Decision Record
 
@@ -26,7 +36,7 @@ Closes #<!-- number -->
 
 ## Verification
 
-- 
+-
 
 ## Risks And Rollback
 

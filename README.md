@@ -103,7 +103,7 @@ TLS is opt-in: a generated app links no OpenSSL. Pass `--tls` when the app
 serves HTTPS itself (`server.ssl`) or sends mail over SMTP STARTTLS; it adds
 `require "amber/tls"` to `config/application.cr`.
 `amber watch` recompiles assets before the application whenever an ECR template
-or a file under `app/assets/` changes. Open <http://127.0.0.1:3000>.
+or a file under `app/assets/` changes. Open `http://127.0.0.1:3000`.
 
 The web template is deliberately small:
 

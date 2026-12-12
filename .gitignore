@@ -22,6 +22,9 @@ Thumbs.db
 /docs/**
 !/docs/*.md
 !/docs/.gitkeep
+!/docs/brand/
+!/docs/brand/*.svg
+!/docs/brand/social-preview.png
 !/docs/guides/
 !/docs/guides/*.md
 
