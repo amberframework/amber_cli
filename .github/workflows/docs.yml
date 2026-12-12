@@ -77,6 +77,19 @@ jobs:
       group: pages
       queue: max
     steps:
+      # A slower build can enter the queue after a newer commit has published.
+      - name: Check main after acquiring the Pages queue
+        id: current
+        shell: bash
+        run: |
+          set -euo pipefail
+          ref=$(git ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" refs/heads/main)
+          if [[ "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ && "$ref" == "$GITHUB_SHA"$'\trefs/heads/main' ]]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Skipping documentation for a superseded or missing revision."
+          fi
       - name: Deploy to GitHub Pages
+        if: steps.current.outputs.publish == 'true'
         id: deployment
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
