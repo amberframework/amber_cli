@@ -318,7 +318,7 @@ crystal-alpha tool format --check src spec
 crystal-alpha spec
 ```
 
-Amber CLI follows [Amber's contributor process](.github/CONTRIBUTING.md): start from an issue, comment `/claim` on it, then open a pull request that says `Closes #N`. A check on every pull request reads that link. [Questions and help](.github/SUPPORT.md) go to Discord or Discussions, and [security problems](.github/SECURITY.md) go to private reporting.
+Amber CLI follows [Amber's contributor process](.github/CONTRIBUTING.md). Discuss your plan on the issue and link it from your pull request. [Questions and help](.github/SUPPORT.md) go to Discord or Discussions, and [security problems](.github/SECURITY.md) go to private reporting.
 
 [MIT license](LICENSE)
 
