@@ -121,12 +121,12 @@ module AmberCLI::Generators
       SAMPLE_GAME_FILES = {
         {% for relative_path in LIST_OF_SAMPLE_GAME_PATHS %}
           {% stored_path = relative_path.ends_with?(".cr") ? "#{relative_path.id}.template" : relative_path %}
-          {{relative_path}} => {{ read_file("#{__DIR__}/../templates/game/sample_game/#{stored_path.id}") }},
+          {{ relative_path }} => {{ read_file("#{__DIR__}/../templates/game/sample_game/#{stored_path.id}") }},
         {% end %}
       } of String => String
       ADDED_FILES = {
         {% for relative_path in LIST_OF_ADDED_PATHS %}
-          {{relative_path}} => {{ read_file("#{__DIR__}/../templates/game/added/#{relative_path.id}") }},
+          {{ relative_path }} => {{ read_file("#{__DIR__}/../templates/game/added/#{relative_path.id}") }},
         {% end %}
       } of String => String
     {% end %}
@@ -276,51 +276,51 @@ module AmberCLI::Generators
 
     private def create_shard_yml : Nil
       File.write(File.join(path, "shard.yml"), <<-SHARD)
-      name: #{identity.snake_name}
-      version: 0.1.0
+        name: #{identity.snake_name}
+        version: 0.1.0
 
-      description: |
-        #{identity.title}: a co-op browser game on the Amber Game Kit. Its rules compile to
-        WebAssembly; its relay lives in relay/.
+        description: |
+          #{identity.title}: a co-op browser game on the Amber Game Kit. Its rules compile to
+          WebAssembly; its relay lives in relay/.
 
-      crystal: ">= 1.22.0, < 2.0"
+        crystal: ">= 1.22.0, < 2.0"
 
-      license: MIT
+        license: MIT
 
-      dependencies:
-        amber_game_kit:
-          github: amberframework/amber_game_kit
-          commit: #{KIT_COMMIT}
+        dependencies:
+          amber_game_kit:
+            github: amberframework/amber_game_kit
+            commit: #{KIT_COMMIT}
 
-      SHARD
+        SHARD
     end
 
     private def create_relay_shard_yml : Nil
       File.write(File.join(path, "relay", "shard.yml"), <<-SHARD)
-      name: #{identity.snake_name}_relay
-      version: 0.1.0
+        name: #{identity.snake_name}_relay
+        version: 0.1.0
 
-      description: |
-        #{identity.title}'s relay: a thin Amber V2 app over the Amber Game Kit's relay base.
-        It seats players in rooms, passes messages between them and serves the game's page.
+        description: |
+          #{identity.title}'s relay: a thin Amber V2 app over the Amber Game Kit's relay base.
+          It seats players in rooms, passes messages between them and serves the game's page.
 
-      crystal: ">= 1.22.0, < 2.0"
+        crystal: ">= 1.22.0, < 2.0"
 
-      license: MIT
+        license: MIT
 
-      targets:
-        relay:
-          main: src/relay.cr
+        targets:
+          relay:
+            main: src/relay.cr
 
-      dependencies:
-        amber:
-          github: amberframework/amber
-          commit: #{RELAY_AMBER_COMMIT} # the Amber V2 commit the kit supports
-        amber_game_kit:
-          github: amberframework/amber_game_kit
-          commit: #{KIT_COMMIT}
+        dependencies:
+          amber:
+            github: amberframework/amber
+            commit: #{RELAY_AMBER_COMMIT} # the Amber V2 commit the kit supports
+          amber_game_kit:
+            github: amberframework/amber_game_kit
+            commit: #{KIT_COMMIT}
 
-      SHARD
+        SHARD
     end
 
     private def write_shard_lock(lock_path : String, list_of_locked_shards : Array(LockedShard)) : Nil
