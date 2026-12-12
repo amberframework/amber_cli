@@ -1,3 +1,8 @@
+<!-- The pull request check needs a link to an issue you claimed with /claim: write `Closes #N` (or `Part of #N`). For a typo or a broken link, write `No issue: <why, in a few words>` instead. A person decides the merge. -->
+
+## Issue
+Closes #<!-- number -->
+
 ## Why
 
 - What problem does this change solve?

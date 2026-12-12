@@ -1,7 +1,21 @@
-# Amber CLI
+<a href="#install">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/hero-dark.svg">
+  <img src="docs/brand/hero-light.svg" width="100%" alt="Amber CLI: start an app, keep it honest. Amber, the framework's lead, types at a laptop. Beside her a panel types amber new pet_tracker --type web and lists what it writes: exact dependency pins and checksums, hooks for Claude Code and Codex, and an amber doctor summary.">
+</picture>
+</a>
 
-[![GitHub release](https://img.shields.io/github/release/amberframework/amber_cli.svg)](https://github.com/amberframework/amber_cli/releases)
-[![Docs](https://img.shields.io/badge/docs-available-brightgreen.svg)](https://amberframework.github.io/amber_cli/)
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/badges-dark.svg">
+    <img src="docs/brand/badges-light.svg" alt="Amber V2. Crystal 1.20 or newer. macOS and Linux. MIT license.">
+  </picture>
+</p>
+
+<p align="center">
+  <a href="https://github.com/amberframework/amber_cli/releases"><img src="https://img.shields.io/github/release/amberframework/amber_cli.svg" alt="Latest release"></a>
+  <a href="https://amberframework.github.io/amber_cli/"><img src="https://img.shields.io/badge/docs-available-brightgreen.svg" alt="Documentation"></a>
+</p>
 
 Amber CLI is the standalone command-line companion for Amber V2. CLI `2.0.25`
 creates the supported Amber `2.0.0-beta.21` ECR web application and includes
@@ -211,6 +225,21 @@ build:
   target_tier: neoverse-v2
 ```
 
+## The loop
+
+```mermaid
+flowchart LR
+  A["amber new<br/>app, pins, agent hooks"] --> B["amber generate<br/>model, scaffold, migration"]
+  B --> C["amber database<br/>migrate, seed"]
+  C --> D["amber watch<br/>rebuild and restart"]
+  D --> B
+  A -.-> E["amber doctor<br/>is it ready?"]
+  classDef amber fill:#FFF0D7,stroke:#A93D08,color:#211914
+  classDef accent fill:#A93D08,stroke:#A93D08,color:#FFF9EF
+  class A,B,C,D amber
+  class E accent
+```
+
 ## Commands
 
 | Command | Status | Purpose |
@@ -289,4 +318,15 @@ crystal-alpha tool format --check src spec
 crystal-alpha spec
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the project workflow.
+Amber CLI follows [Amber's contributor process](.github/CONTRIBUTING.md): start from an issue, comment `/claim` on it, then open a pull request that says `Closes #N`. A check on every pull request reads that link. [Questions and help](.github/SUPPORT.md) go to Discord or Discussions, and [security problems](.github/SECURITY.md) go to private reporting.
+
+[MIT license](LICENSE)
+
+<p align="center">
+<a href="https://amberframework.org">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/amber-lockup-dark.svg">
+  <img src="docs/brand/amber-lockup-light.svg" height="64" alt="Amber Framework">
+</picture>
+</a>
+</p>
