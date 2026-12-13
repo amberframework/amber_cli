@@ -97,7 +97,7 @@ class PinnedReleases
 
     FIELDS.map do |field|
       constant = field.upcase
-      next unless body.match?(/^\s*#{constant}\s+=/)
+      next "#{release.crystal_module}::#{constant} is missing" unless body.match?(/^\s*#{constant}\s+=/)
       next if body.match?(/^\s*#{constant}\s+= "#{Regexp.escape(fields[field])}"$/)
 
       "#{release.crystal_module}::#{constant} is not #{fields[field].inspect}"
