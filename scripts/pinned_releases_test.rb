@@ -1,0 +1,215 @@
+#!/usr/bin/ruby
+# frozen_string_literal: true
+
+# ruby scripts/pinned_releases_test.rb
+#
+# ThisRepositoryTest runs `check` on this repository. The other tests build a
+# small project of their own, so `check` and `rewrite` meet each failure on
+# purpose. Nothing here touches the network: `write` and `verify` resolve tags
+# with git and minecart, and these tests stop short of that.
+require 'fileutils'
+require 'minitest/autorun'
+require 'tmpdir'
+require 'yaml'
+require_relative 'pinned_releases'
+
+module BuildsAProject
+  COMMIT = 'a' * 40
+  TREE = 'b' * 40
+  CHECKSUM = "sha256-v2:#{'c' * 64}"
+
+  SOURCE = <<~YAML
+    releases:
+    - name: grant
+      repo: crimson-knight/grant
+      pin: commit
+      crystal_module: GrantRelease
+      tag: v0.31.3
+    - name: mica
+      repo: amberframework/mica
+      pin: version
+      crystal_module: MicaRelease
+      tag: v0.10.4
+    references:
+    - README.md
+  YAML
+
+  def setup
+    @root = Dir.mktmpdir
+    put(PinnedReleases::SOURCE_PATH, SOURCE)
+    put_lock(lock_entries)
+    put('src/amber_cli/amber_release.cr', "module AmberCLI\nend\n")
+    put('src/amber_cli/pinned_releases.cr', crystal_modules)
+    put(PinnedReleases::TEMPLATE_PATH, "  grant:\n    github: crimson-knight/grant\n    commit: #{COMMIT} # v0.31.3\n")
+  end
+
+  def teardown
+    FileUtils.remove_entry(@root)
+  end
+
+  def lock_entries
+    {
+      'grant' => { 'version' => '0.31.3', 'commit' => COMMIT, 'tree' => TREE, 'checksum' => CHECKSUM },
+      'mica' => { 'version' => '0.10.4', 'commit' => 'd' * 40, 'tree' => 'e' * 40, 'checksum' => "sha256-v2:#{'f' * 64}" }
+    }
+  end
+
+  def crystal_modules(grant_version: '0.31.3', grant_lines: nil)
+    grant_lines ||= <<~CRYSTAL
+      VERSION  = "#{grant_version}"
+      COMMIT   = "#{COMMIT}"
+      TREE     = "#{TREE}"
+      CHECKSUM = "#{CHECKSUM}"
+    CRYSTAL
+    <<~CRYSTAL
+      module AmberCLI
+        module GrantRelease
+      #{grant_lines.gsub(/^/, '    ')}  end
+
+        module MicaRelease
+          VERSION  = "0.10.4"
+          COMMIT   = "#{'d' * 40}"
+          TREE     = "#{'e' * 40}"
+          CHECKSUM = "sha256-v2:#{'f' * 64}"
+        end
+      end
+    CRYSTAL
+  end
+
+  def put(path, text)
+    FileUtils.mkdir_p(File.dirname(File.join(@root, path)))
+    File.write(File.join(@root, path), text)
+  end
+
+  def get(path)
+    File.read(File.join(@root, path))
+  end
+
+  def put_lock(entries)
+    put(PinnedReleases::LOCK_PATH, PinnedReleases::LOCK_HEADER + YAML.dump(entries))
+  end
+
+  def pinned_releases
+    PinnedReleases.new(@root)
+  end
+
+  def check_failure
+    error = assert_raises(PinnedReleases::Failure) { capture_io { pinned_releases.check } }
+    error.message
+  end
+end
+
+class ThisRepositoryTest < Minitest::Test
+  def test_check_passes_on_this_repository
+    output, = capture_io { PinnedReleases.new(File.expand_path('..', __dir__)).check }
+
+    assert_match(/agree with scripts\/pinned_releases\.lock\.yml/, output)
+  end
+end
+
+class CheckTest < Minitest::Test
+  include BuildsAProject
+
+  def test_passes_when_code_template_and_lock_agree
+    output, = capture_io { pinned_releases.check }
+
+    assert_equal "pinned releases: 2 agree with #{PinnedReleases::LOCK_PATH}\n", output
+  end
+
+  def test_fails_when_the_lock_has_no_entry_for_a_release
+    put_lock(lock_entries.reject { |name, _| name == 'mica' })
+
+    assert_equal "#{PinnedReleases::LOCK_PATH}: no entry for mica", check_failure
+  end
+
+  def test_fails_when_the_lock_version_differs_from_the_tag
+    entries = lock_entries
+    entries['grant']['version'] = '0.31.2'
+    put_lock(entries)
+
+    assert_equal "#{PinnedReleases::LOCK_PATH}: grant is 0.31.2, the tag says 0.31.3", check_failure
+  end
+
+  def test_fails_when_a_constant_holds_another_value
+    put('src/amber_cli/pinned_releases.cr', crystal_modules(grant_version: '0.31.2'))
+
+    assert_equal 'GrantRelease::VERSION is not "0.31.3"', check_failure
+  end
+
+  def test_fails_when_a_constant_is_deleted
+    lines = "VERSION  = \"0.31.3\"\nCOMMIT   = \"#{BuildsAProject::COMMIT}\"\nTREE     = \"#{BuildsAProject::TREE}\"\n"
+    put('src/amber_cli/pinned_releases.cr', crystal_modules(grant_lines: lines))
+
+    assert_equal 'GrantRelease::CHECKSUM is missing', check_failure
+  end
+
+  def test_fails_when_a_module_is_missing
+    put('src/amber_cli/pinned_releases.cr', crystal_modules.sub('module MicaRelease', 'module MicaReleases'))
+
+    assert_equal 'MicaRelease: module not found in src/amber_cli/amber_release.cr or src/amber_cli/pinned_releases.cr',
+                 check_failure
+  end
+
+  def test_fails_when_the_template_lacks_a_commit_pin
+    put(PinnedReleases::TEMPLATE_PATH, "  grant:\n    commit: #{'0' * 40} # v0.31.3\n")
+
+    assert_equal "#{PinnedReleases::TEMPLATE_PATH}: no `commit: #{BuildsAProject::COMMIT}` for grant", check_failure
+  end
+
+end
+
+class StandaloneVersionTest < Minitest::Test
+  def pattern(version)
+    PinnedReleases.allocate.send(:standalone_version, version)
+  end
+
+  def test_matches_the_version_where_it_stands_alone
+    ['0.10.3', ' 0.10.3', '"0.10.3"', '`0.10.3`', 'v0.10.3', 'Mica 0.10.3.', 'version: 0.10.3+git'].each do |text|
+      assert_match pattern('0.10.3'), text, text
+    end
+  end
+
+  def test_refuses_a_longer_version_on_either_side
+    ['0.10.30', '10.10.3', '0.10.3.1', '0.10.3-beta', '1.0.10.3', 'x0.10.3', '0.10.3a'].each do |text|
+      refute_match pattern('0.10.3'), text, text
+    end
+  end
+
+  def test_matches_a_prerelease_version_whole
+    assert_match pattern('2.0.0-beta.22'), 'v2.0.0-beta.22'
+    refute_match pattern('2.0.0-beta.2'), 'v2.0.0-beta.22'
+  end
+end
+
+class RewriteTest < Minitest::Test
+  include BuildsAProject
+
+  BEFORE = <<~TEXT
+    Grant 0.31.2 at commit #{'1' * 40}, tree #{'2' * 40}.
+    Checksum sha256-v2:#{'3' * 64}; Grant v0.31.2 is not 0.31.20.
+  TEXT
+
+  AFTER = <<~TEXT
+    Grant 0.31.3 at commit #{'a' * 40}, tree #{'b' * 40}.
+    Checksum sha256-v2:#{'c' * 64}; Grant v0.31.3 is not 0.31.20.
+  TEXT
+
+  def test_replaces_commit_tree_checksum_and_standalone_version
+    put('README.md', BEFORE)
+    old_lock = { 'grant' => { 'version' => '0.31.2', 'commit' => '1' * 40, 'tree' => '2' * 40,
+                              'checksum' => "sha256-v2:#{'3' * 64}" } }
+    new_lock = { 'grant' => lock_entries['grant'] }
+
+    pinned_releases.send(:rewrite, 'README.md', old_lock, new_lock)
+
+    assert_equal AFTER, get('README.md')
+  end
+
+  def test_leaves_a_release_the_old_lock_lacks
+    put('README.md', BEFORE)
+
+    pinned_releases.send(:rewrite, 'README.md', {}, { 'grant' => lock_entries['grant'] })
+
+    assert_equal BEFORE, get('README.md')
+  end
+end

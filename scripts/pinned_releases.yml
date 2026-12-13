@@ -1,0 +1,66 @@
+# The shard releases `amber new` pins in a new application, read by
+# scripts/pinned_releases.rb. A release of Amber CLI that moves a pin changes
+# only `tag:` here, then runs `ruby scripts/pinned_releases.rb write`, which
+# resolves each tag's commit and tree with git and each checksum with
+# `minecart lock`, records them below, and rewrites every file in `references`.
+# `check` (run in CI) proves the Crystal constants and the app template agree.
+#
+# `pin: commit` releases are pinned by commit in a new app's shard.yml;
+# `pin: version` releases arrive through Amber and are locked by version.
+# `crystal_module` is the module in src/amber_cli that carries the release.
+
+releases:
+- name: amber
+  repo: amberframework/amber
+  pin: commit
+  crystal_module: AmberRelease
+  tag: v2.0.0-beta.22
+- name: grant
+  repo: crimson-knight/grant
+  pin: commit
+  crystal_module: GrantRelease
+  tag: v0.31.3
+- name: asset_pipeline
+  repo: amberframework/asset_pipeline
+  pin: commit
+  crystal_module: AssetPipelineRelease
+  tag: v0.44.1
+- name: mysql
+  repo: crimson-knight/crystal-mysql
+  pin: commit
+  crystal_module: CrystalMysqlRelease
+  tag: v0.21.1
+- name: beryl
+  repo: amberframework/beryl
+  pin: version
+  crystal_module: BerylRelease
+  tag: v0.2.10
+- name: mica
+  repo: amberframework/mica
+  pin: version
+  crystal_module: MicaRelease
+  tag: v0.10.4
+
+# Files whose pins `write` moves: each recorded commit, tree and checksum, and
+# the version where it stands alone (2.0.0-beta.21, v0.42.1, 0.42.1+git...).
+# The game template is left out on purpose: its relay runs on the Amber the
+# game kit release names (src/amber_cli/generators/game_app.cr).
+references:
+- shard.yml
+- shard.lock
+- README.md
+- docs/BETA_WEB_APP.md
+- docs/ONBOARDING.md
+- docs/RELEASE_CHECKLIST.md
+- scripts/check_beta_contract.sh
+- scripts/smoke_generated_web.ps1
+- scripts/smoke_generated_web.sh
+- spec/generators/native_app_spec.cr
+- src/amber_cli/amber_release.cr
+- src/amber_cli/commands/generate.cr
+- src/amber_cli/commands/new_command.cr
+- src/amber_cli/commands/setup_lsp_command.cr
+- src/amber_cli/documentation.cr
+- src/amber_cli/pinned_releases.cr
+- src/amber_cli/templates/app/README.md.ecr
+- src/amber_cli/templates/app/shard.yml.ecr

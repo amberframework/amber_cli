@@ -35,6 +35,12 @@ jobs:
     - name: Test the check
       run: ruby scripts/version_references_test.rb
 
+    - name: Check the pins amber new writes
+      run: ruby scripts/pinned_releases.rb check
+
+    - name: Test the pin check
+      run: ruby scripts/pinned_releases_test.rb
+
   test:
     runs-on: ${{ matrix.os }}
     strategy:

@@ -43,7 +43,7 @@ $amberConfig = [System.IO.File]::ReadAllText($amberConfigPath)
 if (-not $manifest.Contains("github: amberframework/amber")) {
   throw "Generated shard.yml does not include Amber"
 }
-if (-not $manifest.Contains("commit: 19ee27724652306fc28453f621a4110aaa3c56d1 # v2.0.0-beta.21")) {
+if (-not $manifest.Contains("commit: 2947357b8482715459e4fa9b2889c2cd3bc5171a # v2.0.0-beta.22")) {
   throw "Generated shard.yml does not pin the supported Amber beta"
 }
 if (-not $manifest.Contains("github: crimson-knight/grant")) {
@@ -55,7 +55,7 @@ if ($manifest.Contains("crystal-sqlite3")) {
 if (-not $manifest.Contains("github: amberframework/asset_pipeline")) {
   throw "Generated shard.yml does not include Asset Pipeline"
 }
-if (-not $manifest.Contains("commit: 86e3170302421fbb0d9f91a0f570f6940079cb49 # v0.42.1")) {
+if (-not $manifest.Contains("commit: 7f4e2659ed8a1a75aed34e56b2f7b2c7b18f220b # v0.44.1")) {
   throw "Generated shard.yml does not pin the supported Asset Pipeline release"
 }
 if (-not (Test-Path (Join-Path $appPath ".claude/CLAUDE.md"))) {
@@ -74,7 +74,7 @@ if (-not $amberConfig.Contains("database: sqlite") -or -not $amberConfig.Contain
 
 if ($FrameworkCommit) {
   $releasedRepository = "    github: amberframework/amber"
-  $releasedFramework = "    commit: 19ee27724652306fc28453f621a4110aaa3c56d1 # v2.0.0-beta.21"
+  $releasedFramework = "    commit: 2947357b8482715459e4fa9b2889c2cd3bc5171a # v2.0.0-beta.22"
   if (-not $manifest.Contains($releasedRepository)) {
     throw "Generated shard.yml does not contain the expected Amber repository"
   }
@@ -118,7 +118,7 @@ try {
     $expectedAmberCommit = $FrameworkCommit
     $expectedAmberGit = "https://github.com/$FrameworkRepository.git"
   } else {
-    $expectedAmberCommit = "19ee27724652306fc28453f621a4110aaa3c56d1"
+    $expectedAmberCommit = "2947357b8482715459e4fa9b2889c2cd3bc5171a"
     $expectedAmberGit = "https://github.com/amberframework/amber.git"
   }
   if ($amberEntry -notmatch "(?m)^    git: $([regex]::Escape($expectedAmberGit))\r?$") {

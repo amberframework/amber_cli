@@ -1,0 +1,33 @@
+# Written by `ruby scripts/pinned_releases.rb write` from the tags in
+# scripts/pinned_releases.yml. Change the tag there, never this file.
+---
+amber:
+  version: 2.0.0-beta.22
+  commit: 2947357b8482715459e4fa9b2889c2cd3bc5171a
+  tree: 9b86581d6bfbf96625570ab46fcda86f8a46c652
+  checksum: sha256-v2:413d9fe43c089eb340393db2bdf4ffa31322aeca4bbc6d8d1809ff6c63916a1e
+grant:
+  version: 0.31.3
+  commit: 10e5c8157d77790ec0f3c87bbfb1fc305b233878
+  tree: cde529b330dc3e46a160820140db8a14461fb44b
+  checksum: sha256-v2:b4909f9b3d34c3c164406468ed6ef4239de5e5a207e50b1533fb63ef9c9fe9c5
+asset_pipeline:
+  version: 0.44.1
+  commit: 7f4e2659ed8a1a75aed34e56b2f7b2c7b18f220b
+  tree: 6ec29c5c346408940541593f8967d6408ea50f1b
+  checksum: sha256-v2:a6c295be76d18a5e7f47db9938b41c2f387b6d29edafeffc6f1a0e62720da2ee
+mysql:
+  version: 0.21.1
+  commit: a7f8bf8ca865783a8a8faa7c207ab5a13a2d09ee
+  tree: 437096c9f9328271ab1a1f6046fa97c66e0f6140
+  checksum: sha256-v2:4179737803b56492a8416b1d890eee308929e38895ccbbae83b41e43d2c66e6d
+beryl:
+  version: 0.2.10
+  commit: 9a21a4b6ec97c81e07bc89ec1089742b19578eb5
+  tree: 95187b723dab7cd67823a5ddb38dd6919933370c
+  checksum: sha256-v2:f7edf663b1b7dc537e60662ff7aa039b1186d636ae974696dd90523a435b11ad
+mica:
+  version: 0.10.4
+  commit: 90b9e0bcdfc4eb0fb30150ad1ae925ea7f2228da
+  tree: 4daa840e610ab811a8a9898ca529d04d02994a9b
+  checksum: sha256-v2:a922131864a4d31cd6f53b95ece069729b8eef804b93838a55859c7911222409
