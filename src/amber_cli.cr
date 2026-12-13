@@ -43,7 +43,7 @@ end
 Log.builder.bind "*", :info, backend
 
 module AmberCLI
-  VERSION = "2.0.25"
+  VERSION = "2.0.26"
 
   def self.run(args = ARGV)
     if args.empty?
@@ -65,31 +65,31 @@ module AmberCLI
 
   private def self.show_help
     puts <<-HELP
-    Amber CLI v#{VERSION} - Crystal web framework tool
+      Amber CLI v#{VERSION} - Crystal web framework tool
 
-    Usage: amber <command> [options]
+      Usage: amber <command> [options]
 
-    Available commands:
-      new (n)         Create a new Amber V2 application
-      generate (g)    Generate models, controllers, scaffolds, jobs, mailers, schemas, channels
-      database (db)   Database operations and migrations
-      assets          Build or verify fingerprinted static assets
-      routes (r)      Display application routes
-      watch (w)       Start development server with file watching
-      build (b)       Build the release binary (--target-tier for a known deploy CPU)
-      encrypt (e)     Encrypt/decrypt environment files
-      exec (x)        Execute Crystal code in application context
-      plugin (pl)     Generate application plugins
-      pipelines       Show application pipelines and plugs
-      setup:lsp (lsp) Set up Amber LSP for Claude Code integration
-      setup:agent (agent) Set up Claude Code and Codex feedback hooks
-      doctor          Check Amber agent setup and trust
+      Available commands:
+        new (n)         Create a new Amber V2 application
+        generate (g)    Generate models, controllers, scaffolds, jobs, mailers, schemas, channels
+        database (db)   Database operations and migrations
+        assets          Build or verify fingerprinted static assets
+        routes (r)      Display application routes
+        watch (w)       Start development server with file watching
+        build (b)       Build the release binary (--target-tier for a known deploy CPU)
+        encrypt (e)     Encrypt/decrypt environment files
+        exec (x)        Execute Crystal code in application context
+        plugin (pl)     Generate application plugins
+        pipelines       Show application pipelines and plugs
+        setup:lsp (lsp) Set up Amber LSP for Claude Code integration
+        setup:agent (agent) Set up Claude Code and Codex feedback hooks
+        doctor          Check Amber agent setup and trust
 
-    Options:
-      --version, -v   Show version number
+      Options:
+        --version, -v   Show version number
 
-    Use 'amber <command> --help' for more information about a command.
-    HELP
+      Use 'amber <command> --help' for more information about a command.
+      HELP
   end
 end
 
