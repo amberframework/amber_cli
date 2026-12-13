@@ -91,27 +91,33 @@ grep -F 'image_tag("images/amber-crystal.svg"' src/amber_cli/templates/app/src/v
 grep -F '/public/assets/' src/amber_cli/templates/app/.gitignore.ecr
 # Homebrew 7 loads formulae from non-official taps only after they are trusted,
 # and the install uses reviewed tap commits, so each install guide taps both
-# taps, trusts the three formulae, pins both taps, then installs, in that order.
+# taps, trusts the three formulae, fetches and pins both taps, then installs, in
+# that order, with the pin and install steps chained by && so a failed fetch or
+# checkout stops the install.
 require_ordered_lines() {
   local doc="$1"
   shift
-  local after=0 found wanted
-  for wanted in "$@"; do
-    found="$({ grep -n -F -x -- "$wanted" "$doc" || true; } | awk -F: -v after="$after" '$1 > after { print $1; exit }')"
-    if [ -z "$found" ]; then
-      echo "$doc is missing this Homebrew install line, or has it out of order: $wanted" >&2
-      exit 1
-    fi
-    after="$found"
-  done
+  local missing
+  # Compares each line with its leading indentation removed, so a continued
+  # command inside a code block still counts as one whole line.
+  missing="$(printf '%s\n' "$@" | awk '
+    NR == FNR { wanted[++count] = $0; next }
+    { line = $0; sub(/^[ \t]+/, "", line); if (found < count && line == wanted[found + 1]) found++ }
+    END { if (found < count) print wanted[found + 1] }' - "$doc")"
+  if [ -n "$missing" ]; then
+    echo "$doc is missing this Homebrew install line, or has it out of order: $missing" >&2
+    exit 1
+  fi
 }
 for doc in README.md docs/guides/ai-assistants.md; do
   require_ordered_lines "$doc" \
     'brew tap crimson-knight/agent-crystal' \
     'brew tap amberframework/amber_cli' \
     'brew trust --formula crimson-knight/agent-crystal/agent-crystal amberframework/amber_cli/minecart amberframework/amber_cli/amber_cli' \
-    'git -C "$(brew --repo crimson-knight/agent-crystal)" checkout --detach 0f9253ae5b38c046ae06eebb09461812cb59d69a' \
-    'git -C "$(brew --repo amberframework/amber_cli)" checkout --detach 3514efee814ac622976c8e722f364cc6566f9760' \
+    'git -C "$(brew --repo crimson-knight/agent-crystal)" fetch origin &&' \
+    'git -C "$(brew --repo crimson-knight/agent-crystal)" checkout --detach 0f9253ae5b38c046ae06eebb09461812cb59d69a &&' \
+    'git -C "$(brew --repo amberframework/amber_cli)" fetch origin &&' \
+    'git -C "$(brew --repo amberframework/amber_cli)" checkout --detach 3514efee814ac622976c8e722f364cc6566f9760 &&' \
     'HOMEBREW_NO_AUTO_UPDATE=1 brew install amberframework/amber_cli/amber_cli'
 done
 
