@@ -39,15 +39,29 @@ Minecart, and the native libraries used by the default web app.
 
 ### Homebrew on macOS or Linux
 
-Run `brew trust --tap amberframework/amber_cli`, then follow the
-[installation guide](https://amberframework.org/docs/v2/getting-started/installation/)
-to fetch and pin the reviewed tap commit. With that commit checked out, run:
+Tap the compiler and Amber taps, trust the three formulae the install loads,
+pin both taps to their reviewed commits, then install:
 
 ```bash
-HOMEBREW_NO_AUTO_UPDATE=1 brew install amberframework/amber_cli/amber_cli
+brew tap crimson-knight/agent-crystal
+brew tap amberframework/amber_cli
+brew trust --formula crimson-knight/agent-crystal/agent-crystal amberframework/amber_cli/minecart amberframework/amber_cli/amber_cli
+git -C "$(brew --repo crimson-knight/agent-crystal)" fetch origin &&
+  git -C "$(brew --repo crimson-knight/agent-crystal)" checkout --detach 0f9253ae5b38c046ae06eebb09461812cb59d69a &&
+  git -C "$(brew --repo amberframework/amber_cli)" fetch origin &&
+  git -C "$(brew --repo amberframework/amber_cli)" checkout --detach 3514efee814ac622976c8e722f364cc6566f9760 &&
+  HOMEBREW_NO_AUTO_UPDATE=1 brew install amberframework/amber_cli/amber_cli
 amber --version
 minecart --version
 ```
+
+The trust line lets Homebrew load the compiler and Minecart formulae that
+`amber_cli` depends on. The two checkouts pin each tap to the reviewed formula
+commit that the [onboarding guide](docs/ONBOARDING.md) also uses, and
+`HOMEBREW_NO_AUTO_UPDATE=1` keeps Homebrew from moving them before the install.
+The `&&` chain stops before the install if a fetch or checkout fails. The
+reviewed tap commit can trail the newest CLI release; the onboarding guide
+lists the versions it installs.
 
 The single install command brings `amber`, `amber-lsp`, Minecart, Crystal, and
 SQLite/OpenSSL/PostgreSQL/MySQL client libraries. The tap commit fixes formula

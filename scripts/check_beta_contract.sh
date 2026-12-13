@@ -89,8 +89,26 @@ grep -F 'javascript_importmap_tag({"app" => "javascript/app.js"}' src/amber_cli/
 grep -F 'favicon_tag("images/favicon.svg")' src/amber_cli/templates/app/src/views/layouts/application.ecr.ecr
 grep -F 'image_tag("images/amber-crystal.svg"' src/amber_cli/templates/app/src/views/home/index.ecr.ecr
 grep -F '/public/assets/' src/amber_cli/templates/app/.gitignore.ecr
-grep -F 'brew trust --tap amberframework/amber_cli' README.md
-grep -F 'HOMEBREW_NO_AUTO_UPDATE=1 brew install amberframework/amber_cli/amber_cli' README.md
+# Homebrew 7 loads formulae from non-official taps only after they are trusted,
+# and the install uses reviewed tap commits, so each install guide taps both
+# taps, trusts the three formulae, fetches and pins both taps, then installs, in
+# that order, with the pin and install steps chained by && so a failed fetch or
+# checkout stops the install.
+# require_ordered_lines comes from scripts/ordered_lines.sh; run its boundary
+# cases first so a broken matcher cannot pass the docs.
+"$(dirname "$0")/ordered_lines_test.sh"
+. "$(dirname "$0")/ordered_lines.sh"
+for doc in README.md docs/guides/ai-assistants.md; do
+  require_ordered_lines "$doc" \
+    'brew tap crimson-knight/agent-crystal' \
+    'brew tap amberframework/amber_cli' \
+    'brew trust --formula crimson-knight/agent-crystal/agent-crystal amberframework/amber_cli/minecart amberframework/amber_cli/amber_cli' \
+    'git -C "$(brew --repo crimson-knight/agent-crystal)" fetch origin &&' \
+    'git -C "$(brew --repo crimson-knight/agent-crystal)" checkout --detach 0f9253ae5b38c046ae06eebb09461812cb59d69a &&' \
+    'git -C "$(brew --repo amberframework/amber_cli)" fetch origin &&' \
+    'git -C "$(brew --repo amberframework/amber_cli)" checkout --detach 3514efee814ac622976c8e722f364cc6566f9760 &&' \
+    'HOMEBREW_NO_AUTO_UPDATE=1 brew install amberframework/amber_cli/amber_cli'
+done
 
 files=(
   README.md
