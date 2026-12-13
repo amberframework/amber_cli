@@ -94,21 +94,10 @@ grep -F '/public/assets/' src/amber_cli/templates/app/.gitignore.ecr
 # taps, trusts the three formulae, fetches and pins both taps, then installs, in
 # that order, with the pin and install steps chained by && so a failed fetch or
 # checkout stops the install.
-require_ordered_lines() {
-  local doc="$1"
-  shift
-  local missing
-  # Compares each line with its leading indentation removed, so a continued
-  # command inside a code block still counts as one whole line.
-  missing="$(printf '%s\n' "$@" | awk '
-    NR == FNR { wanted[++count] = $0; next }
-    { line = $0; sub(/^[ \t]+/, "", line); if (found < count && line == wanted[found + 1]) found++ }
-    END { if (found < count) print wanted[found + 1] }' - "$doc")"
-  if [ -n "$missing" ]; then
-    echo "$doc is missing this Homebrew install line, or has it out of order: $missing" >&2
-    exit 1
-  fi
-}
+# require_ordered_lines comes from scripts/ordered_lines.sh; run its boundary
+# cases first so a broken matcher cannot pass the docs.
+"$(dirname "$0")/ordered_lines_test.sh"
+. "$(dirname "$0")/ordered_lines.sh"
 for doc in README.md docs/guides/ai-assistants.md; do
   require_ordered_lines "$doc" \
     'brew tap crimson-knight/agent-crystal' \
