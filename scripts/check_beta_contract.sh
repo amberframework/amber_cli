@@ -89,7 +89,11 @@ grep -F 'javascript_importmap_tag({"app" => "javascript/app.js"}' src/amber_cli/
 grep -F 'favicon_tag("images/favicon.svg")' src/amber_cli/templates/app/src/views/layouts/application.ecr.ecr
 grep -F 'image_tag("images/amber-crystal.svg"' src/amber_cli/templates/app/src/views/home/index.ecr.ecr
 grep -F '/public/assets/' src/amber_cli/templates/app/.gitignore.ecr
-grep -F 'brew trust --tap amberframework/amber_cli' README.md
+for doc in README.md docs/guides/ai-assistants.md; do
+  grep -F 'brew tap crimson-knight/agent-crystal' "$doc"
+  grep -F 'brew tap amberframework/amber_cli' "$doc"
+  grep -F 'brew trust --formula crimson-knight/agent-crystal/agent-crystal amberframework/amber_cli/minecart amberframework/amber_cli/amber_cli' "$doc"
+done
 grep -F 'HOMEBREW_NO_AUTO_UPDATE=1 brew install amberframework/amber_cli/amber_cli' README.md
 
 files=(

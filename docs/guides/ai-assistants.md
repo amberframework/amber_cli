@@ -21,6 +21,9 @@ Both work in any Crystal project. You do not need an Amber app.
 ## Install
 
 ```bash
+brew tap crimson-knight/agent-crystal
+brew tap amberframework/amber_cli
+brew trust --formula crimson-knight/agent-crystal/agent-crystal amberframework/amber_cli/minecart amberframework/amber_cli/amber_cli
 HOMEBREW_NO_AUTO_UPDATE=1 brew install amberframework/amber_cli/amber_cli
 amber --version
 amber-lsp --version
@@ -28,7 +31,8 @@ amber-lsp --version
 
 Homebrew installs `amber`, `amber-lsp`, the checksum file that the hooks
 verify `amber-lsp` against, the bundled Crystal API card, Crystal, and
-Minecart. See the [README](../../README.md#install) for the tap trust step and
+Minecart. The trust line lets Homebrew load the compiler and Minecart
+formulae that `amber_cli` depends on. See the [README](../../README.md#install)
 for direct release archives.
 
 `amber-lsp` uses `crystal-alpha` when it is installed and stock `crystal`

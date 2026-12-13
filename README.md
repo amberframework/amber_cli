@@ -39,15 +39,22 @@ Minecart, and the native libraries used by the default web app.
 
 ### Homebrew on macOS or Linux
 
-Run `brew trust --tap amberframework/amber_cli`, then follow the
-[installation guide](https://amberframework.org/docs/v2/getting-started/installation/)
-to fetch and pin the reviewed tap commit. With that commit checked out, run:
+Tap the compiler and Amber taps, trust the three formulae the install loads,
+then install:
 
 ```bash
+brew tap crimson-knight/agent-crystal
+brew tap amberframework/amber_cli
+brew trust --formula crimson-knight/agent-crystal/agent-crystal amberframework/amber_cli/minecart amberframework/amber_cli/amber_cli
 HOMEBREW_NO_AUTO_UPDATE=1 brew install amberframework/amber_cli/amber_cli
 amber --version
 minecart --version
 ```
+
+The trust line lets Homebrew load the compiler and Minecart formulae that
+`amber_cli` depends on. To install from the reviewed tap commits rather than
+the tips of the taps, check them out before the install line as the
+[onboarding guide](docs/ONBOARDING.md) shows.
 
 The single install command brings `amber`, `amber-lsp`, Minecart, Crystal, and
 SQLite/OpenSSL/PostgreSQL/MySQL client libraries. The tap commit fixes formula
