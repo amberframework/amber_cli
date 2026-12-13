@@ -72,6 +72,19 @@ guides listed in [`scripts/version_references.yml`](scripts/version_references.y
 CI runs `ruby scripts/version_references.rb check` on every pull request. Update
 `docs/ONBOARDING.md` by hand; the script leaves it out.
 
+To move the releases `amber new` pins (Amber, Grant, asset_pipeline,
+crystal-mysql, and the Beryl and Mica Amber brings in), change only their
+`tag:` in [`scripts/pinned_releases.yml`](scripts/pinned_releases.yml), then run:
+
+```bash
+ruby scripts/pinned_releases.rb write
+```
+
+It resolves each commit and tree with git and each checksum with `minecart lock`,
+records them in `scripts/pinned_releases.lock.yml`, and rewrites the files the
+source lists. CI runs `ruby scripts/pinned_releases.rb check`; `verify` resolves
+the tags again and compares without writing.
+
 ### 2. Run the local release build
 
 From the CLI repo:

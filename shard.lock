@@ -7,8 +7,8 @@ shards:
 
   asset_pipeline:
     git: https://github.com/amberframework/asset_pipeline.git
-    version: 0.42.1+git.commit.86e3170302421fbb0d9f91a0f570f6940079cb49
-    checksum: git-tree:70e7063d101374e3de187c74db30aeef2c3a098b
+    version: 0.44.1+git.commit.7f4e2659ed8a1a75aed34e56b2f7b2c7b18f220b
+    checksum: git-tree:6ec29c5c346408940541593f8967d6408ea50f1b
 
   backtracer:
     git: https://github.com/sija/backtracer.cr.git
@@ -37,13 +37,13 @@ shards:
 
   grant:
     git: https://github.com/crimson-knight/grant.git
-    version: 0.31.2+git.commit.4f8363ecfa22504dafa618554ec7b0a61ce9a5a3
-    checksum: git-tree:2dc37db7d925b99085b3c892ed1a87c0d3641529
+    version: 0.31.3+git.commit.10e5c8157d77790ec0f3c87bbfb1fc305b233878
+    checksum: git-tree:cde529b330dc3e46a160820140db8a14461fb44b
 
   mica:
     git: https://github.com/amberframework/mica.git
-    version: 0.10.3
-    checksum: git-tree:fb6967c7951d876da257b79cf7dbaebaab362af1
+    version: 0.10.4
+    checksum: git-tree:4daa840e610ab811a8a9898ca529d04d02994a9b
 
   mysql:
     git: https://github.com/crimson-knight/crystal-mysql.git
