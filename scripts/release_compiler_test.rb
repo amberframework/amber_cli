@@ -1,0 +1,92 @@
+# frozen_string_literal: true
+
+require "fileutils"
+require "minitest/autorun"
+require "open3"
+require "tmpdir"
+require "yaml"
+
+class ReleaseCompilerTest < Minitest::Test
+  VERSION = "1.22.3-incremental-11"
+  TAP = "bdd8c299845d12081905f70615ce25641568e656"
+  ROOT = File.expand_path("..", __dir__)
+
+  def setup
+    @dir = Dir.mktmpdir
+    FileUtils.mkdir_p(File.join(@dir, "scripts"))
+    %w[build_release.sh build_release_binaries.sh].each do |name|
+      FileUtils.cp(File.join(ROOT, "scripts", name), File.join(@dir, "scripts"))
+    end
+    File.write(File.join(@dir, "shard.yml"), "version: fixture\n")
+    File.write(File.join(@dir, "shard.lock"), "fixture\n")
+    # Only the fixture files and output directory live in this private worktree.
+    File.write(File.join(@dir, ".gitignore"), "*\n")
+    _out, status = Open3.capture2e("git", "init", "-q", chdir: @dir)
+    assert status.success?
+    %w[crystal-alpha minecart].each do |name|
+      path = File.join(@dir, name)
+      File.write(path, "#!/bin/sh\nexit 99\n")
+      File.chmod(0755, path)
+    end
+  end
+
+  def teardown
+    FileUtils.remove_entry(@dir)
+  end
+
+  def run_release(script, input)
+    env = {"COMPILER_VERSION" => input, "PATH" => "#{@dir}:#{ENV.fetch('PATH')}"}
+    Open3.capture3(env, "bash", "scripts/#{script}", "fixture", chdir: @dir)
+  end
+
+  def each_version
+    [[nil, VERSION], ["", VERSION], ["1.22.3-incremental-10", "1.22.3-incremental-10"]].each do |input, expected|
+      yield input, expected
+    end
+  end
+
+  def test_outer_script_exports_its_own_selection
+    # Observe the value before the inner script can supply its own default.
+    File.write(File.join(@dir, "scripts/build_release_binaries.sh"), <<~'SH')
+      echo "selected=$COMPILER_VERSION" >&2
+      exit 17
+    SH
+    each_version do |input, expected|
+      _, err, status = run_release("build_release.sh", input)
+      assert_equal 17, status.exitstatus
+      assert_equal "selected=#{expected}\n", err
+    end
+  end
+
+  def test_both_entry_points_refuse_a_wrong_keg
+    wrapper = File.realpath(File.join(@dir, "crystal-alpha"))
+    each_version do |input, expected|
+      %w[build_release.sh build_release_binaries.sh].each do |script|
+        _, err, status = run_release(script, input)
+        assert_equal 1, status.exitstatus
+        assert_equal "crystal-alpha resolves to #{wrapper}, not the agent-crystal #{expected} keg\n", err
+      end
+    end
+  end
+
+  def test_workflow_defaults_and_explicit_overrides
+    release = YAML.load_file(File.join(ROOT, ".github/workflows/release.yml"))
+    vision = YAML.load_file(File.join(ROOT, ".github/workflows/vision-gate.yml"))
+    inputs = (vision["on"] || vision[true]).fetch("workflow_dispatch").fetch("inputs")
+    {"COMPILER_VERSION" => VERSION, "TAP_COMMIT" => TAP}.each do |key, expected|
+      assert_equal expected, release.fetch("env").fetch(key)
+      assert_equal expected, inputs.fetch(key.downcase).fetch("default")
+      # Accept the simple GitHub Actions string fallback used by these two inputs.
+      expression = vision.fetch("env").fetch(key)
+      match = /\A\$\{\{ inputs\.(\w+) \|\| '([^']+)' \}\}\z/.match(expression)
+      refute_nil match, expression
+      assert_equal key.downcase, match[1]
+      override = key == "TAP_COMMIT" ? "a" * 40 : "1.22.3-incremental-10"
+      [nil, "", override].each do |provided|
+        selected = provided.to_s.empty? ? match[2] : provided
+        assert_equal provided == override ? override : expected, selected
+      end
+    end
+    assert_equal "4ce433bb47c855afa7a660e4e5f48b9ff5b4bc4e", vision.fetch("env").fetch("AMBER_CLI_TAP_COMMIT")
+  end
+end

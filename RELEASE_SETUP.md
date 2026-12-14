@@ -216,8 +216,10 @@ release recipe moved to the released crystal-alpha, so its archive `amber`
 fails the tool check on every platform. The first release built by the current
 `release.yml` is the first that can pass. On Linux, the `crystal-alpha` wrapper
 of agent-crystal 1.22.3-incremental-8 before formula revision 2 exported
-`LD_RUN_PATH`, so apps carried a RUNPATH into Homebrew; revision 2
-(crimson-knight/homebrew-agent-crystal#44) writes none, and the gate pins it.
+`LD_RUN_PATH`, so apps carried a RUNPATH into Homebrew. Revision 2
+(crimson-knight/homebrew-agent-crystal#44) removed that export. The current
+wrapper supplies `CRYSTAL_PATH` only. The release script clears any inherited
+`LD_RUN_PATH` and checks the binaries for embedded library search paths.
 `compiler_version` is the installed package version, which carries the formula
 revision (`1.22.3-incremental-8_2`).
 
@@ -225,8 +227,8 @@ Dispatch it against a new compiler release before adopting it:
 
 ```bash
 gh workflow run vision-gate.yml -R amberframework/amber_cli \
-  -f compiler_version=1.22.3-incremental-10 \
-  -f tap_commit=<40-hex crimson-knight/homebrew-agent-crystal commit>
+  -f compiler_version=1.22.3-incremental-11 \
+  -f tap_commit=bdd8c299845d12081905f70615ce25641568e656
 ```
 
 For a new CLI release, add `-f cli_tag=vX.Y.Z -f sha256_darwin_arm64=...

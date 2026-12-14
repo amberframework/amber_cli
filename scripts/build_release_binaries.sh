@@ -9,20 +9,18 @@
 #     library brings in no C library beyond the OS layer;
 #   - each binary targets its architecture's baseline CPU (crystal-alpha tunes code
 #     for the build machine unless told otherwise), as the Homebrew bottles do;
-#   - on Linux the crystal-alpha wrapper exports LD_RUN_PATH with the Homebrew
-#     library directories, which the linker writes into the binary as RUNPATH. A
-#     release binary must load libc from the system, even on a machine that has
-#     Homebrew, so Linux builds call the compiler behind the wrapper with the
-#     wrapper's CRYSTAL_PATH and no LD_RUN_PATH.
+#   - early Linux wrappers exported Homebrew directories in LD_RUN_PATH.
+#     The current wrapper supplies CRYSTAL_PATH only. Keep that source path
+#     and clear any inherited LD_RUN_PATH so release binaries use system libc.
 #
 # Requires crystal-alpha (agent-crystal COMPILER_VERSION, default
-# 1.22.3-incremental-10) and minecart (MINECART, default `minecart` on PATH).
+# 1.22.3-incremental-11) and minecart (MINECART, default `minecart` on PATH).
 #
 # usage: build_release_binaries.sh OUTPUT_DIR
 set -euo pipefail
 
 output_dir="${1:?usage: build_release_binaries.sh OUTPUT_DIR}"
-compiler_version="${COMPILER_VERSION:-1.22.3-incremental-10}"
+compiler_version="${COMPILER_VERSION:-1.22.3-incremental-11}"
 minecart="${MINECART:-minecart}"
 mkdir -p "$output_dir"
 
