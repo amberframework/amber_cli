@@ -59,9 +59,10 @@ jobs:
             ^spec/native/
             ^spec/generators/native_app_spec\.cr$
             ^spec/commands/build_command_spec\.cr$
-            ^scripts/(smoke_generated_native_macos|check_generated_app_linkage|check_generated_game_production_boot|install_pinned_crystal|install_pinned_minecart|homebrew_pinned|build_release|build_release_binaries)\.sh$
+            ^scripts/(smoke_generated_native_macos|smoke_generated_web|check_beta_contract|check_generated_app_linkage|check_generated_game_production_boot|install_pinned_crystal|install_pinned_minecart|homebrew_pinned|build_release|build_release_binaries)\.sh$
             ^scripts/linkage/
-        run: echo "run=$( [ "$(bash scripts/ci_macos_decision.sh)" = run ] && echo true || echo false )" >> "$GITHUB_OUTPUT"
+        # Only an exact `skip` skips macOS; empty or failed output runs it.
+        run: if [ "$(bash scripts/ci_macos_decision.sh)" = skip ]; then echo run=false; else echo run=true; fi >> "$GITHUB_OUTPUT"
 
   # The one check to require for macOS: it passes when every macOS job passed
   # or was skipped by the decision.

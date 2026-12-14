@@ -31,7 +31,7 @@ export MACOS_PATHS='^\.github/workflows/
 ^spec/native/
 ^spec/generators/native_app_spec\.cr$
 ^spec/commands/build_command_spec\.cr$
-^scripts/(smoke_generated_native_macos|check_generated_app_linkage|check_generated_game_production_boot|install_pinned_crystal|install_pinned_minecart|homebrew_pinned|build_release|build_release_binaries)\.sh$
+^scripts/(smoke_generated_native_macos|smoke_generated_web|check_beta_contract|check_generated_app_linkage|check_generated_game_production_boot|install_pinned_crystal|install_pinned_minecart|homebrew_pinned|build_release|build_release_binaries)\.sh$
 ^scripts/linkage/'
 failures=0
 check() { # name expected [env assignments...] -- with HEAD_SHA set by caller
@@ -94,6 +94,9 @@ touches "native spec" run spec/native/capability_manifest_spec.cr
 touches "native app spec" run spec/generators/native_app_spec.cr
 touches "build command spec" run spec/commands/build_command_spec.cr
 touches "native smoke script" run scripts/smoke_generated_native_macos.sh
+touches "web smoke script build-macos runs" run scripts/smoke_generated_web.sh
+touches "beta contract script test-macos runs" run scripts/check_beta_contract.sh
+touches "regex script only Linux runs" skip scripts/check_regex_on_mica.sh
 touches "linkage script" run scripts/check_generated_app_linkage.sh
 touches "game boot script" run scripts/check_generated_game_production_boot.sh
 touches "pinned crystal script" run scripts/install_pinned_crystal.sh
