@@ -225,8 +225,8 @@ Dispatch it against a new compiler release before adopting it:
 
 ```bash
 gh workflow run vision-gate.yml -R amberframework/amber_cli \
-  -f compiler_version=1.22.3-incremental-10 \
-  -f tap_commit=<40-hex crimson-knight/homebrew-agent-crystal commit>
+  -f compiler_version=1.22.3-incremental-11 \
+  -f tap_commit=bdd8c299845d12081905f70615ce25641568e656
 ```
 
 For a new CLI release, add `-f cli_tag=vX.Y.Z -f sha256_darwin_arm64=...
