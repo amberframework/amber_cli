@@ -2,6 +2,7 @@
 # Tests scripts/ci_macos_decision.sh against fixture histories.
 set -euo pipefail
 script="$(cd "$(dirname "$0")" && pwd)/ci_macos_decision.sh"
+root="$(cd "$(dirname "$0")/.." && pwd)"
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -75,6 +76,24 @@ check "push to release branch" run EVENT_NAME=push REF=refs/heads/release/2.0
 check "push to default branch" skip EVENT_NAME=push REF=refs/heads/main
 check "unknown event" run EVENT_NAME=merge_group
 check "no event" run EVENT_NAME=
+check "push with no REF" run EVENT_NAME=push REF=
+check "push with a ref outside refs/" run EVENT_NAME=push REF=main
+branch libc-call; printf 'module App\n  PID = LibC.getpid\nend\n' > src/app/plain.cr; h="$(commit libc)"; pr "LibC call added" run "$h"
+branch fun-added; printf 'fun app_callback(value : Int32) : Int32\n  value\nend\n' > src/app/callback.cr; h="$(commit fun)"; pr "top-level fun added" run "$h"
+
+# A changed file whose blob cannot be read runs macOS: a partial clone
+# (as CI checks out with filter: blob:none) whose remote is gone.
+branch unreadable; printf '# note\n' >> src/app/plain.cr; h="$(commit unreadable)"
+pr "plain change, blob readable" skip "$h"
+remote="$(mktemp -d)"
+git clone -q --bare "$work" "$remote/origin.git"
+git -C "$remote/origin.git" config uploadpack.allowFilter true
+git clone -q --filter=blob:none --no-checkout "file://$remote/origin.git" "$remote/partial"
+rm -rf "$remote/origin.git"
+cd "$remote/partial"
+pr "plain change, blob unreadable" run "$h"
+cd "$work"
+rm -rf "$remote"
 
 # amber_cli's platform paths: the native and game generators, their templates,
 # CPU target tiers, the native specs, and the scripts the macOS jobs run.
@@ -118,6 +137,8 @@ for workflow in ci build; do
   if [ "$(printf '%s\n' "$listed" | sed '/^[[:space:]]*$/d')" = "$MACOS_PATHS" ]; then echo "ok   $workflow.yml carries the tested MACOS_PATHS"
   else echo "FAIL $workflow.yml MACOS_PATHS differs from the tested list"; failures=$((failures + 1)); fi
 done
+
+ruby "$root/scripts/ci_macos_workflow_check.rb" check "$root/.github/workflows/ci.yml" "$root/.github/workflows/build.yml" || failures=$((failures + 1))
 
 [ "$failures" -eq 0 ] || { echo "$failures failing case(s)"; exit 1; }
 echo "all cases pass"
