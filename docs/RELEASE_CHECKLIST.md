@@ -11,7 +11,8 @@ Homebrew formula pins Amber and Minecart source archives and checksums.
 
 ## 2. CLI release
 
-1. Confirm `shard.yml` and `AmberCLI::VERSION` both say `2.0.27`.
+1. Confirm `shard.yml` and `AmberCLI::VERSION` both say `2.0.27`, committed on
+   `release/X.Y.Z` or merged to `main`: that commit is the release commit.
 2. Generate a web app and verify it pins the framework prerelease.
 3. Verify the generated app pins the reviewed Asset Pipeline release exactly,
    has a Minecart SHA-256 checksum for every dependency, and has assistant
@@ -27,12 +28,22 @@ Homebrew formula pins Amber and Minecart source archives and checksums.
 7. Confirm the Windows x86-64 generated app passes its full CI smoke, including
    launch and asset probes. This is a generated-app release gate, with no
    Windows archive yet.
-8. Confirm the CI job "Generated game build, 3-minute playtest, budget
-   (hosted)" is green on the release commit: `amber new my_game --type game`
+8. Run the macOS workflows manually on the release commit
+   (`gh workflow run ci.yml -R amberframework/amber_cli --ref <release branch or commit's branch>`
+   and `gh workflow run build.yml -R amberframework/amber_cli --ref <release branch or commit's branch>`,
+   or Actions > CI and Build and Test > Run workflow) and wait for every macOS
+   job to pass. Pull requests and default-branch pushes skip macOS until our
+   own macOS test VMs take over. A manual run tests the branch head, so confirm
+   each run's commit (`gh run list -R amberframework/amber_cli -w <file> -L 1 --json headSha`)
+   is the release commit. If the commit changes, run them again. The Vision
+   gate runs its macOS target on `release: published` (section 5).
+9. Confirm the CI job "Generated game build, 3-minute playtest, budget
+   (hosted)" is green in that run on the release commit: `amber new my_game --type game`
    builds, runs its specs, and plays 3 minutes headless within the kit budget.
-9. Tag `v2.0.27`, publish the release, and wait for the binary and source
-   archives and checksum files to upload. Compare the published source archive
-   hash with the reviewed Homebrew formula before pushing the tap.
+10. Tag `v2.0.27`, publish the release, and wait for the binary and source
+    archives and checksum files to upload. Tag only the commit whose macOS run
+    passed in step 8. Compare the published source archive hash with the
+    reviewed Homebrew formula before pushing the tap.
 
 ## 3. Homebrew
 
