@@ -36,8 +36,15 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           REF: ${{ github.ref }}
-        # Only an exact `skip` skips macOS; empty or failed output runs it.
-        run: if [ "$(bash scripts/ci_macos_decision.sh)" = skip ]; then echo run=false; else echo run=true; fi >> "$GITHUB_OUTPUT"
+        # Only `run` or `skip` is accepted; anything else fails this job, and a
+        # failed decision runs macOS only on a release event.
+        run: |
+          decision="$(bash scripts/ci_macos_decision.sh)"
+          case "$decision" in
+            run) echo run=true >> "$GITHUB_OUTPUT" ;;
+            skip) echo run=false >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::unexpected macOS decision: $decision"; exit 1 ;;
+          esac
 
   # The one check to require for macOS: it passes when every macOS job passed
   # or was skipped by the decision.
@@ -178,7 +185,7 @@ jobs:
     name: Build ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
     needs: macos-decision
-    if: ${{ !cancelled() && (needs.macos-decision.result != 'success' || needs.macos-decision.outputs.run == 'true') }}
+    if: ${{ !cancelled() && (needs.macos-decision.outputs.run == 'true' || needs.macos-decision.result != 'success' && (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') || startsWith(github.ref, 'refs/heads/release/'))) }}
     
     strategy:
       fail-fast: false

@@ -36,8 +36,15 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           REF: ${{ github.ref }}
-        # Only an exact `skip` skips macOS; empty or failed output runs it.
-        run: if [ "$(bash scripts/ci_macos_decision.sh)" = skip ]; then echo run=false; else echo run=true; fi >> "$GITHUB_OUTPUT"
+        # Only `run` or `skip` is accepted; anything else fails this job, and a
+        # failed decision runs macOS only on a release event.
+        run: |
+          decision="$(bash scripts/ci_macos_decision.sh)"
+          case "$decision" in
+            run) echo run=true >> "$GITHUB_OUTPUT" ;;
+            skip) echo run=false >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::unexpected macOS decision: $decision"; exit 1 ;;
+          esac
 
   # The one check to require for macOS: it passes when every macOS job passed
   # or was skipped by the decision.
@@ -183,7 +190,7 @@ jobs:
   test-macos:
     runs-on: ${{ matrix.os }}
     needs: macos-decision
-    if: ${{ !cancelled() && (needs.macos-decision.result != 'success' || needs.macos-decision.outputs.run == 'true') }}
+    if: ${{ !cancelled() && (needs.macos-decision.outputs.run == 'true' || needs.macos-decision.result != 'success' && (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') || startsWith(github.ref, 'refs/heads/release/'))) }}
     strategy:
       fail-fast: false
       matrix:
@@ -359,7 +366,7 @@ jobs:
 
     name: Platform-specific tests on ${{ matrix.os }}
     needs: [macos-decision, test, test-macos]
-    if: ${{ !cancelled() && needs.test.result == 'success' && needs.test-macos.result == 'success' && (needs.macos-decision.result != 'success' || needs.macos-decision.outputs.run == 'true') }}
+    if: ${{ !cancelled() && needs.test.result == 'success' && needs.test-macos.result == 'success' && (needs.macos-decision.outputs.run == 'true' || needs.macos-decision.result != 'success' && (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') || startsWith(github.ref, 'refs/heads/release/'))) }}
 
     steps:
     - name: Checkout code
@@ -505,7 +512,7 @@ jobs:
     name: Generated app links no PCRE2 on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     needs: [macos-decision, test, test-macos]
-    if: ${{ !cancelled() && needs.test.result == 'success' && needs.test-macos.result == 'success' && (needs.macos-decision.result != 'success' || needs.macos-decision.outputs.run == 'true') }}
+    if: ${{ !cancelled() && needs.test.result == 'success' && needs.test-macos.result == 'success' && (needs.macos-decision.outputs.run == 'true' || needs.macos-decision.result != 'success' && (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') || startsWith(github.ref, 'refs/heads/release/'))) }}
     strategy:
       fail-fast: false
       matrix:
@@ -566,7 +573,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 60
     needs: macos-decision
-    if: ${{ !cancelled() && (needs.macos-decision.result != 'success' || needs.macos-decision.outputs.run == 'true') }}
+    if: ${{ !cancelled() && (needs.macos-decision.outputs.run == 'true' || needs.macos-decision.result != 'success' && (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') || startsWith(github.ref, 'refs/heads/release/'))) }}
 
     steps:
     - name: Check out the Amber Game Kit at the generator's pin

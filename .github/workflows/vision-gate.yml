@@ -129,12 +129,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS runs only at release time (tags, release/** branches, manual runs)
-        # until our own macOS test VMs take over. A release event's github.ref is
-        # its tag, so it runs darwin-arm64; a pull request runs the Linux targets.
+        # macOS runs only at release time until our own macOS test VMs take over:
+        # here that is release: published (whose github.ref is its tag) and manual
+        # runs. A pull request runs the Linux targets.
         include: >-
           ${{ fromJSON(format('[{0}{1}]',
-            (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') || startsWith(github.ref, 'refs/heads/release/'))
+            (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/'))
               && '{"target":"darwin-arm64","os":"macos-26","runner_arch":"arm64"},' || '',
             '{"target":"linux-arm64","os":"ubuntu-24.04-arm","runner_arch":"aarch64"},
              {"target":"linux-x86_64","os":"ubuntu-24.04","runner_arch":"x86_64"}')) }}
