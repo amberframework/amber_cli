@@ -2,7 +2,9 @@ name: Build and Test
 
 on:
   push:
-    branches: [ main, develop ]
+    # A push to main or develop skips macOS; a tag or a release/** branch runs it all.
+    branches: [ main, develop, 'release/**' ]
+    tags: [ '**' ]
   pull_request:
     branches: [ main, develop ]
   workflow_dispatch:
@@ -11,7 +13,74 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number > 0 && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.pull_request.number > 0 }}
 
+permissions:
+  contents: read
+
 jobs:
+  # macOS runs on a pull request only when it changes platform-specific code
+  # (scripts/ci_macos_decision.sh prints the rules). A pull request from a fork,
+  # a tag, a release/** branch and a manual run get the full macOS suite.
+  macos-decision:
+    name: Decide whether macOS runs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      - name: Test the macOS decision
+        run: bash scripts/ci_macos_decision_test.sh
+      - name: Decide
+        id: decide
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          BASE_REPO: ${{ github.repository }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # Platform-specific paths (extended regular expressions, one per line). Errs wide.
+          # ci.yml carries the same list; scripts/ci_macos_decision_test.sh checks both.
+          MACOS_PATHS: |
+            ^\.github/workflows/
+            ^scripts/ci_macos_decision
+            ^shard\.(yml|lock)$
+            \.(c|h|m|mm|swift|s|S)$
+            ^\.minecart-policy\.yml$
+            ^src/amber_cli/native/
+            ^src/amber_cli/generators/(native_app|game_app)\.cr$
+            ^src/amber_cli/templates/game/
+            ^src/amber_cli/core/target_tier\.cr$
+            ^src/amber_cli/commands/(new_command|build)\.cr$
+            ^spec/native/
+            ^spec/generators/native_app_spec\.cr$
+            ^spec/commands/build_command_spec\.cr$
+            ^scripts/(smoke_generated_native_macos|smoke_generated_web|check_beta_contract|check_generated_app_linkage|check_generated_game_production_boot|install_pinned_crystal|install_pinned_minecart|homebrew_pinned|build_release|build_release_binaries)\.sh$
+            ^scripts/linkage/
+        # Only an exact `skip` skips macOS; empty or failed output runs it.
+        run: if [ "$(bash scripts/ci_macos_decision.sh)" = skip ]; then echo run=false; else echo run=true; fi >> "$GITHUB_OUTPUT"
+
+  # The one check to require for macOS: it passes when every macOS job passed
+  # or was skipped by the decision.
+  macos:
+    name: macOS
+    needs: [macos-decision, build-macos]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every macOS job passed or was skipped
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          for result in $RESULTS; do
+            case "$result" in success|skipped) ;; *) echo "a macOS job ended $result"; exit 1 ;; esac
+          done
+
   build:
     name: Build ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
@@ -20,9 +89,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # macos-26: generated native apps target macOS 26.0 (MACOS_MIN).
-          - target: darwin-arm64
-            os: macos-26
+          # darwin-arm64 (macos-26) runs in build-macos, gated by macos-decision.
           - target: linux-x86_64
             os: ubuntu-24.04
     
@@ -129,4 +196,124 @@ jobs:
         path: |
           amber
           amber-lsp
-        retention-days: 7 
+        retention-days: 7
+
+  # The build job's darwin-arm64 cell, split out so the Linux cell always runs.
+  build-macos:
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    needs: macos-decision
+    if: ${{ !cancelled() && (needs.macos-decision.result != 'success' || needs.macos-decision.outputs.run == 'true') }}
+    
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # macos-26: generated native apps target macOS 26.0 (MACOS_MIN).
+          - target: darwin-arm64
+            os: macos-26
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+    - name: Refresh apt package index
+      # install-crystal runs apt-get install without an update, so a stale
+      # runner image index 404s on superseded packages.
+      if: runner.os == 'Linux'
+      run: sudo apt-get update
+
+    - name: Install Crystal (Linux)
+      if: matrix.target == 'linux-x86_64'
+      uses: crystal-lang/install-crystal@d8ef131ecec0352ce0e39b81b0a6d95def58fe2f # v1
+      with:
+        crystal: latest
+
+    - name: Install Crystal and OpenSSL (macOS)
+      if: matrix.target == 'darwin-arm64'
+      run: brew install crystal openssl@3
+    
+    - name: Cache shards
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: |
+          ~/.cache/shards
+        key: ${{ runner.os }}-shards-${{ hashFiles('shard.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-shards-
+    
+    - name: Build pinned Minecart
+      run: scripts/install_pinned_minecart.sh
+
+    - name: Install dependencies
+      run: minecart install --frozen --skip-ai-docs
+    
+    - name: Build LSP binary for integration specs
+      run: |
+        mkdir -p bin
+        crystal build src/amber_lsp.cr --no-debug -o bin/amber-lsp
+
+    - name: Run tests
+      run: crystal spec
+    
+    - name: Build binaries (Linux)
+      if: matrix.target == 'linux-x86_64'
+      run: |
+        crystal build src/amber_cli.cr -Dwithout_openssl -o amber --release --static
+        crystal build src/amber_lsp.cr -o amber-lsp --release --static
+
+    - name: Build binaries (macOS)
+      if: matrix.target == 'darwin-arm64'
+      run: |
+        crystal build src/amber_cli.cr -Dwithout_openssl -o amber --release
+        crystal build src/amber_lsp.cr -o amber-lsp --release
+
+    - name: Test binaries
+      run: |
+        ./amber --version
+        ./amber
+        ./amber new --help
+        ./amber-lsp --help
+
+    - name: Reject retired OpenSSL linkage (macOS)
+      if: matrix.target == 'darwin-arm64'
+      run: |
+        otool -L amber
+        otool -L amber-lsp
+        ! otool -L amber amber-lsp | grep -F 'openssl@1.1'
+
+    - name: The CLI links no C SQLite library
+      # amber database runs SQLite migrations on Grant's own engine.
+      run: |
+        if [ "$(uname -s)" = Darwin ]; then otool -L amber; libraries="$(otool -L amber)"; else ldd amber || true; libraries="$(ldd amber 2>&1 || true)"; fi
+        if printf '%s\n' "$libraries" | grep -F libsqlite3; then echo "the CLI links libsqlite3"; exit 1; fi
+        if nm amber | grep ' _\{0,1\}sqlite3_'; then echo "the CLI holds sqlite3_ symbols"; exit 1; fi
+
+    - name: Smoke test generated Amber V2 web app
+      # Exercise the exact published framework emitted by the template.
+      run: scripts/smoke_generated_web.sh ./amber
+
+    - name: Smoke test generated native macOS app
+      # amber new --type native, make setup macos, then bin/<app> must open its
+      # window, then exit 0 on SIGTERM. Built with the command-line tools only.
+      if: matrix.target == 'darwin-arm64'
+      run: |
+        test -x /Library/Developer/CommandLineTools/usr/bin/swiftc || { echo "command-line tools missing on the runner"; exit 1; }
+        export DEVELOPER_DIR=/Library/Developer/CommandLineTools
+        xcrun --find swiftc | grep -q '^/Library/Developer/CommandLineTools/'
+        # The generated Makefile builds with crystal-alpha: install the pinned,
+        # sha256-verified compiler the release workflow uses.
+        CRYSTAL_INSTALL_ROOT="$RUNNER_TEMP/native-smoke-crystal" GITHUB_PATH= scripts/install_pinned_crystal.sh darwin-arm64
+        export PATH="$(dirname "$(find "$RUNNER_TEMP/native-smoke-crystal" -path '*/bin/crystal-alpha' -print -quit)"):$PATH"
+        crystal-alpha --version
+        scripts/smoke_generated_native_macos.sh ./amber
+
+    - name: Upload build artifacts
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+      if: github.event_name == 'workflow_dispatch'
+      with:
+        name: amber-cli-${{ matrix.target }}-build
+        path: |
+          amber
+          amber-lsp
+        retention-days: 7
