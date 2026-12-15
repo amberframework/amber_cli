@@ -33,9 +33,10 @@ Homebrew formula pins Amber and Minecart source archives and checksums.
    and `gh workflow run build.yml -R amberframework/amber_cli --ref <release branch or commit's branch>`,
    or Actions > CI and Build and Test > Run workflow) and wait for every macOS
    job to pass. Pull requests and default-branch pushes skip macOS until our
-   own macOS test VMs take over. A manual run tests the branch head, so confirm
-   each run's commit (`gh run list -R amberframework/amber_cli -w <file> -L 1 --json headSha`)
-   is the release commit. If the commit changes, run them again. The Vision
+   own macOS test VMs take over. A manual run tests the branch head, so list
+   each file's manual run on the release commit's full SHA
+   (`gh run list -R amberframework/amber_cli --workflow <file> -e workflow_dispatch -c <full sha>`)
+   and confirm it passed. If the commit changes, run them again. The Vision
    gate runs its macOS target on `release: published` (section 5).
 9. Confirm the CI job "Generated game build, 3-minute playtest, budget
    (hosted)" is green in that run on the release commit: `amber new my_game --type game`
