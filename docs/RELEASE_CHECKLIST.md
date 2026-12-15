@@ -3,6 +3,16 @@
 Release order matters because generated apps pin a framework version and the
 Homebrew formula pins Amber and Minecart source archives and checksums.
 
+## 0. macOS on the release commit
+
+1. Run the macOS workflows manually on the release commit
+   (`gh workflow run ci.yml -R amberframework/amber_cli --ref <release branch or commit's branch>`
+   and `gh workflow run build.yml -R amberframework/amber_cli --ref <release branch or commit's branch>`,
+   or Actions > CI and Build and Test > Run workflow) and wait for every macOS
+   job to pass before tagging. Pull requests and default-branch pushes skip
+   macOS until our own macOS test VMs take over. The Vision gate runs its
+   macOS target on `release: published` (section 5).
+
 ## 1. Framework prerequisite
 
 1. Confirm the published `v2.0.0-beta.22` prerelease has its source archive and

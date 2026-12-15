@@ -17,9 +17,8 @@ permissions:
   contents: read
 
 jobs:
-  # macOS runs on a pull request only when it changes platform-specific code
-  # (scripts/ci_macos_decision.sh prints the rules). A pull request from a fork,
-  # a tag, a release/** branch and a manual run get the full macOS suite.
+  # macOS runs only at release time (tags, release/** branches, manual runs)
+  # until our own macOS test VMs take over; scripts/ci_macos_decision.sh decides.
   macos-decision:
     name: Decide whether macOS runs
     runs-on: ubuntu-24.04
@@ -30,8 +29,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
-          filter: blob:none
       - name: Test the macOS decision
         run: bash scripts/ci_macos_decision_test.sh
       - name: Decide
@@ -39,28 +36,6 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           REF: ${{ github.ref }}
-          BASE_REPO: ${{ github.repository }}
-          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          # Platform-specific paths (extended regular expressions, one per line). Errs wide.
-          # ci.yml carries the same list; scripts/ci_macos_decision_test.sh checks both.
-          MACOS_PATHS: |
-            ^\.github/workflows/
-            ^scripts/ci_macos_decision
-            ^shard\.(yml|lock)$
-            \.(c|h|m|mm|swift|s|S)$
-            ^\.minecart-policy\.yml$
-            ^src/amber_cli/native/
-            ^src/amber_cli/generators/(native_app|game_app)\.cr$
-            ^src/amber_cli/templates/game/
-            ^src/amber_cli/core/target_tier\.cr$
-            ^src/amber_cli/commands/(new_command|build)\.cr$
-            ^spec/native/
-            ^spec/generators/native_app_spec\.cr$
-            ^spec/commands/build_command_spec\.cr$
-            ^scripts/(smoke_generated_native_macos|smoke_generated_web|check_beta_contract|check_generated_app_linkage|check_generated_game_production_boot|install_pinned_crystal|install_pinned_minecart|homebrew_pinned|build_release|build_release_binaries)\.sh$
-            ^scripts/linkage/
         # Only an exact `skip` skips macOS; empty or failed output runs it.
         run: if [ "$(bash scripts/ci_macos_decision.sh)" = skip ]; then echo run=false; else echo run=true; fi >> "$GITHUB_OUTPUT"
 
