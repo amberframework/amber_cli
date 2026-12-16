@@ -70,12 +70,13 @@ module AmberLSP::Rules::Library::Support
 
     # Reads the code identities of *relative_path*'s methods at the merge base,
     # so a method whose added lines changed only comments is not counted as
-    # changed. Returns nil for an unchanged file, a file new since the merge
-    # base, or one that did not parse there.
-    private def base_method_code_for(relative_path : String) : SetOfMethodCode?
-      return unless @set_of_changed_paths.includes?(relative_path)
-      return unless base_source_code = @changed_lines.base_source_for(relative_path)
-      return unless base_syntax_tree = ParseCrystalSource.new(base_source_code).perform
+    # changed. Returns an empty set for an unchanged file, a file new since the
+    # merge base, or one that did not parse there.
+    private def base_method_code_for(relative_path : String) : SetOfMethodCode
+      set_of_base_method_code = SetOfMethodCode.new
+      return set_of_base_method_code unless @set_of_changed_paths.includes?(relative_path)
+      return set_of_base_method_code unless base_source_code = @changed_lines.base_source_for(relative_path)
+      return set_of_base_method_code unless base_syntax_tree = ParseCrystalSource.new(base_source_code).perform
 
       list_of_base_methods = IndexMethodsFromSource.new(
         base_syntax_tree,
@@ -83,7 +84,8 @@ module AmberLSP::Rules::Library::Support
         base_source_code,
         @changed_lines,
       ).perform
-      list_of_base_methods.map(&.code_identity).to_set
+      list_of_base_methods.each { |base_method| set_of_base_method_code << base_method.code_identity }
+      set_of_base_method_code
     end
 
     private def changed_behavior_method?(method_definition : MethodDefinition) : Bool

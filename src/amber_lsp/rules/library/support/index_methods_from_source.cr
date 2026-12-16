@@ -7,13 +7,13 @@ module AmberLSP::Rules::Library::Support
 
     # Initializes the indexer with source, path, and changed-line information.
     # *set_of_base_method_code* holds the code identities of the file's methods at
-    # the merge base; nil means there is no base file to compare against.
+    # the merge base; it is empty when there is no base file to compare against.
     def initialize(
       @root_node : Crystal::ASTNode,
       @relative_path : String,
       @source_code : String,
       @changed_lines : GitChangedLines,
-      @set_of_base_method_code : SetOfMethodCode? = nil,
+      @set_of_base_method_code : SetOfMethodCode = SetOfMethodCode.new,
     )
       @source_annotations = ReadSourceAnnotations.new(@source_code)
       @list_of_enclosing_type_names = [] of String
@@ -104,9 +104,7 @@ module AmberLSP::Rules::Library::Support
     # An added line inside the method changed only comments or layout when the
     # base file has a method with the same identity and parsed code.
     private def same_code_at_base?(owner_type_name : String, method_node : Crystal::Def) : Bool
-      return false unless set_of_base_method_code = @set_of_base_method_code
-
-      set_of_base_method_code.includes?(MethodDefinition.code_identity_for(owner_type_name, method_node))
+      @set_of_base_method_code.includes?(MethodDefinition.code_identity_for(owner_type_name, method_node))
     end
 
     private def full_type_name(name_path : Crystal::Path) : String
