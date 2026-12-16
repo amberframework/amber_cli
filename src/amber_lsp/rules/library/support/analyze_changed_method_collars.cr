@@ -15,6 +15,7 @@ module AmberLSP::Rules::Library::Support
       @list_of_carried_in_prefixes : ListOfStrings,
     )
       @list_of_target_paths_as_set = @list_of_target_paths.to_set
+      @set_of_changed_paths = @changed_lines.changed_paths.to_set
     end
 
     # Checks changed behavior methods against matching public caller specs.
@@ -60,10 +61,29 @@ module AmberLSP::Rules::Library::Support
           relative_path,
           source_code,
           @changed_lines,
+          base_method_code_for(relative_path),
         ).perform
         list_of_method_definitions.concat(method_definitions)
       end
       list_of_method_definitions
+    end
+
+    # Reads the code identities of *relative_path*'s methods at the merge base,
+    # so a method whose added lines changed only comments is not counted as
+    # changed. Returns nil for an unchanged file, a file new since the merge
+    # base, or one that did not parse there.
+    private def base_method_code_for(relative_path : String) : SetOfMethodCode?
+      return unless @set_of_changed_paths.includes?(relative_path)
+      return unless base_source_code = @changed_lines.base_source_for(relative_path)
+      return unless base_syntax_tree = ParseCrystalSource.new(base_source_code).perform
+
+      list_of_base_methods = IndexMethodsFromSource.new(
+        base_syntax_tree,
+        relative_path,
+        base_source_code,
+        @changed_lines,
+      ).perform
+      list_of_base_methods.map(&.code_identity).to_set
     end
 
     private def changed_behavior_method?(method_definition : MethodDefinition) : Bool
