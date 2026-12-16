@@ -47,9 +47,9 @@ brew tap crimson-knight/agent-crystal
 brew tap amberframework/amber_cli
 brew trust --formula crimson-knight/agent-crystal/agent-crystal amberframework/amber_cli/minecart amberframework/amber_cli/amber_cli
 git -C "$(brew --repo crimson-knight/agent-crystal)" fetch origin &&
-  git -C "$(brew --repo crimson-knight/agent-crystal)" checkout --detach 0f9253ae5b38c046ae06eebb09461812cb59d69a &&
+  git -C "$(brew --repo crimson-knight/agent-crystal)" checkout --detach bdd8c299845d12081905f70615ce25641568e656 &&
   git -C "$(brew --repo amberframework/amber_cli)" fetch origin &&
-  git -C "$(brew --repo amberframework/amber_cli)" checkout --detach 3514efee814ac622976c8e722f364cc6566f9760 &&
+  git -C "$(brew --repo amberframework/amber_cli)" checkout --detach 4ce433bb47c855afa7a660e4e5f48b9ff5b4bc4e &&
   HOMEBREW_NO_AUTO_UPDATE=1 brew install amberframework/amber_cli/amber_cli
 amber --version
 minecart --version
@@ -332,9 +332,9 @@ crystal-alpha tool format --check src spec
 crystal-alpha spec
 ```
 
-Amber CLI follows [Amber's contributor process](.github/CONTRIBUTING.md). Discuss your plan on the issue and link it from your pull request. [Questions and help](.github/SUPPORT.md) go to Discord or Discussions, and [security problems](.github/SECURITY.md) go to private reporting.
+Amber CLI follows [Amber's contributor process](https://github.com/amberframework/amber_cli/blob/main/.github/CONTRIBUTING.md). Discuss your plan on the issue and link it from your pull request. [Questions and help](https://github.com/amberframework/amber_cli/blob/main/.github/SUPPORT.md) go to Discord or Discussions, and [security problems](https://github.com/amberframework/amber_cli/blob/main/.github/SECURITY.md) go to private reporting.
 
-[MIT license](LICENSE)
+[MIT license](https://github.com/amberframework/amber_cli/blob/main/LICENSE)
 
 <p align="center">
 <a href="https://amberframework.org">
