@@ -46,13 +46,12 @@ describe AmberCLI::Database::FindDatabaseClient do
       end
     end
 
-    context "at the boundary: PATH is empty or unset" do
+    context "at the boundary: PATH is empty (the command passes \"\" when PATH is unset)" do
       it "still finds psql in the libpq keg" do
         with_client_folders do |_path_bin, prefix|
           in_keg = place_program(keg_bin(prefix), "psql")
 
           AmberCLI::Database::FindDatabaseClient.new("pg", "", prefix).perform.should eq(in_keg)
-          AmberCLI::Database::FindDatabaseClient.new("pg", nil, prefix).perform.should eq(in_keg)
         end
       end
     end
@@ -122,7 +121,7 @@ describe AmberCLI::Database::FindDatabaseClient do
 
   it "raises ArgumentError for a database type with no client" do
     expect_raises(ArgumentError, %(No database client for database type "oracle")) do
-      AmberCLI::Database::FindDatabaseClient.new("oracle", nil, "/nowhere").perform
+      AmberCLI::Database::FindDatabaseClient.new("oracle", "", "/nowhere").perform
     end
   end
 end

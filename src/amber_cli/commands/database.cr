@@ -151,7 +151,7 @@ module AmberCLI::Commands
       exit! "invalid database configuration", error: true unless type.in?("pg", "mysql", "sqlite")
 
       homebrew_prefix = ENV["HOMEBREW_PREFIX"]?.presence || AmberCLI::Database::FindDatabaseClient::DEFAULT_HOMEBREW_PREFIX
-      AmberCLI::Database::FindDatabaseClient.new(type, ENV["PATH"]?, homebrew_prefix).perform
+      AmberCLI::Database::FindDatabaseClient.new(type, ENV["PATH"]? || "", homebrew_prefix).perform
     rescue error : AmberCLI::Database::DatabaseClientNotFoundError
       exit! error.message.to_s, error: true
     end

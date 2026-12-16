@@ -9,13 +9,14 @@ module AmberCLI::Database
   # database type: `psql` for `"pg"`, `mysql` for `"mysql"`, `sqlite3` for
   # `"sqlite"`.
   #
-  # Each client is looked up on *search_path* (a `PATH`-style list). `psql`
+  # Each client is looked up on *search_path* (a `PATH`-style list; empty
+  # when `PATH` is unset). `psql`
   # is then looked for in Homebrew's libpq keg, `<homebrew_prefix>/opt/libpq/bin`,
   # because Homebrew keeps libpq keg-only, off `PATH`. The caller reads
   # `PATH` and `HOMEBREW_PREFIX` from the environment and passes them in.
   #
   # ```
-  # AmberCLI::Database::FindDatabaseClient.new("pg", ENV["PATH"]?, "/opt/homebrew").perform
+  # AmberCLI::Database::FindDatabaseClient.new("pg", ENV["PATH"]? || "", "/opt/homebrew").perform
   # # => "/opt/homebrew/opt/libpq/bin/psql"
   # ```
   class FindDatabaseClient
@@ -29,10 +30,10 @@ module AmberCLI::Database
     {% end %}
 
     getter database_type : String
-    getter search_path : String?
+    getter search_path : String
     getter homebrew_prefix : String
 
-    def initialize(@database_type : String, @search_path : String?, @homebrew_prefix : String = DEFAULT_HOMEBREW_PREFIX)
+    def initialize(@database_type : String, @search_path : String, @homebrew_prefix : String = DEFAULT_HOMEBREW_PREFIX)
     end
 
     # The absolute path of the client to run. Raises
@@ -56,10 +57,9 @@ module AmberCLI::Database
     end
 
     private def on_search_path(program : String) : String?
-      path = search_path
-      return nil if path.nil? || path.empty?
+      return nil if search_path.empty?
 
-      Process.find_executable(program, path)
+      Process.find_executable(program, search_path)
     end
 
     private def in_libpq_keg : String?
