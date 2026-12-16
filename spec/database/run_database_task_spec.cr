@@ -44,6 +44,21 @@ ensure
   FileUtils.rm_rf(root) if root
 end
 
+# A project whose posts migration carries *posts_version* and whose comments
+# migration carries *comments_version* (none when nil).
+private def with_mixed_length_migrations(posts_version : String, comments_version : String?, &)
+  root = File.join(Dir.tempdir, "amber_db_spec_#{Random::Secure.hex(6)}")
+  migrations_directory = File.join(root, "db", "migrations")
+  Dir.mkdir_p(migrations_directory)
+  File.write(File.join(migrations_directory, "#{posts_version}_create_posts.sql"), CREATE_POSTS_MIGRATION)
+  if comments_version
+    File.write(File.join(migrations_directory, "#{comments_version}_create_comments.sql"), CREATE_COMMENTS_MIGRATION)
+  end
+  yield migrations_directory, "sqlite3:#{File.join(root, "db", "app_development.db")}"
+ensure
+  FileUtils.rm_rf(root) if root
+end
+
 private def run_database_task(action : String, database_url : String, migrations_directory : String,
                               environment : String = "development") : String
   output = IO::Memory.new
@@ -134,6 +149,57 @@ describe AmberCLI::Database::RunDatabaseTask do
         run_database_task("redo", database_url, migrations_directory)
         list_of_tables(database_url).should contain("comments")
         micrate_rows(database_url).last(3).should eq([{COMMENTS_VERSION, 1_i64}, {COMMENTS_VERSION, 0_i64}, {COMMENTS_VERSION, 1_i64}])
+      end
+    end
+
+    context "with a 17-digit migration and a later 14-digit one (amberframework/micrate#82)" do
+      it "runs them in time order, reports the 14-digit version, and rolls it back first" do
+        with_mixed_length_migrations("20220907021800909", "20220908195432") do |migrations_directory, database_url|
+          run_database_task("migrate", database_url, migrations_directory)
+          micrate_rows(database_url).map(&.first).should eq([20220907021800909_i64, 20220908195432_i64])
+          run_database_task("version", database_url, migrations_directory).strip.should eq("20220908195432")
+
+          run_database_task("rollback", database_url, migrations_directory)
+          list_of_tables(database_url).should contain("posts")
+          list_of_tables(database_url).should_not contain("comments")
+          run_database_task("version", database_url, migrations_directory).strip.should eq("20220907021800909")
+        end
+      end
+
+      it "runs a 14-digit migration added after the 17-digit one was applied, and rolls it back first" do
+        with_mixed_length_migrations("20220907021800909", nil) do |migrations_directory, database_url|
+          run_database_task("migrate", database_url, migrations_directory)
+          File.write(File.join(migrations_directory, "20220908195432_create_comments.sql"), CREATE_COMMENTS_MIGRATION)
+
+          run_database_task("migrate", database_url, migrations_directory)
+          list_of_tables(database_url).should contain("comments")
+          run_database_task("version", database_url, migrations_directory).strip.should eq("20220908195432")
+
+          run_database_task("rollback", database_url, migrations_directory)
+          list_of_tables(database_url).should contain("posts")
+          list_of_tables(database_url).should_not contain("comments")
+        end
+      end
+
+      context "at the boundary: the 17-digit version one millisecond after the 14-digit one" do
+        it "runs the 14-digit migration first" do
+          with_mixed_length_migrations("20220908195432001", "20220908195432") do |migrations_directory, database_url|
+            run_database_task("migrate", database_url, migrations_directory)
+            micrate_rows(database_url).map(&.first).should eq([20220908195432_i64, 20220908195432001_i64])
+          end
+        end
+      end
+
+      context "just past the boundary: the 17-digit version names the same moment as the 14-digit one" do
+        it "refuses to migrate and changes nothing" do
+          with_mixed_length_migrations("20220908195432000", "20220908195432") do |migrations_directory, database_url|
+            expect_raises(Grant::Schema::InvalidMigration, /name the same moment/) do
+              run_database_task("migrate", database_url, migrations_directory)
+            end
+            list_of_tables(database_url).should_not contain("posts")
+            list_of_tables(database_url).should_not contain("comments")
+          end
+        end
       end
     end
 
