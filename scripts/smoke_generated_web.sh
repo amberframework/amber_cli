@@ -50,7 +50,7 @@ grep -F "commit: 2947357b8482715459e4fa9b2889c2cd3bc5171a # v2.0.0-beta.22" "$ap
 grep -F "github: crimson-knight/grant" "$app_path/shard.yml"
 grep -F "github: amberframework/asset_pipeline" "$app_path/shard.yml"
 grep -F "commit: 7f4e2659ed8a1a75aed34e56b2f7b2c7b18f220b # v0.44.1" "$app_path/shard.yml"
-grep -F "commit: 10e5c8157d77790ec0f3c87bbfb1fc305b233878" "$app_path/shard.yml"
+grep -F "commit: 73c909b7d3dbf04755cf81daa41e18c1b673e612" "$app_path/shard.yml"
 ! grep -F "crystal-sqlite3" "$app_path/shard.yml"
 grep -F "template: ecr" "$app_path/.amber.yml"
 grep -F "database: sqlite" "$app_path/.amber.yml"
@@ -86,8 +86,8 @@ else
   minecart install --frozen
 fi
 test -s shard.lock
-grep -F "version: 0.31.3+git.commit.10e5c8157d77790ec0f3c87bbfb1fc305b233878" shard.lock
-grep -A3 '^  grant:$' shard.lock | grep -qE '^    checksum: (sha256-v2:b4909f9b3d34c3c164406468ed6ef4239de5e5a207e50b1533fb63ef9c9fe9c5|git-tree:cde529b330dc3e46a160820140db8a14461fb44b)$'
+grep -F "version: 0.32.0+git.commit.73c909b7d3dbf04755cf81daa41e18c1b673e612" shard.lock
+grep -A3 '^  grant:$' shard.lock | grep -qE '^    checksum: (sha256-v2:9befa700d4b13af8b17bd2f5216f2e3c6a68257b4eb839bbb74728a4fc756876|git-tree:46971f8e601b01e2a99801d90b0e07cd4024cf7f)$'
 grep -F "version: 0.44.1+git.commit.7f4e2659ed8a1a75aed34e56b2f7b2c7b18f220b" shard.lock
 grep -A3 '^  asset_pipeline:$' shard.lock | grep -qE '^    checksum: (sha256-v2:a6c295be76d18a5e7f47db9938b41c2f387b6d29edafeffc6f1a0e62720da2ee|git-tree:6ec29c5c346408940541593f8967d6408ea50f1b)$'
 grep -F "version: 0.14.0" shard.lock

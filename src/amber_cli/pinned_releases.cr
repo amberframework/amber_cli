@@ -27,12 +27,12 @@ module AmberCLI
     end
   end
 
-  # The Grant release that `amber new` pins (tag `v0.31.3`).
+  # The Grant release that `amber new` pins (tag `v0.32.0`).
   module GrantRelease
-    VERSION  = "0.31.3"
-    COMMIT   = "10e5c8157d77790ec0f3c87bbfb1fc305b233878"
-    TREE     = "cde529b330dc3e46a160820140db8a14461fb44b"
-    CHECKSUM = "sha256-v2:b4909f9b3d34c3c164406468ed6ef4239de5e5a207e50b1533fb63ef9c9fe9c5"
+    VERSION  = "0.32.0"
+    COMMIT   = "73c909b7d3dbf04755cf81daa41e18c1b673e612"
+    TREE     = "46971f8e601b01e2a99801d90b0e07cd4024cf7f"
+    CHECKSUM = "sha256-v2:9befa700d4b13af8b17bd2f5216f2e3c6a68257b4eb839bbb74728a4fc756876"
   end
 
   # The asset_pipeline release that `amber new` pins (tag `v0.44.1`).
@@ -43,13 +43,13 @@ module AmberCLI
     CHECKSUM = "sha256-v2:a6c295be76d18a5e7f47db9938b41c2f387b6d29edafeffc6f1a0e62720da2ee"
   end
 
-  # The crystal-mysql release `amber new -d mysql` pins (0.21.1, on Beryl
+  # The crystal-mysql release `amber new -d mysql` pins (0.22.0, on Beryl
   # 0.2.10); Grant ships its own PostgreSQL and SQLite drivers.
   module CrystalMysqlRelease
-    VERSION  = "0.21.1"
-    COMMIT   = "a7f8bf8ca865783a8a8faa7c207ab5a13a2d09ee"
-    TREE     = "437096c9f9328271ab1a1f6046fa97c66e0f6140"
-    CHECKSUM = "sha256-v2:4179737803b56492a8416b1d890eee308929e38895ccbbae83b41e43d2c66e6d"
+    VERSION  = "0.22.0"
+    COMMIT   = "ab5128bfe473618e9c86d6303fbf486d61430e8a"
+    TREE     = "dbf6d7d5897af44652f4454627861e87ff94d596"
+    CHECKSUM = "sha256-v2:c539936370710e91293f99442be2e5f0f8ed9370c4a998de683de0e44d20d35b"
   end
 
   # The Beryl release Amber depends on (tag `v0.2.10`), and crystal-mysql with
