@@ -48,7 +48,9 @@ describe AmberCLI::Generators::ChooseNextMigrationVersion do
 
     context "just past the boundary: the latest migration names the second before" do
       it "takes the second the time names" do
-        next_version(["20260102030404_create_posts.sql", "20260102030404999_create_tags.sql"]).should eq("20260102030405")
+        version = next_version(["20260102030404_create_posts.sql", "20260102030404999_create_tags.sql"])
+        version.should_not eq("20260102030406")
+        version.should eq("20260102030405")
       end
     end
 

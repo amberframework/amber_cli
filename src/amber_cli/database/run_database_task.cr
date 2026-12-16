@@ -33,6 +33,9 @@ module AmberCLI::Database
     STATUS_HEADER    = "Applied At                  Migration"
     STATUS_SEPARATOR = "======================================="
 
+    # Versions of 14 digits (`YYYYMMDDHHMMSS`).
+    FOURTEEN_DIGIT_VERSIONS = 10_000_000_000_000_i64..99_999_999_999_999_i64
+
     getter action : String
     getter database_url : String
     getter environment : String
@@ -47,14 +50,20 @@ module AmberCLI::Database
     # A version written with milliseconds, so a 14-digit version
     # (`YYYYMMDDHHMMSS`) and a 17-digit one (`YYYYMMDDHHMMSSmmm`, which
     # earlier amber_cli releases wrote) compare by the moment they name.
-    # Versions of other lengths keep their value.
+    # Every other value keeps its value, so the status table lists whatever
+    # the history table holds instead of refusing to print.
     #
     # ```
     # RunDatabaseTask.version_with_milliseconds(20220906195432_i64)    # => 20220906195432000
     # RunDatabaseTask.version_with_milliseconds(20220907021800909_i64) # => 20220907021800909
     # ```
+    #
+    # Versions are `Int64`, not unsigned, because Grant's
+    # `MigrationStatus#version` and Micrate's `version_id` column (a signed
+    # `BIGINT`) are. The range below holds no negative value, so a negative
+    # version is never read as 14 digits.
     def self.version_with_milliseconds(version : Int64) : Int64
-      version.to_s.size == 14 ? version * 1000 : version
+      FOURTEEN_DIGIT_VERSIONS.includes?(version) ? version * 1000 : version
     end
 
     # True when *action* is one this task runs.

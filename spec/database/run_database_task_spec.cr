@@ -73,9 +73,26 @@ describe AmberCLI::Database::RunDatabaseTask do
       AmberCLI::Database::RunDatabaseTask.version_with_milliseconds(20220907021800909_i64).should eq(20220907021800909_i64)
     end
 
-    it "keeps a version of another length as written" do
-      AmberCLI::Database::RunDatabaseTask.version_with_milliseconds(2022090619543_i64).should eq(2022090619543_i64)
-      AmberCLI::Database::RunDatabaseTask.version_with_milliseconds(202209061954320_i64).should eq(202209061954320_i64)
+    context "at the boundary: the smallest and largest 14-digit versions" do
+      it "adds 000 milliseconds" do
+        AmberCLI::Database::RunDatabaseTask.version_with_milliseconds(10_000_000_000_000_i64).should eq(10_000_000_000_000_000_i64)
+        AmberCLI::Database::RunDatabaseTask.version_with_milliseconds(99_999_999_999_999_i64).should eq(99_999_999_999_999_000_i64)
+      end
+    end
+
+    context "just past the boundary: 13 and 15 digits" do
+      it "keeps the version as written" do
+        AmberCLI::Database::RunDatabaseTask.version_with_milliseconds(9_999_999_999_999_i64).should_not eq(9_999_999_999_999_000_i64)
+        AmberCLI::Database::RunDatabaseTask.version_with_milliseconds(9_999_999_999_999_i64).should eq(9_999_999_999_999_i64)
+        AmberCLI::Database::RunDatabaseTask.version_with_milliseconds(100_000_000_000_000_i64).should eq(100_000_000_000_000_i64)
+      end
+    end
+
+    context "just past the boundary: a negative version whose text is 14 characters" do
+      it "keeps it as written instead of reading it as 14 digits" do
+        AmberCLI::Database::RunDatabaseTask.version_with_milliseconds(-2022090619543_i64).should_not eq(-2022090619543000_i64)
+        AmberCLI::Database::RunDatabaseTask.version_with_milliseconds(-2022090619543_i64).should eq(-2022090619543_i64)
+      end
     end
   end
 
