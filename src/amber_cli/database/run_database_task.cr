@@ -44,6 +44,19 @@ module AmberCLI::Database
                    @migrations_directory : String = "./db/migrations", @output : IO = STDOUT)
     end
 
+    # A version written with milliseconds, so a 14-digit version
+    # (`YYYYMMDDHHMMSS`) and a 17-digit one (`YYYYMMDDHHMMSSmmm`, which
+    # earlier amber_cli releases wrote) compare by the moment they name.
+    # Versions of other lengths keep their value.
+    #
+    # ```
+    # RunDatabaseTask.version_with_milliseconds(20220906195432_i64)    # => 20220906195432000
+    # RunDatabaseTask.version_with_milliseconds(20220907021800909_i64) # => 20220907021800909
+    # ```
+    def self.version_with_milliseconds(version : Int64) : Int64
+      version.to_s.size == 14 ? version * 1000 : version
+    end
+
     # True when *action* is one this task runs.
     def self.handles?(action : String) : Bool
       LIST_OF_ACTIONS.includes?(action)
@@ -113,13 +126,16 @@ module AmberCLI::Database
     end
 
     # Prints Micrate's status table: when each migration was applied, or
-    # `Pending`.
+    # `Pending`, in the order of the moments the versions name.
     private def print_migration_status : Nil
       applied_at_by_version = read_applied_timestamps
       file_name_by_version = read_migration_file_names
+      list_of_statuses = database_tasks.status.sort_by do |migration_status|
+        {RunDatabaseTask.version_with_milliseconds(migration_status.version), migration_status.version}
+      end
       @output.puts STATUS_HEADER
       @output.puts STATUS_SEPARATOR
-      database_tasks.status.each do |migration_status|
+      list_of_statuses.each do |migration_status|
         applied_at = applied_at_by_version[migration_status.version]? || "Applied"
         state = migration_status.applied? ? applied_at : "Pending"
         file_name = file_name_by_version[migration_status.version]? || "#{migration_status.version} #{migration_status.name}"

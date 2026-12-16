@@ -632,4 +632,26 @@ describe AmberCLI::Commands::GenerateCommand do
       end
     end
   end
+
+  it "writes 14-digit migration versions, each generated migration after the one before it" do
+    SpecHelper.within_temp_directory do
+      File.write(".amber.yml", "template: ecr\ndatabase: sqlite\nmodel: grant\n")
+      Dir.mkdir_p("db/migrations")
+      latest_version = Time.utc.to_s("%Y%m%d%H%M%S")
+      File.write("db/migrations/#{latest_version}000_create_tags.sql", "-- +micrate Up\n")
+
+      AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["migration", "AddStatusToPets"])
+      AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["migration", "AddNameToPets"])
+
+      first_name = File.basename(Dir.glob("db/migrations/*_add_status_to_pets.sql").first)
+      second_name = File.basename(Dir.glob("db/migrations/*_add_name_to_pets.sql").first)
+      first_version = first_name.split('_', 2).first
+      second_version = second_name.split('_', 2).first
+
+      first_version.size.should eq(14)
+      second_version.size.should eq(14)
+      first_version.should be > latest_version
+      second_version.should be > first_version
+    end
+  end
 end

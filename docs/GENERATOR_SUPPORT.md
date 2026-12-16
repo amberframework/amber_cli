@@ -10,7 +10,7 @@ without adding an unreleased ecosystem dependency.
 | `generate job` | Supported | Uses Amber's built-in job system |
 | `generate mailer` | Supported | Uses Amber's built-in mailer API |
 | `generate channel` | Supported | Uses Amber WebSockets |
-| `generate migration` | Supported | Produces Micrate Up/Down SQL in `db/migrations/`; apply it with `amber database migrate` |
+| `generate migration` | Supported | Produces Micrate Up/Down SQL in `db/migrations/<YYYYMMDDHHMMSS>_<name>.sql` (a 14-digit version; the next free second when one is taken); apply it with `amber database migrate` |
 | `generate model` | Supported | Produces a Grant model, model spec, and migration |
 | `generate scaffold` | Supported | Produces a Grant model, request schema, HTML CRUD controller, ECR views, specs, migration, and route |
 | `generate api` | Preview | Includes a persistence-backed model |

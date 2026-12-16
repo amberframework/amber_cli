@@ -64,6 +64,21 @@ private def micrate_rows(database_url : String) : Array({Int64, Int64})
 end
 
 describe AmberCLI::Database::RunDatabaseTask do
+  describe ".version_with_milliseconds" do
+    it "reads a 14-digit version as its second with 000 milliseconds" do
+      AmberCLI::Database::RunDatabaseTask.version_with_milliseconds(20220906195432_i64).should eq(20220906195432000_i64)
+    end
+
+    it "keeps a 17-digit version as written" do
+      AmberCLI::Database::RunDatabaseTask.version_with_milliseconds(20220907021800909_i64).should eq(20220907021800909_i64)
+    end
+
+    it "keeps a version of another length as written" do
+      AmberCLI::Database::RunDatabaseTask.version_with_milliseconds(2022090619543_i64).should eq(2022090619543_i64)
+      AmberCLI::Database::RunDatabaseTask.version_with_milliseconds(202209061954320_i64).should eq(202209061954320_i64)
+    end
+  end
+
   describe ".handles?" do
     it "runs the migration and maintenance actions" do
       %w[create drop migrate rollback redo status version].each do |action|
@@ -106,6 +121,26 @@ describe AmberCLI::Database::RunDatabaseTask do
           run_database_task("drop", database_url, migrations_directory, "production")
         end
         File.exists?(File.join(root, "db", "app_development.db")).should be_true
+      end
+    end
+
+    it "lists 14-digit and 17-digit migrations in status by the moment they name" do
+      root = File.join(Dir.tempdir, "amber_db_spec_#{Random::Secure.hex(6)}")
+      migrations_directory = File.join(root, "db", "migrations")
+      Dir.mkdir_p(migrations_directory)
+      begin
+        File.write(File.join(migrations_directory, "20220908000000_create_comments.sql"), CREATE_COMMENTS_MIGRATION)
+        File.write(File.join(migrations_directory, "20220907021800909_create_posts.sql"), CREATE_POSTS_MIGRATION)
+        database_url = "sqlite3:#{File.join(root, "db", "app_development.db")}"
+
+        status = run_database_task("status", database_url, migrations_directory)
+
+        status.lines.select(&.starts_with?("Pending")).should eq([
+          "Pending                  -- 20220907021800909_create_posts.sql",
+          "Pending                  -- 20220908000000_create_comments.sql",
+        ])
+      ensure
+        FileUtils.rm_rf(root)
       end
     end
 

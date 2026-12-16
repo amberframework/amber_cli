@@ -1,6 +1,7 @@
 require "../core/base_command"
 require "../config"
 require "../generators/exact_amount_field"
+require "../generators/choose_next_migration_version"
 
 # The `generate` command creates models, controllers, migrations, scaffolds,
 # jobs, mailers, schemas, and channels for an Amber V2 application.
@@ -1345,12 +1346,19 @@ VIEW
     # Migration Generator
     # =========================================================================
 
-    private def generate_migration
-      timestamp = Time.utc.to_s("%Y%m%d%H%M%S%3N")
-      migration_name = name.underscore
-      migration_path = "db/migrations/#{timestamp}_#{migration_name}.sql"
+    MIGRATIONS_DIRECTORY = "db/migrations"
 
-      Dir.mkdir_p("db/migrations") unless Dir.exists?("db/migrations")
+    # A 14-digit version (`YYYYMMDDHHMMSS`), the second after the latest one in
+    # db/migrations when that second is already taken.
+    private def next_migration_version : String
+      AmberCLI::Generators::ChooseNextMigrationVersion.new(MIGRATIONS_DIRECTORY, Time.utc).perform
+    end
+
+    private def generate_migration
+      migration_name = name.underscore
+      migration_path = "#{MIGRATIONS_DIRECTORY}/#{next_migration_version}_#{migration_name}.sql"
+
+      Dir.mkdir_p(MIGRATIONS_DIRECTORY) unless Dir.exists?(MIGRATIONS_DIRECTORY)
 
       if fields.empty?
         content = <<-SQL
@@ -1373,10 +1381,9 @@ SQL
     end
 
     private def generate_migration_for_model
-      timestamp = Time.utc.to_s("%Y%m%d%H%M%S%3N")
-      migration_path = "db/migrations/#{timestamp}_create_#{table_name}.sql"
+      migration_path = "#{MIGRATIONS_DIRECTORY}/#{next_migration_version}_create_#{table_name}.sql"
 
-      Dir.mkdir_p("db/migrations") unless Dir.exists?("db/migrations")
+      Dir.mkdir_p(MIGRATIONS_DIRECTORY) unless Dir.exists?(MIGRATIONS_DIRECTORY)
       create_file(migration_path, create_table_migration)
     end
 
