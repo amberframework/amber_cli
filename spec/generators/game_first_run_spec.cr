@@ -30,10 +30,10 @@ module FirstRunSpecSupport
     exit Integer(ENV.fetch("FAKE_EXIT"))
     RUBY
 
-  # A minecart that writes its pid to FAKE_CHILD_PID_FILE, then waits; the
-  # INT or TERM it receives is written to FAKE_CHILD_SIGNAL_FILE and ends it
-  # with 128 + the signal number.
-  FAKE_SIGNAL_RECORDING_MINECART = <<-SH
+  # A minecart or crystal-alpha that writes its pid to FAKE_CHILD_PID_FILE,
+  # then waits; the INT or TERM it receives is written to
+  # FAKE_CHILD_SIGNAL_FILE and ends it with 128 + the signal number.
+  FAKE_SIGNAL_RECORDING_TOOL = <<-SH
     #!/bin/sh
     trap 'echo INT > "$FAKE_CHILD_SIGNAL_FILE"; kill $sleeper; exit 130' INT
     trap 'echo TERM > "$FAKE_CHILD_SIGNAL_FILE"; kill $sleeper; exit 143' TERM
@@ -73,15 +73,22 @@ module FirstRunSpecSupport
     process.wait
   end
 
-  # Writes a game whose minecart is the signal-recording stand-in.
-  def self.game_with_fake_minecart(temp_dir : String) : {String, Hash(String, String)}
+  # Writes a game whose *recording_tool* (minecart or crystal-alpha) is the
+  # signal-recording stand-in; the other tool and the kit's build scripts
+  # succeed at once.
+  def self.game_with_fake_tools(temp_dir : String, recording_tool : String) : {String, Hash(String, String)}
     project_path = File.join(temp_dir, "space_race")
     AmberCLI::Generators::GameApp.new(project_path, "space_race").generate
+    kit_tooling = File.join(project_path, "lib", "amber_game_kit", "tooling")
+    Dir.mkdir_p(kit_tooling)
+    {"fetch_wasm_toolchain.rb", "build_wasm.rb", "build_web.rb"}.each do |script|
+      File.write(File.join(kit_tooling, script), "exit 0\n")
+    end
     fake_bin = File.join(temp_dir, "bin")
     Dir.mkdir_p(fake_bin)
-    {"minecart" => FAKE_SIGNAL_RECORDING_MINECART, "crystal-alpha" => "#!/bin/sh\nexit 0\n"}.each do |tool, body|
+    {"minecart", "crystal-alpha"}.each do |tool|
       tool_path = File.join(fake_bin, tool)
-      File.write(tool_path, body)
+      File.write(tool_path, tool == recording_tool ? FAKE_SIGNAL_RECORDING_TOOL : "#!/bin/sh\nexit 0\n")
       File.chmod(tool_path, 0o755)
     end
     env = {
@@ -244,29 +251,32 @@ describe "the generated tooling/first_run.rb" do
     end
   end
 
-  {Signal::INT => 130, Signal::TERM => 143}.each do |signal, exit_code|
-    it "passes #{signal} it receives alone during a build step to minecart and exits #{exit_code}" do
-      ruby = FirstRunSpecSupport.ruby
-      next pending!("no ruby on PATH") unless ruby
-      SpecHelper.within_temp_directory do |temp_dir|
-        project_path, env = FirstRunSpecSupport.game_with_fake_minecart(temp_dir)
-        error = IO::Memory.new
-        first_run = Process.new(ruby, [File.join(project_path, "tooling", "first_run.rb"), "--build-only"],
-          env: env, output: Process::Redirect::Close, error: error)
-        child_pid = 0_i64
-        begin
-          child_pid = FirstRunSpecSupport.wait_for_file(env["FAKE_CHILD_PID_FILE"]).to_i64
+  {"minecart" => "step 1", "crystal-alpha" => "step 6"}.each do |tool, step|
+    {Signal::INT => 130, Signal::TERM => 143}.each do |signal, exit_code|
+      it "passes #{signal} it receives alone during #{step} to #{tool} and exits #{exit_code}" do
+        ruby = FirstRunSpecSupport.ruby
+        next pending!("no ruby on PATH") unless ruby
+        SpecHelper.within_temp_directory do |temp_dir|
+          project_path, env = FirstRunSpecSupport.game_with_fake_tools(temp_dir, tool)
+          error = IO::Memory.new
+          first_run = Process.new(ruby, [File.join(project_path, "tooling", "first_run.rb"), "--build-only"],
+            env: env, output: Process::Redirect::Close, error: error)
+          child_pid = 0_i64
+          begin
+            child_pid = FirstRunSpecSupport.wait_for_file(env["FAKE_CHILD_PID_FILE"]).to_i64
 
-          first_run.signal(signal)
-          status = FirstRunSpecSupport.wait_for_exit(first_run, seconds: 5.0)
+            first_run.signal(signal)
+            status = FirstRunSpecSupport.wait_for_exit(first_run, seconds: 5.0)
 
-          status.exit_code.should eq(exit_code)
-          FirstRunSpecSupport.wait_for_file(env["FAKE_CHILD_SIGNAL_FILE"]).should eq(signal.to_s)
-          Process.exists?(child_pid).should be_false
-          error.to_s.should contain("first_run: stopped")
-        ensure
-          Process.signal(Signal::KILL, child_pid) rescue nil if child_pid > 0 && Process.exists?(child_pid)
-          first_run.signal(Signal::KILL) rescue nil unless first_run.terminated?
+            status.exit_code.should eq(exit_code)
+            FirstRunSpecSupport.wait_for_file(env["FAKE_CHILD_SIGNAL_FILE"]).should eq(signal.to_s)
+            Process.exists?(child_pid).should be_false
+            error.to_s.should contain("first_run: stopped")
+            Dir.exists?(File.join(project_path, "relay", "bin")).should eq(tool == "crystal-alpha")
+          ensure
+            Process.signal(Signal::KILL, child_pid) rescue nil if child_pid > 0 && Process.exists?(child_pid)
+            first_run.signal(Signal::KILL) rescue nil unless first_run.terminated?
+          end
         end
       end
     end

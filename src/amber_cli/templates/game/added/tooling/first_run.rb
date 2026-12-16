@@ -22,6 +22,7 @@
 # gets KILL if it has not stopped within DEV_SERVER_STOP_SECONDS. It needs only
 # Ruby's standard library to start, so it runs on the /usr/bin/ruby every Mac
 # ships (2.6).
+require "fileutils"
 require "json"
 require "net/http"
 require "uri"
@@ -41,33 +42,37 @@ module FirstRun
   # Raised for a failed step; its message is what the player reads.
   class StepFailed < StandardError; end
 
-  # Runs one command in a directory and stops the run when it fails.
+  # Runs one command in a directory and stops the run when it fails. The
+  # command runs directly, never through a shell, so a signal passed to it
+  # reaches the tool itself.
   class RunStep
-    def initialize(number:, description:, list_of_words:, directory: GAME_ROOT)
+    def initialize(number:, description:, list_of_words:, directory: GAME_ROOT, output_directory: nil)
       @number = number
       @description = description
       @list_of_words = list_of_words
       @directory = directory
+      @output_directory = output_directory
     end
 
     # An INT or TERM that reaches first_run alone (not its whole process
     # group, as Control-C in a terminal does) is passed to the command, so it
     # is not left running; first_run waits for it, then stops with that signal.
+    # The handlers go in before the command starts, so a signal that arrives
+    # while it is starting is passed on as soon as its pid is known.
     def perform
       puts "", "== Step #{@number}: #{@description}"
-      pid = Process.spawn(*@list_of_words, chdir: @directory)
+      FileUtils.mkdir_p(File.join(@directory, @output_directory)) if @output_directory
+      pid = nil
       received_signal = nil
       list_of_previous_handlers = LIST_OF_STOP_SIGNALS.map do |signal|
         [signal, trap(signal) do
           received_signal = signal
-          begin
-            Process.kill(signal, pid)
-          rescue SystemCallError
-            nil
-          end
+          pass_signal(signal, pid) if pid
         end]
       end
       begin
+        pid = Process.spawn(*@list_of_words, chdir: @directory)
+        pass_signal(received_signal, pid) if received_signal
         _, status = Process.wait2(pid)
       ensure
         list_of_previous_handlers.each { |signal, handler| trap(signal, handler) }
@@ -78,6 +83,14 @@ module FirstRun
       shown = @list_of_words.join(" ")
       raise StepFailed, "step #{@number} (#{@description}) failed: `#{shown}` in #{@directory}. " \
         "Fix what it printed above, then run /usr/bin/ruby tooling/first_run.rb again."
+    end
+
+    private
+
+    def pass_signal(signal, pid)
+      Process.kill(signal, pid)
+    rescue SystemCallError
+      nil
     end
   end
 
@@ -112,26 +125,32 @@ module FirstRun
     def perform
       link = game_link
       puts "", "== Step #{@number}: start the relay and the dev server"
-      @pid = Process.spawn(RUBY, File.join(KIT_TOOLING, "dev_server.rb"), "--relay", chdir: GAME_ROOT)
+      @pid = nil
       @is_reaped = false
       @stop_signal = "TERM"
+      @received_signal = nil
       # From here on INT or TERM stops first_run with that signal; on the way
       # out the dev server gets the same signal, so it stops the relay it
-      # started, and first_run waits for it.
+      # started, and first_run waits for it. The handlers go in before the dev
+      # server starts; a signal that arrives while it is starting is acted on
+      # once its pid is known.
       LIST_OF_STOP_SIGNALS.each do |signal|
         trap(signal) do
           @stop_signal = signal
-          raise SignalException, signal
+          @received_signal = signal
+          raise SignalException, signal if @pid
         end
       end
       begin
+        @pid = Process.spawn(RUBY, File.join(KIT_TOOLING, "dev_server.rb"), "--relay", chdir: GAME_ROOT)
+        raise SignalException, @received_signal if @received_signal
         wait_until_served(link)
         show_link(link)
         _, status = Process.wait2(@pid)
         @is_reaped = true
         check_dev_server_status(status)
       ensure
-        stop_dev_server unless @is_reaped
+        stop_dev_server if @pid && !@is_reaped
       end
     end
 
@@ -253,9 +272,10 @@ module FirstRun
         ["fetch the pinned WASI toolchain", [RUBY, File.join(KIT_TOOLING, "fetch_wasm_toolchain.rb")], GAME_ROOT],
         ["build the rules to WebAssembly", [RUBY, File.join(KIT_TOOLING, "build_wasm.rb")], GAME_ROOT],
         ["copy the kit's page modules into web/kit/", [RUBY, File.join(KIT_TOOLING, "build_web.rb")], GAME_ROOT],
-        ["build the relay", %w[/bin/sh -c] + ["mkdir -p bin && crystal-alpha build src/relay.cr -o bin/relay"], relay],
-      ].each_with_index.map do |(description, list_of_words, directory), index|
-        RunStep.new(number: index + 1, description: description, list_of_words: list_of_words, directory: directory)
+        ["build the relay", %w[crystal-alpha build src/relay.cr -o bin/relay], relay, "bin"],
+      ].each_with_index.map do |(description, list_of_words, directory, output_directory), index|
+        RunStep.new(number: index + 1, description: description, list_of_words: list_of_words,
+                    directory: directory, output_directory: output_directory)
       end
     end
   end
