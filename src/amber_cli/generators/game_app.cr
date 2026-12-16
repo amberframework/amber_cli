@@ -134,17 +134,61 @@ module AmberCLI::Generators
     # Paths written executable.
     LIST_OF_EXECUTABLE_PATHS = ["tooling/first_run.rb"]
 
-    # Every top-level constant the compiler knows while it builds amber_cli: the
-    # standard library's types and modules (Time, Process, Random, ...). A game's
-    # rules module `<Pascal>` and its relay module `<Pascal>Relay` sit at the top
-    # level, so a name that reuses one of these either fails to compile
-    # ("Time is not a module, it's a struct") or reopens a stdlib module.
-    LIST_OF_COMPILER_TOP_LEVEL_CONSTANTS = {{ @top_level.constants.map(&.stringify) }}
+    # The standard library's top-level constants amber_cli compiles with (Time,
+    # Process, Random, ...). A game's rules module `<Pascal>` and its relay module
+    # `<Pascal>Relay` sit at the top level, so a name that reuses one of these
+    # either fails to compile ("Time is not a module, it's a struct") or reopens
+    # a stdlib module.
+    #
+    # amber_cli's own constants and its shards' (AmberCLI, Sentry, Components,
+    # Grant, ...) are left out: the game never loads them. A constant counts as
+    # amber_cli's own when some method of it, or of a type nested up to four
+    # levels below it, has a known file and none of those files is under the
+    # compiler's standard library directory (the one holding `object.cr`). A
+    # constant with no located method (annotations, aliases, primitives) stays
+    # in the list, so the check errs toward refusing a name. The list is built
+    # once every file is loaded, so it sees the whole program.
+    macro finished
+      LIST_OF_STANDARD_LIBRARY_TOP_LEVEL_CONSTANTS = {% begin %}
+        {% object_file = Object.methods.map(&.filename).find { |filename| filename && filename.ends_with?("object.cr") } %}
+        {% standard_library_directory = object_file[0...-"object.cr".size] %}
+        {% list_of_constant_names = [] of StringLiteral %}
+        {% for constant_name in @top_level.constants %}
+          {% constant = @top_level.constant(constant_name) %}
+          {% list_of_filenames = [] of StringLiteral %}
+          {% if constant.is_a?(TypeNode) %}
+            {% list_of_types = [constant] %}
+            {% for _depth in [1, 2, 3, 4] %}
+              {% list_of_nested_types = [] of TypeNode %}
+              {% for type in list_of_types %}
+                {% list_of_filenames = list_of_filenames + (type.methods + type.class.methods).map(&.filename) %}
+                {% for nested_name in type.constants %}
+                  {% nested = type.constant(nested_name) %}
+                  {% if nested.is_a?(TypeNode) && nested.name.starts_with?("#{type.name}::") %}
+                    {% list_of_nested_types << nested %}
+                  {% end %}
+                {% end %}
+              {% end %}
+              {% list_of_types = list_of_nested_types %}
+            {% end %}
+          {% else %}
+            {% list_of_filenames << constant.filename %}
+          {% end %}
+          {% list_of_located_filenames = list_of_filenames.reject(&.nil?) %}
+          {% if list_of_located_filenames.empty? || list_of_located_filenames.any?(&.starts_with?(standard_library_directory)) %}
+            {% list_of_constant_names << constant_name.stringify %}
+          {% end %}
+        {% end %}
+        {{ list_of_constant_names }}
+      {% end %}
+    end
 
-    # Top-level constants a game loads that amber_cli does not: the shards the
-    # game requires and stdlib modules outside amber_cli's own requires.
+    # Top-level constants a game loads beyond that standard library: the shards
+    # the game and its relay require (the kit, Amber and Amber's Beryl and Mica)
+    # and stdlib modules outside amber_cli's own requires.
     LIST_OF_GAME_TOP_LEVEL_CONSTANTS = %w[
-      Amber AmberGameKit Spec Log JSON YAML HTTP URI XML CSV ECR UUID Base64 Digest Crypto OpenSSL
+      Amber AmberGameKit Beryl Mica LibBrotliEncodeIntrinsics
+      Spec Log JSON YAML HTTP URI XML CSV ECR UUID Base64 Digest Crypto OpenSSL
       Compress Socket OptionParser WebSocket Benchmark Colorize Termios Semantic SemanticVersion
     ]
 
@@ -228,7 +272,7 @@ module AmberCLI::Generators
       # reuse, if any.
       def top_level_clash : String?
         {pascal_name, "#{pascal_name}Relay"}.find do |module_name|
-          LIST_OF_COMPILER_TOP_LEVEL_CONSTANTS.includes?(module_name) ||
+          LIST_OF_STANDARD_LIBRARY_TOP_LEVEL_CONSTANTS.includes?(module_name) ||
             LIST_OF_GAME_TOP_LEVEL_CONSTANTS.includes?(module_name)
         end
       end

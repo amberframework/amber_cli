@@ -283,6 +283,24 @@ describe AmberCLI::Generators::GameApp do
     end
   end
 
+  describe "LIST_OF_STANDARD_LIBRARY_TOP_LEVEL_CONSTANTS" do
+    it "keeps the standard library's top-level constants, including ones with no located method" do
+      list_of_constant_names = AmberCLI::Generators::GameApp::LIST_OF_STANDARD_LIBRARY_TOP_LEVEL_CONSTANTS
+
+      {"Time", "Process", "Random", "Object", "String", "Int32", "LibC", "Bytes", "Deprecated"}.each do |constant_name|
+        list_of_constant_names.should contain(constant_name)
+      end
+    end
+
+    it "leaves out amber_cli's own constants and its shards' constants" do
+      list_of_constant_names = AmberCLI::Generators::GameApp::LIST_OF_STANDARD_LIBRARY_TOP_LEVEL_CONSTANTS
+
+      {"AmberCLI", "Sentry", "Components", "Grant", "AssetPipeline", "Beryl", "Mica", "DB", "MySql"}.each do |constant_name|
+        list_of_constant_names.should_not contain(constant_name)
+      end
+    end
+  end
+
   describe "GameIdentity.from_project_name" do
     it "answers every spelling for a dashed or Pascal-case name" do
       {"space-race", "SpaceRace", "space_race"}.each do |project_name|
@@ -337,6 +355,20 @@ describe AmberCLI::Generators::GameApp do
         expect_raises(AmberCLI::Generators::GameApp::InvalidGameName, /window\.#{project_name} is a browser page global/) do
           AmberCLI::Generators::GameApp::GameIdentity.from_project_name(project_name)
         end
+      end
+    end
+
+    it "refuses a name whose module is a shard the game's relay requires, naming the clash" do
+      {"beryl" => "Beryl", "mica" => "Mica", "amber" => "Amber"}.each do |project_name, constant_name|
+        expect_raises(AmberCLI::Generators::GameApp::InvalidGameName, /#{constant_name} is already a top-level Crystal type/) do
+          AmberCLI::Generators::GameApp::GameIdentity.from_project_name(project_name)
+        end
+      end
+    end
+
+    it "accepts names of amber_cli's own shards, which the game never loads" do
+      {"sentry" => "Sentry", "components" => "Components", "grant" => "Grant", "asset_pipeline" => "AssetPipeline"}.each do |project_name, pascal_name|
+        AmberCLI::Generators::GameApp::GameIdentity.from_project_name(project_name).pascal_name.should eq(pascal_name)
       end
     end
 
