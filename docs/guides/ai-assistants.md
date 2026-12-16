@@ -25,9 +25,9 @@ brew tap crimson-knight/agent-crystal
 brew tap amberframework/amber_cli
 brew trust --formula crimson-knight/agent-crystal/agent-crystal amberframework/amber_cli/minecart amberframework/amber_cli/amber_cli
 git -C "$(brew --repo crimson-knight/agent-crystal)" fetch origin &&
-  git -C "$(brew --repo crimson-knight/agent-crystal)" checkout --detach 0f9253ae5b38c046ae06eebb09461812cb59d69a &&
+  git -C "$(brew --repo crimson-knight/agent-crystal)" checkout --detach bdd8c299845d12081905f70615ce25641568e656 &&
   git -C "$(brew --repo amberframework/amber_cli)" fetch origin &&
-  git -C "$(brew --repo amberframework/amber_cli)" checkout --detach 3514efee814ac622976c8e722f364cc6566f9760 &&
+  git -C "$(brew --repo amberframework/amber_cli)" checkout --detach 4ce433bb47c855afa7a660e4e5f48b9ff5b4bc4e &&
   HOMEBREW_NO_AUTO_UPDATE=1 brew install amberframework/amber_cli/amber_cli
 amber --version
 amber-lsp --version

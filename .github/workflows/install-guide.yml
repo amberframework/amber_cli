@@ -1,0 +1,41 @@
+name: Install guide
+
+# Runs the README's pinned Homebrew install on a hosted Linux runner whose
+# Homebrew has neither tap, and checks the versions docs/ONBOARDING.md
+# promises. Runs when an install example or this check changes.
+on:
+  pull_request:
+    branches: [ main ]
+    paths:
+      - README.md
+      - docs/ONBOARDING.md
+      - docs/guides/ai-assistants.md
+      - scripts/run_install_guide.sh
+      - .github/workflows/install-guide.yml
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number > 0 && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.pull_request.number > 0 }}
+
+permissions:
+  contents: read
+
+jobs:
+  install-guide:
+    name: README install on a clean Linux Homebrew
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Put the runner's Homebrew on PATH and update it
+        run: |
+          eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+          echo "/home/linuxbrew/.linuxbrew/bin" >> "$GITHUB_PATH"
+          echo "/home/linuxbrew/.linuxbrew/sbin" >> "$GITHUB_PATH"
+          brew update
+          brew --version
+      - name: Run the install block and the onboarding checks
+        run: scripts/run_install_guide.sh
