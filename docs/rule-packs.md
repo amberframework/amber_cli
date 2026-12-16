@@ -182,10 +182,11 @@ The default paths are `src` and `spec`; directories are scanned recursively
 for `*.cr` files. `--root` selects the project root. `--since REF` compares the
 working tree with `git merge-base REF HEAD` and keeps findings on added lines.
 `--all` reports all file-level findings. Changed-method collars run with
-`--since`, where the changed line overlaps the method body. A
-`library/unparsed-file` finding is kept under `--since` even when the parse
-error's line was not added, because a file the parser cannot read was not
-checked by any other rule.
+`--since`, where an added line overlaps the method body and the method's code
+differs from the merge base. Comment and layout edits inside a method do not
+count as a change. A `library/unparsed-file` finding is kept under `--since`
+even when the parse error's line was not added, because a file the parser
+cannot read was not checked by any other rule.
 
 The command loads rule enablement and severity from `.amber-lsp.yml`. It accepts
 the existing `rules` mapping and `exclude_patterns`. A carried-in path is
