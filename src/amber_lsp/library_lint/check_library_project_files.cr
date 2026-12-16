@@ -6,6 +6,14 @@ module AmberLSP::LibraryLint
       library/unchecked-cast
       library/unsynchronized-class-variable
       library/disabled-certificate-verification
+      library/unparsed-file
+    ]
+
+    # Rules whose finding covers the whole file. The parse error that stops a
+    # file is often not on an added line (a deleted `end` is reported at the
+    # end of the file), so `--since` keeps these findings wherever they land.
+    FILE_LEVEL_RULE_IDS = %w[
+      library/unparsed-file
     ]
 
     # Initializes the checker with its root, paths, rules config, and git changes.
@@ -37,8 +45,9 @@ module AmberLSP::LibraryLint
           next unless rule_checks_path?(rule, relative_path)
 
           source_code = File.read(File.join(@root_path, relative_path))
+          has_file_level_finding = FILE_LEVEL_RULE_IDS.includes?(rule.id)
           rule.check(relative_path, source_code).each do |diagnostic|
-            next unless changed_line_includes?(relative_path, diagnostic)
+            next unless has_file_level_finding || changed_line_includes?(relative_path, diagnostic)
 
             list_of_issues << issue_from_diagnostic(relative_path, rule, diagnostic)
           end
