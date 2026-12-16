@@ -6,15 +6,18 @@ module AmberLSP::Rules::Library::Support
     HUNK_PATTERN = /^@@ -[0-9]+(?:,[0-9]+)? \+([0-9]+)(?:,([0-9]+))? @@/
 
     @added_lines_by_path : Hash(String, Set(Int32))
+    @merge_base : String
 
     # Initializes the line set with *root_path* and *reference*.
     def initialize(@root_path : String, @reference : String)
       @added_lines_by_path = Hash(String, Set(Int32)).new
+      @merge_base = ""
     end
 
     # Reads working-tree additions since the merge base of *reference* and HEAD.
     def perform : GitChangedLines
       merge_base = run_git("merge-base", [@reference, "HEAD"]).strip
+      @merge_base = merge_base
       # --relative keeps paths root-relative when the root is below the git top
       # level, and the explicit prefixes hold up against a user's diff settings.
       diff_text = run_git(
@@ -46,6 +49,31 @@ module AmberLSP::Rules::Library::Support
       line_numbers.any? do |line_number|
         line_number >= first_line && line_number <= last_line
       end
+    end
+
+    # Returns *relative_path*'s content at the merge base, or nil when the file
+    # did not exist there or `perform` has not read the merge base yet.
+    def base_source_for(relative_path : String) : String?
+      return if @merge_base.empty?
+
+      # The `./` prefix resolves the path from the root, matching `--relative`.
+      object_name = "#{@merge_base}:./#{relative_path.lchop("./")}"
+      return unless git_object_exists?(object_name)
+
+      run_git("show", [object_name])
+    end
+
+    private def git_object_exists?(object_name : String) : Bool
+      status = Process.run(
+        "git",
+        ["cat-file", "-e", object_name],
+        chdir: @root_path,
+        output: Process::Redirect::Close,
+        error: Process::Redirect::Close,
+      )
+      status.success?
+    rescue ex : IO::Error
+      raise GitCommandError.new("git cat-file could not run: #{ex.message}")
     end
 
     private def run_git(command_name : String, command_arguments : Array(String)) : String

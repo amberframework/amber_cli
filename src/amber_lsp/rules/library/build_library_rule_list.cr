@@ -6,7 +6,6 @@ module AmberLSP::Rules::Library
     end
 
     # Builds this command's isolated library rule instances.
-    # Builds this command's isolated library rule instances.
     def perform : Support::ListOfLibraryRules
       [
         TypedRaise.new,
@@ -24,6 +23,7 @@ module AmberLSP::Rules::Library
         PublicMethodHasSpec.new(@project_root),
         SpecWithoutAssertion.new,
         ChangedMethodCollar.new,
+        UnparsedFile.new,
       ] of AmberLSP::Rules::BaseRule
     end
   end

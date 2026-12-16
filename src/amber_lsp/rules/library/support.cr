@@ -16,4 +16,6 @@ module AmberLSP::Rules::Library::Support
   alias ListOfLibraryRules = Array(AmberLSP::Rules::BaseRule)
   alias ListOfBehaviorDescribes = Array(BehaviorDescribe)
   alias SetOfMethodDescribeSelectors = Set(String)
+  alias MethodCodeIdentity = Tuple(String, Crystal::Def)
+  alias SetOfMethodCode = Set(MethodCodeIdentity)
 end

@@ -825,6 +825,18 @@ describe "amber new --type game" do
       end
     end
   end
+
+  it "accepts sentry and components, which name amber_cli's own shards, and writes the game" do
+    SpecHelper.within_temp_directory do |temp_dir|
+      {"sentry" => "Sentry", "components" => "Components"}.each do |project_name, pascal_name|
+        target = File.join(temp_dir, project_name)
+
+        run_new_game_command([target, "--type", "game", "--skip-agent-setup"])
+
+        File.read(File.join(target, "src", project_name, "world.cr")).should contain("module #{pascal_name}")
+      end
+    end
+  end
 end
 
 describe "AmberCLI::Commands::NewCommand#list_of_options_the_game_ignores" do

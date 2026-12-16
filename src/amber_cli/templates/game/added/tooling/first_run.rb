@@ -15,9 +15,14 @@
 #
 # --build-only stops after step 6. The script stops with a plain message and
 # exit status 1 at the first step that fails, and passes on the dev server's
-# failure. Control-C while it builds stops it with exit status 130; Control-C
-# while the game runs stops the relay and the dev server. It needs only Ruby's
-# standard library to start, so it runs on the /usr/bin/ruby every Mac ships (2.6).
+# failure. INT (Control-C) or TERM stops it with exit status 130 or 143: during
+# a build step the signal is passed to the running command (minecart,
+# crystal-alpha) and first_run waits for it to stop; while the game runs the
+# signal is passed to the dev server, which stops the relay, and the dev server
+# gets KILL if it has not stopped within DEV_SERVER_STOP_SECONDS. It needs only
+# Ruby's standard library to start, so it runs on the /usr/bin/ruby every Mac
+# ships (2.6).
+require "fileutils"
 require "json"
 require "net/http"
 require "uri"
@@ -30,27 +35,62 @@ module FirstRun
   KIT_TOOLING = File.join(GAME_ROOT, "lib", "amber_game_kit", "tooling")
   RUBY = "/usr/bin/ruby"
   SERVE_TIMEOUT_SECONDS = 30
+  # How long the dev server has to stop after INT or TERM before it gets KILL.
+  DEV_SERVER_STOP_SECONDS = 10
+  LIST_OF_STOP_SIGNALS = %w[INT TERM].freeze
 
   # Raised for a failed step; its message is what the player reads.
   class StepFailed < StandardError; end
 
-  # Runs one command in a directory and stops the run when it fails.
+  # Runs one command in a directory and stops the run when it fails. The
+  # command runs directly, never through a shell, so a signal passed to it
+  # reaches the tool itself.
   class RunStep
-    def initialize(number:, description:, list_of_words:, directory: GAME_ROOT)
+    def initialize(number:, description:, list_of_words:, directory: GAME_ROOT, output_directory: nil)
       @number = number
       @description = description
       @list_of_words = list_of_words
       @directory = directory
+      @output_directory = output_directory
     end
 
+    # An INT or TERM that reaches first_run alone (not its whole process
+    # group, as Control-C in a terminal does) is passed to the command, so it
+    # is not left running; first_run waits for it, then stops with that signal.
+    # The handlers go in before the command starts, so a signal that arrives
+    # while it is starting is passed on as soon as its pid is known.
     def perform
       puts "", "== Step #{@number}: #{@description}"
-      is_success = system(*@list_of_words, chdir: @directory)
-      return if is_success
+      FileUtils.mkdir_p(File.join(@directory, @output_directory)) if @output_directory
+      pid = nil
+      received_signal = nil
+      list_of_previous_handlers = LIST_OF_STOP_SIGNALS.map do |signal|
+        [signal, trap(signal) do
+          received_signal = signal
+          pass_signal(signal, pid) if pid
+        end]
+      end
+      begin
+        pid = Process.spawn(*@list_of_words, chdir: @directory)
+        pass_signal(received_signal, pid) if received_signal
+        _, status = Process.wait2(pid)
+      ensure
+        list_of_previous_handlers.each { |signal, handler| trap(signal, handler) }
+      end
+      raise SignalException, received_signal if received_signal
+      return if status.success?
 
       shown = @list_of_words.join(" ")
       raise StepFailed, "step #{@number} (#{@description}) failed: `#{shown}` in #{@directory}. " \
         "Fix what it printed above, then run /usr/bin/ruby tooling/first_run.rb again."
+    end
+
+    private
+
+    def pass_signal(signal, pid)
+      Process.kill(signal, pid)
+    rescue SystemCallError
+      nil
     end
   end
 
@@ -77,27 +117,40 @@ module FirstRun
   # Starts the relay and the dev server, waits until the game answers, prints
   # the link and its QR code, then waits until Control-C.
   class StartGameAndShowLink
-    def initialize(number:)
+    def initialize(number:, stop_seconds: DEV_SERVER_STOP_SECONDS)
       @number = number
+      @stop_seconds = stop_seconds
     end
 
     def perform
       link = game_link
       puts "", "== Step #{@number}: start the relay and the dev server"
-      @pid = Process.spawn(RUBY, File.join(KIT_TOOLING, "dev_server.rb"), "--relay", chdir: GAME_ROOT)
+      @pid = nil
       @is_reaped = false
-      @forwarded_signal = nil
-      # From here on a signal is passed to the dev server, which stops the
-      # relay it started, and first_run waits for it.
-      %w[INT TERM].each { |signal| trap(signal) { forward(signal) } }
+      @stop_signal = "TERM"
+      @received_signal = nil
+      # From here on INT or TERM stops first_run with that signal; on the way
+      # out the dev server gets the same signal, so it stops the relay it
+      # started, and first_run waits for it. The handlers go in before the dev
+      # server starts; a signal that arrives while it is starting is acted on
+      # once its pid is known.
+      LIST_OF_STOP_SIGNALS.each do |signal|
+        trap(signal) do
+          @stop_signal = signal
+          @received_signal = signal
+          raise SignalException, signal if @pid
+        end
+      end
       begin
+        @pid = Process.spawn(RUBY, File.join(KIT_TOOLING, "dev_server.rb"), "--relay", chdir: GAME_ROOT)
+        raise SignalException, @received_signal if @received_signal
         wait_until_served(link)
         show_link(link)
         _, status = Process.wait2(@pid)
         @is_reaped = true
         check_dev_server_status(status)
       ensure
-        stop_dev_server unless @is_reaped
+        stop_dev_server if @pid && !@is_reaped
       end
     end
 
@@ -108,17 +161,9 @@ module FirstRun
       config.fetch("url") { raise StepFailed, "config/tooling.json has no url" }
     end
 
-    def forward(signal)
-      @forwarded_signal = signal
-      Process.kill(signal, @pid)
-    rescue SystemCallError
-      nil
-    end
-
     def wait_until_served(link)
       deadline = Time.now + SERVE_TIMEOUT_SECONDS
       until answers?(link)
-        raise Interrupt if @forwarded_signal
         if Process.waitpid(@pid, Process::WNOHANG)
           @is_reaped = true
           raise StepFailed, "step #{@number} (start the relay and the dev server) failed: the dev server " \
@@ -141,18 +186,42 @@ module FirstRun
       false
     end
 
-    # Stopped by the player: fine. Stopped on its own: its failure is ours.
+    # Stopped on its own: its failure is ours.
     def check_dev_server_status(status)
-      return if @forwarded_signal || status.success?
+      return if status.success?
 
       raise StepFailed, "step #{@number} (start the relay and the dev server) failed: the dev server " \
         "stopped with status #{status.exitstatus || status.termsig}. Its output is above."
     end
 
+    # Sends the dev server the stop signal, waits up to @stop_seconds for it
+    # to exit, then sends KILL. A second INT or TERM while it stops is ignored,
+    # so the dev server is always reaped.
     def stop_dev_server
-      Process.kill("TERM", @pid) rescue nil
-      Process.wait(@pid) rescue nil
+      LIST_OF_STOP_SIGNALS.each { |signal| trap(signal) { nil } }
+      send_signal(@stop_signal)
+      deadline = Time.now + @stop_seconds
+      until reaped?
+        if Time.now > deadline
+          send_signal("KILL")
+          Process.wait(@pid) rescue nil
+          break
+        end
+        sleep 0.1
+      end
       @is_reaped = true
+    end
+
+    def send_signal(signal)
+      Process.kill(signal, @pid)
+    rescue SystemCallError
+      nil
+    end
+
+    def reaped?
+      !Process.waitpid(@pid, Process::WNOHANG).nil?
+    rescue SystemCallError
+      true
     end
 
     def show_link(link)
@@ -203,9 +272,10 @@ module FirstRun
         ["fetch the pinned WASI toolchain", [RUBY, File.join(KIT_TOOLING, "fetch_wasm_toolchain.rb")], GAME_ROOT],
         ["build the rules to WebAssembly", [RUBY, File.join(KIT_TOOLING, "build_wasm.rb")], GAME_ROOT],
         ["copy the kit's page modules into web/kit/", [RUBY, File.join(KIT_TOOLING, "build_web.rb")], GAME_ROOT],
-        ["build the relay", %w[/bin/sh -c] + ["mkdir -p bin && crystal-alpha build src/relay.cr -o bin/relay"], relay],
-      ].each_with_index.map do |(description, list_of_words, directory), index|
-        RunStep.new(number: index + 1, description: description, list_of_words: list_of_words, directory: directory)
+        ["build the relay", %w[crystal-alpha build src/relay.cr -o bin/relay], relay, "bin"],
+      ].each_with_index.map do |(description, list_of_words, directory, output_directory), index|
+        RunStep.new(number: index + 1, description: description, list_of_words: list_of_words,
+                    directory: directory, output_directory: output_directory)
       end
     end
   end
@@ -217,8 +287,8 @@ if $PROGRAM_NAME == __FILE__
   rescue FirstRun::StepFailed => e
     warn "", "first_run: #{e.message}"
     exit 1
-  rescue Interrupt, SignalException
+  rescue SignalException => e
     warn "", "first_run: stopped."
-    exit 130
+    exit 128 + e.signo
   end
 end

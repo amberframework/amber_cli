@@ -49,6 +49,19 @@ module AmberLSP::Rules::Library::Support
       "#{owner_type_name}::#{method_kind}::#{method_name}"
     end
 
+    # Returns the method's owner, kind, name and visibility with its parsed
+    # definition. Crystal syntax nodes compare by structure, not by location, and
+    # comments are not in the tree, so a comment-only edit keeps the identity.
+    def self.code_identity_for(owner_type_name : String, method_node : Crystal::Def) : MethodCodeIdentity
+      method_kind = method_node.receiver ? "class" : "instance"
+      {"#{owner_type_name}::#{method_kind}::#{method_node.name}:#{method_node.visibility}", method_node}
+    end
+
+    # Returns this method's code identity; see `.code_identity_for`.
+    def code_identity : MethodCodeIdentity
+      MethodDefinition.code_identity_for(owner_type_name, method_node)
+    end
+
     # Returns a source-unique identity for this declaration.
     def definition_identity : String
       line_number = method_node.location.try(&.line_number) || 0

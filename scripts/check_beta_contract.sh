@@ -18,11 +18,11 @@ grep -F 'github: crimson-knight/grant' src/amber_cli/commands/new_command.cr
 grep -F 'github: amberframework/asset_pipeline' src/amber_cli/commands/new_command.cr
 grep -F 'commit: #{GrantRelease::COMMIT} # v#{GrantRelease::VERSION}' src/amber_cli/commands/new_command.cr
 grep -F 'commit: #{AssetPipelineRelease::COMMIT} # v#{AssetPipelineRelease::VERSION}' src/amber_cli/commands/new_command.cr
-grep -F 'COMMIT   = "10e5c8157d77790ec0f3c87bbfb1fc305b233878"' src/amber_cli/pinned_releases.cr
-grep -F 'CHECKSUM = "sha256-v2:b4909f9b3d34c3c164406468ed6ef4239de5e5a207e50b1533fb63ef9c9fe9c5"' src/amber_cli/pinned_releases.cr
+grep -F 'COMMIT   = "73c909b7d3dbf04755cf81daa41e18c1b673e612"' src/amber_cli/pinned_releases.cr
+grep -F 'CHECKSUM = "sha256-v2:9befa700d4b13af8b17bd2f5216f2e3c6a68257b4eb839bbb74728a4fc756876"' src/amber_cli/pinned_releases.cr
 grep -F 'COMMIT   = "7f4e2659ed8a1a75aed34e56b2f7b2c7b18f220b"' src/amber_cli/pinned_releases.cr
 grep -F 'CHECKSUM = "sha256-v2:a6c295be76d18a5e7f47db9938b41c2f387b6d29edafeffc6f1a0e62720da2ee"' src/amber_cli/pinned_releases.cr
-grep -F 'commit: 10e5c8157d77790ec0f3c87bbfb1fc305b233878 # v0.31.3' src/amber_cli/templates/app/shard.yml.ecr
+grep -F 'commit: 73c909b7d3dbf04755cf81daa41e18c1b673e612 # v0.32.0' src/amber_cli/templates/app/shard.yml.ecr
 grep -F 'github: amberframework/asset_pipeline' src/amber_cli/templates/app/shard.yml.ecr
 grep -F 'commit: 7f4e2659ed8a1a75aed34e56b2f7b2c7b18f220b # v0.44.1' src/amber_cli/templates/app/shard.yml.ecr
 grep -F 'github: amberframework/amber' src/amber_cli/generators/native_app.cr
@@ -104,9 +104,9 @@ for doc in README.md docs/guides/ai-assistants.md; do
     'brew tap amberframework/amber_cli' \
     'brew trust --formula crimson-knight/agent-crystal/agent-crystal amberframework/amber_cli/minecart amberframework/amber_cli/amber_cli' \
     'git -C "$(brew --repo crimson-knight/agent-crystal)" fetch origin &&' \
-    'git -C "$(brew --repo crimson-knight/agent-crystal)" checkout --detach 0f9253ae5b38c046ae06eebb09461812cb59d69a &&' \
+    'git -C "$(brew --repo crimson-knight/agent-crystal)" checkout --detach bdd8c299845d12081905f70615ce25641568e656 &&' \
     'git -C "$(brew --repo amberframework/amber_cli)" fetch origin &&' \
-    'git -C "$(brew --repo amberframework/amber_cli)" checkout --detach 3514efee814ac622976c8e722f364cc6566f9760 &&' \
+    'git -C "$(brew --repo amberframework/amber_cli)" checkout --detach 4ce433bb47c855afa7a660e4e5f48b9ff5b4bc4e &&' \
     'HOMEBREW_NO_AUTO_UPDATE=1 brew install amberframework/amber_cli/amber_cli'
 done
 

@@ -30,8 +30,8 @@ module AmberCLI::Generators
 
     # Commits shard.yml pins for the dependencies that are not Amber releases.
     CRYSTAL_AUDIO_COMMIT = "e99105e46a5d5793fe4fcc69c7e3cf3fc65c0966" # 0.1.0
-    PG_COMMIT            = "1f4aefd82440cffd6e70ccb02b7d27bfbfc6d25d" # v0.30.0
-    SQLITE3_COMMIT       = "271a1314a6c64e6c3d98942a39bf1b3e8326b190" # v0.23.0
+    PG_COMMIT            = "c306b5876760f373c73d472769bc3cf296ed91ef" # v0.32.0
+    SQLITE3_COMMIT       = "91f6c13d8f1df08f2659dfce7261ec9c40666302" # v0.24.0
 
     # One entry of the shard.lock a generated native app ships with.
     record LockedShard, shard_name : String, git : String, version : String, checksum : String
@@ -43,8 +43,8 @@ module AmberCLI::Generators
     # crystal-mysql ask for Beryl, and Amber for Mica, by version only, so
     # Minecart locks those two at their bare version. The others are the
     # commits above (and
-    # crystal-db 0.14.0, which pg, mysql and sqlite3 require). The checksums are
-    # what Minecart 2025.11.25.9 recorded on 2026-11-28 for a fresh
+    # crystal-db 0.15.0, which Grant, pg, mysql and sqlite3 require). The
+    # checksums are what Minecart recorded on 2026-12-16 for a fresh
     # `minecart install --strict-pinning` of these pins; moving a pin means
     # re-recording its checksum the same way.
     LIST_OF_LOCKED_SHARDS = [
@@ -57,7 +57,7 @@ module AmberCLI::Generators
       LockedShard.new("crystal-audio", "https://github.com/crimson-knight/crystal-audio.git",
         "0.1.0+git.commit.#{CRYSTAL_AUDIO_COMMIT}", "sha256-v2:09bc387831f6d1aa463aae10000228606a2e86268dff9a97bcf3a49901c633b0"),
       LockedShard.new("db", "https://github.com/crystal-lang/crystal-db.git",
-        "0.14.0", "sha256-v2:1eb6f1bf214c7b5a8135b5fb626ef4d55fae66ac85ed1e01c45c3b079a72df4e"),
+        "0.15.0", "sha256-v2:e7bed32e11b4d05384a5f2795808ac86682594a390c3c7b5a12d7e961f7b07f8"),
       LockedShard.new("grant", "https://github.com/crimson-knight/grant.git",
         "#{AmberCLI::GrantRelease::VERSION}+git.commit.#{AmberCLI::GrantRelease::COMMIT}", AmberCLI::GrantRelease::CHECKSUM),
       LockedShard.new("mica", "https://github.com/amberframework/mica.git",
@@ -65,9 +65,9 @@ module AmberCLI::Generators
       LockedShard.new("mysql", "https://github.com/crimson-knight/crystal-mysql.git",
         "#{AmberCLI::CrystalMysqlRelease::VERSION}+git.commit.#{AmberCLI::CrystalMysqlRelease::COMMIT}", AmberCLI::CrystalMysqlRelease::CHECKSUM),
       LockedShard.new("pg", "https://github.com/will/crystal-pg.git",
-        "0.30.0+git.commit.#{PG_COMMIT}", "sha256-v2:e65171bd3628f635bc97b12d970c31f827e9abc5ea75583c09bbcdbd18028181"),
+        "0.32.0+git.commit.#{PG_COMMIT}", "sha256-v2:831cfc37854e8d71700729d5263df6404677dfe0ab101aad812c098c6291b86b"),
       LockedShard.new("sqlite3", "https://github.com/crystal-lang/crystal-sqlite3.git",
-        "0.23.0+git.commit.#{SQLITE3_COMMIT}", "sha256-v2:a13cf1a6213e2a57bbab09f400affb438a9c517cdb12a29ff98d4cf26247ded5"),
+        "0.24.0+git.commit.#{SQLITE3_COMMIT}", "sha256-v2:a9ce0fcbdb63c08a80adf5dc1633994dce711b8bcd970d4315bb9afb679b5e55"),
     ]
 
     getter path : String
@@ -194,13 +194,13 @@ dependencies:
   # does not use, then run `minecart update` to re-record shard.lock.
   pg:
     github: will/crystal-pg
-    commit: #{PG_COMMIT} # v0.30.0
+    commit: #{PG_COMMIT} # v0.32.0
   mysql:
     github: crimson-knight/crystal-mysql
     commit: #{AmberCLI::CrystalMysqlRelease::COMMIT} # #{AmberCLI::CrystalMysqlRelease::VERSION}
   sqlite3:
     github: crystal-lang/crystal-sqlite3
-    commit: #{SQLITE3_COMMIT} # v0.23.0
+    commit: #{SQLITE3_COMMIT} # v0.24.0
 SHARD
 
       write_generated_file(File.join(path, "shard.yml"), content)

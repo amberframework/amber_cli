@@ -3,7 +3,7 @@
 This page takes a new developer from a bare machine to an Amber V2 app with
 checksum-verified dependencies, and with editor and coding-assistant rules active
 from the first edit, on Apple Silicon macOS and Linux. The tap commits below install
-Amber CLI 2.0.25 with Minecart 2025.11.25.10 and Crystal Alpha 1.22.3-incremental-10;
+Amber CLI 2.0.27 with Minecart 2025.11.25.10 and Crystal Alpha 1.22.3-incremental-11;
 apps it creates start on Amber 2.0.0-beta.22. [Upgrade an existing app](#upgrade-an-existing-app)
 moves an older app to the same releases.
 
@@ -31,23 +31,23 @@ brew tap crimson-knight/agent-crystal
 brew trust --tap crimson-knight/agent-crystal
 compiler_tap_path="$(brew --repo crimson-knight/agent-crystal)"
 git -C "$compiler_tap_path" fetch origin
-git -C "$compiler_tap_path" checkout --detach 0f9253ae5b38c046ae06eebb09461812cb59d69a
+git -C "$compiler_tap_path" checkout --detach bdd8c299845d12081905f70615ce25641568e656
 
 brew tap amberframework/amber_cli
 brew trust --tap amberframework/amber_cli
 tap_path="$(brew --repo amberframework/amber_cli)"
 git -C "$tap_path" fetch origin
-git -C "$tap_path" checkout --detach 3514efee814ac622976c8e722f364cc6566f9760
+git -C "$tap_path" checkout --detach 4ce433bb47c855afa7a660e4e5f48b9ff5b4bc4e
 HOMEBREW_NO_AUTO_UPDATE=1 brew install amberframework/amber_cli/amber_cli
 ```
 
 Check the result:
 
 ```bash
-amber --version          # Amber CLI v2.0.25
-amber-lsp --version      # amber-lsp 1.0.0 (amber_cli 2.0.25, commit c79da832e4b0)
+amber --version          # Amber CLI v2.0.27
+amber-lsp --version      # amber-lsp 1.0.0 (amber_cli 2.0.27, commit 673306f9c9bf)
 minecart --version       # Minecart 2025.11.25.10
-brew list --versions agent-crystal   # agent-crystal 1.22.3-incremental-10
+brew list --versions agent-crystal   # agent-crystal 1.22.3-incremental-11
 ```
 
 ## 2. Create an app
@@ -70,7 +70,7 @@ Commit everything it generated, including `shard.lock`, `.minecart-policy.yml`,
 each item it reports. On a new project it asks you to open it once in Claude Code
 and accept the trust prompt. For Codex, trust `.codex/hooks.json`.
 
-Mica 0.10.4 documents under Crystal Alpha 1.22.3-incremental-10, so `amber-lsp lookup`
+Mica 0.10.4 documents under Crystal Alpha 1.22.3-incremental-11, so `amber-lsp lookup`
 indexes Mica, Amber and the app itself along with the standard library.
 
 ## 3. Run it
@@ -181,7 +181,7 @@ them by commit too: `mica` to `commit: 90b9e0bcdfc4eb0fb30150ad1ae925ea7f2228da 
 and `beryl` to `commit: 9a21a4b6ec97c81e07bc89ec1089742b19578eb5 # v0.2.10`. The update line
 always moves `mica`, which Amber depends on; add `beryl` to it if `shard.yml` lists it. A MySQL app also moves `mysql`
 (`github: crimson-knight/crystal-mysql`) to
-`commit: a7f8bf8ca865783a8a8faa7c207ab5a13a2d09ee # v0.21.1` and adds `mysql` to the
+`commit: ab5128bfe473618e9c86d6303fbf486d61430e8a # v0.22.0` and adds `mysql` to the
 `minecart update` line:
 
 ```yaml
@@ -191,7 +191,7 @@ dependencies:
     commit: 2947357b8482715459e4fa9b2889c2cd3bc5171a # v2.0.0-beta.22
   grant:
     github: crimson-knight/grant
-    commit: 10e5c8157d77790ec0f3c87bbfb1fc305b233878 # v0.31.3
+    commit: 73c909b7d3dbf04755cf81daa41e18c1b673e612 # v0.32.0
   asset_pipeline:
     github: amberframework/asset_pipeline
     commit: 7f4e2659ed8a1a75aed34e56b2f7b2c7b18f220b # v0.44.1

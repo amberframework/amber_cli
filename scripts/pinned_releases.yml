@@ -19,7 +19,7 @@ releases:
   repo: crimson-knight/grant
   pin: commit
   crystal_module: GrantRelease
-  tag: v0.31.3
+  tag: v0.32.0
 - name: asset_pipeline
   repo: amberframework/asset_pipeline
   pin: commit
@@ -29,7 +29,7 @@ releases:
   repo: crimson-knight/crystal-mysql
   pin: commit
   crystal_module: CrystalMysqlRelease
-  tag: v0.21.1
+  tag: v0.22.0
 - name: beryl
   repo: amberframework/beryl
   pin: version
