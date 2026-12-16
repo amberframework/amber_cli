@@ -4,6 +4,7 @@ require "../helpers/helpers"
 require "../helpers/migration"
 require "../config"
 require "../database/run_database_task"
+require "../database/find_database_client"
 require "file_utils"
 
 # The `database` command provides database management operations including
@@ -143,17 +144,16 @@ module AmberCLI::Commands
       exit!
     end
 
-    private def command_line_tool
-      case database_type
-      when "pg"
-        "psql"
-      when "mysql"
-        "mysql"
-      when "sqlite"
-        "sqlite3"
-      else
-        exit! "invalid database configuration", error: true
-      end
+    # The client to run: psql from PATH or Homebrew's libpq keg, mysql or
+    # sqlite3 from PATH. Exits with the finder's message when it is missing.
+    private def command_line_tool : String
+      type = database_type
+      exit! "invalid database configuration", error: true unless type.in?("pg", "mysql", "sqlite")
+
+      homebrew_prefix = ENV["HOMEBREW_PREFIX"]?.presence || AmberCLI::Database::FindDatabaseClient::DEFAULT_HOMEBREW_PREFIX
+      AmberCLI::Database::FindDatabaseClient.new(type, ENV["PATH"]?, homebrew_prefix).perform
+    rescue error : AmberCLI::Database::DatabaseClientNotFoundError
+      exit! error.message.to_s, error: true
     end
 
     private def database_type
