@@ -133,6 +133,13 @@ module AmberCLI::Documentation
   # amber generate migration AddStatusToUsers
   # ```
   #
+  # The file name starts with a 14-digit version, the UTC second it was
+  # generated (`YYYYMMDDHHMMSS`, as `micrate scaffold` writes it), for example
+  # `db/migrations/20261216093000_add_status_to_users.sql`. A second migration
+  # generated in the same second takes the next second, so versions stay
+  # unique and in the order they were generated. Releases before this one
+  # wrote 17 digits (with milliseconds); those files keep working.
+  #
   # #### Job Generator
   # Creates a background job class extending `Amber::Jobs::Job`:
   # ```bash
