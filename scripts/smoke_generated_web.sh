@@ -90,7 +90,8 @@ grep -F "version: 0.32.0+git.commit.73c909b7d3dbf04755cf81daa41e18c1b673e612" sh
 grep -A3 '^  grant:$' shard.lock | grep -qE '^    checksum: (sha256-v2:9befa700d4b13af8b17bd2f5216f2e3c6a68257b4eb839bbb74728a4fc756876|git-tree:46971f8e601b01e2a99801d90b0e07cd4024cf7f)$'
 grep -F "version: 0.44.1+git.commit.7f4e2659ed8a1a75aed34e56b2f7b2c7b18f220b" shard.lock
 grep -A3 '^  asset_pipeline:$' shard.lock | grep -qE '^    checksum: (sha256-v2:a6c295be76d18a5e7f47db9938b41c2f387b6d29edafeffc6f1a0e62720da2ee|git-tree:6ec29c5c346408940541593f8967d6408ea50f1b)$'
-grep -F "version: 0.14.0" shard.lock
+grep -A3 '^  db:$' shard.lock | grep -qF '    version: 0.15.0'
+grep -A3 '^  db:$' shard.lock | grep -qE '^    checksum: (sha256-v2:e7bed32e11b4d05384a5f2795808ac86682594a390c3c7b5a12d7e961f7b07f8|git-tree:947ce919a48fc8faa01d10a6e1fadfffd6dde369)$'
 # Each shard entry carries exactly one checksum.
 awk '
   /^  [[:alnum:]_-]+:$/ { if (entries > 0 && checksums != 1) bad = 1; entries++; checksums = 0; next }
