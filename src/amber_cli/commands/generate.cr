@@ -1352,6 +1352,9 @@ VIEW
     # db/migrations when that second is already taken.
     private def next_migration_version : String
       AmberCLI::Generators::ChooseNextMigrationVersion.new(MIGRATIONS_DIRECTORY, Time.utc).perform
+    rescue ex : AmberCLI::Generators::ChooseNextMigrationVersion::NoLaterVersionError
+      error ex.message.to_s
+      exit(1)
     end
 
     private def generate_migration

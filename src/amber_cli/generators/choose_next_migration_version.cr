@@ -17,6 +17,19 @@ module AmberCLI::Generators
   class ChooseNextMigrationVersion
     VERSION_FORMAT = "%Y%m%d%H%M%S"
 
+    # The latest second a 14-digit version can name: 99991231235959.
+    LATEST_SECOND_A_VERSION_CAN_NAME = Time.utc(9999, 12, 31, 23, 59, 59)
+
+    # Raised when a migration already names the latest second a 14-digit
+    # version can name, so no later version exists for a new one.
+    class NoLaterVersionError < Exception
+      def initialize(file_name_of_latest_migration : String)
+        super("No 14-digit migration version is later than 99991231235959, which " \
+              "#{file_name_of_latest_migration} already names. Rename that migration to the " \
+              "second it was written, then generate again")
+      end
+    end
+
     # The 14 digits naming a second, then three digits of milliseconds when
     # the version has 17 digits, then the underscore before the name.
     VERSION_IN_FILE_NAME = /\A(\d{14})(?:\d{3})?_/
@@ -27,26 +40,32 @@ module AmberCLI::Generators
     def initialize(@migrations_directory : String, @generated_at : Time)
     end
 
+    # Raises `NoLaterVersionError` when a migration already names
+    # 99991231235959 (or a 17-digit version in that second).
     def perform : String
       second_of_time = generated_at.to_utc.at_beginning_of_second
-      latest_second = latest_second_already_taken
+      latest = latest_migration_already_taken
+      return second_of_time.to_s(VERSION_FORMAT) unless latest
 
-      if latest_second && latest_second >= second_of_time
-        (latest_second + 1.second).to_s(VERSION_FORMAT)
-      else
-        second_of_time.to_s(VERSION_FORMAT)
-      end
+      latest_second, file_name_of_latest_migration = latest
+      return second_of_time.to_s(VERSION_FORMAT) if latest_second < second_of_time
+      raise NoLaterVersionError.new(file_name_of_latest_migration) if latest_second >= LATEST_SECOND_A_VERSION_CAN_NAME
+
+      (latest_second + 1.second).to_s(VERSION_FORMAT)
     end
 
-    # The latest second a migration file in the directory names, or nil when
-    # it holds none. A name whose digits are not a real date and time is not
-    # a timestamp version and is passed over (`Time.parse_utc` raises
-    # `Time::Format::Error` or `ArgumentError` for it).
-    private def latest_second_already_taken : Time?
-      list_of_seconds = Dir.glob(Path[migrations_directory, "*.sql"]).compact_map do |path|
-        second_in_file_name(File.basename(path))
+    # The latest second a migration file in the directory names, with that
+    # file's name, or nil when it holds none. A name whose digits are not a
+    # real date and time is not a timestamp version and is passed over
+    # (`Time.parse_utc` raises `Time::Format::Error` or `ArgumentError`).
+    private def latest_migration_already_taken : {Time, String}?
+      list_of_seconds_and_file_names = Dir.glob(Path[migrations_directory, "*.sql"]).compact_map do |path|
+        file_name = File.basename(path)
+        if second = second_in_file_name(file_name)
+          {second, file_name}
+        end
       end
-      list_of_seconds.max?
+      list_of_seconds_and_file_names.max_by?(&.first)
     end
 
     private def second_in_file_name(file_name : String) : Time?

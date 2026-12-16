@@ -61,6 +61,42 @@ describe AmberCLI::Generators::ChooseNextMigrationVersion do
       end
     end
 
+    context "at the boundary: the latest migration names 99991231235958" do
+      it "takes 99991231235959, the latest second a version can name" do
+        next_version(["99991231235958_create_posts.sql"]).should eq("99991231235959")
+      end
+    end
+
+    context "just past the boundary: the latest migration names 99991231235959" do
+      it "raises NoLaterVersionError naming the migration" do
+        ["99991231235959_create_posts.sql", "99991231235959999_create_posts.sql"].each do |file_name|
+          error = expect_raises(AmberCLI::Generators::ChooseNextMigrationVersion::NoLaterVersionError) do
+            next_version([file_name])
+          end
+          error.message.to_s.should eq("No 14-digit migration version is later than 99991231235959, which " \
+                                       "#{file_name} already names. Rename that migration to the " \
+                                       "second it was written, then generate again")
+        end
+      end
+    end
+
+    context "at the boundary: 14-digit and 17-digit versions naming a later second" do
+      it "reads each" do
+        next_version(["20270102030405_create_posts.sql"]).should eq("20270102030406")
+        next_version(["20270102030405123_create_posts.sql"]).should eq("20270102030406")
+      end
+    end
+
+    context "just past the boundary: versions of 13, 15, 16 and 18 digits" do
+      it "passes each over" do
+        ["2027010203040", "202701020304051", "2027010203040512", "202701020304051234"].each do |written_version|
+          version = next_version(["#{written_version}_create_posts.sql"])
+          version.should_not eq("20270102030406")
+          version.should eq("20260102030405")
+        end
+      end
+    end
+
     context "when a file name is not a timestamp version" do
       it "passes it over" do
         next_version(["001_init.sql", "99999999999999_not_a_date.sql", "20260102030405_note.txt"]).should eq("20260102030405")
