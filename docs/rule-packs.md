@@ -182,14 +182,17 @@ The default paths are `src` and `spec`; directories are scanned recursively
 for `*.cr` files. `--root` selects the project root. `--since REF` compares the
 working tree with `git merge-base REF HEAD` and keeps findings on added lines.
 `--all` reports all file-level findings. Changed-method collars run with
-`--since`, where the changed line overlaps the method body.
+`--since`, where the changed line overlaps the method body. A
+`library/unparsed-file` finding is kept under `--since` even when the parse
+error's line was not added, because a file the parser cannot read was not
+checked by any other rule.
 
 The command loads rule enablement and severity from `.amber-lsp.yml`. It accepts
 the existing `rules` mapping and `exclude_patterns`. A carried-in path is
 scanned even when an exclusion covers it; within that path, the command keeps
-the four carry-in-safe rules: `library/swallowed-rescue`,
-`library/unchecked-cast`, `library/unsynchronized-class-variable`, and
-`library/disabled-certificate-verification`.
+the five carry-in-safe rules: `library/swallowed-rescue`,
+`library/unchecked-cast`, `library/unsynchronized-class-variable`,
+`library/disabled-certificate-verification`, and `library/unparsed-file`.
 
 ```yaml
 rules:
@@ -232,6 +235,7 @@ warning annotation per finding followed by the same counts line.
 | `library/public-method-has-spec` | Public methods with arguments and no matching `describe` selector. | Blocking |
 | `library/spec-without-assertion` | `it` blocks without a recognized assertion call. | Blocking |
 | `library/changed-method-collar` | Changed behavior methods whose public entry point lacks collared coverage. | Blocking |
+| `library/unparsed-file` | A checked Crystal file that fails to parse, with the parse error and its line. An empty file parses. | Blocking |
 
 ### Collared specs and private callers
 
