@@ -12,16 +12,17 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number > 0 && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.pull_request.number > 0 }}
 
-# Sets permissions of the GITHUB_TOKEN to allow deployment to GitHub Pages
+# Read-only by default; only deploy-docs may write to Pages.
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 jobs:
   # Generate documentation
   generate-docs:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: read
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -49,10 +50,24 @@ jobs:
             --project-name="Amber CLI" \
             --project-version="${GITHUB_REF_NAME:-main}" \
             --source-url-pattern="https://github.com/amberframework/amber_cli/blob/%{refname}/%{path}#L%{line}" \
-            --output=docs \
+            --output=site \
             --format=html \
             --sitemap-base-url="https://amberframework.github.io/amber_cli/" \
             --canonical-base-url="https://amberframework.github.io/amber_cli/"
+
+      # The README is the site's index page and links docs/ by its repository
+      # path, so the site carries docs/ at that path.
+      - name: Copy docs/ into the site
+        run: |
+          mkdir -p site/docs
+          cp -R docs/. site/docs/
+          rm -f site/docs/.gitkeep
+
+      - name: Test the site link check
+        run: ruby scripts/pages_site_links_test.rb
+
+      - name: Check every relative link and image on the index page
+        run: ruby scripts/pages_site_links.rb site
 
       - name: Setup Pages
         if: github.ref == 'refs/heads/main'
@@ -60,9 +75,9 @@ jobs:
 
       - name: Upload artifact
         if: github.ref == 'refs/heads/main'
-        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
+        uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4.0.0
         with:
-          path: ./docs
+          path: ./site
 
   # Deploy to GitHub Pages (only on main branch)
   deploy-docs:
@@ -72,6 +87,9 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-24.04
     needs: generate-docs
+    permissions:
+      pages: write
+      id-token: write # a permission scope, not a secret (secret-scan-gate:allow)
     # Serialize publication while retaining queued deployments.
     concurrency:
       group: pages

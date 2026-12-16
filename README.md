@@ -332,9 +332,9 @@ crystal-alpha tool format --check src spec
 crystal-alpha spec
 ```
 
-Amber CLI follows [Amber's contributor process](.github/CONTRIBUTING.md). Discuss your plan on the issue and link it from your pull request. [Questions and help](.github/SUPPORT.md) go to Discord or Discussions, and [security problems](.github/SECURITY.md) go to private reporting.
+Amber CLI follows [Amber's contributor process](https://github.com/amberframework/amber_cli/blob/main/.github/CONTRIBUTING.md). Discuss your plan on the issue and link it from your pull request. [Questions and help](https://github.com/amberframework/amber_cli/blob/main/.github/SUPPORT.md) go to Discord or Discussions, and [security problems](https://github.com/amberframework/amber_cli/blob/main/.github/SECURITY.md) go to private reporting.
 
-[MIT license](LICENSE)
+[MIT license](https://github.com/amberframework/amber_cli/blob/main/LICENSE)
 
 <p align="center">
 <a href="https://amberframework.org">
