@@ -5,7 +5,7 @@ require "yaml"
 require "open3"
 
 class CiConcurrencyTest < Minitest::Test
-  WORKFLOWS = %w[ci build docs platform-compile vision-gate].freeze
+  WORKFLOWS = %w[ci build coverage docs platform-compile vision-gate].freeze
 
   # Accept only this small expression grammar. Capture both predicates so the
   # cases exercise the workflow's actual event, numeric threshold and key.
