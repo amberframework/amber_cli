@@ -332,6 +332,8 @@ crystal-alpha tool format --check src spec
 crystal-alpha spec
 ```
 
+Line coverage of `src/` is measured with kcov on Linux in CI (`scripts/coverage.sh`), in one run with two floors: `.coverage-floor` holds the CLI's floor (`src/` outside `src/amber_lsp/`) and `.coverage-floor-amber-lsp` holds amber-lsp's (`src/amber_lsp/`). A pull request that drops either below its floor fails; raise a floor when its coverage rises.
+
 Amber CLI follows [Amber's contributor process](https://github.com/amberframework/amber_cli/blob/main/.github/CONTRIBUTING.md). Discuss your plan on the issue and link it from your pull request. [Questions and help](https://github.com/amberframework/amber_cli/blob/main/.github/SUPPORT.md) go to Discord or Discussions, and [security problems](https://github.com/amberframework/amber_cli/blob/main/.github/SECURITY.md) go to private reporting.
 
 [MIT license](https://github.com/amberframework/amber_cli/blob/main/LICENSE)
