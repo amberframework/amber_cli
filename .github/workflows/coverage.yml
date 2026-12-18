@@ -81,6 +81,12 @@ jobs:
           mkdir -p bin
           crystal build src/amber_lsp.cr --no-debug -o bin/amber-lsp
 
+      - name: Check the coverage scripts' formatting
+        run: crystal tool format --check scripts/coverage_report.cr
+
+      - name: Test the coverage scripts
+        run: scripts/coverage_test.sh
+
       - name: Measure line coverage and check the floors
         # One kcov run: .coverage-floor holds src/ outside src/amber_lsp/ (the
         # CLI), and .coverage-floor-amber-lsp holds src/amber_lsp/ (amber-lsp).
