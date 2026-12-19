@@ -3,6 +3,7 @@ require "json"
 require "random/secure"
 
 require "./index_models"
+require "./list_project_source_paths"
 
 module AmberLSP::Lookup
   API_INDEX_CACHE_SCHEMA_VERSION = "api-index-cache-v6"
@@ -21,7 +22,7 @@ module AmberLSP::Lookup
 
     def perform : String
       root_path = File.expand_path(@root_path)
-      list_of_index_paths = source_paths(root_path)
+      list_of_index_paths = ListProjectSourcePaths.new(root_path).perform
       key_material = ["project", API_INDEX_CACHE_SCHEMA_VERSION, "docs-entries-v1", "resolved-return-types-v2", @compiler_version, @docs_flags.sort.join("\0")]
       key_material.concat(@docs_entries)
 
@@ -35,17 +36,6 @@ module AmberLSP::Lookup
       shard_path = File.join(root_path, "shard.yml")
       key_material << (File.file?(shard_path) ? Digest::SHA256.hexdigest(File.read(shard_path)) : "missing")
       Digest::SHA256.hexdigest(key_material.join("\0"))
-    end
-
-    private def source_paths(root_path : String) : Array(String)
-      list_of_paths = [] of String
-      {"src", "config"}.each do |directory_name|
-        directory_path = File.join(root_path, directory_name)
-        next unless File.directory?(directory_path)
-
-        list_of_paths.concat(Dir.glob(File.join(directory_path, "**", "*.cr")))
-      end
-      list_of_paths.sort
     end
   end
 
@@ -192,8 +182,9 @@ module AmberLSP::Lookup
       return CachedAPIIndexLayer.new(nil, "unavailable", nil, layer_kind, layer_name, expected_key) unless stale_layer
 
       CachedAPIIndexLayer.new(stale_layer, "stale")
-    rescue ex : JSON::ParseException | IO::Error
-      CachedAPIIndexLayer.new(nil, "unavailable", ex.message, layer_kind, layer_name, expected_key)
+    rescue JSON::ParseException | IO::Error
+      # A damaged cache file is no answer; the caller builds the layer again.
+      CachedAPIIndexLayer.new(nil, "unavailable", nil, layer_kind, layer_name, expected_key)
     end
 
     def write_failure(

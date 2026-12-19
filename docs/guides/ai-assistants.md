@@ -118,7 +118,12 @@ described in an API card, it prints the fix and an example.
 The first lookup in a project builds a docs index for each layer (the project,
 each shard, and the standard library) and caches it under
 `~/.cache/amber-lsp/index`. Later lookups take milliseconds, and a layer is
-rebuilt when its source changes.
+rebuilt when its source changes. Lookups that need the same layer share one
+build: the first builds it and the others wait, for up to 10 minutes, then read
+the result. After an edit to the project, a lookup of a shard or standard
+library type skips the project layer, unless the project declares or reopens
+that type or one it inherits from. The answer then leaves the project out of
+`layers`.
 
 ## For library authors
 
