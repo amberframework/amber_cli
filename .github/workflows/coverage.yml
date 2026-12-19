@@ -1,9 +1,10 @@
 name: Coverage
 
-# Line coverage of src/, measured with kcov on Linux and checked against the
-# floor in .coverage-floor (scripts/coverage.sh). A pull request that lowers
-# coverage below the floor fails this job; one that raises it may raise the
-# floor in the same change.
+# Line coverage of src/, measured with kcov on Linux in one run and checked
+# against two floors (scripts/coverage.sh): .coverage-floor for src/ outside
+# src/amber_lsp/ (the CLI) and .coverage-floor-amber-lsp for src/amber_lsp/
+# (amber-lsp). A pull request that lowers either below its floor fails this
+# job; one that raises coverage may raise that floor in the same change.
 on:
   pull_request:
   push:
