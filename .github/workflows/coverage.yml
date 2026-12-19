@@ -91,10 +91,9 @@ jobs:
       - name: Measure line coverage and check the floors
         # One kcov run: .coverage-floor holds src/ outside src/amber_lsp/ (the
         # CLI), and .coverage-floor-amber-lsp holds src/amber_lsp/ (amber-lsp).
-        # COVERAGE_DIR is absolute because kcov preloads a library from that
-        # folder into every child process, and many specs start the CLI or
-        # amber-lsp from a temporary folder.
+        # coverage.sh makes its output folder absolute itself, so the CLI and
+        # amber-lsp that specs start from a temporary folder still find kcov's
+        # preloaded library.
         env:
           COVERAGE_PART: "src/amber_lsp/ .coverage-floor-amber-lsp"
-          COVERAGE_DIR: ${{ github.workspace }}/coverage
         run: scripts/coverage.sh
