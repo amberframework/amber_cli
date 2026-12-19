@@ -114,7 +114,10 @@ module AmberLSP::Lookup
       list_of_other_layers = library_layers(manifest, cache, identity, list_of_docs_flags, card_entries)
       list_of_other_layers << standard_library_layer(cache, identity)
 
-      if query && !answers_for_current_sources?(cache.load_layer("project", project_name, project_key.perform))
+      project_layer = cache.load_layer("project", project_name, project_key.perform)
+      return [project_layer] + list_of_other_layers if answers_for_current_sources?(project_layer)
+
+      if query
         list_of_indexes = list_of_other_layers.compact_map(&.layer)
         return list_of_other_layers unless DetermineWhetherQueryNeedsProjectLayer.new(query, list_of_indexes, @root_path).perform
       end

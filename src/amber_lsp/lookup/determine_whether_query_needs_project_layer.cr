@@ -11,7 +11,9 @@ module AmberLSP::Lookup
   # or reopens the type or anything it inherits from. The check reads the sources
   # as they are now. It errs toward building the project layer: any mention of a
   # matching declaration counts, also in a comment or in another namespace, and so
-  # does any type declared under a name a macro builds.
+  # does any type declared under a name a macro builds. It reads the project's own
+  # sources only, so it does not see a shard's macro reopen a type the project
+  # passes to it.
   class DetermineWhetherQueryNeedsProjectLayer
     DECLARATION_KEYWORDS    = "class|struct|module|enum|lib|union|annotation|alias|record|def"
     MACRO_NAMED_DECLARATION = /\b(?:class|struct|module|enum|lib|union|annotation|alias|record)\s+[\w:]*\{[{%]/
@@ -45,7 +47,7 @@ module AmberLSP::Lookup
     end
 
     private def project_may_declare?(list_of_names : Array(String)) : Bool
-      declaration = /\b(?:#{DECLARATION_KEYWORDS})\s+(?:::)?(?:\w+::)*(?:#{Regex.union(list_of_names).source})\b/
+      declaration = /\b(?:#{DECLARATION_KEYWORDS})\s+(?:::)?(?:\w+::)*(?:#{list_of_names.map { |name| Regex.escape(name) }.join('|')})\b/
       ListProjectSourcePaths.new(@root_path).perform.any? do |path|
         source = File.read(path)
         declaration.matches?(source) || MACRO_NAMED_DECLARATION.matches?(source)
