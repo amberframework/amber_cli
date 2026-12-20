@@ -71,7 +71,12 @@ module AmberLSP::Lookup
     end
   end
 
+  # Loads the API index layers of a project, its locked shards and the standard
+  # library, and builds the ones whose sources changed. Callers that need the
+  # same layer at once share one build.
   class BuildLayeredAPIIndex
+    # *longest_build_wait* is how long to wait for another caller's build of one
+    # layer before answering without it.
     def initialize(
       @root_path : String,
       @cache_root : String = APIIndexCache.default_root,
@@ -103,18 +108,23 @@ module AmberLSP::Lookup
       cache = APIIndexCache.new(@cache_root, @root_path)
       project_name = manifest.name.empty? ? File.basename(@root_path) : manifest.name
       project_flags = docs_flags_for(project_name, list_of_docs_flags)
-      project_entrypoints = project_docs_entrypoints(manifest, project_name, card_entries)
-      project_key = CalculateProjectLayerKey.new(
-        @root_path,
-        project_flags,
-        identity.version,
-        project_entrypoints,
-      )
+      # Read again for each build: files can come and go while a caller waits.
+      resolve_project_entrypoints = -> do
+        project_docs_entrypoints(read_project_manifest, project_name, card_entries)
+      end
+      calculate_project_key = -> do
+        CalculateProjectLayerKey.new(
+          @root_path,
+          project_flags,
+          identity.version,
+          resolve_project_entrypoints.call,
+        ).perform
+      end
 
       list_of_other_layers = library_layers(manifest, cache, identity, list_of_docs_flags, card_entries)
       list_of_other_layers << standard_library_layer(cache, identity)
 
-      project_layer = cache.load_layer("project", project_name, project_key.perform)
+      project_layer = cache.load_layer("project", project_name, calculate_project_key.call)
       return [project_layer] + list_of_other_layers if answers_for_current_sources?(project_layer)
 
       if query
@@ -128,10 +138,10 @@ module AmberLSP::Lookup
         "project",
         project_name,
         ["project", project_name, @root_path],
-        -> { project_key.perform },
+        calculate_project_key,
         @root_path,
         project_flags,
-        project_entrypoints,
+        resolve_project_entrypoints,
         @root_path,
         {} of String => String,
       )
@@ -211,7 +221,7 @@ module AmberLSP::Lookup
           -> { layer_key },
           library_root,
           docs_flags,
-          resolved_docs_entries,
+          -> { resolved_docs_entries },
           library_root,
           {} of String => String,
         )
@@ -290,13 +300,14 @@ module AmberLSP::Lookup
       calculate_layer_key : -> String,
       source_root : String,
       docs_flags : Array(String),
-      list_of_entrypoints : Array(String),
+      resolve_entrypoints : -> Array(String),
       working_directory : String,
       environment_overrides : Hash(String, String),
     ) : CachedAPIIndexLayer
       load_or_build_once(cache, layer_kind, layer_name, lock_identity, calculate_layer_key) do |layer_key|
         workspace_root : String? = nil
         begin
+          list_of_entrypoints = resolve_entrypoints.call
           docs_working_directory = working_directory
           list_of_docs_entrypoints = list_of_entrypoints.map { |entrypoint| relative_entrypoint(entrypoint, working_directory) }
           docs_environment_overrides = environment_overrides
@@ -373,7 +384,7 @@ module AmberLSP::Lookup
         end
       end
 
-      still_building = "Another amber-lsp was still building the #{layer_name} index after #{@longest_build_wait.total_seconds.to_i} seconds"
+      still_building = "Another amber-lsp was still building the #{layer_name} index after #{@longest_build_wait.total_seconds.format(decimal_places: 1, only_significant: true)} seconds"
       older_or_unavailable_layer(cached_layer, still_building, layer_kind, layer_name, layer_key)
     end
 
@@ -385,7 +396,7 @@ module AmberLSP::Lookup
     # not cached under this key.
     private def sources_changed_since?(layer_key : String, calculate_layer_key : -> String) : Bool
       calculate_layer_key.call != layer_key
-    rescue IO::Error
+    rescue APIIndexBuildError | IO::Error
       true
     end
 

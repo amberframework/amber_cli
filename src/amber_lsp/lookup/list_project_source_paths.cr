@@ -1,9 +1,11 @@
 module AmberLSP::Lookup
   # The Crystal files the project layer is built from and keyed by.
   class ListProjectSourcePaths
+    # *root_path* is the project's root folder.
     def initialize(@root_path : String)
     end
 
+    # Returns the paths of every `.cr` file under `src` and `config`, sorted.
     def perform : Array(String)
       list_of_paths = [] of String
       {"src", "config"}.each do |directory_name|

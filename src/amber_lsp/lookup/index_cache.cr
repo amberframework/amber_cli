@@ -377,11 +377,12 @@ module AmberLSP::Lookup
     end
 
     private def failure_marker_path(layer_kind : String, layer_name : String, layer_key : String) : String
-      project_key = Digest::SHA256.hexdigest(File.expand_path(@project_root_path))
+      # Every project shares one standard library, and so its failures too.
+      owner = layer_kind == "stdlib" ? "stdlib" : Digest::SHA256.hexdigest(File.expand_path(@project_root_path))
       File.join(
         @cache_root,
         "failures",
-        project_key,
+        owner,
         safe_path_component(layer_kind),
         safe_path_component(layer_name),
         "#{layer_key}.json",

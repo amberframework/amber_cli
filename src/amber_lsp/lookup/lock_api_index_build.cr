@@ -14,11 +14,14 @@ module AmberLSP::Lookup
     LONGEST_WAIT   = 10.minutes
     CHECK_INTERVAL = 50.milliseconds
 
+    # *list_of_identity_parts* names the layer: callers with the same parts take
+    # turns. Raises `ArgumentError` when *longest_wait* is negative.
     def initialize(
       @cache_root : String,
       @list_of_identity_parts : Array(String),
       @longest_wait : Time::Span = LONGEST_WAIT,
     )
+      raise ArgumentError.new("The longest wait must not be negative, got #{@longest_wait}") if @longest_wait.negative?
     end
 
     # Yields while holding the lock and returns true. Returns false, without

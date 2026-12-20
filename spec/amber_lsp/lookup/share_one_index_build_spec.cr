@@ -17,7 +17,7 @@ class IndexBuildFixture
     @run_log = File.join(@root, "runs.log")
     @standard_library_root = File.join(@root, "crystal", "src")
     Dir.mkdir_p(@standard_library_root)
-    File.write(standard_library_entry, "class StandardParent\nend\nclass StandardType < StandardParent\nend\n")
+    File.write(standard_library_entry, "class StandardGrandparent\nend\nclass StandardParent < StandardGrandparent\nend\nclass StandardType < StandardParent\nend\n")
     make_project(@project_root)
     File.write(@compiler_path, <<-SH)
       #!/bin/bash
@@ -110,7 +110,7 @@ class IndexBuildFixture
     runs.select(&.includes?("docs_main.cr"))
   end
 
-  def wait_for_project_run(count : Int32) : Nil
+  def wait_for_project_run(count : UInt32) : Nil
     started_at = Time.instant
     until project_runs.size >= count
       raise "docs run #{count} did not start" if started_at.elapsed > 20.seconds
@@ -154,194 +154,229 @@ private def hold_project_lock(fixture : IndexBuildFixture) : Process
   holder
 end
 
-describe "AmberLSP::Lookup::BuildLayeredAPIIndex sharing one build" do
-  it "builds each layer once for concurrent lookups in one checkout" do
-    with_index_build_fixture do |fixture|
-      results = fixture.build_concurrently(Array.new(6, fixture.project_root))
+describe AmberLSP::Lookup::BuildLayeredAPIIndex do
+  describe "#perform" do
+    it "builds each layer once for concurrent lookups in one checkout" do
+      with_index_build_fixture do |fixture|
+        results = fixture.build_concurrently(Array.new(6, fixture.project_root))
 
-      fixture.project_runs.should eq(["src/fixture.cr"])
-      fixture.standard_library_runs.size.should eq(1)
-      results.each do |layers|
-        layers.map(&.freshness).should eq(["fresh", "fresh"])
-        type_names(layer_of(layers, "project")).should eq(["FirstType"])
-        type_names(layer_of(layers, "stdlib")).should eq(["StandardParent", "StandardType"])
+        fixture.project_runs.should eq(["src/fixture.cr"])
+        fixture.standard_library_runs.size.should eq(1)
+        results.each do |layers|
+          layers.map(&.freshness).should eq(["fresh", "fresh"])
+          type_names(layer_of(layers, "project")).should eq(["FirstType"])
+          type_names(layer_of(layers, "stdlib")).should eq(["StandardGrandparent", "StandardParent", "StandardType"])
+        end
       end
     end
-  end
 
-  it "builds the standard library once for concurrent lookups in different checkouts" do
-    with_index_build_fixture do |fixture|
-      second_root = "#{fixture.project_root}_2"
-      fixture.make_project(second_root)
-      fixture.build_concurrently([fixture.project_root, second_root])
+    it "builds the standard library once for concurrent lookups in different checkouts" do
+      with_index_build_fixture do |fixture|
+        second_root = "#{fixture.project_root}_2"
+        fixture.make_project(second_root)
+        fixture.build_concurrently([fixture.project_root, second_root])
 
-      fixture.project_runs.size.should eq(2)
-      fixture.standard_library_runs.size.should eq(1)
-    end
-  end
-
-  it "rebuilds only the project layer, once, after a source file changes" do
-    with_index_build_fixture do |fixture|
-      fixture.build
-      fixture.write_source("class ChangedType\nend\n")
-      results = fixture.build_concurrently(Array.new(4, fixture.project_root))
-
-      fixture.project_runs.size.should eq(2)
-      fixture.standard_library_runs.size.should eq(1)
-      results.each do |layers|
-        layer_of(layers, "project").freshness.should eq("fresh")
-        type_names(layer_of(layers, "project")).should eq(["ChangedType"])
+        fixture.project_runs.size.should eq(2)
+        fixture.standard_library_runs.size.should eq(1)
       end
     end
-  end
 
-  it "answers waiting lookups for the sources as they are when their turn comes" do
-    with_index_build_fixture(docs_seconds: 0.6) do |fixture|
-      results = Channel(Array(AmberLSP::Lookup::CachedAPIIndexLayer)).new
-      spawn { results.send(fixture.build) }
-      fixture.wait_for_project_run(1)
-      spawn { results.send(fixture.build) }
-      sleep 100.milliseconds
-      fixture.write_source("class ChangedType\nend\n")
-      builder, waiter = results.receive, results.receive
-
-      [builder, waiter].map { |layers| layer_of(layers, "project").freshness }.sort.should eq(["fresh", "stale"])
-      fresh = [builder, waiter].find! { |layers| layer_of(layers, "project").freshness == "fresh" }
-      type_names(layer_of(fresh, "project")).should eq(["ChangedType"])
-      fixture.project_runs.size.should eq(2)
-    end
-  end
-
-  it "leaves a build that overlapped an edit out of the cache, for either version" do
-    with_index_build_fixture(docs_seconds: 0.4) do |fixture|
-      original = "class FirstType\nend\n"
-      result = Channel(Array(AmberLSP::Lookup::CachedAPIIndexLayer)).new
-      fixture.write_source("class BROKEN\nend\n")
-      spawn { result.send(fixture.build) }
-      fixture.wait_for_project_run(1)
-      fixture.write_source(original)
-      overlapped = layer_of(result.receive, "project")
-
-      overlapped.freshness.should_not eq("fresh")
-      layer_of(fixture.build, "project").freshness.should eq("fresh")
-      type_names(layer_of(fixture.build, "project")).should eq(["FirstType"])
-      fixture.project_runs.size.should eq(2)
-      fixture.write_source("class BROKEN\nend\n")
-      layer_of(fixture.build, "project").freshness.should eq("stale")
-      fixture.project_runs.size.should eq(3)
-    end
-  end
-
-  it "shares one failed standard library build, and reports why" do
-    with_index_build_fixture do |fixture|
-      File.write(fixture.standard_library_entry, "BROKEN\n")
-      results = fixture.build_concurrently(Array.new(3, fixture.project_root)) << fixture.build
-
-      fixture.standard_library_runs.size.should eq(1)
-      results.each do |layers|
-        layer_of(layers, "stdlib").freshness.should eq("unavailable")
-        layer_of(layers, "stdlib").failure_reason.to_s.should contain("is broken")
-      end
-    end
-  end
-
-  it "returns the older layer, or none, when another process builds past the longest wait" do
-    with_index_build_fixture do |fixture|
-      holder = hold_project_lock(fixture)
-      begin
-        without_older = layer_of(fixture.build(longest_wait: 0.seconds), "project")
-        without_older.freshness.should eq("unavailable")
-        without_older.failure_reason.to_s.should contain("still building the fixture index after 0 seconds")
-        holder.terminate
-        holder.wait
-        layer_of(fixture.build(longest_wait: 0.seconds), "project").freshness.should eq("fresh")
-
+    it "rebuilds only the project layer, once, after a source file changes" do
+      with_index_build_fixture do |fixture|
+        fixture.build
         fixture.write_source("class ChangedType\nend\n")
-        holder = hold_project_lock(fixture)
-        with_older = layer_of(fixture.build(longest_wait: 200.milliseconds), "project")
-        with_older.freshness.should eq("stale")
-        type_names(with_older).should eq(["FirstType"])
-        fixture.project_runs.size.should eq(1)
-      ensure
-        holder.terminate unless holder.terminated?
-        holder.wait
+        results = fixture.build_concurrently(Array.new(4, fixture.project_root))
+
+        fixture.project_runs.size.should eq(2)
+        fixture.standard_library_runs.size.should eq(1)
+        results.each do |layers|
+          layer_of(layers, "project").freshness.should eq("fresh")
+          type_names(layer_of(layers, "project")).should eq(["ChangedType"])
+        end
       end
     end
-  end
 
-  it "builds as soon as a killed holder's lock is released" do
-    with_index_build_fixture do |fixture|
-      holder = hold_project_lock(fixture)
-      result = Channel(Array(AmberLSP::Lookup::CachedAPIIndexLayer)).new
-      spawn { result.send(fixture.build) }
-      sleep 200.milliseconds
-      fixture.project_runs.should be_empty
-      holder.signal(Signal::KILL)
-      holder.wait
+    it "answers waiting lookups for the sources as they are when their turn comes" do
+      with_index_build_fixture(docs_seconds: 0.6) do |fixture|
+        results = Channel(Array(AmberLSP::Lookup::CachedAPIIndexLayer)).new
+        spawn { results.send(fixture.build) }
+        fixture.wait_for_project_run(1_u32)
+        spawn { results.send(fixture.build) }
+        sleep 100.milliseconds
+        fixture.write_source("class ChangedType\nend\n")
+        builder, waiter = results.receive, results.receive
 
-      layer_of(result.receive, "project").freshness.should eq("fresh")
-      fixture.project_runs.size.should eq(1)
+        [builder, waiter].map { |layers| layer_of(layers, "project").freshness }.sort.should eq(["fresh", "stale"])
+        fresh = [builder, waiter].find! { |layers| layer_of(layers, "project").freshness == "fresh" }
+        type_names(layer_of(fresh, "project")).should eq(["ChangedType"])
+        fixture.project_runs.size.should eq(2)
+      end
     end
-  end
 
-  it "builds again when the cached pointer file is damaged" do
-    with_index_build_fixture do |fixture|
-      fixture.build
-      fixture.write_source("class ChangedType\nend\n")
-      Dir.glob(File.join(fixture.cache_root, "projects", "**", "latest.json")).each { |path| File.write(path, "{") }
+    it "leaves a build that overlapped an edit out of the cache, for either version" do
+      with_index_build_fixture(docs_seconds: 0.4) do |fixture|
+        original = "class FirstType\nend\n"
+        result = Channel(Array(AmberLSP::Lookup::CachedAPIIndexLayer)).new
+        fixture.write_source("class BROKEN\nend\n")
+        spawn { result.send(fixture.build) }
+        fixture.wait_for_project_run(1_u32)
+        fixture.write_source(original)
+        overlapped = layer_of(result.receive, "project")
 
-      type_names(layer_of(fixture.build, "project")).should eq(["ChangedType"])
+        overlapped.freshness.should_not eq("fresh")
+        layer_of(fixture.build, "project").freshness.should eq("fresh")
+        type_names(layer_of(fixture.build, "project")).should eq(["FirstType"])
+        fixture.project_runs.size.should eq(2)
+        fixture.write_source("class BROKEN\nend\n")
+        layer_of(fixture.build, "project").freshness.should eq("stale")
+        fixture.project_runs.size.should eq(3)
+      end
     end
-  end
 
-  it "stops after the main entry when that entry is what failed" do
-    with_index_build_fixture(docs_seconds: 0.0) do |fixture|
-      %w[a b c d].each { |name| fixture.write_source("class Type#{name.upcase}\nend\n", name: "#{name}.cr") }
-      fixture.write_source("class BROKEN\nend\n")
-      project_layer = layer_of(fixture.build, "project")
+    it "shares one failed standard library build, and reports why" do
+      with_index_build_fixture do |fixture|
+        File.write(fixture.standard_library_entry, "BROKEN\n")
+        results = fixture.build_concurrently(Array.new(3, fixture.project_root)) << fixture.build
 
-      project_layer.failure_reason.to_s.should start_with("Main docs entry src/fixture.cr failed")
-      fixture.project_runs.should eq(["src/fixture.cr src/a.cr src/b.cr src/c.cr src/d.cr", "src/fixture.cr"])
+        fixture.standard_library_runs.size.should eq(1)
+        results.each do |layers|
+          layer_of(layers, "stdlib").freshness.should eq("unavailable")
+          layer_of(layers, "stdlib").failure_reason.to_s.should contain("is broken")
+        end
+      end
     end
-  end
 
-  it "runs a single failing entry once" do
-    with_index_build_fixture(docs_seconds: 0.0) do |fixture|
-      fixture.write_source("class BROKEN\nend\n")
+    it "indexes a file added while a lookup waited, and leaves out one deleted meanwhile" do
+      with_index_build_fixture(docs_seconds: 0.6) do |fixture|
+        fixture.write_source("class RemovedType\nend\n", name: "removed.cr")
+        results = Channel(Array(AmberLSP::Lookup::CachedAPIIndexLayer)).new
+        spawn { results.send(fixture.build) }
+        fixture.wait_for_project_run(1_u32)
+        spawn { results.send(fixture.build) }
+        sleep 100.milliseconds
+        fixture.write_source("class AddedType\nend\n", name: "added.cr")
+        File.delete(File.join(fixture.project_root, "src", "removed.cr"))
+        list_of_project_layers = [results.receive, results.receive].map { |layers| layer_of(layers, "project") }
 
-      layer_of(fixture.build, "project").failure_reason.to_s.should start_with("Main docs entry src/fixture.cr failed")
-      fixture.project_runs.should eq(["src/fixture.cr"])
+        list_of_project_layers.map(&.freshness).sort.should eq(["fresh", "stale"])
+        type_names(list_of_project_layers.find! { |layer| layer.freshness == "fresh" }).sort.should eq(["AddedType", "FirstType"])
+        fixture.project_runs.should eq(["src/fixture.cr src/removed.cr", "src/fixture.cr src/added.cr"])
+        type_names(layer_of(fixture.build, "project")).sort.should eq(["AddedType", "FirstType"])
+        fixture.project_runs.size.should eq(2)
+      end
     end
-  end
 
-  it "keeps every other entry's types when one entry fails" do
-    with_index_build_fixture(docs_seconds: 0.0) do |fixture|
-      names = ("a".."h").to_a
-      names.each { |name| fixture.write_source("class Type#{name.upcase}\nend\n", name: "#{name}.cr") }
-      fixture.write_source("class BROKEN\nend\n", name: "c.cr")
-      project_layer = layer_of(fixture.build, "project")
+    it "shares one failed standard library build between checkouts" do
+      with_index_build_fixture do |fixture|
+        second_root = "#{fixture.project_root}_2"
+        fixture.make_project(second_root)
+        File.write(fixture.standard_library_entry, "BROKEN\n")
+        results = fixture.build_concurrently([fixture.project_root, second_root])
 
-      project_layer.freshness.should eq("fresh")
-      type_names(project_layer).sort.should eq(["FirstType"] + (names - ["c"]).map { |name| "Type#{name.upcase}" })
-      failures = project_layer.layer.try(&.list_of_entry_failures) || raise "Expected a project API layer"
-      failures.map(&.entry_path).should eq(["src/c.cr"])
-      fixture.project_runs.size.should eq(10)
+        fixture.standard_library_runs.size.should eq(1)
+        results.each { |layers| layer_of(layers, "stdlib").failure_reason.to_s.should contain("is broken") }
+      end
     end
-  end
 
-  it "gives each entry its own failure when every other entry fails" do
-    with_index_build_fixture(docs_seconds: 0.0) do |fixture|
-      %w[a b c].each { |name| fixture.write_source("class BROKEN\nend\n", name: "#{name}.cr") }
-      project_layer = layer_of(fixture.build, "project")
+    it "returns the older layer, or none, when another process builds past the longest wait" do
+      with_index_build_fixture do |fixture|
+        holder = hold_project_lock(fixture)
+        begin
+          without_older = layer_of(fixture.build(longest_wait: 0.seconds), "project")
+          without_older.freshness.should eq("unavailable")
+          without_older.failure_reason.to_s.should contain("still building the fixture index after 0 seconds")
+          holder.terminate
+          holder.wait
+          layer_of(fixture.build(longest_wait: 0.seconds), "project").freshness.should eq("fresh")
 
-      type_names(project_layer).should eq(["FirstType"])
-      failures = project_layer.layer.try(&.list_of_entry_failures) || raise "Expected a project API layer"
-      failures.map(&.entry_path).should eq(["src/a.cr", "src/b.cr", "src/c.cr"])
+          fixture.write_source("class ChangedType\nend\n")
+          holder = hold_project_lock(fixture)
+          with_older = layer_of(fixture.build(longest_wait: 200.milliseconds), "project")
+          with_older.freshness.should eq("stale")
+          with_older.failure_reason.to_s.should contain("index after 0.2 seconds")
+          type_names(with_older).should eq(["FirstType"])
+          fixture.project_runs.size.should eq(1)
+        ensure
+          holder.terminate unless holder.terminated?
+          holder.wait
+        end
+      end
+    end
+
+    it "builds as soon as a killed holder's lock is released" do
+      with_index_build_fixture do |fixture|
+        holder = hold_project_lock(fixture)
+        result = Channel(Array(AmberLSP::Lookup::CachedAPIIndexLayer)).new
+        spawn { result.send(fixture.build) }
+        sleep 200.milliseconds
+        fixture.project_runs.should be_empty
+        holder.signal(Signal::KILL)
+        holder.wait
+
+        layer_of(result.receive, "project").freshness.should eq("fresh")
+        fixture.project_runs.size.should eq(1)
+      end
+    end
+
+    it "builds again when the cached pointer file is damaged" do
+      with_index_build_fixture do |fixture|
+        fixture.build
+        fixture.write_source("class ChangedType\nend\n")
+        Dir.glob(File.join(fixture.cache_root, "projects", "**", "latest.json")).each { |path| File.write(path, "{") }
+
+        type_names(layer_of(fixture.build, "project")).should eq(["ChangedType"])
+      end
+    end
+
+    it "stops after the main entry when that entry is what failed" do
+      with_index_build_fixture(docs_seconds: 0.0) do |fixture|
+        %w[a b c d].each { |name| fixture.write_source("class Type#{name.upcase}\nend\n", name: "#{name}.cr") }
+        fixture.write_source("class BROKEN\nend\n")
+        project_layer = layer_of(fixture.build, "project")
+
+        project_layer.failure_reason.to_s.should start_with("Main docs entry src/fixture.cr failed")
+        fixture.project_runs.should eq(["src/fixture.cr src/a.cr src/b.cr src/c.cr src/d.cr", "src/fixture.cr"])
+      end
+    end
+
+    it "runs a single failing entry once" do
+      with_index_build_fixture(docs_seconds: 0.0) do |fixture|
+        fixture.write_source("class BROKEN\nend\n")
+
+        layer_of(fixture.build, "project").failure_reason.to_s.should start_with("Main docs entry src/fixture.cr failed")
+        fixture.project_runs.should eq(["src/fixture.cr"])
+      end
+    end
+
+    it "keeps every other entry's types when one entry fails" do
+      with_index_build_fixture(docs_seconds: 0.0) do |fixture|
+        names = ("a".."h").to_a
+        names.each { |name| fixture.write_source("class Type#{name.upcase}\nend\n", name: "#{name}.cr") }
+        fixture.write_source("class BROKEN\nend\n", name: "c.cr")
+        project_layer = layer_of(fixture.build, "project")
+
+        project_layer.freshness.should eq("fresh")
+        type_names(project_layer).sort.should eq(["FirstType"] + (names - ["c"]).map { |name| "Type#{name.upcase}" })
+        failures = project_layer.layer.try(&.list_of_entry_failures) || raise "Expected a project API layer"
+        failures.map(&.entry_path).should eq(["src/c.cr"])
+        fixture.project_runs.size.should eq(10)
+      end
+    end
+
+    it "gives each entry its own failure when every other entry fails" do
+      with_index_build_fixture(docs_seconds: 0.0) do |fixture|
+        %w[a b c].each { |name| fixture.write_source("class BROKEN\nend\n", name: "#{name}.cr") }
+        project_layer = layer_of(fixture.build, "project")
+
+        type_names(project_layer).should eq(["FirstType"])
+        failures = project_layer.layer.try(&.list_of_entry_failures) || raise "Expected a project API layer"
+        failures.map(&.entry_path).should eq(["src/a.cr", "src/b.cr", "src/c.cr"])
+      end
     end
   end
 end
 
-describe "AmberLSP::Lookup::RunLookupCommand and the project layer" do
+describe "AmberLSP::Lookup::BuildLayeredAPIIndex#perform_for" do
   it "answers a standard library type after a project edit without a project build" do
     with_index_build_fixture(docs_seconds: 0.0) do |fixture|
       fixture.build
@@ -367,12 +402,14 @@ describe "AmberLSP::Lookup::RunLookupCommand and the project layer" do
   end
 
   {
-    "reopens the type"                     => "class StandardType\nend\n",
-    "reopens it inside another namespace"  => "module Other\n  class ::StandardType\n  end\nend\n",
-    "reopens a type it inherits from"      => "class StandardParent\nend\n",
-    "adds a method from outside the type"  => "def StandardType.extra\nend\n",
-    "declares a type named by a macro"     => "macro reopen(name)\n  class {{name.id}}\n  end\nend\nreopen StandardType\n",
-    "declares a type named inside a macro" => "{% for name in %w[Type] %}\nclass Standard{{name.id}}\nend\n{% end %}\n",
+    "reopens the type"                      => "class StandardType\nend\n",
+    "reopens it inside another namespace"   => "module Other\n  class ::StandardType\n  end\nend\n",
+    "reopens a type it inherits from"       => "class StandardParent\nend\n",
+    "reopens its parent's parent"           => "class StandardGrandparent\nend\n",
+    "adds a method from outside the type"   => "def StandardType.extra\nend\n",
+    "adds a method to a type a macro names" => "macro add(name)\n  def {{name.id}}.extra\n  end\nend\nadd StandardType\n",
+    "declares a type named by a macro"      => "macro reopen(name)\n  class {{name.id}}\n  end\nend\nreopen StandardType\n",
+    "declares a type named inside a macro"  => "{% for name in %w[Type] %}\nclass Standard{{name.id}}\nend\n{% end %}\n",
   }.each do |change, source|
     it "builds the project layer when the project #{change}" do
       with_index_build_fixture(docs_seconds: 0.0) do |fixture|
@@ -394,6 +431,108 @@ describe "AmberLSP::Lookup::RunLookupCommand and the project layer" do
 
         exit_code.should eq(expected_exit_code)
         fixture.project_runs.size.should eq(index + 1)
+      end
+    end
+  end
+end
+
+private def api_type(
+  name : String,
+  ancestors : Array(String) = [] of String,
+  included : Array(String) = [] of String,
+  extended : Array(String) = [] of String,
+) : AmberLSP::Lookup::APIIndexType
+  AmberLSP::Lookup::APIIndexType.new(
+    name, "class", false, ancestors, included, extended, "src/library.cr", 1, "library",
+    [] of AmberLSP::Lookup::APIIndexMethod, [] of AmberLSP::Lookup::APIIndexMethod, [] of AmberLSP::Lookup::APIIndexMethod,
+  )
+end
+
+private def api_layer(*types : AmberLSP::Lookup::APIIndexType) : AmberLSP::Lookup::APIIndexLayer
+  AmberLSP::Lookup::APIIndexLayer.new("library", "library", "key", ".", [] of String, types.to_a, [] of AmberLSP::Lookup::APIIndexEntryFailure)
+end
+
+private def needs_project_layer?(
+  query : String,
+  list_of_layers : Array(AmberLSP::Lookup::APIIndexLayer),
+  source : String = "class Unrelated\nend\n",
+) : Bool
+  with_tempdir do |root|
+    Dir.mkdir_p(File.join(root, "src"))
+    File.write(File.join(root, "src", "app.cr"), source)
+    return AmberLSP::Lookup::DetermineWhetherQueryNeedsProjectLayer.new(query, list_of_layers, root).perform
+  end
+  raise "with_tempdir did not yield"
+end
+
+describe AmberLSP::Lookup::DetermineWhetherQueryNeedsProjectLayer do
+  describe "#perform" do
+    # Child is in one layer and its parent in another; only the parent names its modules.
+    list_of_layers = [
+      api_layer(api_type("Shard::Child", ancestors: ["Parent(Int32)"])),
+      api_layer(
+        api_type("Parent(T)", ancestors: ["Grandparent"], included: ["Included(T)"], extended: ["Extended"]),
+        api_type("Grandparent"),
+        api_type("Included(T)", included: ["Nested"]),
+        api_type("Extended"),
+        api_type("Nested"),
+      ),
+    ]
+
+    it "returns false when the project declares nothing the answer depends on" do
+      needs_project_layer?("Shard::Child", list_of_layers).should be_false
+    end
+
+    %w[Child Parent Grandparent Included Extended Nested].each do |name|
+      it "returns true when the project reopens #{name}, which the answer depends on" do
+        needs_project_layer?("Shard::Child", list_of_layers, "module #{name}\nend\n").should be_true
+      end
+    end
+
+    it "ends when types name each other" do
+      list_of_cyclic_layers = [api_layer(api_type("First", ancestors: ["Second"]), api_type("Second", ancestors: ["First"]))]
+      needs_project_layer?("First", list_of_cyclic_layers).should be_false
+    end
+
+    context "at the boundary: nothing to answer from" do
+      it "returns true for an empty query, a blank query and no other layers" do
+        needs_project_layer?("", list_of_layers).should be_true
+        needs_project_layer?("   ", list_of_layers).should be_true
+        needs_project_layer?("Shard::Child", [] of AmberLSP::Lookup::APIIndexLayer).should be_true
+      end
+    end
+  end
+end
+
+describe AmberLSP::Lookup::LockAPIIndexBuild do
+  describe "#initialize" do
+    context "just past the boundary: a wait below zero" do
+      it "raises ArgumentError" do
+        expect_raises(ArgumentError, "The longest wait must not be negative, got -00:00:00.000000001") do
+          AmberLSP::Lookup::LockAPIIndexBuild.new("cache", ["layer"], -1.nanosecond)
+        end
+      end
+    end
+  end
+
+  describe "#perform" do
+    context "at the boundary: a wait of zero" do
+      it "takes a free lock" do
+        with_tempdir do |root|
+          ran = false
+          AmberLSP::Lookup::LockAPIIndexBuild.new(root, ["layer"], 0.seconds).perform { ran = true }.should be_true
+          ran.should be_true
+        end
+      end
+    end
+
+    it "raises at once, without yielding, when the lock file cannot be used" do
+      with_tempdir do |root|
+        lock_path = File.join(root, "locks", "#{Digest::SHA256.hexdigest("layer")}.lock")
+        Dir.mkdir_p(lock_path)
+        ran = false
+        expect_raises(IO::Error) { AmberLSP::Lookup::LockAPIIndexBuild.new(root, ["layer"]).perform { ran = true } }
+        ran.should be_false
       end
     end
   end
