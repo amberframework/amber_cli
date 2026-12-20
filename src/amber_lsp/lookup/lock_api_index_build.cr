@@ -1,5 +1,6 @@
 require "digest/sha256"
 
+require "./create_shared_directory"
 require "./index_cache"
 
 module AmberLSP::Lookup
@@ -27,7 +28,7 @@ module AmberLSP::Lookup
     # Yields while holding the lock and returns true. Returns false, without
     # yielding, when another caller still held it after the longest wait.
     def perform(& : ->) : Bool
-      Dir.mkdir_p(File.dirname(lock_path))
+      CreateSharedDirectory.new(File.dirname(lock_path)).perform
       File.open(lock_path, "a") do |lock_file|
         return false unless took_lock?(lock_file)
 

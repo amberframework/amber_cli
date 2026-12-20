@@ -6,6 +6,7 @@ require "yaml"
 
 require "./build_crystal_docs_json"
 require "./api_cards"
+require "./create_shared_directory"
 require "./default_compiler_command"
 require "./determine_whether_query_needs_project_layer"
 require "./find_llvm_config_for_compiler"
@@ -525,7 +526,7 @@ module AmberLSP::Lookup
 
       begin
         workspace_parent = File.join(@cache_root, "docs-workspaces")
-        Dir.mkdir_p(workspace_parent)
+        CreateSharedDirectory.new(workspace_parent).perform
         workspace_root = File.join(workspace_parent, "#{Process.pid}-#{Random::Secure.hex(12)}")
         Dir.mkdir_p(workspace_root)
         project_lib_path = File.join(@root_path, "lib")

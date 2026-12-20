@@ -2,6 +2,7 @@ require "digest/sha256"
 require "json"
 require "random/secure"
 
+require "./create_shared_directory"
 require "./index_models"
 require "./list_project_source_paths"
 
@@ -143,7 +144,7 @@ module AmberLSP::Lookup
 
     def write_layer(layer : APIIndexLayer) : String
       directory_path = layer_directory(layer.layer_kind, layer.layer_name)
-      Dir.mkdir_p(directory_path)
+      CreateSharedDirectory.new(directory_path).perform
 
       layer_path = File.join(directory_path, "#{layer.layer_key}.json")
       cached_layer = layer.layer_kind == "library" ? portable_library_layer(layer) : layer
@@ -394,7 +395,7 @@ module AmberLSP::Lookup
     end
 
     private def write_atomically(path : String, contents : String) : Nil
-      Dir.mkdir_p(File.dirname(path))
+      CreateSharedDirectory.new(File.dirname(path)).perform
       temp_path = "#{path}.tmp-#{Random::Secure.hex(12)}"
       begin
         File.write(temp_path, contents)
