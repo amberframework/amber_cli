@@ -1,7 +1,6 @@
 require "digest/sha256"
 
 require "./create_shared_directory"
-require "./index_cache"
 
 module AmberLSP::Lookup
   # Lets one caller at a time build an API index layer, across processes and

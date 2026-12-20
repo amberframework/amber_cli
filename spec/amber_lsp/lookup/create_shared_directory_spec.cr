@@ -40,10 +40,18 @@ describe AmberLSP::Lookup::CreateSharedDirectory do
       end
     end
 
-    it "raises when a file has the folder's name" do
-      with_tempdir do |root|
-        File.write(File.join(root, "taken"), "")
-        expect_raises(File::AlreadyExistsError) { AmberLSP::Lookup::CreateSharedDirectory.new(File.join(root, "taken")).perform }
+    context "just past the boundary: a path that cannot become a folder" do
+      it "raises when a file has the folder's name" do
+        with_tempdir do |root|
+          File.write(File.join(root, "taken"), "")
+          expect_raises(File::AlreadyExistsError, "Unable to create directory") do
+            AmberLSP::Lookup::CreateSharedDirectory.new(File.join(root, "taken")).perform
+          end
+        end
+      end
+
+      it "raises when the path is empty" do
+        expect_raises(File::NotFoundError, "Unable to create directory") { AmberLSP::Lookup::CreateSharedDirectory.new("").perform }
       end
     end
   end

@@ -155,6 +155,22 @@ private def hold_project_lock(fixture : IndexBuildFixture) : Process
 end
 
 describe AmberLSP::Lookup::BuildLayeredAPIIndex do
+  describe "#initialize" do
+    context "at the boundary: a wait of zero" do
+      it "accepts it" do
+        AmberLSP::Lookup::BuildLayeredAPIIndex.new("project", "cache", longest_build_wait: 0.seconds).should be_a(AmberLSP::Lookup::BuildLayeredAPIIndex)
+      end
+    end
+
+    context "just past the boundary: a wait below zero" do
+      it "raises ArgumentError before it reads anything" do
+        expect_raises(ArgumentError, "The longest wait must not be negative, got -00:00:00.000000001") do
+          AmberLSP::Lookup::BuildLayeredAPIIndex.new("project", "cache", longest_build_wait: -1.nanosecond)
+        end
+      end
+    end
+  end
+
   describe "#perform" do
     it "builds each layer once for concurrent lookups in one checkout" do
       with_index_build_fixture do |fixture|
@@ -374,63 +390,63 @@ describe AmberLSP::Lookup::BuildLayeredAPIIndex do
       end
     end
   end
-end
 
-describe "AmberLSP::Lookup::BuildLayeredAPIIndex#perform_for" do
-  it "answers a standard library type after a project edit without a project build" do
-    with_index_build_fixture(docs_seconds: 0.0) do |fixture|
-      fixture.build
-      fixture.write_source("class ChangedType\nend\n")
-      exit_code, answer = fixture.look_up("StandardType")
-
-      exit_code.should eq(0)
-      answer["freshness"].should eq("fresh")
-      answer["layers"].as_a.map(&.["layer_kind"].as_s).should eq(["stdlib"])
-      fixture.project_runs.size.should eq(1)
-      fixture.standard_library_runs.size.should eq(1)
-    end
-  end
-
-  it "keeps the project layer in the answer when it is already current" do
-    with_index_build_fixture(docs_seconds: 0.0) do |fixture|
-      fixture.build
-      _, answer = fixture.look_up("StandardType")
-
-      answer["layers"].as_a.map(&.["layer_kind"].as_s).should eq(["project", "stdlib"])
-      fixture.project_runs.size.should eq(1)
-    end
-  end
-
-  {
-    "reopens the type"                      => "class StandardType\nend\n",
-    "reopens it inside another namespace"   => "module Other\n  class ::StandardType\n  end\nend\n",
-    "reopens a type it inherits from"       => "class StandardParent\nend\n",
-    "reopens its parent's parent"           => "class StandardGrandparent\nend\n",
-    "adds a method from outside the type"   => "def StandardType.extra\nend\n",
-    "adds a method to a type a macro names" => "macro add(name)\n  def {{name.id}}.extra\n  end\nend\nadd StandardType\n",
-    "declares a type named by a macro"      => "macro reopen(name)\n  class {{name.id}}\n  end\nend\nreopen StandardType\n",
-    "declares a type named inside a macro"  => "{% for name in %w[Type] %}\nclass Standard{{name.id}}\nend\n{% end %}\n",
-  }.each do |change, source|
-    it "builds the project layer when the project #{change}" do
+  describe "#perform_for" do
+    it "answers a standard library type after a project edit without a project build" do
       with_index_build_fixture(docs_seconds: 0.0) do |fixture|
         fixture.build
-        fixture.write_source(source)
+        fixture.write_source("class ChangedType\nend\n")
+        exit_code, answer = fixture.look_up("StandardType")
+
+        exit_code.should eq(0)
+        answer["freshness"].should eq("fresh")
+        answer["layers"].as_a.map(&.["layer_kind"].as_s).should eq(["stdlib"])
+        fixture.project_runs.size.should eq(1)
+        fixture.standard_library_runs.size.should eq(1)
+      end
+    end
+
+    it "keeps the project layer in the answer when it is already current" do
+      with_index_build_fixture(docs_seconds: 0.0) do |fixture|
+        fixture.build
         _, answer = fixture.look_up("StandardType")
 
         answer["layers"].as_a.map(&.["layer_kind"].as_s).should eq(["project", "stdlib"])
-        fixture.project_runs.size.should eq(2)
+        fixture.project_runs.size.should eq(1)
       end
     end
-  end
 
-  it "builds the project layer for its own types, unknown methods and bare method names" do
-    with_index_build_fixture(docs_seconds: 0.0) do |fixture|
-      {"ChangedType" => 0, "StandardType#missing" => 4, "missing" => 4}.each_with_index do |(query, expected_exit_code), index|
-        fixture.write_source("class ChangedType\nend\n# edit #{index}\n")
-        exit_code, _ = fixture.look_up(query)
+    {
+      "reopens the type"                      => "class StandardType\nend\n",
+      "reopens it inside another namespace"   => "module Other\n  class ::StandardType\n  end\nend\n",
+      "reopens a type it inherits from"       => "class StandardParent\nend\n",
+      "reopens its parent's parent"           => "class StandardGrandparent\nend\n",
+      "adds a method from outside the type"   => "def StandardType.extra\nend\n",
+      "adds a method to a type a macro names" => "macro add(name)\n  def {{name.id}}.extra\n  end\nend\nadd StandardType\n",
+      "declares a type named by a macro"      => "macro reopen(name)\n  class {{name.id}}\n  end\nend\nreopen StandardType\n",
+      "declares a type named inside a macro"  => "{% for name in %w[Type] %}\nclass Standard{{name.id}}\nend\n{% end %}\n",
+    }.each do |change, source|
+      it "builds the project layer when the project #{change}" do
+        with_index_build_fixture(docs_seconds: 0.0) do |fixture|
+          fixture.build
+          fixture.write_source(source)
+          _, answer = fixture.look_up("StandardType")
 
-        exit_code.should eq(expected_exit_code)
-        fixture.project_runs.size.should eq(index + 1)
+          answer["layers"].as_a.map(&.["layer_kind"].as_s).should eq(["project", "stdlib"])
+          fixture.project_runs.size.should eq(2)
+        end
+      end
+    end
+
+    it "builds the project layer for its own types, unknown methods and bare method names" do
+      with_index_build_fixture(docs_seconds: 0.0) do |fixture|
+        {"ChangedType" => 0, "StandardType#missing" => 4, "missing" => 4}.each_with_index do |(query, expected_exit_code), index|
+          fixture.write_source("class ChangedType\nend\n# edit #{index}\n")
+          exit_code, _ = fixture.look_up(query)
+
+          exit_code.should eq(expected_exit_code)
+          fixture.project_runs.size.should eq(index + 1)
+        end
       end
     end
   end
@@ -504,6 +520,24 @@ describe AmberLSP::Lookup::DetermineWhetherQueryNeedsProjectLayer do
   end
 end
 
+describe AmberLSP::Lookup::ListProjectSourcePaths do
+  describe "#perform" do
+    it "lists the Crystal files under src and config, sorted, and nothing else" do
+      with_tempdir do |root|
+        %w[src/b/c.cr src/a.cr config/app.cr lib/shard/src/shard.cr spec/a_spec.cr src/a.txt].each do |name|
+          Dir.mkdir_p(File.dirname(File.join(root, name)))
+          File.write(File.join(root, name), "")
+        end
+        AmberLSP::Lookup::ListProjectSourcePaths.new(root).perform.should eq(%w[config/app.cr src/a.cr src/b/c.cr].map { |name| File.join(root, name) })
+      end
+    end
+
+    it "returns an empty list for a project with neither folder" do
+      with_tempdir { |root| AmberLSP::Lookup::ListProjectSourcePaths.new(root).perform.should be_empty }
+    end
+  end
+end
+
 describe AmberLSP::Lookup::LockAPIIndexBuild do
   describe "#initialize" do
     context "just past the boundary: a wait below zero" do
@@ -531,7 +565,7 @@ describe AmberLSP::Lookup::LockAPIIndexBuild do
         lock_path = File.join(root, "locks", "#{Digest::SHA256.hexdigest("layer")}.lock")
         Dir.mkdir_p(lock_path)
         ran = false
-        expect_raises(IO::Error) { AmberLSP::Lookup::LockAPIIndexBuild.new(root, ["layer"]).perform { ran = true } }
+        expect_raises(IO::Error, "Error opening file") { AmberLSP::Lookup::LockAPIIndexBuild.new(root, ["layer"]).perform { ran = true } }
         ran.should be_false
       end
     end

@@ -77,7 +77,7 @@ module AmberLSP::Lookup
   # same layer at once share one build.
   class BuildLayeredAPIIndex
     # *longest_build_wait* is how long to wait for another caller's build of one
-    # layer before answering without it.
+    # layer before answering without it. Raises `ArgumentError` when it is negative.
     def initialize(
       @root_path : String,
       @cache_root : String = APIIndexCache.default_root,
@@ -85,6 +85,8 @@ module AmberLSP::Lookup
       @compiler_command : String = Lookup.default_compiler_command,
       @longest_build_wait : Time::Span = LockAPIIndexBuild::LONGEST_WAIT,
     )
+      raise ArgumentError.new("The longest wait must not be negative, got #{@longest_build_wait}") if @longest_build_wait.negative?
+
       @root_path = File.expand_path(@root_path)
     end
 
