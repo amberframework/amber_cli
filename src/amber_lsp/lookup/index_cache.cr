@@ -2,7 +2,9 @@ require "digest/sha256"
 require "json"
 require "random/secure"
 
+require "./create_shared_directory"
 require "./index_models"
+require "./list_project_source_paths"
 
 module AmberLSP::Lookup
   API_INDEX_CACHE_SCHEMA_VERSION = "api-index-cache-v6"
@@ -21,7 +23,7 @@ module AmberLSP::Lookup
 
     def perform : String
       root_path = File.expand_path(@root_path)
-      list_of_index_paths = source_paths(root_path)
+      list_of_index_paths = ListProjectSourcePaths.new(root_path).perform
       key_material = ["project", API_INDEX_CACHE_SCHEMA_VERSION, "docs-entries-v1", "resolved-return-types-v2", @compiler_version, @docs_flags.sort.join("\0")]
       key_material.concat(@docs_entries)
 
@@ -35,17 +37,6 @@ module AmberLSP::Lookup
       shard_path = File.join(root_path, "shard.yml")
       key_material << (File.file?(shard_path) ? Digest::SHA256.hexdigest(File.read(shard_path)) : "missing")
       Digest::SHA256.hexdigest(key_material.join("\0"))
-    end
-
-    private def source_paths(root_path : String) : Array(String)
-      list_of_paths = [] of String
-      {"src", "config"}.each do |directory_name|
-        directory_path = File.join(root_path, directory_name)
-        next unless File.directory?(directory_path)
-
-        list_of_paths.concat(Dir.glob(File.join(directory_path, "**", "*.cr")))
-      end
-      list_of_paths.sort
     end
   end
 
@@ -153,7 +144,7 @@ module AmberLSP::Lookup
 
     def write_layer(layer : APIIndexLayer) : String
       directory_path = layer_directory(layer.layer_kind, layer.layer_name)
-      Dir.mkdir_p(directory_path)
+      CreateSharedDirectory.new(directory_path).perform
 
       layer_path = File.join(directory_path, "#{layer.layer_key}.json")
       cached_layer = layer.layer_kind == "library" ? portable_library_layer(layer) : layer
@@ -192,8 +183,9 @@ module AmberLSP::Lookup
       return CachedAPIIndexLayer.new(nil, "unavailable", nil, layer_kind, layer_name, expected_key) unless stale_layer
 
       CachedAPIIndexLayer.new(stale_layer, "stale")
-    rescue ex : JSON::ParseException | IO::Error
-      CachedAPIIndexLayer.new(nil, "unavailable", ex.message, layer_kind, layer_name, expected_key)
+    rescue JSON::ParseException | IO::Error
+      # A damaged cache file is no answer; the caller builds the layer again.
+      CachedAPIIndexLayer.new(nil, "unavailable", nil, layer_kind, layer_name, expected_key)
     end
 
     def write_failure(
@@ -386,11 +378,12 @@ module AmberLSP::Lookup
     end
 
     private def failure_marker_path(layer_kind : String, layer_name : String, layer_key : String) : String
-      project_key = Digest::SHA256.hexdigest(File.expand_path(@project_root_path))
+      # Every project shares one standard library, and so its failures too.
+      owner = layer_kind == "stdlib" ? "stdlib" : Digest::SHA256.hexdigest(File.expand_path(@project_root_path))
       File.join(
         @cache_root,
         "failures",
-        project_key,
+        owner,
         safe_path_component(layer_kind),
         safe_path_component(layer_name),
         "#{layer_key}.json",
@@ -402,7 +395,7 @@ module AmberLSP::Lookup
     end
 
     private def write_atomically(path : String, contents : String) : Nil
-      Dir.mkdir_p(File.dirname(path))
+      CreateSharedDirectory.new(File.dirname(path)).perform
       temp_path = "#{path}.tmp-#{Random::Secure.hex(12)}"
       begin
         File.write(temp_path, contents)

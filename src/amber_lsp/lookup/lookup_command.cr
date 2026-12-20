@@ -110,7 +110,7 @@ module AmberLSP::Lookup
         @cache_root,
         {} of String => Array(String),
         @compiler_command,
-      ).perform
+      ).perform_for(query)
       list_of_index_layers = cached_layers.compact_map(&.layer)
       resolution = ResolveAPIQuery.new(query, list_of_index_layers).perform
       answer = AnswerAPIQuery.new(query, resolution, cached_layers).perform

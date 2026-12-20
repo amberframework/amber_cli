@@ -6,9 +6,12 @@ require "yaml"
 
 require "./build_crystal_docs_json"
 require "./api_cards"
+require "./create_shared_directory"
 require "./default_compiler_command"
+require "./determine_whether_query_needs_project_layer"
 require "./find_llvm_config_for_compiler"
 require "./index_cache"
+require "./lock_api_index_build"
 require "./merge_api_index_layers"
 require "./normalize_crystal_docs"
 require "./resolve_api_index_docs_entries"
@@ -69,17 +72,36 @@ module AmberLSP::Lookup
     end
   end
 
+  # Loads the API index layers of a project, its locked shards and the standard
+  # library, and builds the ones whose sources changed. Callers that need the
+  # same layer at once share one build.
   class BuildLayeredAPIIndex
+    # *longest_build_wait* is how long to wait for another caller's build of one
+    # layer before answering without it. Raises `ArgumentError` when it is negative.
     def initialize(
       @root_path : String,
       @cache_root : String = APIIndexCache.default_root,
       @list_of_docs_flags_by_library : Hash(String, Array(String)) = {} of String => Array(String),
       @compiler_command : String = Lookup.default_compiler_command,
+      @longest_build_wait : Time::Span = LockAPIIndexBuild::LONGEST_WAIT,
     )
+      raise ArgumentError.new("The longest wait must not be negative, got #{@longest_build_wait}") if @longest_build_wait.negative?
+
       @root_path = File.expand_path(@root_path)
     end
 
+    # Every layer, with the project layer built when its sources changed.
     def perform : Array(CachedAPIIndexLayer)
+      list_of_layers_for(nil)
+    end
+
+    # The layers that answer *query*. The project layer is left out when it
+    # would have to be built and the query does not need it.
+    def perform_for(query : String) : Array(CachedAPIIndexLayer)
+      list_of_layers_for(query)
+    end
+
+    private def list_of_layers_for(query : String?) : Array(CachedAPIIndexLayer)
       manifest = read_project_manifest
       cards = LoadAPICards.new(@root_path).perform
       card_flags = cards.docs_flags_by_library
@@ -87,30 +109,56 @@ module AmberLSP::Lookup
       list_of_docs_flags = card_flags.merge(@list_of_docs_flags_by_library)
       identity = DetectCrystalAlpha.new(@compiler_command).perform
       cache = APIIndexCache.new(@cache_root, @root_path)
-      list_of_layers = [] of CachedAPIIndexLayer
       project_name = manifest.name.empty? ? File.basename(@root_path) : manifest.name
       project_flags = docs_flags_for(project_name, list_of_docs_flags)
-      project_entrypoints = project_docs_entrypoints(manifest, project_name, card_entries)
-      project_key = CalculateProjectLayerKey.new(
-        @root_path,
-        project_flags,
-        identity.version,
-        project_entrypoints,
-      ).perform
+      # Read again for each build: files can come and go while a caller waits.
+      resolve_project_entrypoints = -> do
+        project_docs_entrypoints(read_project_manifest, project_name, card_entries)
+      end
+      calculate_project_key = -> do
+        CalculateProjectLayerKey.new(
+          @root_path,
+          project_flags,
+          identity.version,
+          resolve_project_entrypoints.call,
+        ).perform
+      end
 
-      list_of_layers << build_or_load_layer(
+      list_of_other_layers = library_layers(manifest, cache, identity, list_of_docs_flags, card_entries)
+      list_of_other_layers << standard_library_layer(cache, identity)
+
+      project_layer = cache.load_layer("project", project_name, calculate_project_key.call)
+      return [project_layer] + list_of_other_layers if answers_for_current_sources?(project_layer)
+
+      if query
+        list_of_indexes = list_of_other_layers.compact_map(&.layer)
+        return list_of_other_layers unless DetermineWhetherQueryNeedsProjectLayer.new(query, list_of_indexes, @root_path).perform
+      end
+
+      project_layer = build_or_load_layer(
         cache,
         identity,
         "project",
         project_name,
-        project_key,
+        ["project", project_name, @root_path],
+        calculate_project_key,
         @root_path,
         project_flags,
-        project_entrypoints,
+        resolve_project_entrypoints,
         @root_path,
         {} of String => String,
       )
+      [project_layer] + list_of_other_layers
+    end
 
+    private def library_layers(
+      manifest : ProjectShardManifest,
+      cache : APIIndexCache,
+      identity : CrystalAlphaIdentity,
+      list_of_docs_flags : Hash(String, Array(String)),
+      card_entries : Hash(String, Array(String)),
+    ) : Array(CachedAPIIndexLayer)
+      list_of_layers = [] of CachedAPIIndexLayer
       locked_shards = read_locked_shards
 
       manifest.dependencies.keys.sort.each do |library_name|
@@ -172,16 +220,15 @@ module AmberLSP::Lookup
           identity,
           "library",
           library_name,
-          layer_key,
+          ["library", library_name, layer_key],
+          -> { layer_key },
           library_root,
           docs_flags,
-          resolved_docs_entries,
+          -> { resolved_docs_entries },
           library_root,
           {} of String => String,
         )
       end
-
-      list_of_layers << standard_library_layer(cache, identity)
 
       list_of_layers
     end
@@ -252,63 +299,119 @@ module AmberLSP::Lookup
       identity : CrystalAlphaIdentity,
       layer_kind : String,
       layer_name : String,
-      layer_key : String,
+      lock_identity : Array(String),
+      calculate_layer_key : -> String,
       source_root : String,
       docs_flags : Array(String),
-      list_of_entrypoints : Array(String),
+      resolve_entrypoints : -> Array(String),
       working_directory : String,
       environment_overrides : Hash(String, String),
     ) : CachedAPIIndexLayer
-      cached_layer = cache.load_layer(layer_kind, layer_name, layer_key)
-      return cached_layer if cached_layer.freshness == "fresh" || cached_layer.failure_reason
+      load_or_build_once(cache, layer_kind, layer_name, lock_identity, calculate_layer_key) do |layer_key|
+        workspace_root : String? = nil
+        begin
+          list_of_entrypoints = resolve_entrypoints.call
+          docs_working_directory = working_directory
+          list_of_docs_entrypoints = list_of_entrypoints.map { |entrypoint| relative_entrypoint(entrypoint, working_directory) }
+          docs_environment_overrides = environment_overrides
+          source_path_mappings = {} of String => String
 
-      workspace_root : String? = nil
-      begin
-        docs_working_directory = working_directory
-        list_of_docs_entrypoints = list_of_entrypoints.map { |entrypoint| relative_entrypoint(entrypoint, working_directory) }
-        docs_environment_overrides = environment_overrides
-        source_path_mappings = {} of String => String
+          if layer_kind == "library"
+            workspace = create_library_docs_workspace(
+              File.join(source_root, "src"),
+              list_of_entrypoints,
+              crystal_source_root(identity),
+            )
+            workspace_root = workspace.root_path
+            docs_working_directory = workspace.root_path
+            list_of_docs_entrypoints = workspace.list_of_entrypoints
+            docs_environment_overrides = environment_overrides.merge({"CRYSTAL_CACHE_DIR" => workspace.crystal_cache_path})
+            source_path_mappings = workspace.source_path_mappings
+          end
 
-        if layer_kind == "library"
-          workspace = create_library_docs_workspace(
-            File.join(source_root, "src"),
+          build_layer_from_docs_entries(
+            identity.executable_path,
+            docs_working_directory,
+            list_of_docs_entrypoints,
+            layer_name,
+            source_root,
+            layer_kind,
+            layer_key,
+            docs_flags,
+            docs_environment_overrides,
+            docs_working_directory,
+            source_path_mappings,
             list_of_entrypoints,
-            crystal_source_root(identity),
           )
-          workspace_root = workspace.root_path
-          docs_working_directory = workspace.root_path
-          list_of_docs_entrypoints = workspace.list_of_entrypoints
-          docs_environment_overrides = environment_overrides.merge({"CRYSTAL_CACHE_DIR" => workspace.crystal_cache_path})
-          source_path_mappings = workspace.source_path_mappings
+        ensure
+          FileUtils.rm_rf(workspace_root) if workspace_root
         end
-
-        layer = build_layer_from_docs_entries(
-          identity.executable_path,
-          docs_working_directory,
-          list_of_docs_entrypoints,
-          layer_name,
-          source_root,
-          layer_kind,
-          layer_key,
-          docs_flags,
-          docs_environment_overrides,
-          docs_working_directory,
-          source_path_mappings,
-          list_of_entrypoints,
-        )
-        cache.write_layer(layer)
-        CachedAPIIndexLayer.new(layer, "fresh")
-      rescue ex : APIIndexBuildError | JSON::ParseException
-        failure_reason = ex.message || "crystal-alpha docs could not build this API layer"
-        cache.write_failure(layer_kind, layer_name, layer_key, failure_reason)
-        if stale_layer = cached_layer.layer
-          return CachedAPIIndexLayer.new(stale_layer, "stale", failure_reason, layer_kind, layer_name, layer_key)
-        end
-
-        CachedAPIIndexLayer.new(nil, "unavailable", failure_reason, layer_kind, layer_name, layer_key)
-      ensure
-        FileUtils.rm_rf(workspace_root) if workspace_root
       end
+    end
+
+    # Returns the cached layer when it answers for the current sources. Otherwise
+    # one caller at a time yields to build it, while every other caller that needs
+    # the same layer waits and then reads that result.
+    private def load_or_build_once(
+      cache : APIIndexCache,
+      layer_kind : String,
+      layer_name : String,
+      lock_identity : Array(String),
+      calculate_layer_key : -> String,
+      & : String -> APIIndexLayer
+    ) : CachedAPIIndexLayer
+      layer_key = calculate_layer_key.call
+      cached_layer = cache.load_layer(layer_kind, layer_name, layer_key)
+      return cached_layer if answers_for_current_sources?(cached_layer)
+
+      LockAPIIndexBuild.new(@cache_root, lock_identity, @longest_build_wait).perform do
+        # Sources may have changed while this caller waited for the lock.
+        layer_key = calculate_layer_key.call
+        cached_layer = cache.load_layer(layer_kind, layer_name, layer_key)
+        return cached_layer if answers_for_current_sources?(cached_layer)
+
+        begin
+          layer = yield layer_key
+          if sources_changed_since?(layer_key, calculate_layer_key)
+            return CachedAPIIndexLayer.new(layer, "stale", "#{layer_name} changed while its index was built", layer_kind, layer_name, layer_key)
+          end
+
+          cache.write_layer(layer)
+          return CachedAPIIndexLayer.new(layer, "fresh")
+        rescue ex : APIIndexBuildError | JSON::ParseException
+          failure_reason = ex.message || "crystal-alpha docs could not build this API layer"
+          unless sources_changed_since?(layer_key, calculate_layer_key)
+            cache.write_failure(layer_kind, layer_name, layer_key, failure_reason)
+          end
+          return older_or_unavailable_layer(cached_layer, failure_reason, layer_kind, layer_name, layer_key)
+        end
+      end
+
+      still_building = "Another amber-lsp was still building the #{layer_name} index after #{@longest_build_wait.total_seconds.round(1)} seconds"
+      older_or_unavailable_layer(cached_layer, still_building, layer_kind, layer_name, layer_key)
+    end
+
+    private def answers_for_current_sources?(cached_layer : CachedAPIIndexLayer) : Bool
+      cached_layer.freshness == "fresh" || !cached_layer.failure_reason.nil?
+    end
+
+    # A result built while a source changed belongs to neither version, so it is
+    # not cached under this key.
+    private def sources_changed_since?(layer_key : String, calculate_layer_key : -> String) : Bool
+      calculate_layer_key.call != layer_key
+    rescue APIIndexBuildError | IO::Error
+      true
+    end
+
+    private def older_or_unavailable_layer(
+      cached_layer : CachedAPIIndexLayer,
+      failure_reason : String,
+      layer_kind : String,
+      layer_name : String,
+      layer_key : String,
+    ) : CachedAPIIndexLayer
+      freshness = cached_layer.layer ? "stale" : "unavailable"
+      CachedAPIIndexLayer.new(cached_layer.layer, freshness, failure_reason, layer_kind, layer_name, layer_key)
     end
 
     private def build_layer_from_docs_entries(
@@ -325,7 +428,6 @@ module AmberLSP::Lookup
       source_path_mappings : Hash(String, String),
       list_of_source_entrypoints : Array(String),
     ) : APIIndexLayer
-      combined_failure_reason : String? = nil
       begin
         docs_json = BuildCrystalDocsJSON.new(
           compiler_path,
@@ -348,7 +450,7 @@ module AmberLSP::Lookup
         )
       rescue ex : APIIndexBuildError | JSON::ParseException
         # A combined docs invocation can fail because one entry is unavailable on its own.
-        combined_failure_reason = ex.message
+        raise main_entry_failure(list_of_source_entrypoints.first, ex) if list_of_docs_entrypoints.size == 1
       end
 
       list_of_normalized_layers = [] of APIIndexLayer
@@ -376,6 +478,9 @@ module AmberLSP::Lookup
             source_path_mappings,
           )
         rescue ex : APIIndexBuildError | JSON::ParseException
+          # The main entry comes first, and its failure fails the layer.
+          raise main_entry_failure(source_entrypoint, ex) if index == 0
+
           list_of_entry_failures << APIIndexEntryFailure.new(
             source_entrypoint,
             ex.message || "crystal-alpha docs failed for #{source_entrypoint}",
@@ -383,16 +488,11 @@ module AmberLSP::Lookup
         end
       end
 
-      main_entrypoint = list_of_source_entrypoints.first? || ""
-      if main_failure = list_of_entry_failures.find { |failure| failure.entry_path == main_entrypoint }
-        raise APIIndexBuildError.new("Main docs entry #{main_failure.entry_path} failed: #{main_failure.error}")
-      end
-      if list_of_normalized_layers.empty?
-        reason = combined_failure_reason || "Combined and individual Crystal docs entries failed"
-        raise APIIndexBuildError.new(reason)
-      end
-
       MergeAPIIndexLayers.new(list_of_normalized_layers, list_of_entry_failures).perform
+    end
+
+    private def main_entry_failure(main_entrypoint : String, error : Exception) : APIIndexBuildError
+      APIIndexBuildError.new("Main docs entry #{main_entrypoint} failed: #{error.message}")
     end
 
     private def normalize_docs_layer(
@@ -428,7 +528,7 @@ module AmberLSP::Lookup
 
       begin
         workspace_parent = File.join(@cache_root, "docs-workspaces")
-        Dir.mkdir_p(workspace_parent)
+        CreateSharedDirectory.new(workspace_parent).perform
         workspace_root = File.join(workspace_parent, "#{Process.pid}-#{Random::Secure.hex(12)}")
         Dir.mkdir_p(workspace_root)
         project_lib_path = File.join(@root_path, "lib")
@@ -461,11 +561,14 @@ module AmberLSP::Lookup
     end
 
     private def standard_library_layer(cache : APIIndexCache, identity : CrystalAlphaIdentity) : CachedAPIIndexLayer
-      layer_key = CalculateStandardLibraryLayerKey.new(identity.version).perform
-      cached_layer = cache.load_layer("stdlib", "crystal", layer_key)
-      return cached_layer if cached_layer.freshness == "fresh"
-
-      begin
+      standard_library_key = CalculateStandardLibraryLayerKey.new(identity.version).perform
+      load_or_build_once(
+        cache,
+        "stdlib",
+        "crystal",
+        ["stdlib", "crystal", standard_library_key],
+        -> { standard_library_key },
+      ) do |layer_key|
         source_root = crystal_source_root(identity)
         docs_flags = [] of String
         environment_overrides = {} of String => String
@@ -482,7 +585,7 @@ module AmberLSP::Lookup
           docs_flags,
           environment_overrides,
         ).perform
-        layer = NormalizeCrystalDocs.new(
+        NormalizeCrystalDocs.new(
           docs_json,
           File.dirname(source_root),
           "stdlib",
@@ -490,12 +593,6 @@ module AmberLSP::Lookup
           layer_key,
           docs_flags,
         ).perform
-        cache.write_layer(layer)
-        CachedAPIIndexLayer.new(layer, "fresh")
-      rescue ex : APIIndexBuildError | JSON::ParseException | IO::Error
-        return cached_layer if cached_layer.layer
-
-        CachedAPIIndexLayer.new(nil, "unavailable", ex.message, "stdlib", "crystal", layer_key)
       end
     end
 
