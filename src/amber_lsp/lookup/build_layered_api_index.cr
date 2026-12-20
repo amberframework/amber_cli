@@ -384,7 +384,7 @@ module AmberLSP::Lookup
         end
       end
 
-      still_building = "Another amber-lsp was still building the #{layer_name} index after #{@longest_build_wait.total_seconds.format(decimal_places: 1, only_significant: true)} seconds"
+      still_building = "Another amber-lsp was still building the #{layer_name} index after #{@longest_build_wait.total_seconds.round(1)} seconds"
       older_or_unavailable_layer(cached_layer, still_building, layer_kind, layer_name, layer_key)
     end
 

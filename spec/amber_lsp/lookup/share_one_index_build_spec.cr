@@ -284,7 +284,7 @@ describe AmberLSP::Lookup::BuildLayeredAPIIndex do
         begin
           without_older = layer_of(fixture.build(longest_wait: 0.seconds), "project")
           without_older.freshness.should eq("unavailable")
-          without_older.failure_reason.to_s.should contain("still building the fixture index after 0 seconds")
+          without_older.failure_reason.to_s.should contain("still building the fixture index after 0.0 seconds")
           holder.terminate
           holder.wait
           layer_of(fixture.build(longest_wait: 0.seconds), "project").freshness.should eq("fresh")
