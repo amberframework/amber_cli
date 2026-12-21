@@ -23,6 +23,8 @@ CREATE TABLE labels (label TEXT PRIMARY KEY, color TEXT) WITHOUT ROWID;
 [2.0.29 release notes](../RELEASE_NOTES_V2.0.29.md) show. Copy the database with any
 `-wal` and `-journal` files beside it, and work on the copy.
 **Do not run `REINDEX` first:** it can erase the last trace of a lost row.
+**Use the `sqlite3` program for every step.** In Grant 0.30.0 to 0.32.1 the engine
+accepts `REINDEX` but does nothing, so running it from the app repairs nothing.
 
 ## 1. Check the file
 
@@ -104,6 +106,7 @@ are also gone.
   `INTEGER PRIMARY KEY` column and the app logged "datatype mismatch" on a delete
   inside a transaction. That is the only trigger tested so far.
 
-## Not tested yet
+## Versions
 
-- Files damaged by Grant 0.30.0 or 0.31.1, and damage from `REINDEX`.
+Both bugs give the same results on Grant 0.30.0, 0.31.0, 0.31.1, 0.32.0 and 0.32.1.
+Earlier releases were not run. The repairs were run on files written by Grant 0.32.1.

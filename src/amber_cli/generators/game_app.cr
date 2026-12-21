@@ -144,7 +144,9 @@ module AmberCLI::Generators
     # Grant, ...) are left out: the game never loads them. A constant counts as
     # amber_cli's own when some method of it, or of a type nested up to four
     # levels below it, has a known file and none of those files is under the
-    # compiler's standard library directory (the one holding `object.cr`). A
+    # compiler's standard library directory (the one holding `object.cr`). A C
+    # binding nested in a shard is skipped: its `type Handle = Void*` answers
+    # `Pointer`'s methods, whose files are in the standard library. A
     # constant with no located method (annotations, aliases, primitives) stays
     # in the list, so the check errs toward refusing a name. The list is built
     # once every file is loaded, so it sees the whole program.
@@ -164,7 +166,7 @@ module AmberCLI::Generators
                 {% list_of_filenames = list_of_filenames + (type.methods + type.class.methods).map(&.filename) %}
                 {% for nested_name in type.constants %}
                   {% nested = type.constant(nested_name) %}
-                  {% if nested.is_a?(TypeNode) && nested.name.starts_with?("#{type.name}::") %}
+                  {% if nested.is_a?(TypeNode) && nested.name.starts_with?("#{type.name}::") && (nested.class? || nested.struct? || nested.module? || nested <= Enum) %}
                     {% list_of_nested_types << nested %}
                   {% end %}
                 {% end %}

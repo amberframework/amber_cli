@@ -7,14 +7,26 @@ SQLite now runs on the system's C SQLite library in both places Amber CLI uses i
   version) run on it for every SQLite app.
 
 Amber CLI 2.0.19 (2026-11-29) through 2.0.28 used Grant's own SQLite engine in both
-places. That engine has two open bugs, which reproduce on Grant 0.31.0, 0.32.0 and
-0.32.1:
+places. That engine has two open bugs, which reproduce on Grant 0.30.0, 0.31.0,
+0.31.1, 0.32.0 and 0.32.1:
 
 - [grant#351](https://github.com/crimson-knight/grant/issues/351): a `DELETE`
   refused inside a transaction still loses the parent row at `COMMIT`.
 - [grant#352](https://github.com/crimson-knight/grant/issues/352):
   `INSERT OR REPLACE` with a delete trigger or cascade can commit duplicates in a
   `UNIQUE` column and damage the index.
+
+Treat 0.31.2 and 0.31.3 as affected too; they sit between affected versions. Releases
+before 0.30.0 have not been run. Each CLI release pinned one Grant release:
+
+| Amber CLI | Grant |
+|---|---|
+| 2.0.19 to 2.0.21 | 0.30.0 |
+| 2.0.22 | 0.31.0 |
+| 2.0.23 | 0.31.1 |
+| 2.0.24 to 2.0.26 | 0.31.2 |
+| 2.0.27 | 0.31.3 |
+| 2.0.28 | 0.32.1 |
 
 PostgreSQL and MySQL databases are unaffected.
 
@@ -89,6 +101,7 @@ reproduced cases need a `DELETE` refused inside a transaction (grant#351), or
 steps for each result. Before you use them:
 
 - Stop the app and work on a copy that includes any `-wal` and `-journal` files.
+- Use the `sqlite3` program for every step.
 - Run both checks first. **Do not run `REINDEX` first:** it can erase the last trace
   of a lost row.
 - Rows lost through grant#351 can only be restored from a backup, and some losses
