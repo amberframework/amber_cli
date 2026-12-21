@@ -287,7 +287,8 @@ module AmberCLI::Documentation
   #
   # - **PostgreSQL** (`pg`) - Recommended for production
   # - **MySQL** (`mysql`) - Full feature support
-  # - **SQLite** (`sqlite`) - Great for development and testing
+  # - **SQLite** (`sqlite`) - Great for development and testing; the app links the
+  #   system's C SQLite library (`libsqlite3-dev` on Debian and Ubuntu, included on macOS)
   class DatabaseCommand
   end
 

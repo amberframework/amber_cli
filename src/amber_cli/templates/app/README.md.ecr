@@ -24,8 +24,9 @@ generated, gitignored `public/assets/` tree and writes `manifest.json`; edit the
 source files, never the generated copies.
 
 The generated application includes Grant ORM and the selected database driver.
-SQLite is the zero-setup default; choose `-d pg` or `-d mysql` when generating
-the app to target a server database.
+SQLite is the default and needs no server. It uses the system's C SQLite library
+(`libsqlite3-dev` on Debian and Ubuntu; macOS includes it). Choose `-d pg` or
+`-d mysql` when generating the app to target a server database.
 
 ## Production configuration
 

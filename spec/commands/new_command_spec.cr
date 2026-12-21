@@ -1,6 +1,12 @@
 require "../amber_cli_spec"
 require "../../src/amber_cli/commands/new_command"
 
+# The Grant adapters a generated `config/database.cr` compiles in, without the
+# ones its comments name.
+private def required_adapters(database_config : String) : Array(String)
+  database_config.lines.select(&.starts_with?(%(require "grant/adapter/)))
+end
+
 describe AmberCLI::Commands::NewCommand do
   describe ".find_minecart_executable" do
     it "selects Minecart for checksum-verified installs" do
@@ -385,8 +391,7 @@ describe AmberCLI::Commands::NewCommand do
         amber_config["model"].as_s.should eq("grant")
 
         database_config = File.read(File.join(destination, "config/database.cr"))
-        database_config.should contain(%(require "grant/adapter/sqlite/grant_engine"))
-        database_config.should contain(%(require "grant/adapter/sqlite" above))
+        required_adapters(database_config).should eq([%(require "grant/adapter/sqlite")])
         database_config.should contain(%(database: "primary"))
         database_config.should contain("Grant::ConnectionRegistry.establish_connection")
         database_config.should contain(%(ENV["DATABASE_URL"]? || Amber.settings.database_url))
@@ -533,13 +538,15 @@ describe AmberCLI::Commands::NewCommand do
           shard.should_not contain("crystal-pg")
 
           database_config = File.read(File.join(destination, "config/database.cr"))
-          database_config.should contain(%(require "grant/adapter/pg"))
+          required_adapters(database_config).should eq([%(require "grant/adapter/pg")])
           database_config.should_not contain("grant_engine")
           database_config.should_not contain("SQLite")
 
           production = YAML.parse(File.read(File.join(destination, "config/environments/production.yml")))
           production["database"]["url"].as_s.should eq("postgres:///tuned_pg_production?host=/var/run/postgresql")
-          File.read(File.join(destination, "README.md")).should contain("DATABASE_URL")
+          readme = File.read(File.join(destination, "README.md"))
+          readme.should contain("DATABASE_URL")
+          readme.should_not contain("libsqlite3")
         end
       end
 
@@ -553,9 +560,34 @@ describe AmberCLI::Commands::NewCommand do
           shard.should contain("commit: #{AmberCLI::CrystalMysqlRelease::COMMIT}")
 
           database_config = File.read(File.join(destination, "config/database.cr"))
-          database_config.should contain(%(require "grant/adapter/mysql"))
+          required_adapters(database_config).should eq([%(require "grant/adapter/mysql")])
           database_config.should_not contain("grant_engine")
           database_config.should_not contain("SQLite")
+          File.read(File.join(destination, "README.md")).should_not contain("libsqlite3")
+        end
+      end
+
+      {["-d", "sqlite"], [] of String}.each do |database_arguments|
+        it "runs a SQLite app on the C library, and names the line for Grant's engine (arguments #{database_arguments})" do
+          SpecHelper.within_temp_directory do |temp_dir|
+            destination = File.join(temp_dir, "c_library_app")
+            arguments = [destination, "--type=web", "--no-deps", "--skip-agent-setup"] + database_arguments
+            AmberCLI::Commands::NewCommand.new("new").parse_and_execute(arguments)
+
+            database_config = File.read(File.join(destination, "config/database.cr"))
+            required_adapters(database_config).should eq([%(require "grant/adapter/sqlite")])
+            database_config.should contain("the system's C SQLite library")
+            database_config.should contain(%(#   require "grant/adapter/sqlite/grant_engine"\n))
+            database_config.should contain("https://github.com/crimson-knight/grant/issues/351")
+            database_config.should contain("https://github.com/crimson-knight/grant/issues/352")
+
+            list_of_dependencies = YAML.parse(File.read(File.join(destination, "shard.yml")))["dependencies"].as_h.keys.map(&.as_s)
+            list_of_dependencies.should eq(%w[amber grant asset_pipeline])
+            readme = File.read(File.join(destination, "README.md"))
+            {"libsqlite3-dev", "sqlite-devel", "sqlite-dev`", "sqlite3:x64-windows", "macOS"}.each do |phrase|
+              readme.should contain(phrase)
+            end
+          end
         end
       end
 

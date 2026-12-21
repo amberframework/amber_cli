@@ -129,6 +129,11 @@ Publishing the release triggers the automated flow:
 2. upload archives and checksums to the release
 3. package the tagged source and publish its archive and checksum
 
+The `amber` binary links the C SQLite library since 2.0.29. The formula supplies it with
+`uses_from_macos "sqlite"`, which uses the system library on macOS and Homebrew's
+on Linux, and the formula test and `validate-install.yml` expect `libsqlite3` in
+`amber` and none in `amber-lsp`.
+
 Before pushing the tap commit, download the published
 `amber_cli-source-X.Y.Z.tar.gz` archive, verify its sidecar checksum, and compare
 its SHA-256 with `Formula/amber_cli.rb`. The CI-generated gzip archive can

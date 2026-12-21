@@ -65,7 +65,7 @@ fi
 bash scripts/build_release_binaries.sh "$BUILD_DIR"
 
 echo "Checking linkage..."
-ruby scripts/vision_gate/linkage.rb --kind tool "$BUILD_DIR/amber"
+ruby scripts/vision_gate/linkage.rb --kind tool --c-sqlite "$BUILD_DIR/amber"
 ruby scripts/vision_gate/linkage.rb --kind tool "$BUILD_DIR/amber-lsp"
 if [ "$OS" = linux ]; then
   if readelf -d "$BUILD_DIR/amber" "$BUILD_DIR/amber-lsp" | grep -E 'RPATH|RUNPATH'; then

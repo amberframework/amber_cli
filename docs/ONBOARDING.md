@@ -61,7 +61,10 @@ amber doctor
 `amber new` pins every dependency, writes a `shard.lock` with SHA-256 checksums,
 installs the assistant guides and connects Claude Code and Codex to `amber-lsp`.
 SQLite is the default database, and it needs no server. Pass `-d pg` or `-d mysql`
-to choose another.
+to choose another. SQLite apps from CLI 2.0.29 and newer link the system's C SQLite
+library: macOS includes it, and Debian and Ubuntu need
+`sudo apt-get install libsqlite3-dev`. An app from an earlier CLI moves to it with one
+line; see [SQLite library](../README.md#sqlite-library).
 
 Commit everything it generated, including `shard.lock`, `.minecart-policy.yml`,
 `.amber/`, `.claude/` and `.codex/`, so every clone gets the same setup.

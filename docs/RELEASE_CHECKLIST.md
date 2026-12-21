@@ -11,7 +11,7 @@ Homebrew formula pins Amber and Minecart source archives and checksums.
 
 ## 2. CLI release
 
-1. Confirm `shard.yml` and `AmberCLI::VERSION` both say `2.0.28`, committed on
+1. Confirm `shard.yml` and `AmberCLI::VERSION` both say `2.0.29`, committed on
    `release/X.Y.Z` or merged to `main`: that commit is the release commit.
 2. Generate a web app and verify it pins the framework prerelease.
 3. Verify the generated app pins the reviewed Asset Pipeline release exactly,
@@ -41,7 +41,7 @@ Homebrew formula pins Amber and Minecart source archives and checksums.
 9. Confirm the CI job "Generated game build, 3-minute playtest, budget
    (hosted)" is green in that run on the release commit: `amber new my_game --type game`
    builds, runs its specs, and plays 3 minutes headless within the kit budget.
-10. Tag `v2.0.28`, publish the release, and wait for the binary and source
+10. Tag `v2.0.29`, publish the release, and wait for the binary and source
     archives and checksum files to upload. Tag only the commit whose macOS run
     passed in step 8. Compare the published source archive hash with the
     reviewed Homebrew formula before pushing the tap.
@@ -49,7 +49,8 @@ Homebrew formula pins Amber and Minecart source archives and checksums.
 ## 3. Homebrew
 
 1. Update the underscore tap, `amberframework/homebrew-amber_cli`.
-2. Verify both source archive checksums in the formula.
+2. Verify both source archive checksums in the formula, and that it declares
+   `uses_from_macos "sqlite"`: `amber` links the C SQLite library.
 3. Run `brew trust --tap amberframework/amber_cli`, pin the reviewed tap commit,
    then run `HOMEBREW_NO_AUTO_UPDATE=1 brew install
    amberframework/amber_cli/amber_cli` on macOS and Linux.
@@ -71,7 +72,8 @@ Homebrew formula pins Amber and Minecart source archives and checksums.
    `scripts/vision_gate.rb`) runs on `release: published` for macOS arm64,
    ARM64 Linux, and x86-64 Linux. It generates sqlite, pg, and mysql apps, each
    with and without `--tls`, with a Post scaffold and a mailer; builds them with
-   `--release --no-debug` only; and proves each links only the OS layer, serves
+   `--release --no-debug` only; and proves each links only the OS layer (plus the
+   system's C SQLite library for sqlite apps), serves
    HTTPS over TLS 1.3 and refuses TLS 1.2, holds every database connection over
    TLS 1.3, and completes a Post round trip. It also checks `amber` and
    `amber-lsp` from the release archive, `amber`, `amber-lsp` and `minecart` as

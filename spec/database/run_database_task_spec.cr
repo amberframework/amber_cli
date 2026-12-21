@@ -19,6 +19,20 @@ private CREATE_COMMENTS_MIGRATION = <<-SQL
   DROP TABLE IF EXISTS comments;
   SQL
 
+private REPLACE_WITH_DELETE_TRIGGER_MIGRATION = <<-SQL
+  -- +micrate Up
+  CREATE TABLE codes (code UNIQUE);
+  -- +micrate StatementBegin
+  CREATE TRIGGER restore_code AFTER DELETE ON codes BEGIN INSERT INTO codes VALUES (old.code); END;
+  -- +micrate StatementEnd
+  PRAGMA recursive_triggers = ON;
+  INSERT INTO codes VALUES (1);
+  INSERT OR REPLACE INTO codes VALUES (1);
+
+  -- +micrate Down
+  DROP TABLE codes;
+  SQL
+
 # The table Micrate (amberframework/micrate 56afd560) creates on SQLite, and
 # the rows it writes: `src/micrate/db/sqlite3.cr`.
 private MICRATE_SQLITE_TABLE = <<-SQL
@@ -121,6 +135,29 @@ describe AmberCLI::Database::RunDatabaseTask do
     it "leaves seed, connect, and unknown actions to the command" do
       %w[seed connect upgrade].each do |action|
         AmberCLI::Database::RunDatabaseTask.handles?(action).should be_false
+      end
+    end
+  end
+
+  describe "the SQLite engine" do
+    it "is the C library, with Grant's own engine left out of the CLI" do
+      Grant::SQLite3::Engine.libsqlite3_compiled_in?.should be_true
+      Grant::SQLite3::Engine.grant_engine_compiled_in?.should be_false
+      Grant.settings.sqlite_engine.should eq(:libsqlite3)
+    end
+
+    # Grant's engine commits this duplicate (crimson-knight/grant#352).
+    it "refuses a migration whose INSERT OR REPLACE would store a duplicate" do
+      with_migrations_directory do |_root, migrations_directory, database_url|
+        run_database_task("migrate", database_url, migrations_directory)
+        File.write(File.join(migrations_directory, "20240103120000_replace_codes.sql"), REPLACE_WITH_DELETE_TRIGGER_MIGRATION)
+
+        expect_raises(Exception, "UNIQUE constraint failed: codes.code") do
+          run_database_task("migrate", database_url, migrations_directory)
+        end
+
+        run_database_task("version", database_url, migrations_directory).strip.should eq(COMMENTS_VERSION.to_s)
+        DB.open(database_url) { |database| database.scalar("PRAGMA integrity_check").should eq("ok") }
       end
     end
   end

@@ -83,6 +83,10 @@ jobs:
     - name: Build pinned Minecart
       run: scripts/install_pinned_minecart.sh
 
+    - name: Install the C SQLite library amber and SQLite apps link (Linux)
+      if: runner.os == 'Linux'
+      run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libsqlite3-dev
+
     # The release recipe (scripts/build_release_binaries.sh, which the vision gate
     # also builds pull requests with): dependencies as the Homebrew formula installs
     # them, no extra flags, the architecture's baseline CPU, and on Linux the
@@ -101,13 +105,12 @@ jobs:
     # on Linux a dynamic binary loading only libc, libm, libgcc_s, the loader and
     # the vDSO, through the system loader and with no RPATH or RUNPATH; a full symbol
     # table; and no PCRE2, libyaml, zlib, libiconv, GMP, OpenSSL or libsqlite3
-    # symbols, imported or linked in.
+    # symbols, imported or linked in. amber also links the system's libsqlite3.
     - name: Check linkage
       run: |
         status=0
-        for binary in amber amber-lsp; do
-          ruby scripts/vision_gate/linkage.rb --kind tool "$binary" linkage-evidence || status=1
-        done
+        ruby scripts/vision_gate/linkage.rb --kind tool --c-sqlite amber linkage-evidence || status=1
+        ruby scripts/vision_gate/linkage.rb --kind tool amber-lsp linkage-evidence || status=1
         exit "$status"
 
     - name: Upload linkage evidence

@@ -71,6 +71,9 @@ if (-not ([System.IO.File]::ReadAllText((Join-Path $appPath ".minecart-policy.ym
 if (-not $amberConfig.Contains("database: sqlite") -or -not $amberConfig.Contains("model: grant")) {
   throw "Generated .amber.yml does not select SQLite and Grant"
 }
+if ((Get-Content (Join-Path $appPath "config/database.cr")) -cnotcontains 'require "grant/adapter/sqlite"') {
+  throw "Generated config/database.cr does not require the C SQLite adapter"
+}
 
 if ($FrameworkCommit) {
   $releasedRepository = "    github: amberframework/amber"

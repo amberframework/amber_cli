@@ -6,7 +6,9 @@
 #   - dependencies as the Homebrew formula installs them: frozen, production, no
 #     shard postinstall step or executables;
 #   - no extra flags, as generated apps build: the released compiler's standard
-#     library brings in no C library beyond the OS layer;
+#     library brings in no C library beyond the OS layer. amber links one more, the
+#     system's C SQLite library, which `amber database` runs on (libsqlite3-dev on
+#     Debian and Ubuntu; macOS includes it). amber-lsp links none;
 #   - each binary targets its architecture's baseline CPU (crystal-alpha tunes code
 #     for the build machine unless told otherwise), as the Homebrew bottles do;
 #   - early Linux wrappers exported Homebrew directories in LD_RUN_PATH.

@@ -1,6 +1,7 @@
 #!/usr/bin/env ruby
 # The vision gate: one run proves the zero-native-library end state for the host
-# platform.
+# platform. The one exception is the system's C SQLite library, which SQLite
+# apps and, from 2.0.29 on, amber itself run on.
 #
 # For each cell (sqlite, sqlite --tls, pg, pg --tls, mysql, mysql --tls) it
 #   1. generates an app with the released Amber CLI, runs `minecart install
@@ -13,7 +14,9 @@
 #      loads only libc, libm, libgcc_s, the loader and the vDSO, through the
 #      system loader and with no RPATH or RUNPATH; the binary has a full symbol
 #      table, which shows 0 symbols from each of PCRE2, libyaml, zlib, libiconv,
-#      GMP, OpenSSL and libsqlite3 (counted separately), imported or linked in;
+#      GMP, OpenSSL and libsqlite3 (counted separately), imported or linked in.
+#      An app whose config/database.cr requires "grant/adapter/sqlite" must also
+#      link the system's libsqlite3, and imports its symbols;
 #   4. migrates its database with `amber database migrate`, starts it with
 #      AMBER_ENV=production and drives a Post round trip; --tls apps answer
 #      HTTPS over TLS 1.3 with the chain verified against a CA made for the run
@@ -403,7 +406,7 @@ module VisionGate
     def run_cell(cell)
       return unless cell.pass?
       dir = cell.evidence_dir
-      cell.linkage = Linkage.check(cell.binary, :app, dir)
+      cell.linkage = Linkage.check(cell.binary, :app, dir, c_sqlite: runs_on_c_sqlite?(cell))
       cell.fact("binary_bytes", File.size(cell.binary))
       cell.fact("binary_sha256", sha256(cell.binary))
       cell.fact("libraries", cell.linkage[:libraries].join(", "))
@@ -458,6 +461,12 @@ module VisionGate
       cell.fact("server_log_error_lines", error_lines)
       cell.problem("the server log has #{error_lines} error or exception lines") if error_lines > 0
       log "#{cell.name}: #{cell.pass? ? "PASS" : "FAIL (#{cell.problems.join("; ")})"}"
+    end
+
+    # Whether the generated app requires Grant's adapter on the C SQLite library.
+    # Apps from Amber CLI 2.0.19 to 2.0.28 require Grant's own engine instead.
+    def runs_on_c_sqlite?(cell)
+      File.readlines(File.join(cell.app_dir, "config", "database.cr"), chomp: true).include?('require "grant/adapter/sqlite"')
     end
 
     def stop_process(pid)
@@ -524,12 +533,21 @@ module VisionGate
 
     # ---- tools ---------------------------------------------------------------
 
+    # Amber CLI runs `amber database` on the C SQLite library from 2.0.29 on. An
+    # earlier amber, amber-lsp, minecart and the compiler link none.
+    FIRST_AMBER_ON_C_SQLITE = Gem::Version.new("2.0.29")
+
+    def amber_on_c_sqlite?(path)
+      version = capture(path, "--version").first[/\AAmber CLI v(\d+\.\d+\.\d+)/, 1]
+      !version.nil? && Gem::Version.new(version) >= FIRST_AMBER_ON_C_SQLITE
+    end
+
     def check_tools
       dir = File.join(@out, "tools")
       (@tools + [[:compiler, "crystal-alpha", @crystal]]).each do |kind, name, path|
         walked = Linkage.resolve_executable(path)
         tool_dir = File.join(dir, name.gsub(/[^A-Za-z0-9_.-]+/, "_"))
-        result = Linkage.check(walked.last, kind, tool_dir)
+        result = Linkage.check(walked.last, kind, tool_dir, c_sqlite: amber_on_c_sqlite?(path))
         result[:name] = name
         result[:walked] = walked
         result[:sha256] = sha256(walked.last)
@@ -653,7 +671,8 @@ module VisionGate
       md << ""
       md << "## Tool binaries"
       md << ""
-      md << "Each binary: libraries as listed, a full symbol table, and 0 symbols from each family, imported or linked in. " \
+      md << "Each binary: libraries as listed, a full symbol table, and 0 symbols from each family, imported or linked in " \
+            "(amber 2.0.29 and newer imports the system's libsqlite3). " \
             "Release and app binaries on Linux also need the system loader and no RPATH/RUNPATH; " \
             "Homebrew bottles may carry a search path into the Homebrew prefix. " \
             "crystal-alpha is checked as a binary: the libraries it names itself may be LLVM, the C++ runtime and the OS layer, " \

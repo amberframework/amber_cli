@@ -83,7 +83,7 @@ jobs:
       # install-crystal runs apt-get install without an update, so a stale
       # runner image index 404s on superseded packages.
       if: runner.os == 'Linux'
-      run: sudo apt-get update
+      run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libsqlite3-dev # the CLI and SQLite apps link it
 
     - name: Install Crystal (Linux)
       if: matrix.target == 'linux-x86_64'
@@ -144,12 +144,13 @@ jobs:
         otool -L amber-lsp
         ! otool -L amber amber-lsp | grep -F 'openssl@1.1'
 
-    - name: The CLI links no C SQLite library
-      # amber database runs SQLite migrations on Grant's own engine.
+    - name: The CLI runs SQLite on the C library
+      # amber database uses the C SQLite library, linked statically on Linux
+      # here, and holds none of Grant's own engine.
       run: |
-        if [ "$(uname -s)" = Darwin ]; then otool -L amber; libraries="$(otool -L amber)"; else ldd amber || true; libraries="$(ldd amber 2>&1 || true)"; fi
-        if printf '%s\n' "$libraries" | grep -F libsqlite3; then echo "the CLI links libsqlite3"; exit 1; fi
-        if nm amber | grep ' _\{0,1\}sqlite3_'; then echo "the CLI holds sqlite3_ symbols"; exit 1; fi
+        if [ "$(uname -s)" = Darwin ]; then otool -L amber | grep -F /usr/lib/libsqlite3.dylib; fi
+        if ! nm amber | grep ' _\{0,1\}sqlite3_open' > /dev/null; then echo "the CLI does not reach the C SQLite library"; exit 1; fi
+        if nm amber | grep -F 'Grant::SQLiteEngine::Pager'; then echo "the CLI holds Grant's own SQLite engine"; exit 1; fi
 
     - name: Smoke test generated Amber V2 web app
       # Exercise the exact published framework emitted by the template.
@@ -203,7 +204,7 @@ jobs:
       # install-crystal runs apt-get install without an update, so a stale
       # runner image index 404s on superseded packages.
       if: runner.os == 'Linux'
-      run: sudo apt-get update
+      run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libsqlite3-dev # the CLI and SQLite apps link it
 
     - name: Install Crystal (Linux)
       if: matrix.target == 'linux-x86_64'
@@ -264,12 +265,13 @@ jobs:
         otool -L amber-lsp
         ! otool -L amber amber-lsp | grep -F 'openssl@1.1'
 
-    - name: The CLI links no C SQLite library
-      # amber database runs SQLite migrations on Grant's own engine.
+    - name: The CLI runs SQLite on the C library
+      # amber database uses the C SQLite library, linked statically on Linux
+      # here, and holds none of Grant's own engine.
       run: |
-        if [ "$(uname -s)" = Darwin ]; then otool -L amber; libraries="$(otool -L amber)"; else ldd amber || true; libraries="$(ldd amber 2>&1 || true)"; fi
-        if printf '%s\n' "$libraries" | grep -F libsqlite3; then echo "the CLI links libsqlite3"; exit 1; fi
-        if nm amber | grep ' _\{0,1\}sqlite3_'; then echo "the CLI holds sqlite3_ symbols"; exit 1; fi
+        if [ "$(uname -s)" = Darwin ]; then otool -L amber | grep -F /usr/lib/libsqlite3.dylib; fi
+        if ! nm amber | grep ' _\{0,1\}sqlite3_open' > /dev/null; then echo "the CLI does not reach the C SQLite library"; exit 1; fi
+        if nm amber | grep -F 'Grant::SQLiteEngine::Pager'; then echo "the CLI holds Grant's own SQLite engine"; exit 1; fi
 
     - name: Smoke test generated Amber V2 web app
       # Exercise the exact published framework emitted by the template.

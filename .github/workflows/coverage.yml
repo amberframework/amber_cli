@@ -43,7 +43,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends libevent-dev libgmp-dev libpcre3-dev \
-            libssl-dev libxml2-dev libyaml-dev libpcre2-dev
+            libssl-dev libxml2-dev libyaml-dev libpcre2-dev libsqlite3-dev
 
       - name: Install Crystal ${{ env.CRYSTAL_VERSION }} (sha256-verified)
         run: |

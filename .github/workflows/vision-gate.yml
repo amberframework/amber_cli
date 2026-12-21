@@ -3,9 +3,10 @@ name: Vision gate
 # One script (scripts/vision_gate.rb) proves the zero-native-library end state on
 # each platform: every app the released Amber CLI generates (sqlite, pg, mysql,
 # each with and without --tls, each with a scaffold and a mailer) builds with the
-# released crystal-alpha and links only the OS layer, runs in production with
+# released crystal-alpha and links only the OS layer (and, for a sqlite app, the
+# system's C SQLite library), runs in production with
 # TLS 1.3 only to the browser and TLS 1.3 to its database, and the tool binaries
-# themselves link only the OS layer. A positive control proves the checker can fail.
+# themselves link only the OS layer (and amber, from 2.0.29 on, libsqlite3). A positive control proves the checker can fail.
 #
 # Tool binaries checked: amber and amber-lsp from the release archive (on a pull
 # request, built instead from the pull request's source with the release recipe,
@@ -153,6 +154,10 @@ jobs:
           fi
           echo "runner architecture: $actual"
           mkdir -p "$OUT"
+
+      - name: Install the C SQLite library amber and SQLite apps link (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libsqlite3-dev
 
       - name: Install crystal-alpha from the pinned tap
         run: INSTALL_PCRE2_CONTROL=1 bash scripts/install_released_crystal_alpha.sh "$BREW_COMMIT" "$CORE_COMMIT" "$TAP_COMMIT" "$COMPILER_VERSION" "$OUT/compiler-install.txt"

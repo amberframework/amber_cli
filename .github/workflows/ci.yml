@@ -118,7 +118,7 @@ jobs:
       # install-crystal runs apt-get install without an update, so a stale
       # runner image index 404s on superseded packages.
       if: runner.os == 'Linux'
-      run: sudo apt-get update
+      run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libsqlite3-dev # the CLI and SQLite apps link it
 
     - name: Install Crystal
       if: runner.os == 'Linux'
@@ -270,7 +270,7 @@ jobs:
 
     - name: Install build libraries
       # The libraries install-crystal adds on Linux. The CLI links libyaml on
-      # stock Crystal; it links no OpenSSL and no libsqlite3.
+      # stock Crystal, and libsqlite3 for `amber database`; it links no OpenSSL.
       run: |
         sudo apt-get update
         sudo apt-get install -y --no-install-recommends libgmp-dev libssl-dev libxml2-dev libyaml-dev libz-dev libsqlite3-dev
@@ -323,7 +323,7 @@ jobs:
       # install-crystal runs apt-get install without an update, so a stale
       # runner image index 404s on superseded packages.
       if: runner.os == 'Linux'
-      run: sudo apt-get update
+      run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libsqlite3-dev # the CLI and SQLite apps link it
 
     - name: Install Crystal
       uses: crystal-lang/install-crystal@d8ef131ecec0352ce0e39b81b0a6d95def58fe2f # v1
@@ -417,7 +417,7 @@ jobs:
       # install-crystal runs apt-get install without an update, so a stale
       # runner image index 404s on superseded packages.
       if: runner.os == 'Linux'
-      run: sudo apt-get update
+      run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libsqlite3-dev # the CLI and SQLite apps link it
 
     - name: Install Crystal
       uses: crystal-lang/install-crystal@d8ef131ecec0352ce0e39b81b0a6d95def58fe2f # v1
@@ -466,8 +466,8 @@ jobs:
       if: runner.os == 'Linux'
       run: |
         sudo apt-get update
-        # sqlite3 is the C tool the check runs integrity_check with on the
-        # database Grant's engine wrote.
+        # libsqlite3-dev is the C library the CLI and the app link. sqlite3 is
+        # the C tool the check reads the migrated databases with.
         sudo apt-get install -y libsqlite3-dev libyaml-dev libssl-dev libgmp-dev zlib1g-dev sqlite3
 
     - name: Install the generated app's system libraries (macOS)

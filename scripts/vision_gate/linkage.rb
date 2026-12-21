@@ -1,10 +1,13 @@
 # Linkage checks for the vision gate: which shared libraries a binary links and
-# how many symbols it imports from each of the seven C library families.
+# how many symbols it imports from each of the seven C library families. A binary
+# that runs on the system's C SQLite library (c_sqlite: a generated SQLite app, and
+# amber from 2.0.29 on) must link it, and may import its symbols; every other
+# binary must stay free of it.
 #
 # Standard library only, and Ruby 2.6 compatible (macOS runners use system Ruby).
 #
 # Run it on its own:
-#   ruby scripts/vision_gate/linkage.rb --kind app|tool|homebrew|compiler BINARY [EVIDENCE_DIR]
+#   ruby scripts/vision_gate/linkage.rb --kind app|tool|homebrew|compiler [--c-sqlite] BINARY [EVIDENCE_DIR]
 # It prints the report and exits 0 when the binary passes, 1 when it fails.
 require "open3"
 require "fileutils"
@@ -24,6 +27,10 @@ module VisionGate
     ].freeze
 
     MACOS_APP_LIBRARIES = ["/usr/lib/libSystem.B.dylib"].freeze
+
+    # The system's C SQLite library, which only a c_sqlite binary may link.
+    MACOS_SQLITE_LIBRARY = "/usr/lib/libsqlite3.dylib".freeze
+    LINUX_SQLITE_LIBRARY = "libsqlite3.so.0".freeze
 
     LINUX_HOMEBREW_PREFIX = "/home/linuxbrew/.linuxbrew".freeze
 
@@ -197,13 +204,19 @@ module VisionGate
       end
     end
 
+    def sqlite_library
+      macos? ? MACOS_SQLITE_LIBRARY : LINUX_SQLITE_LIBRARY
+    end
+
     # kind: :app (generated apps and release binaries), :homebrew (a binary a
     # Homebrew bottle installs, such as amber or minecart from
     # amberframework/homebrew-amber_cli) or :compiler (crystal-alpha).
+    # c_sqlite: the binary runs on the system's C SQLite library, so it must link it.
     # Returns a hash with :pass, :libraries, :counts, :problems and evidence text.
-    def check(binary, kind, evidence_dir = nil)
+    def check(binary, kind, evidence_dir = nil, c_sqlite: false)
       kind = :app if kind == :tool
       kind = kind.to_sym
+      raise ArgumentError, "the compiler may not link the C SQLite library" if c_sqlite && kind == :compiler
       # Each kind other than :app is more lenient, so an unknown kind is refused
       # rather than judged as one of them.
       raise ArgumentError, "unknown linkage kind #{kind.inspect}" unless [:app, :homebrew, :compiler].include?(kind)
@@ -225,8 +238,9 @@ module VisionGate
 
       if macos?
         result[:libraries] = direct
-        if kind != :compiler && direct != MACOS_APP_LIBRARIES
-          result[:problems] << "links #{direct.join(", ")}; only /usr/lib/libSystem.B.dylib is allowed"
+        allowed = c_sqlite ? MACOS_APP_LIBRARIES + [MACOS_SQLITE_LIBRARY] : MACOS_APP_LIBRARIES
+        if kind != :compiler && direct.sort != allowed.sort
+          result[:problems] << "links #{direct.join(", ")}; expected exactly #{allowed.join(", ")}"
         end
         if kind == :compiler && !direct.include?("/usr/lib/libSystem.B.dylib")
           result[:problems] << "does not link /usr/lib/libSystem.B.dylib"
@@ -241,7 +255,8 @@ module VisionGate
           result[:libraries] = direct
         end
       end
-      disallowed = result[:libraries].reject { |name| library_allowed?(name, kind) }
+      result[:problems] << "does not link #{sqlite_library}" if c_sqlite && !direct.include?(sqlite_library)
+      disallowed = result[:libraries].reject { |name| library_allowed?(name, kind) || (c_sqlite && name == sqlite_library) }
       unless disallowed.empty?
         result[:problems] << "links disallowed libraries: #{disallowed.join(", ")}"
       end
@@ -283,6 +298,7 @@ module VisionGate
       result[:problems].concat(symbol_table_problems(result[:description], defined, defined_ok))
       result[:counts] = family_counts(symbols)
       result[:counts].each do |family, count|
+        next if c_sqlite && family == "libsqlite3"
         result[:problems] << "#{count} #{family} imports" if count > 0
       end
       # A C library linked statically shows up as defined symbols, not imports
@@ -335,9 +351,10 @@ if $PROGRAM_NAME == __FILE__
     kind = arguments[index + 1].to_sym
     arguments.slice!(index, 2)
   end
-  abort "usage: linkage.rb [--kind app|homebrew|compiler] BINARY [EVIDENCE_DIR]" if arguments.empty?
+  c_sqlite = !arguments.delete("--c-sqlite").nil?
+  abort "usage: linkage.rb [--kind app|homebrew|compiler] [--c-sqlite] BINARY [EVIDENCE_DIR]" if arguments.empty?
   binary = VisionGate::Linkage.resolve_executable(arguments[0]).last
-  result = VisionGate::Linkage.check(binary, kind, arguments[1])
+  result = VisionGate::Linkage.check(binary, kind, arguments[1], c_sqlite: c_sqlite)
   print VisionGate::Linkage.report(result)
   exit(result[:pass] ? 0 : 1)
 end
