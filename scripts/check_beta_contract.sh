@@ -8,9 +8,9 @@ test "$cli_version" = "$shard_version"
 
 grep -F 'github: amberframework/amber' src/amber_cli/commands/new_command.cr
 grep -F 'commit: #{AmberRelease::COMMIT} # v#{AmberRelease::VERSION}' src/amber_cli/commands/new_command.cr
-grep -F 'COMMIT  = "2947357b8482715459e4fa9b2889c2cd3bc5171a"' src/amber_cli/amber_release.cr
-grep -F 'TREE    = "9b86581d6bfbf96625570ab46fcda86f8a46c652"' src/amber_cli/amber_release.cr
-grep -F 'CHECKSUM = "sha256-v2:413d9fe43c089eb340393db2bdf4ffa31322aeca4bbc6d8d1809ff6c63916a1e"' src/amber_cli/amber_release.cr
+grep -F 'COMMIT  = "b37647a91a07579e1511824c72e21ab250b0aded"' src/amber_cli/amber_release.cr
+grep -F 'TREE    = "e1a48a0464eb74f767c5a117be82409ceaa243ef"' src/amber_cli/amber_release.cr
+grep -F 'CHECKSUM = "sha256-v2:2e68a54f6ea1c5f19c04f82d2cf22ba333ac4a92435cc73cfbf3d9a6930fd3b7"' src/amber_cli/amber_release.cr
 grep -F 'template: ecr' src/amber_cli/commands/new_command.cr
 grep -F 'model: grant' src/amber_cli/commands/new_command.cr
 grep -F 'database: #{database}' src/amber_cli/commands/new_command.cr
@@ -18,13 +18,13 @@ grep -F 'github: crimson-knight/grant' src/amber_cli/commands/new_command.cr
 grep -F 'github: amberframework/asset_pipeline' src/amber_cli/commands/new_command.cr
 grep -F 'commit: #{GrantRelease::COMMIT} # v#{GrantRelease::VERSION}' src/amber_cli/commands/new_command.cr
 grep -F 'commit: #{AssetPipelineRelease::COMMIT} # v#{AssetPipelineRelease::VERSION}' src/amber_cli/commands/new_command.cr
-grep -F 'COMMIT   = "73c909b7d3dbf04755cf81daa41e18c1b673e612"' src/amber_cli/pinned_releases.cr
-grep -F 'CHECKSUM = "sha256-v2:9befa700d4b13af8b17bd2f5216f2e3c6a68257b4eb839bbb74728a4fc756876"' src/amber_cli/pinned_releases.cr
-grep -F 'COMMIT   = "7f4e2659ed8a1a75aed34e56b2f7b2c7b18f220b"' src/amber_cli/pinned_releases.cr
-grep -F 'CHECKSUM = "sha256-v2:a6c295be76d18a5e7f47db9938b41c2f387b6d29edafeffc6f1a0e62720da2ee"' src/amber_cli/pinned_releases.cr
-grep -F 'commit: 73c909b7d3dbf04755cf81daa41e18c1b673e612 # v0.32.0' src/amber_cli/templates/app/shard.yml.ecr
+grep -F 'COMMIT   = "e21c0f83aceda9734ce3b99479f42d94ca881454"' src/amber_cli/pinned_releases.cr
+grep -F 'CHECKSUM = "sha256-v2:d23e6fb1514ab3637ca0230b2cf652b2388fddc91b179e8620c6e74b2760637d"' src/amber_cli/pinned_releases.cr
+grep -F 'COMMIT   = "40e1f534c3dbc9eb98d4afc86b6e839d5513b8ea"' src/amber_cli/pinned_releases.cr
+grep -F 'CHECKSUM = "sha256-v2:981f05dec2fc76ac4c7b7d5270c34d13d2cfbe13d19319c2ed7dbadc5913f16f"' src/amber_cli/pinned_releases.cr
+grep -F 'commit: e21c0f83aceda9734ce3b99479f42d94ca881454 # v0.32.1' src/amber_cli/templates/app/shard.yml.ecr
 grep -F 'github: amberframework/asset_pipeline' src/amber_cli/templates/app/shard.yml.ecr
-grep -F 'commit: 7f4e2659ed8a1a75aed34e56b2f7b2c7b18f220b # v0.44.1' src/amber_cli/templates/app/shard.yml.ecr
+grep -F 'commit: 40e1f534c3dbc9eb98d4afc86b6e839d5513b8ea # v0.44.2' src/amber_cli/templates/app/shard.yml.ecr
 grep -F 'github: amberframework/amber' src/amber_cli/generators/native_app.cr
 grep -F 'commit: #{AmberCLI::AmberRelease::COMMIT} # v#{AmberCLI::AmberRelease::VERSION}' src/amber_cli/generators/native_app.cr
 grep -F 'commit: #{AmberCLI::AssetPipelineRelease::COMMIT} # v#{AmberCLI::AssetPipelineRelease::VERSION}' src/amber_cli/generators/native_app.cr

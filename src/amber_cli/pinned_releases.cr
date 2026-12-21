@@ -27,20 +27,20 @@ module AmberCLI
     end
   end
 
-  # The Grant release that `amber new` pins (tag `v0.32.0`).
+  # The Grant release that `amber new` pins (tag `v0.32.1`).
   module GrantRelease
-    VERSION  = "0.32.0"
-    COMMIT   = "73c909b7d3dbf04755cf81daa41e18c1b673e612"
-    TREE     = "46971f8e601b01e2a99801d90b0e07cd4024cf7f"
-    CHECKSUM = "sha256-v2:9befa700d4b13af8b17bd2f5216f2e3c6a68257b4eb839bbb74728a4fc756876"
+    VERSION  = "0.32.1"
+    COMMIT   = "e21c0f83aceda9734ce3b99479f42d94ca881454"
+    TREE     = "23fc712bdb1478e0829fc71794cad1623d6362e4"
+    CHECKSUM = "sha256-v2:d23e6fb1514ab3637ca0230b2cf652b2388fddc91b179e8620c6e74b2760637d"
   end
 
-  # The asset_pipeline release that `amber new` pins (tag `v0.44.1`).
+  # The asset_pipeline release that `amber new` pins (tag `v0.44.2`).
   module AssetPipelineRelease
-    VERSION  = "0.44.1"
-    COMMIT   = "7f4e2659ed8a1a75aed34e56b2f7b2c7b18f220b"
-    TREE     = "6ec29c5c346408940541593f8967d6408ea50f1b"
-    CHECKSUM = "sha256-v2:a6c295be76d18a5e7f47db9938b41c2f387b6d29edafeffc6f1a0e62720da2ee"
+    VERSION  = "0.44.2"
+    COMMIT   = "40e1f534c3dbc9eb98d4afc86b6e839d5513b8ea"
+    TREE     = "85ac6ff2dca9e3bf757cc10542a6265603dc955e"
+    CHECKSUM = "sha256-v2:981f05dec2fc76ac4c7b7d5270c34d13d2cfbe13d19319c2ed7dbadc5913f16f"
   end
 
   # The crystal-mysql release `amber new -d mysql` pins (0.22.0, on Beryl
@@ -61,13 +61,13 @@ module AmberCLI
     CHECKSUM = "sha256-v2:f7edf663b1b7dc537e60662ff7aa039b1186d636ae974696dd90523a435b11ad"
   end
 
-  # The Mica release Amber depends on (tag `v0.10.4`), so every generated
+  # The Mica release Amber depends on (tag `v0.10.6`), so every generated
   # app's lock records it.
   module MicaRelease
-    VERSION  = "0.10.4"
-    COMMIT   = "90b9e0bcdfc4eb0fb30150ad1ae925ea7f2228da"
-    TREE     = "4daa840e610ab811a8a9898ca529d04d02994a9b"
-    CHECKSUM = "sha256-v2:a922131864a4d31cd6f53b95ece069729b8eef804b93838a55859c7911222409"
+    VERSION  = "0.10.6"
+    COMMIT   = "6ca707ab9a78413087b37b6c9863f72c37ccea9c"
+    TREE     = "22bacb5f899d9ba095c6fdd5f0a56bec6594ba7c"
+    CHECKSUM = "sha256-v2:a4d4122ca665db1ee2a15699b2aba8134ac1e8b1e15720e0940b8bbb81d4e58d"
   end
 
   # The Boehm GC release a generated native app builds for iOS, and the

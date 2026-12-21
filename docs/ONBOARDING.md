@@ -3,9 +3,9 @@
 This page takes a new developer from a bare machine to an Amber V2 app with
 checksum-verified dependencies, and with editor and coding-assistant rules active
 from the first edit, on Apple Silicon macOS and Linux. The tap commits below install
-Amber CLI 2.0.27 with Minecart 2025.11.25.10 and Crystal Alpha 1.22.3-incremental-11;
-apps it creates start on Amber 2.0.0-beta.22. [Upgrade an existing app](#upgrade-an-existing-app)
-moves an older app to the same releases.
+Amber CLI 2.0.27 with Minecart 2025.11.25.10 and Crystal Alpha 1.22.3-incremental-11.
+That CLI generates apps on Amber beta.22. To move one to Amber 2.0.0-beta.23,
+follow [Upgrade an existing app](#upgrade-an-existing-app).
 
 ## What you get
 
@@ -70,8 +70,8 @@ Commit everything it generated, including `shard.lock`, `.minecart-policy.yml`,
 each item it reports. On a new project it asks you to open it once in Claude Code
 and accept the trust prompt. For Codex, trust `.codex/hooks.json`.
 
-Mica 0.10.4 documents under Crystal Alpha 1.22.3-incremental-11, so `amber-lsp lookup`
-indexes Mica, Amber and the app itself along with the standard library.
+`amber-lsp lookup` indexes Mica, Amber and the app itself along with the
+standard library.
 
 ## 3. Run it
 
@@ -146,8 +146,8 @@ go-to-definition and workspace symbols. It has no autocomplete yet.
 ## 5. Accept XML with Mica
 
 Amber links no XML library and answers XML requests with `415` until an app opts in.
-Mica comes with Amber 2.0.0-beta.20 and newer, so `shard.yml` needs no entry for it;
-the app from steps 2 to 4 starts on Amber 2.0.0-beta.22. Register Mica's XML reader
+Mica comes with Amber 2.0.0-beta.20 and newer, so `shard.yml` needs no entry for it.
+Register Mica's XML reader
 in `config/initializers/request_body_parsers.cr`:
 
 ```crystal
@@ -177,7 +177,7 @@ end
 ## Upgrade an existing app
 
 Pin the release commits and move the lock. If `shard.yml` lists `mica` or `beryl`, pin
-them by commit too: `mica` to `commit: 90b9e0bcdfc4eb0fb30150ad1ae925ea7f2228da # v0.10.4`
+them by commit too: `mica` to `commit: 6ca707ab9a78413087b37b6c9863f72c37ccea9c # v0.10.6`
 and `beryl` to `commit: 9a21a4b6ec97c81e07bc89ec1089742b19578eb5 # v0.2.10`. The update line
 always moves `mica`, which Amber depends on; add `beryl` to it if `shard.yml` lists it. A MySQL app also moves `mysql`
 (`github: crimson-knight/crystal-mysql`) to
@@ -188,18 +188,18 @@ always moves `mica`, which Amber depends on; add `beryl` to it if `shard.yml` li
 dependencies:
   amber:
     github: amberframework/amber
-    commit: 2947357b8482715459e4fa9b2889c2cd3bc5171a # v2.0.0-beta.22
+    commit: b37647a91a07579e1511824c72e21ab250b0aded # v2.0.0-beta.23
   grant:
     github: crimson-knight/grant
-    commit: 73c909b7d3dbf04755cf81daa41e18c1b673e612 # v0.32.0
+    commit: e21c0f83aceda9734ce3b99479f42d94ca881454 # v0.32.1
   asset_pipeline:
     github: amberframework/asset_pipeline
-    commit: 7f4e2659ed8a1a75aed34e56b2f7b2c7b18f220b # v0.44.1
+    commit: 40e1f534c3dbc9eb98d4afc86b6e839d5513b8ea # v0.44.2
 ```
 
 ```bash
 minecart update amber grant asset_pipeline mica
-grep -A3 '^  amber:' shard.lock   # checksum: sha256-v2:413d9fe43c089eb340393db2bdf4ffa31322aeca4bbc6d8d1809ff6c63916a1e
+grep -A3 '^  amber:' shard.lock   # checksum: sha256-v2:2e68a54f6ea1c5f19c04f82d2cf22ba333ac4a92435cc73cfbf3d9a6930fd3b7
 amber setup:agent
 ```
 
@@ -213,4 +213,4 @@ notice about them. Since 2025.11.25.9, Minecart stops on a folder in `lib/` that
 `shard.lock` does not pin, and names it. Remove that folder and install again.
 
 Then read the release notes of each release you pass, such as
-[beta.22](https://github.com/amberframework/amber/releases/tag/v2.0.0-beta.22).
+[Amber 2.0.0-beta.23](https://github.com/amberframework/amber/releases/tag/v2.0.0-beta.23).
