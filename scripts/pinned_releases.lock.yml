@@ -2,20 +2,20 @@
 # scripts/pinned_releases.yml. Change the tag there, never this file.
 ---
 amber:
-  version: 2.0.0-beta.22
-  commit: 2947357b8482715459e4fa9b2889c2cd3bc5171a
-  tree: 9b86581d6bfbf96625570ab46fcda86f8a46c652
-  checksum: sha256-v2:413d9fe43c089eb340393db2bdf4ffa31322aeca4bbc6d8d1809ff6c63916a1e
+  version: 2.0.0-beta.23
+  commit: b37647a91a07579e1511824c72e21ab250b0aded
+  tree: e1a48a0464eb74f767c5a117be82409ceaa243ef
+  checksum: sha256-v2:2e68a54f6ea1c5f19c04f82d2cf22ba333ac4a92435cc73cfbf3d9a6930fd3b7
 grant:
-  version: 0.32.0
-  commit: 73c909b7d3dbf04755cf81daa41e18c1b673e612
-  tree: 46971f8e601b01e2a99801d90b0e07cd4024cf7f
-  checksum: sha256-v2:9befa700d4b13af8b17bd2f5216f2e3c6a68257b4eb839bbb74728a4fc756876
+  version: 0.32.1
+  commit: e21c0f83aceda9734ce3b99479f42d94ca881454
+  tree: 23fc712bdb1478e0829fc71794cad1623d6362e4
+  checksum: sha256-v2:d23e6fb1514ab3637ca0230b2cf652b2388fddc91b179e8620c6e74b2760637d
 asset_pipeline:
-  version: 0.44.1
-  commit: 7f4e2659ed8a1a75aed34e56b2f7b2c7b18f220b
-  tree: 6ec29c5c346408940541593f8967d6408ea50f1b
-  checksum: sha256-v2:a6c295be76d18a5e7f47db9938b41c2f387b6d29edafeffc6f1a0e62720da2ee
+  version: 0.44.2
+  commit: 40e1f534c3dbc9eb98d4afc86b6e839d5513b8ea
+  tree: 85ac6ff2dca9e3bf757cc10542a6265603dc955e
+  checksum: sha256-v2:981f05dec2fc76ac4c7b7d5270c34d13d2cfbe13d19319c2ed7dbadc5913f16f
 mysql:
   version: 0.22.0
   commit: ab5128bfe473618e9c86d6303fbf486d61430e8a
@@ -27,7 +27,7 @@ beryl:
   tree: 95187b723dab7cd67823a5ddb38dd6919933370c
   checksum: sha256-v2:f7edf663b1b7dc537e60662ff7aa039b1186d636ae974696dd90523a435b11ad
 mica:
-  version: 0.10.4
-  commit: 90b9e0bcdfc4eb0fb30150ad1ae925ea7f2228da
-  tree: 4daa840e610ab811a8a9898ca529d04d02994a9b
-  checksum: sha256-v2:a922131864a4d31cd6f53b95ece069729b8eef804b93838a55859c7911222409
+  version: 0.10.6
+  commit: 6ca707ab9a78413087b37b6c9863f72c37ccea9c
+  tree: 22bacb5f899d9ba095c6fdd5f0a56bec6594ba7c
+  checksum: sha256-v2:a4d4122ca665db1ee2a15699b2aba8134ac1e8b1e15720e0940b8bbb81d4e58d

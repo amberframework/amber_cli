@@ -575,7 +575,7 @@ version: 0.1.0
 authors:
   - Your Name <your.email@example.com>
 
-crystal: ">= 1.20.0, < 2.0"
+crystal: ">= 1.22.0, < 2.0"
 
 license: UNLICENSED
 
@@ -671,7 +671,7 @@ openssl rand -hex 32
 Set the result as `AMBER_SERVER_SECRET_KEY_BASE` before the first production
 start, the same value for every process and host of this app. Keep it out of
 version control. Amber reads the secret from that exact name. See the
-[Amber V2 beta guide](https://github.com/amberframework/amber/blob/v2.0.0-beta.22/docs/beta-installation.md).
+[Amber V2 beta guide](https://github.com/amberframework/amber/blob/v2.0.0-beta.23/docs/beta-installation.md).
 
 ## What is on by default
 

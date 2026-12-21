@@ -161,7 +161,7 @@ description: #{YAMLScalar.quote("#{pascal_name}, a native Amber V2 app")}
 authors:
   - Your Name <your.email@example.com>
 
-crystal: ">= 1.20.0, < 2.0"
+crystal: ">= 1.22.0, < 2.0"
 
 license: UNLICENSED
 

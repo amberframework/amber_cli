@@ -1,7 +1,43 @@
 require "../amber_cli_spec"
+require "../../src/amber_cli/amber_release"
 require "../../src/amber_cli/commands/generate"
 
 describe AmberCLI::Commands::GenerateCommand do
+  describe "#execute" do
+    guide_root = "https://github.com/amberframework/amber/blob/v#{AmberCLI::AmberRelease::VERSION}/docs/guides"
+
+    it "links jobs and mailers to the pinned framework guides" do
+      SpecHelper.within_temp_directory do
+        AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["job", "Publish"])
+        AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["mailer", "Digest"])
+        File.read("src/jobs/publish.cr").should contain("#{guide_root}/background-jobs.md")
+        File.read("src/mailers/digest_mailer.cr").should contain("#{guide_root}/mailer.md")
+      end
+    end
+
+    context "at the boundary when both WebSocket files are missing" do
+      it "links both files to the pinned WebSocket guide" do
+        SpecHelper.within_temp_directory do
+          AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["channel", "Chat"])
+          File.read("src/channels/chat_channel.cr").should contain("#{guide_root}/websockets.md")
+          File.read("src/sockets/chat_socket.cr").should contain("#{guide_root}/websockets.md")
+        end
+      end
+    end
+
+    context "just past the boundary when a channel already exists" do
+      it "adds the guide only to the missing socket" do
+        SpecHelper.within_temp_directory do
+          Dir.mkdir_p("src/channels")
+          File.write("src/channels/chat_channel.cr", "# Custom channel\n")
+          AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["channel", "Chat"])
+          File.read("src/channels/chat_channel.cr").should_not contain(guide_root)
+          File.read("src/sockets/chat_socket.cr").should contain("#{guide_root}/websockets.md")
+        end
+      end
+    end
+  end
+
   it "uses ECR and does not double-pluralize controller route guidance" do
     SpecHelper.within_temp_directory do
       File.write(".amber.yml", "template: ecr\n")

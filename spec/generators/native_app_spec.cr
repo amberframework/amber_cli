@@ -60,7 +60,7 @@ describe AmberCLI::Generators::NativeApp do
 
         # asset_pipeline is pinned by commit, the release amber_cli pins
         shard_content.should contain("asset_pipeline:")
-        shard_content.should contain("commit: 7f4e2659ed8a1a75aed34e56b2f7b2c7b18f220b # v0.44.1")
+        shard_content.should contain("commit: 40e1f534c3dbc9eb98d4afc86b6e839d5513b8ea # v0.44.2")
         shard_content.should_not contain("version: ~>")
 
         # Release manifests must be reproducible; no mutable dependency branches.
@@ -72,6 +72,7 @@ describe AmberCLI::Generators::NativeApp do
         # Must have correct project name
         shard = YAML.parse(shard_content)
         shard["name"].as_s.should eq("my_app")
+        shard["crystal"].as_s.should eq(">= 1.22.0, < 2.0")
         shard["description"].as_s.should eq("MyApp, a native Amber V2 app")
         shard["targets"]["my_app"]["main"].as_s.should eq("src/my_app.cr")
       end
