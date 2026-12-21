@@ -17,7 +17,7 @@
   <a href="https://amberframework.github.io/amber_cli/"><img src="https://img.shields.io/badge/docs-available-brightgreen.svg" alt="Documentation"></a>
 </p>
 
-Amber CLI is the standalone command-line companion for Amber V2. CLI `2.0.27`
+Amber CLI is the standalone command-line companion for Amber V2. CLI `2.0.28`
 creates the supported Amber `2.0.0-beta.23` ECR web application and includes
 development, generator, database, and LSP tooling. Its agent tooling also
 works in plain Crystal apps and shards; see
@@ -70,13 +70,13 @@ are selected by the installed core catalog, not pinned by this tap.
 
 ### Direct release archive
 
-The CLI `2.0.27` release has `darwin-arm64`, `linux-x86_64`, and
+The CLI `2.0.28` release has `darwin-arm64`, `linux-x86_64`, and
 `linux-arm64` binary archives. A direct archive does not install Minecart or
 the native dependencies, so Homebrew is the beginner path. Windows x86-64 has
 no release archive.
 
 ```bash
-version=v2.0.27
+version=v2.0.28
 platform=darwin-arm64
 asset="amber_cli-${platform}.tar.gz"
 
