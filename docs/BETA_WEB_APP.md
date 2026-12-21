@@ -14,7 +14,7 @@ minecart --version
 amber --version
 ```
 
-Crystal must be at least 1.20 and earlier than 2.0. Amber CLI must be 2.0.28 or
+Crystal must be at least 1.22 and earlier than 2.0. Amber CLI must be 2.0.28 or
 newer.
 
 ## 2. Generate the web app

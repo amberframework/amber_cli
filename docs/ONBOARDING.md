@@ -176,7 +176,9 @@ end
 
 ## Upgrade an existing app
 
-Pin the release commits and move the lock. If `shard.yml` lists `mica` or `beryl`, pin
+Set `crystal: ">= 1.22.0, < 2.0"` in `shard.yml`. Keep `config/environments/production.yml`
+or its encrypted counterpart in production. Pin the release commits and move the lock.
+If `shard.yml` lists `mica` or `beryl`, pin
 them by commit too: `mica` to `commit: 6ca707ab9a78413087b37b6c9863f72c37ccea9c # v0.10.6`
 and `beryl` to `commit: 9a21a4b6ec97c81e07bc89ec1089742b19578eb5 # v0.2.10`. The update line
 always moves `mica`, which Amber depends on; add `beryl` to it if `shard.yml` lists it. A MySQL app also moves `mysql`

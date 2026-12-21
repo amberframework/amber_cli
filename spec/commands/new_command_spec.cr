@@ -353,6 +353,7 @@ describe AmberCLI::Commands::NewCommand do
 
         shard = File.read(File.join(destination, "shard.yml"))
         shard.should contain("github: amberframework/amber")
+        YAML.parse(shard)["crystal"].as_s.should eq(">= 1.22.0, < 2.0")
         shard.should contain("commit: #{AmberCLI::AmberRelease::COMMIT} # v#{AmberCLI::AmberRelease::VERSION}")
         shard.should contain("grant:")
         shard.should contain("github: crimson-knight/grant")

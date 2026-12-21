@@ -19,7 +19,8 @@
 
 Amber CLI is the standalone command-line companion for Amber V2. CLI `2.0.28`
 creates the supported Amber `2.0.0-beta.23` ECR web application and includes
-development, generator, database, and LSP tooling. Its agent tooling also
+development, generator, database, and LSP tooling. New web and native apps
+require Crystal 1.22 or later in the 1.x series. Its agent tooling also
 works in plain Crystal apps and shards; see
 [Agent tooling](#agent-tooling-for-any-crystal-project).
 

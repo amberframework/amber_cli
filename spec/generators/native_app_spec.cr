@@ -72,6 +72,7 @@ describe AmberCLI::Generators::NativeApp do
         # Must have correct project name
         shard = YAML.parse(shard_content)
         shard["name"].as_s.should eq("my_app")
+        shard["crystal"].as_s.should eq(">= 1.22.0, < 2.0")
         shard["description"].as_s.should eq("MyApp, a native Amber V2 app")
         shard["targets"]["my_app"]["main"].as_s.should eq("src/my_app.cr")
       end

@@ -575,7 +575,7 @@ version: 0.1.0
 authors:
   - Your Name <your.email@example.com>
 
-crystal: ">= 1.20.0, < 2.0"
+crystal: ">= 1.22.0, < 2.0"
 
 license: UNLICENSED
 

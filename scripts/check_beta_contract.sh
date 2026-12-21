@@ -7,6 +7,7 @@ test "$shard_version" = "2.0.28"
 test "$cli_version" = "$shard_version"
 
 grep -F 'github: amberframework/amber' src/amber_cli/commands/new_command.cr
+grep -Fx 'crystal: ">= 1.22.0, < 2.0"' src/amber_cli/templates/app/shard.yml.ecr
 grep -F 'commit: #{AmberRelease::COMMIT} # v#{AmberRelease::VERSION}' src/amber_cli/commands/new_command.cr
 grep -F 'COMMIT  = "b37647a91a07579e1511824c72e21ab250b0aded"' src/amber_cli/amber_release.cr
 grep -F 'TREE    = "e1a48a0464eb74f767c5a117be82409ceaa243ef"' src/amber_cli/amber_release.cr
