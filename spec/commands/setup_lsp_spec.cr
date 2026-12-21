@@ -1,7 +1,45 @@
 require "../amber_cli_spec"
+require "../../src/amber_cli/amber_release"
 require "../../src/amber_cli/commands/setup_lsp_command"
 
 describe AmberCLI::Commands::SetupLSPCommand do
+  describe "#execute" do
+    guide = "https://github.com/amberframework/amber/blob/v#{AmberCLI::AmberRelease::VERSION}/docs/guides/lsp-setup.md"
+
+    it "links the default configuration to the pinned setup guide" do
+      SpecHelper.within_temp_directory do
+        AmberCLI::Commands::SetupLSPCommand.new("setup:lsp").execute
+        File.read(".amber-lsp.yml").should contain(guide)
+      end
+    end
+
+    context "at the boundary when only the configuration is missing" do
+      it "restores the guide on a second setup" do
+        SpecHelper.within_temp_directory do
+          command = AmberCLI::Commands::SetupLSPCommand.new("setup:lsp")
+          command.execute
+          File.delete(".amber-lsp.yml")
+          command.execute
+          File.read(".amber-lsp.yml").should contain(guide)
+        end
+      end
+    end
+
+    context "just past the boundary when the configuration already exists" do
+      it "leaves even an empty configuration alone until it is removed" do
+        SpecHelper.within_temp_directory do
+          File.write(".amber-lsp.yml", "")
+          command = AmberCLI::Commands::SetupLSPCommand.new("setup:lsp")
+          command.execute
+          File.read(".amber-lsp.yml").should be_empty
+          File.delete(".amber-lsp.yml")
+          command.execute
+          File.read(".amber-lsp.yml").should contain(guide)
+        end
+      end
+    end
+  end
+
   it "writes the exact directory marketplace, plugin manifest, and LSP server configuration" do
     SpecHelper.within_temp_directory do
       AmberCLI::Commands::SetupLSPCommand.new("setup:lsp").execute
