@@ -343,6 +343,48 @@ describe AmberCLI::Commands::NewCommand do
   end
 
   describe "#execute" do
+    context "at the boundary: SQLite, chosen by name and by default" do
+      {["-d", "sqlite"], [] of String}.each do |database_arguments|
+        it "runs a SQLite app on the C library, and names the line for Grant's engine (arguments #{database_arguments})" do
+          SpecHelper.within_temp_directory do |temp_dir|
+            destination = File.join(temp_dir, "c_library_app")
+            arguments = [destination, "--type=web", "--no-deps", "--skip-agent-setup"] + database_arguments
+            AmberCLI::Commands::NewCommand.new("new").parse_and_execute(arguments)
+
+            database_config = File.read(File.join(destination, "config/database.cr"))
+            required_adapters(database_config).should eq([%(require "grant/adapter/sqlite")])
+            database_config.should contain("the system's C SQLite library")
+            database_config.should contain(%(#   require "grant/adapter/sqlite/grant_engine"\n))
+            database_config.should contain("https://github.com/crimson-knight/grant/issues/351")
+            database_config.should contain("https://github.com/crimson-knight/grant/issues/352")
+
+            list_of_dependencies = YAML.parse(File.read(File.join(destination, "shard.yml")))["dependencies"].as_h.keys.map(&.as_s)
+            list_of_dependencies.should eq(%w[amber grant asset_pipeline])
+            readme = File.read(File.join(destination, "README.md"))
+            {"libsqlite3-dev", "sqlite-devel", "sqlite-dev`", "sqlite3:x64-windows", "macOS"}.each do |phrase|
+              readme.should contain(phrase)
+            end
+          end
+        end
+      end
+    end
+
+    context "just past the boundary: a database other than SQLite" do
+      {"pg", "mysql"}.each do |database_name|
+        it "keeps the #{database_name} adapter and names no SQLite library" do
+          SpecHelper.within_temp_directory do |temp_dir|
+            destination = File.join(temp_dir, "server_database_app")
+            arguments = [destination, "--type=web", "--no-deps", "--skip-agent-setup", "-d", database_name]
+            AmberCLI::Commands::NewCommand.new("new").parse_and_execute(arguments)
+
+            database_config = File.read(File.join(destination, "config/database.cr"))
+            required_adapters(database_config).should eq([%(require "grant/adapter/#{database_name}")])
+            File.read(File.join(destination, "README.md")).should_not contain("libsqlite3")
+          end
+        end
+      end
+    end
+
     it "creates the supported web template at an absolute path" do
       SpecHelper.within_temp_directory do |temp_dir|
         destination = File.join(temp_dir, "outside", "beta_smoke")
@@ -544,9 +586,7 @@ describe AmberCLI::Commands::NewCommand do
 
           production = YAML.parse(File.read(File.join(destination, "config/environments/production.yml")))
           production["database"]["url"].as_s.should eq("postgres:///tuned_pg_production?host=/var/run/postgresql")
-          readme = File.read(File.join(destination, "README.md"))
-          readme.should contain("DATABASE_URL")
-          readme.should_not contain("libsqlite3")
+          File.read(File.join(destination, "README.md")).should contain("DATABASE_URL")
         end
       end
 
@@ -563,31 +603,6 @@ describe AmberCLI::Commands::NewCommand do
           required_adapters(database_config).should eq([%(require "grant/adapter/mysql")])
           database_config.should_not contain("grant_engine")
           database_config.should_not contain("SQLite")
-          File.read(File.join(destination, "README.md")).should_not contain("libsqlite3")
-        end
-      end
-
-      {["-d", "sqlite"], [] of String}.each do |database_arguments|
-        it "runs a SQLite app on the C library, and names the line for Grant's engine (arguments #{database_arguments})" do
-          SpecHelper.within_temp_directory do |temp_dir|
-            destination = File.join(temp_dir, "c_library_app")
-            arguments = [destination, "--type=web", "--no-deps", "--skip-agent-setup"] + database_arguments
-            AmberCLI::Commands::NewCommand.new("new").parse_and_execute(arguments)
-
-            database_config = File.read(File.join(destination, "config/database.cr"))
-            required_adapters(database_config).should eq([%(require "grant/adapter/sqlite")])
-            database_config.should contain("the system's C SQLite library")
-            database_config.should contain(%(#   require "grant/adapter/sqlite/grant_engine"\n))
-            database_config.should contain("https://github.com/crimson-knight/grant/issues/351")
-            database_config.should contain("https://github.com/crimson-knight/grant/issues/352")
-
-            list_of_dependencies = YAML.parse(File.read(File.join(destination, "shard.yml")))["dependencies"].as_h.keys.map(&.as_s)
-            list_of_dependencies.should eq(%w[amber grant asset_pipeline])
-            readme = File.read(File.join(destination, "README.md"))
-            {"libsqlite3-dev", "sqlite-devel", "sqlite-dev`", "sqlite3:x64-windows", "macOS"}.each do |phrase|
-              readme.should contain(phrase)
-            end
-          end
         end
       end
 

@@ -35,4 +35,5 @@ history_words: [since, before, until, added in, changed in, fixed in, new in]
 
 # Sentences, as {path, text}, whose numbers stay as written: another
 # project's version, or a past release.
-allowed_text: []
+allowed_text:
+  - {path: docs/sqlite-check-and-repair.md, text: "[2.0.29 release notes](../RELEASE_NOTES_V2.0.29.md)"}
