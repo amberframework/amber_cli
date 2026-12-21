@@ -8,8 +8,8 @@ duplicates in a `UNIQUE` column
 to check a database it wrote, and how to repair one.
 
 These steps were tested on 2026-12-21 on copies of files damaged by Grant 0.32.1,
-with C SQLite 3.51.0. Sections 1, 2 and 4 were also run with Apple's
-`/usr/bin/sqlite3`, with the same results.
+with C SQLite 3.51.0. Every section was also run with Apple's `/usr/bin/sqlite3`,
+with the same results.
 
 The examples use these tables. Use your own table, column and index names:
 
@@ -47,7 +47,8 @@ SELECT code, count(*), group_concat(rowid) FROM teams NOT INDEXED
 WHERE code IS NOT NULL GROUP BY code HAVING count(*) > 1;
 ```
 
-Decide which row to keep, then delete the other (rowid 1 here) in the `sqlite3` shell:
+Decide which row to keep, then delete the others (rowid 1 here; use
+`rowid IN (7, 250)` for several) in the `sqlite3` shell:
 
 ```text
 .bail on
@@ -105,5 +106,4 @@ are also gone.
 
 ## Not tested yet
 
-- Section 2 on a larger file with several duplicates (it ran on a small file with one).
 - Files damaged by Grant 0.30.0 or 0.31.1, and damage from `REINDEX`.
