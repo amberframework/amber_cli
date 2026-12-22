@@ -45,7 +45,44 @@ end
 
 BINARY_PATH = File.join(Dir.current, "bin", "amber-lsp")
 
+# Keeps the write end alive until the child exits so a server fallback cannot
+# mistake EOF for a successful command. Drain both output streams concurrently.
+private def run_binary(list_of_arguments : Array(String), keep_stdin_open : Bool, input : String = "") : Tuple(Process::Status, String, String)
+  output = IO::Memory.new
+  error_output = IO::Memory.new
+  deadline = Time.instant + 5.seconds
+  process = Process.new(BINARY_PATH, list_of_arguments, input: :pipe, output: output, error: error_output)
+  process.input.print(input)
+  process.input.flush
+  process.input.close unless keep_stdin_open
+
+  until process.terminated?
+    if Time.instant >= deadline
+      process.terminate(graceful: false)
+      process.wait
+      fail "amber-lsp #{list_of_arguments.join(' ')} did not exit within 5 seconds"
+    end
+    sleep 5.milliseconds
+  end
+  {process.wait, output.to_s, error_output.to_s}
+end
+
 describe "amber-lsp binary" do
+  [false, true].each do |keep_stdin_open|
+    context "with #{keep_stdin_open ? "open" : "empty"} stdin" do
+      [%w[check], %w[check --all], %w[check --since HEAD]].each do |prefix|
+        ["/does/not/exist", "does/not/exist.cr", "missing_file.cr"].each do |path|
+          it "names the missing path for #{prefix.join(' ')} #{path}" do
+            status, output, error_output = run_binary(prefix + [path], keep_stdin_open)
+            status.exit_code.should eq(2)
+            output.should be_empty
+            error_output.should eq("Path does not exist: #{path}\n")
+          end
+        end
+      end
+    end
+  end
+
   it "binary exists and is executable" do
     File.exists?(BINARY_PATH).should be_true
     File.info(BINARY_PATH).permissions.owner_execute?.should be_true
