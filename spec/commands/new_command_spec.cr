@@ -86,6 +86,30 @@ describe AmberCLI::Commands::NewCommand do
       AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "sqlite").should be_nil
     end
 
+    amber_problem = "Minecart locked Amber at a revision other than v2.0.0-beta.24 " \
+                    "(commit #{AmberCLI::AmberRelease::COMMIT}, checksum #{AmberCLI::AmberRelease::CHECKSUM})"
+
+    it "rejects an Amber commit off by one hex digit or a missing version line" do
+      commit = AmberCLI::AmberRelease::COMMIT
+      other_commit = commit[0...-1] + (commit.ends_with?('0') ? "1" : "0")
+      lock = "version: 2.0\nshards:\n#{pinned_entries}\n"
+      AmberCLI::Commands::NewCommand.minecart_lock_problem(lock.sub(commit, other_commit), "sqlite").should eq(amber_problem)
+      without_version = lock.sub("    version: #{AmberCLI::AmberRelease::VERSION}+git.commit.#{commit}\n", "")
+      AmberCLI::Commands::NewCommand.minecart_lock_problem(without_version, "sqlite").should eq(amber_problem)
+    end
+
+    it "rejects a lock that leaves out Amber" do
+      lock = "version: 2.0\nshards:\n#{[grant_lock_entry, asset_pipeline_lock_entry, beryl_lock_entry, mica_lock_entry].join("\n")}\n"
+      AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "sqlite").should eq("Minecart did not lock Amber")
+    end
+
+    it "rejects a lock whose Amber entry has no checksum" do
+      lock = "version: 2.0\nshards:\n#{pinned_entries}\n"
+      without_checksum = lock.sub("    checksum: #{AmberCLI::AmberRelease::CHECKSUM}\n", "")
+      AmberCLI::Commands::NewCommand.minecart_lock_problem(without_checksum, "sqlite")
+        .should eq("Minecart did not lock every dependency with exactly one checksum")
+    end
+
     grant_problem = "Minecart locked Grant at a revision other than v0.32.2 " \
                     "(commit #{AmberCLI::GrantRelease::COMMIT}, checksum #{AmberCLI::GrantRelease::CHECKSUM})"
 
@@ -137,11 +161,10 @@ describe AmberCLI::Commands::NewCommand do
       end
 
       it "rejects a lock whose Amber checksum differs from the pinned release" do
-        other_checksum = "sha256-v2:#{"0" * 64}"
-        lock = "version: 2.0\nshards:\n#{pinned_entries.sub(AmberCLI::AmberRelease::CHECKSUM, other_checksum)}\n"
-        problem = AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "sqlite")
-        problem.should_not be_nil
-        problem.to_s.should contain(AmberCLI::AmberRelease::CHECKSUM)
+        checksum = AmberCLI::AmberRelease::CHECKSUM
+        other_checksum = checksum[0...-1] + (checksum.ends_with?('0') ? "1" : "0")
+        lock = "version: 2.0\nshards:\n#{pinned_entries.sub(checksum, other_checksum)}\n"
+        AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "sqlite").should eq(amber_problem)
       end
 
       # A bare version names no commit, so the checksum is all that holds the
@@ -156,12 +179,6 @@ describe AmberCLI::Commands::NewCommand do
         AmberCLI::Commands::NewCommand.minecart_lock_problem(mica_lock, "pg").to_s.should contain("Minecart locked Mica")
       end
     {% end %}
-
-    it "rejects a lock with Amber at another commit" do
-      other_commit = "1" * 40
-      lock = "version: 2.0\nshards:\n#{pinned_entries.sub(AmberCLI::AmberRelease::COMMIT, other_commit)}\n"
-      AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "sqlite").should_not be_nil
-    end
 
     it "rejects a lock where one entry has two checksums and another has none" do
       amber_with_two_checksums = amber_lock_entry + "\n    checksum: git-tree:#{AmberCLI::AmberRelease::TREE}"

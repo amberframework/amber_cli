@@ -132,6 +132,13 @@ fi
 "$cli_path" generate scaffold Address street:string:required
 "$cli_path" generate scaffold Post title:string:required
 "$cli_path" generate scaffold Comment body:text post:reference
+# Sign-in and registration renew the session; the app's own specs below run them
+# against the pinned Amber.
+"$cli_path" generate auth User
+grep -F "context.regenerate_session!" src/controllers/session_controller.cr
+grep -F "context.regenerate_session!" src/controllers/registration_controller.cr
+test -s spec/controllers/authentication_controller_spec.cr
+test -s spec/models/user_spec.cr
 grep -F "field :post_id, Int64, required: true" src/schemas/comment_schema.cr
 # The channel generator writes a socket; routing it proves the app compiles it.
 sed -i.bak -E "s#^  routes :web do\$#  routes :web do\\
