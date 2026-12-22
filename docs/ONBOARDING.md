@@ -176,6 +176,9 @@ end
 
 ## Upgrade an existing app
 
+If you use Grant's own SQLite engine, follow the
+[SQLite upgrade steps](releases/2.0.29.md) before running migrations or starting the app.
+
 Set `crystal: ">= 1.22.0, < 2.0"` in `shard.yml`. Keep `config/environments/production.yml`
 or its encrypted counterpart in production. Pin the release commits and move the lock.
 If `shard.yml` lists `mica` or `beryl`, pin
@@ -193,7 +196,7 @@ dependencies:
     commit: b37647a91a07579e1511824c72e21ab250b0aded # v2.0.0-beta.23
   grant:
     github: crimson-knight/grant
-    commit: e21c0f83aceda9734ce3b99479f42d94ca881454 # v0.32.1
+    commit: db6cea351c9b2a7df5821911f035f8bbea3f7ffa # v0.32.2
   asset_pipeline:
     github: amberframework/asset_pipeline
     commit: 40e1f534c3dbc9eb98d4afc86b6e839d5513b8ea # v0.44.2

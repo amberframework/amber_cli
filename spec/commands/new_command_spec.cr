@@ -86,6 +86,18 @@ describe AmberCLI::Commands::NewCommand do
       AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "sqlite").should be_nil
     end
 
+    grant_problem = "Minecart locked Grant at a revision other than v0.32.2 " \
+                    "(commit #{AmberCLI::GrantRelease::COMMIT}, checksum #{AmberCLI::GrantRelease::CHECKSUM})"
+
+    it "rejects a Grant commit off by one hex digit or a missing version line" do
+      commit = AmberCLI::GrantRelease::COMMIT
+      other_commit = commit[0...-1] + (commit.ends_with?('0') ? "1" : "0")
+      lock = "version: 2.0\nshards:\n#{pinned_entries}\n"
+      AmberCLI::Commands::NewCommand.minecart_lock_problem(lock.sub(commit, other_commit), "sqlite").should eq(grant_problem)
+      without_version = lock.sub("    version: #{AmberCLI::GrantRelease::VERSION}+git.commit.#{commit}\n", "")
+      AmberCLI::Commands::NewCommand.minecart_lock_problem(without_version, "sqlite").should eq(grant_problem)
+    end
+
     it "rejects a lock that leaves out Grant" do
       lock = "version: 2.0\nshards:\n#{[amber_lock_entry, asset_pipeline_lock_entry, beryl_lock_entry, mica_lock_entry].join("\n")}\n"
       AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "sqlite").should eq("Minecart did not lock Grant")
@@ -115,11 +127,13 @@ describe AmberCLI::Commands::NewCommand do
 
     {% unless flag?(:win32) %}
       it "rejects a lock whose Grant checksum differs from the pinned release" do
-        other_checksum = "sha256-v2:#{"0" * 64}"
-        lock = "version: 2.0\nshards:\n#{pinned_entries.sub(AmberCLI::GrantRelease::CHECKSUM, other_checksum)}\n"
-        problem = AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "sqlite")
-        problem.to_s.should contain("Minecart locked Grant")
-        problem.to_s.should contain(AmberCLI::GrantRelease::CHECKSUM)
+        checksum = AmberCLI::GrantRelease::CHECKSUM
+        other_checksum = checksum[0...-1] + (checksum.ends_with?('0') ? "1" : "0")
+        lock = "version: 2.0\nshards:\n#{pinned_entries}\n"
+        AmberCLI::Commands::NewCommand.minecart_lock_problem(lock.sub(checksum, other_checksum), "sqlite").should eq(grant_problem)
+        without_checksum = lock.sub("    checksum: #{checksum}\n", "")
+        AmberCLI::Commands::NewCommand.minecart_lock_problem(without_checksum, "sqlite")
+          .should eq("Minecart did not lock every dependency with exactly one checksum")
       end
 
       it "rejects a lock whose Amber checksum differs from the pinned release" do
@@ -370,6 +384,7 @@ describe AmberCLI::Commands::NewCommand do
         policy = File.read(File.join(destination, ".minecart-policy.yml"))
         policy.should contain("require_exact: true")
         readme = File.read(File.join(destination, "README.md"))
+        readme.should contain("Grant `#{AmberCLI::GrantRelease::VERSION}`")
         readme.should contain("minecart install --frozen")
         readme.should_not contain("--skip-ai-docs")
         readme.should contain("crystal spec")

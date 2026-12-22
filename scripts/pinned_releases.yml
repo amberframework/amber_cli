@@ -19,7 +19,7 @@ releases:
   repo: crimson-knight/grant
   pin: commit
   crystal_module: GrantRelease
-  tag: v0.32.1
+  tag: v0.32.2
 - name: asset_pipeline
   repo: amberframework/asset_pipeline
   pin: commit
@@ -55,7 +55,9 @@ references:
 - scripts/check_beta_contract.sh
 - scripts/smoke_generated_web.ps1
 - scripts/smoke_generated_web.sh
+- spec/commands/new_command_spec.cr
 - spec/generators/native_app_spec.cr
+- spec/pinned_releases_spec.cr
 - src/amber_cli/amber_release.cr
 - src/amber_cli/commands/generate.cr
 - src/amber_cli/commands/new_command.cr

@@ -27,12 +27,12 @@ module AmberCLI
     end
   end
 
-  # The Grant release that `amber new` pins (tag `v0.32.1`).
+  # The Grant release that `amber new` pins (tag `v0.32.2`).
   module GrantRelease
-    VERSION  = "0.32.1"
-    COMMIT   = "e21c0f83aceda9734ce3b99479f42d94ca881454"
-    TREE     = "23fc712bdb1478e0829fc71794cad1623d6362e4"
-    CHECKSUM = "sha256-v2:d23e6fb1514ab3637ca0230b2cf652b2388fddc91b179e8620c6e74b2760637d"
+    VERSION  = "0.32.2"
+    COMMIT   = "db6cea351c9b2a7df5821911f035f8bbea3f7ffa"
+    TREE     = "f3b2d70233d5386b7469e88ddcacaf674846ef30"
+    CHECKSUM = "sha256-v2:1519e2d2032eeb665ae65b8b1dcedf964d8f7fa3f4ce9415dc369981df06b328"
   end
 
   # The asset_pipeline release that `amber new` pins (tag `v0.44.2`).

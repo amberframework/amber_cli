@@ -8,6 +8,16 @@ describe "AmberCLI pinned releases" do
       end
     end
 
+    it "pins Grant to the same release in every database configuration" do
+      %w[sqlite pg mysql].each do |database|
+        grant = AmberCLI.list_of_pinned_releases_for(database).find! { |release| release.shard_name == "grant" }
+        grant.version.should eq("0.32.2")
+        grant.commit.should eq("db6cea351c9b2a7df5821911f035f8bbea3f7ffa")
+        grant.tree.should eq("f3b2d70233d5386b7469e88ddcacaf674846ef30")
+        grant.checksum.should eq("sha256-v2:1519e2d2032eeb665ae65b8b1dcedf964d8f7fa3f4ce9415dc369981df06b328")
+      end
+    end
+
     it "raises for a database amber new does not generate" do
       expect_raises(AmberCLI::UnknownDatabaseError, "No pinned releases for database 'oracle'") do
         AmberCLI.list_of_pinned_releases_for("oracle")

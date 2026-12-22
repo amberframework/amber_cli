@@ -49,6 +49,9 @@ if (-not $manifest.Contains("commit: b37647a91a07579e1511824c72e21ab250b0aded # 
 if (-not $manifest.Contains("github: crimson-knight/grant")) {
   throw "Generated shard.yml does not include Grant"
 }
+if (-not $manifest.Contains("commit: db6cea351c9b2a7df5821911f035f8bbea3f7ffa # v0.32.2")) {
+  throw "Generated shard.yml does not pin the supported Grant release"
+}
 if ($manifest.Contains("crystal-sqlite3")) {
   throw "Generated shard.yml lists a SQLite driver; Grant owns it"
 }
