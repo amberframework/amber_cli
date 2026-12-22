@@ -20,6 +20,17 @@ describe AmberCLI::Generators::NativeApp do
       end
     end
 
+    it "keeps .env and Amber's .encryption_key out of version control" do
+      SpecHelper.within_temp_directory do |temp_dir|
+        project_path = File.join(temp_dir, "secret_app")
+        AmberCLI::Generators::NativeApp.new(project_path, "secret_app").generate
+
+        list_of_ignored_entries = File.read(File.join(project_path, ".gitignore")).lines
+        list_of_ignored_entries.should contain(".encryption_key")
+        list_of_ignored_entries.should contain(".env")
+      end
+    end
+
     it "creates shard.yml with correct dependencies" do
       SpecHelper.within_temp_directory do |temp_dir|
         project_path = File.join(temp_dir, "my_app")
@@ -30,18 +41,40 @@ describe AmberCLI::Generators::NativeApp do
 
         # Must have amber (patterns only)
         shard_content.should contain("amber:")
-        shard_content.should contain("crimson-knight/amber")
+        shard_content.should contain("github: amberframework/amber")
+        shard_content.should contain("commit: #{AmberCLI::AmberRelease::COMMIT} # v#{AmberCLI::AmberRelease::VERSION}")
+        shard_content.should contain("github: crimson-knight/grant")
+        shard_content.should contain("commit: #{AmberCLI::GrantRelease::COMMIT} # v#{AmberCLI::GrantRelease::VERSION}")
+        lock_content = File.read(File.join(project_path, "shard.lock"))
+        AmberCLI::Generators::NativeApp::LIST_OF_LOCKED_SHARDS.each do |shard|
+          lock_content.should contain("  #{shard.shard_name}:\n    git: #{shard.git}\n    version: #{shard.version}\n    checksum: #{shard.checksum}\n")
+        end
 
-        # Must have asset_pipeline with cross-platform branch
+        # Every dependency in shard.yml is pinned by a commit the lock records
+        shard_content.scan(/^    commit: ([0-9a-f]{40})/m).size.should eq(7)
+        shard_content.scan(/^    commit: ([0-9a-f]{40})/m).each do |match|
+          lock_content.should contain("+git.commit.#{match[1]}\n")
+        end
+        shard_content.should_not contain("development_dependencies:")
+        shard_content.should_not contain("ameba")
+
+        # asset_pipeline is pinned by commit, the release amber_cli pins
         shard_content.should contain("asset_pipeline:")
-        shard_content.should contain("feature/utility-first-css-asset-pipeline")
+        shard_content.should contain("commit: 40e1f534c3dbc9eb98d4afc86b6e839d5513b8ea # v0.44.2")
+        shard_content.should_not contain("version: ~>")
+
+        # Release manifests must be reproducible; no mutable dependency branches.
+        shard_content.should_not contain("branch:")
 
         # Must have crystal-audio
         shard_content.should contain("crystal-audio:")
 
         # Must have correct project name
-        shard_content.should contain("name: my_app")
-        shard_content.should contain("main: src/my_app.cr")
+        shard = YAML.parse(shard_content)
+        shard["name"].as_s.should eq("my_app")
+        shard["crystal"].as_s.should eq(">= 1.22.0, < 2.0")
+        shard["description"].as_s.should eq("MyApp, a native Amber V2 app")
+        shard["targets"]["my_app"]["main"].as_s.should eq("src/my_app.cr")
       end
     end
 
@@ -53,7 +86,7 @@ describe AmberCLI::Generators::NativeApp do
 
         amber_content = File.read(File.join(project_path, ".amber.yml"))
         amber_content.should contain("type: native")
-        amber_content.should contain("app: my_app")
+        YAML.parse(amber_content)["app"].as_s.should eq("my_app")
         amber_content.should contain("native_manifest: config/native.yml")
       end
     end
@@ -79,6 +112,9 @@ describe AmberCLI::Generators::NativeApp do
 
         # MUST require asset_pipeline/ui (not just "ui")
         main_content.should contain("require \"asset_pipeline/ui\"")
+
+        # The base controller loads before the glob, which loads files in name order.
+        main_content.index!(%(require "./controllers/application_controller")).should be < main_content.index!(%(require "./controllers/**"))
       end
     end
 
@@ -114,20 +150,60 @@ describe AmberCLI::Generators::NativeApp do
         # Must have -fno-objc-arc for ObjC bridge
         makefile_content.should contain("-fno-objc-arc")
 
-        # Must have framework link flags
-        makefile_content.should contain("-framework AppKit")
-        makefile_content.should contain("-framework Foundation")
-        makefile_content.should contain("-framework AVFoundation")
-        makefile_content.should contain("-lobjc")
+        # Must link every framework asset_pipeline, SwiftKit and crystal-audio use
+        %w[AppKit Foundation QuartzCore CoreGraphics UserNotifications WebKit MapKit
+          CoreLocation AVKit AVFoundation SwiftUI Combine AudioToolbox CoreAudio
+          CoreFoundation CoreMedia ScreenCaptureKit].each do |framework|
+          makefile_content.should contain("-framework #{framework}")
+        end
+
+        # SwiftKit is compiled from the pinned checkout and force-loaded
+        makefile_content.should contain("xcrun swiftc -target arm64-apple-macosx$(SWIFTKIT_MACOS_MIN)")
+        makefile_content.should contain("OBJC_FLAGS := -fno-objc-arc -mmacosx-version-min=$(MACOS_MIN)")
+        makefile_content.should contain(".NOTPARALLEL:")
+        makefile_content.should contain("MACOS_MIN := 26.0\n")
+        makefile_content.should contain("\tMACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN) $(CRYSTAL) build src/my_app.cr -o $(BIN) -Dmacos\n")
+        makefile_content.should contain("\tMACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN) $(CRYSTAL) build src/my_app.cr -o $(BIN) -Dmacos --release\n")
+        makefile_content.should contain("ext: check-setup ext-ap ext-app ext-swiftkit ext-audio link-flags\n")
+
+        # The compiler passes --link-flags to macro programs, which cannot link
+        # the app's bridges, so the app's own source names them instead.
+        makefile_content.should_not contain("--link-flags=")
+        makefile_content.should contain("\t@echo '$(MACOS_LINK_FLAGS)' > $(LINK_FLAGS_FILE)\n")
+        File.read(File.join(project_path, "src/platform/macos_app_host.cr"))
+          .should contain(%q(@[Link(ldflags: "`cat #{__DIR__}/../../build/macos/link_flags`")]) + "\nlib LibMacOSAppHost\n")
+        makefile_content.should contain("check-setup: verify-lock")
+        makefile_content.should contain("-Wl,-force_load,$(SWIFTKIT_LIB)")
+        makefile_content.should contain("AP_BRIDGE := $(AP_BRIDGE_DIR)/libasset_pipeline_bridge.a")
+        makefile_content.should contain("/usr/bin/ruby $(AP_BRIDGE_BUILD) --platform macos --minimum-os $(MACOS_MIN) --output $(AP_BRIDGE_DIR)")
+        makefile_content.should contain("$(AP_BRIDGE): $(AP_BRIDGE_BUILD) $(wildcard $(AP_NATIVE_DIR)/*.m $(AP_NATIVE_DIR)/*.h)\n")
+        makefile_content.should contain("MACOS_LINK_FLAGS = $(AP_BRIDGE) $(APP_BRIDGE) $(CA_EXT_OBJS)")
+        makefile_content.should_not contain("objc_bridge.o")
+        makefile_content.should contain("-L/usr/lib/swift")
+
+        # Build products stay out of lib/
+        makefile_content.should contain("BUILD_DIR := $(PROJECT_DIR)/build/macos")
 
         # Must have crystal-audio symlink in setup
-        makefile_content.should contain("ln -sf crystal-audio lib/crystal_audio")
+        makefile_content.should contain("\tln -s crystal-audio lib/crystal_audio\n")
+
+        # Setup checks the lock first, and runs again after a build: Minecart
+        # refuses files it did not install
+        makefile_content.should contain("\nsetup: verify-lock\n\t@rm -f lib/crystal_audio $(CA_EXT_DIR)/*.o\n\t$(SHARDS) install --frozen\n")
+
+        # A fresh clone has no bin/
+        makefile_content.should contain("\nmacos: ext | bin\n")
+        makefile_content.should contain("\nmacos-release: ext | bin\n")
+        makefile_content.should contain("\nbin:\n\tmkdir -p bin\n")
 
         # Must have build targets
         makefile_content.should contain("macos:")
         makefile_content.should contain("macos-release:")
         makefile_content.should contain("setup:")
         makefile_content.should contain("spec:")
+        makefile_content.should contain("SHARDS := minecart")
+        makefile_content.should_not contain("--strict-pinning")
+        makefile_content.should contain("$(CRYSTAL) spec spec/ -Dmacos")
       end
     end
 
@@ -234,6 +310,19 @@ describe AmberCLI::Generators::NativeApp do
         content.should contain("crystal-alpha")
         content.should contain("MIN_IOS_VER=\"16.1\"")
         content.should contain("GC_ARCHIVE_URL=")
+
+        # Boehm GC: threads on (Crystal needs GC_pthread_create) and sha256 checked
+        content.should contain("-Denable_threads=ON")
+        content.should_not contain("-Denable_threads=OFF")
+        content.should contain(%(GC_ARCHIVE_SHA256="42e5194ad06ab6ffb806c83eb99c03462b495d979cda782f3c72c08af833cd4e"))
+        content.should contain(%(shasum -a 256 "$GC_ARCHIVE"))
+        content.should contain(%(if [[ "$actual_sha256" != "$GC_ARCHIVE_SHA256" ]]; then))
+        content.should contain("        -Denable_threads=ON \\\n        -DCMAKE_SYSTEM_NAME=iOS \\\n")
+        content.should contain(%(rm -rf "$GC_SOURCE_DIR" "$GC_BUILD_DIR"\n    tar -xzf "$GC_ARCHIVE"))
+        content.should contain(%(gc_symbols="$(nm -g "$GC_OUTPUT_LIB")"))
+        content.should contain(%(curl -fsSL "$GC_ARCHIVE_URL" -o "$GC_ARCHIVE.part"))
+        content.should contain("-lmy_app -lgc")
+        Process.run("bash", ["-n", script_path]).success?.should be_true
         content.should contain("cmake --build")
         content.should contain("libgc.a")
 
@@ -514,6 +603,211 @@ describe AmberCLI::Generators::NativeApp do
         Dir.exists?(File.join(project_path, "mobile/android")).should be_true
         Dir.exists?(File.join(project_path, "test/macos")).should be_true
         Dir.exists?(File.join(project_path, "docs/fsdd")).should be_true
+      end
+    end
+    it "generates the macOS app host and the main file that runs it" do
+      SpecHelper.within_temp_directory do |temp_dir|
+        project_path = File.join(temp_dir, "my_app")
+        AmberCLI::Generators::NativeApp.new(project_path, "my_app").generate
+
+        main_content = File.read(File.join(project_path, "src/my_app.cr"))
+        main_content.should contain(%(require "../config/application"))
+        main_content.should contain(%(require "asset_pipeline/ui/renderers/appkit_renderer"))
+        main_content.should contain(%(require "./platform/macos_app_host"))
+        main_content.should contain(%(will_terminate = -> { controller.handle("app:will_terminate") }))
+        main_content.should contain("MacOSAppHost.run(Amber.settings.name, will_terminate: will_terminate) { UI::MainView.new.build }")
+        main_content.should contain("exit MyApp.start")
+
+        controller_content = File.read(File.join(project_path, "src/controllers/main_controller.cr"))
+        controller_content.should contain("def handle(event : String, payload : Hash(String, String)? = nil) : Nil")
+
+        view_content = File.read(File.join(project_path, "src/ui/main_view.cr"))
+        view_content.should contain("def build : UI::View")
+        view_content.should contain(%(UI::Label.new("Welcome to MyApp")))
+        view_content.should contain(%(get_started_button.test_id = "1.1-get-started-button"))
+
+        host_content = File.read(File.join(project_path, "src/platform/macos_app_host.cr"))
+        host_content.should contain("system_quit : SystemQuit, context : Void*) : LibC::Int")
+        host_content.should contain("Box(MacOSAppHost).unbox(context).finish_for_system_quit")
+        host_content.should contain("    finish\n    exit 0\n")
+        host_content.should contain("@@running_host : MacOSAppHost? = nil")
+        host_content.should contain("@@running_host = host")
+        host_content.should contain("Box(MacOSAppHost).unbox(context).render_root_view")
+        # The flag only takes effect when it is set before the first render.
+        host_content.should contain("renderer.renders_for_a_live_window = true\n    root_view = renderer.render(@build_view.call)\n")
+        host_content.should contain("Box(MacOSAppHost).unbox(context).finish")
+        host_content.should contain("return if @finished")
+        host_content.should contain("Pointer(Void).null")
+        host_content.should contain("src/platform/my_app_platform_bridge.m")
+
+        bridge_content = File.read(File.join(project_path, "src/platform/my_app_platform_bridge.m"))
+        bridge_content.should contain("int app_host_run_macos(const char *title, app_host_build_root_view_t build_root_view,")
+        bridge_content.should contain("if (![NSThread isMainThread]) return 2;")
+        bridge_content.should contain("[app run];")
+        bridge_content.should contain("action:@selector(terminate:) keyEquivalent:@\"q\"")
+        bridge_content.should contain("action:@selector(copy:) keyEquivalent:@\"c\"")
+        bridge_content.should contain("action:@selector(performClose:) keyEquivalent:@\"w\"")
+        bridge_content.should contain("if (app_host_is_system_quit() && app_host_system_quit) {")
+        bridge_content.should contain("app_host_system_quit(app_host_context);")
+        bridge_content.should contain("int stop_signals[] = {SIGTERM, SIGINT, SIGHUP};")
+        bridge_content.should contain("sigaction(stop_signals[i], &previous_actions[i], NULL);")
+        bridge_content.should contain("if ([app modalWindow]) [app abortModal];")
+        bridge_content.should contain(%(NSString *window_title = [NSString stringWithUTF8String:title] ?: @"App";))
+        bridge_content.should contain("return NSTerminateCancel;")
+        bridge_content.should contain("[delegate release];")
+        bridge_content.should contain("[window orderOut:nil];")
+        bridge_content.should contain("NSWindowWillCloseNotification")
+      end
+    end
+
+    it "writes Crystal files that crystal-alpha tool format leaves unchanged" do
+      SpecHelper.within_temp_directory do |temp_dir|
+        project_path = File.join(temp_dir, "my_app")
+        AmberCLI::Generators::NativeApp.new(project_path, "my_app").generate
+
+        formatter = Process.find_executable("crystal-alpha") || Process.find_executable("crystal") || "crystal"
+        status = Process.run(formatter, ["tool", "format", "--check", "src", "config", "spec", "mobile/shared"],
+          chdir: project_path, output: Process::Redirect::Inherit, error: Process::Redirect::Inherit)
+        status.success?.should be_true
+
+        Dir.glob(File.join(project_path, "**", "*.{cr,m,sh,yml}"), match: :dot_files).each do |file_path|
+          File.read(file_path).should end_with("\n")
+        end
+        File.read(File.join(project_path, "Makefile")).should end_with("\n")
+      end
+    end
+
+    it "keeps macOS build products out of version control" do
+      SpecHelper.within_temp_directory do |temp_dir|
+        project_path = File.join(temp_dir, "my_app")
+        AmberCLI::Generators::NativeApp.new(project_path, "my_app").generate
+
+        File.read(File.join(project_path, ".gitignore")).lines.should contain("/build/")
+      end
+    end
+
+    it "holds Beryl and Mica to their pins always, and crystal-mysql whenever shard.lock carries it" do
+      SpecHelper.within_temp_directory do |temp_dir|
+        project_path = File.join(temp_dir, "my_app")
+        AmberCLI::Generators::NativeApp.new(project_path, "my_app").generate
+
+        # Minecart locks Beryl and Mica at their bare version, because Amber and
+        # crystal-mysql ask for them by version only.
+        list_of_shards_asked_for_by_version = ["beryl", "mica"]
+        lock_of = ->(list_of_releases : Array(AmberCLI::PinnedRelease)) do
+          String.build do |lock|
+            lock << "version: 2.0\nshards:\n"
+            list_of_releases.each do |release|
+              lock << "  #{release.shard_name}:\n"
+              lock << "    git: https://github.com/example/#{release.shard_name}.git\n"
+              if list_of_shards_asked_for_by_version.includes?(release.shard_name)
+                lock << release.version_line_without_commit << "\n"
+              else
+                lock << release.version_line_with_commit << "\n"
+              end
+              lock << "    checksum: #{release.checksum}\n\n"
+            end
+          end
+        end
+        lock_path = File.join(project_path, "shard.lock")
+        shard_yml_path = File.join(project_path, "shard.yml")
+        generated_shard_yml = File.read(shard_yml_path)
+        mysql_dependency = "  mysql:\n    github: crimson-knight/crystal-mysql\n" \
+                           "    commit: #{AmberCLI::CrystalMysqlRelease::COMMIT} # #{AmberCLI::CrystalMysqlRelease::VERSION}\n"
+        generated_shard_yml.should contain(mysql_dependency)
+        shard_yml_without_mysql = generated_shard_yml.sub(mysql_dependency, "")
+        mysql_commit = AmberCLI::CrystalMysqlRelease::COMMIT
+        shared_release_lock = lock_of.call(AmberCLI::LIST_OF_PINNED_RELEASES)
+        mysql_app_lock = lock_of.call(AmberCLI.list_of_pinned_releases_for("mysql"))
+        lock_with_mysql_off_its_pin = mysql_app_lock.sub(mysql_commit, "5" * 40)
+
+        # Every valid way of writing the dependency: the lock decides, so each one fails.
+        list_of_mysql_dependency_shapes = [
+          "  mysql: # MySQL driver\n    github: crimson-knight/crystal-mysql\n    commit: #{mysql_commit}\n",
+          "  mysql: \n    github: crimson-knight/crystal-mysql\n    commit: #{mysql_commit}\n",
+          "    mysql:\n        github: crimson-knight/crystal-mysql\n        commit: #{mysql_commit}\n",
+          "  mysql: { github: crimson-knight/crystal-mysql, commit: #{mysql_commit} }\n",
+          "  \"mysql\":\n    github: crimson-knight/crystal-mysql\n    commit: #{mysql_commit}\n",
+        ]
+        list_of_mysql_dependency_shapes.each do |mysql_shape|
+          File.write(shard_yml_path, shard_yml_without_mysql.sub("dependencies:\n", "dependencies:\n#{mysql_shape}"))
+          File.write(lock_path, lock_with_mysql_off_its_pin)
+          Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
+        end
+        File.write(shard_yml_path, shard_yml_without_mysql + "\ndevelopment_dependencies:\n#{mysql_dependency}")
+        File.write(lock_path, lock_with_mysql_off_its_pin)
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
+
+        File.write(shard_yml_path, generated_shard_yml)
+        File.write(lock_path, mysql_app_lock)
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_true
+
+        File.write(lock_path, mysql_app_lock.sub(AmberCLI::CrystalMysqlRelease::CHECKSUM, "sha256-v2:#{"0" * 64}"))
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
+
+        File.write(lock_path, mysql_app_lock.sub(AmberCLI::BerylRelease::CHECKSUM, "sha256-v2:#{"0" * 64}"))
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
+
+        File.write(lock_path, mysql_app_lock.sub("    version: #{AmberCLI::MicaRelease::VERSION}\n", "    version: 0.3.9\n"))
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
+
+        # The app drops the MySQL driver and `minecart update` leaves crystal-mysql out.
+        File.write(shard_yml_path, shard_yml_without_mysql)
+        File.write(lock_path, shared_release_lock)
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_true
+
+        File.write(lock_path, shared_release_lock.sub(AmberCLI::GrantRelease::CHECKSUM, "sha256-v2:#{"0" * 64}"))
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
+
+        # Amber still brings Beryl and Mica, so the lock is held to both.
+        File.write(lock_path, shared_release_lock.sub(AmberCLI::BerylRelease::CHECKSUM, "sha256-v2:#{"0" * 64}"))
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
+
+        list_of_releases_without_mica = AmberCLI::LIST_OF_PINNED_RELEASES.reject { |release| release.shard_name == "mica" }
+        File.write(lock_path, lock_of.call(list_of_releases_without_mica))
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
+      end
+    end
+
+    it "fails make setup's lock check unless shard.lock records every pinned release" do
+      SpecHelper.within_temp_directory do |temp_dir|
+        project_path = File.join(temp_dir, "my_app")
+        AmberCLI::Generators::NativeApp.new(project_path, "my_app").generate
+
+        pinned_lock = String.build do |lock|
+          lock << "version: 2.0\nshards:\n"
+          AmberCLI.list_of_pinned_releases_for("mysql").each do |release|
+            lock << "  #{release.shard_name}:\n"
+            lock << "    git: https://github.com/example/#{release.shard_name}.git\n"
+            lock << "    version: #{release.version}+git.commit.#{release.commit}\n"
+            lock << "    checksum: #{release.checksum}\n\n"
+          end
+        end
+        lock_path = File.join(project_path, "shard.lock")
+
+        File.write(lock_path, pinned_lock)
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_true
+
+        File.write(lock_path, pinned_lock.sub(AmberCLI::AssetPipelineRelease::COMMIT, "0" * 40))
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
+
+        File.write(lock_path, pinned_lock.sub(AmberCLI::AssetPipelineRelease::CHECKSUM, "sha256-v2:#{"0" * 64}"))
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
+
+        File.write(lock_path, pinned_lock.sub(AmberCLI::AssetPipelineRelease::CHECKSUM, "git-tree:#{AmberCLI::AssetPipelineRelease::TREE}"))
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_true
+
+        File.write(lock_path, pinned_lock.sub(AmberCLI::BerylRelease::CHECKSUM, "sha256-v2:#{"0" * 64}"))
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
+
+        File.write(lock_path, pinned_lock.sub(AmberCLI::CrystalMysqlRelease::COMMIT, "0" * 40))
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
+
+        File.write(lock_path, pinned_lock.sub("  asset_pipeline:\n", "  asset-pipeline-fork:\n"))
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
+
+        File.delete(lock_path)
+        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
       end
     end
   end

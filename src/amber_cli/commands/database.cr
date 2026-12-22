@@ -1,11 +1,10 @@
-require "micrate"
-require "pg"
-require "mysql"
-require "sqlite3"
+require "yaml"
 require "../core/base_command"
 require "../helpers/helpers"
 require "../helpers/migration"
 require "../config"
+require "../database/run_database_task"
+require "../database/find_database_client"
 require "file_utils"
 
 # The `database` command provides database management operations including
@@ -39,12 +38,12 @@ module AmberCLI::Commands
   class DatabaseCommand < AmberCLI::Core::BaseCommand
     Log = ::Log.for("database")
 
-    MIGRATIONS_DIR        = "./db/migrations"
-    CREATE_SQLITE_MESSAGE = "For sqlite3, the database will be created during the first migration."
+    MIGRATIONS_DIR = "./db/migrations"
 
     def help_description : String
       <<-EOS
-      Performs database migrations and maintenance tasks. Powered by micrate.
+      Performs database migrations and maintenance tasks. Powered by Grant; runs
+      Micrate migration files and keeps Micrate migration history.
 
       Commands:
         drop      drops the database
@@ -87,107 +86,74 @@ module AmberCLI::Commands
     end
 
     def execute
-      connect_to_database if remaining_arguments.empty?
       process_commands(remaining_arguments)
     rescue e : DB::ConnectionRefused
-      exit! "Connection unsuccessful: #{Micrate::DB.connection_url || "unknown"}", error: true
+      exit! "Connection unsuccessful: #{database_url}", error: true
     rescue e : Exception
       exit! e.message || "Unknown error", error: true
     end
 
     private def process_commands(commands)
       commands.each do |command|
-        Micrate::DB.connection_url = database_url
         case command
-        when "drop"
-          drop_database
-        when "create"
-          create_database
         when "seed"
-          Amber::CLI::Helpers.run("crystal db/seeds.cr", wait: true, shell: true)
-          info "Seeded database"
-        when "migrate"
-          migrate
-        when "rollback"
-          Micrate::Cli.run_down
-        when "redo"
-          Micrate::Cli.run_redo
-        when "status"
-          Micrate::Cli.run_status
-        when "version"
-          Micrate::Cli.run_dbversion
+          run_seed
         when "connect"
           connect_to_database
         else
-          error "Unknown command: #{command}"
-          puts option_parser
-          exit(1)
+          unless AmberCLI::Database::RunDatabaseTask.handles?(command)
+            error "Unknown command: #{command}"
+            puts option_parser
+            exit(1)
+          end
+          AmberCLI::Database::RunDatabaseTask.new(command, database_url, environment, MIGRATIONS_DIR).perform
         end
       end
     end
 
-    private def migrate
-      Micrate::Cli.run_up
-    rescue e : IndexError
-      exit! "No migrations to run in #{MIGRATIONS_DIR}."
+    private def run_seed : Nil
+      result = Amber::CLI::Helpers.run(seed_command, wait: true)
+      if result.is_a?(Process::Status) && result.success?
+        info "Seeded database"
+        return
+      end
+
+      message = case result
+                when Process::Status
+                  if result.normal_exit?
+                    "Database seed failed with exit status #{result.exit_code}"
+                  else
+                    "Database seed failed"
+                  end
+                when Exception
+                  "Database seed failed: #{result.message}"
+                else
+                  "Database seed failed"
+                end
+      exit! message, error: true
     end
 
-    private def drop_database
-      url = Micrate::DB.connection_url.to_s
-      if url.starts_with? "sqlite3:"
-        path = url.gsub("sqlite3:", "")
-        File.delete(path)
-        info "Deleted file #{path}"
-      else
-        name = set_database_to_schema url
-        Micrate::DB.connect do |db|
-          db.exec "DROP DATABASE IF EXISTS #{name};"
-        end
-        info "Dropped database #{name}"
-      end
-    end
-
-    private def create_database
-      url = Micrate::DB.connection_url.to_s
-      if url.starts_with? "sqlite3:"
-        info CREATE_SQLITE_MESSAGE
-      else
-        name = set_database_to_schema url
-        Micrate::DB.connect do |db|
-          db.exec "CREATE DATABASE #{name};"
-        end
-        info "Created database #{name}"
-      end
-    end
-
-    private def set_database_to_schema(url) : String
-      uri = URI.parse(url)
-      if path = uri.path
-        Micrate::DB.connection_url = url.gsub(path, "/#{uri.scheme}")
-        return path.gsub("/", "")
-      else
-        error "Could not determine database name"
-        exit!(error: true)
-        return "" # This won't be reached but satisfies the compiler
-      end
+    # Runs db/seeds.cr with the compiler named by CRYSTAL, or crystal-alpha,
+    # or crystal.
+    def seed_command : String
+      "#{Process.quote(Amber::CLI.crystal_compiler_command)} run db/seeds.cr"
     end
 
     private def connect_to_database
-      Process.exec(command_line_tool, {database_url}) if database_url
+      Process.exec(command_line_tool, {database_cli_argument})
       exit!
     end
 
-    private def command_line_tool
-      case database_type
-      when "pg"
-        "psql"
-      when "mysql"
-        "mysql"
-      when "sqlite"
-        "sqlite3"
-      else
-        exit! "invalid database configuration", error: true
-      end
+    # The client to run: psql from PATH or Homebrew's libpq keg, mysql or
+    # sqlite3 from PATH. Exits with the finder's message when it is missing.
+    private def command_line_tool : String
+      type = database_type
+      exit! "invalid database configuration", error: true unless type.in?("pg", "mysql", "sqlite")
+
+      homebrew_prefix = ENV["HOMEBREW_PREFIX"]?.presence || AmberCLI::Database::FindDatabaseClient::DEFAULT_HOMEBREW_PREFIX
+      AmberCLI::Database::FindDatabaseClient.new(type, ENV["PATH"]? || "", homebrew_prefix).perform
+    rescue error : AmberCLI::Database::DatabaseClientNotFoundError
+      exit! error.message.to_s, error: true
     end
 
     private def database_type
@@ -215,20 +181,41 @@ module AmberCLI::Commands
       end
     end
 
-    private def database_url
-      ENV["DATABASE_URL"]? || default_database_url
+    private def environment : String
+      ENV["AMBER_ENV"]? || "development"
     end
 
-    private def default_database_url
-      # Try to read from config
-      config_file = "config/database.cr"
-      if File.exists?(config_file)
-        # This is a simplified approach - in reality we'd need to parse the config
-        # For now, return a default
-        "postgres://localhost/amber_development"
+    private def database_url : String
+      ENV["DATABASE_URL"]? || ENV["AMBER_DATABASE_URL"]? || environment_database_url || default_database_url
+    end
+
+    private def environment_database_url : String?
+      config_file = "config/environments/#{environment}.yml"
+      return unless File.exists?(config_file)
+
+      document = YAML.parse(File.read(config_file))
+      document["database"]?.try(&.["url"]?).try(&.as_s?)
+    rescue ex : YAML::ParseException
+      warning "Could not parse #{config_file}: #{ex.message}"
+      nil
+    end
+
+    private def default_database_url : String
+      name = Amber::CLI::Config.get_name
+
+      case database_type
+      when "mysql"
+        "mysql://localhost:3306/#{name}_#{environment}"
+      when "sqlite"
+        "sqlite3:./db/#{name}_#{environment}.db"
       else
-        "postgres://localhost/amber_development"
+        "postgres://localhost:5432/#{name}_#{environment}"
       end
+    end
+
+    private def database_cli_argument : String
+      url = database_url
+      database_type == "sqlite" ? url.sub(/^sqlite3:(?:\/\/)?/, "") : url
     end
   end
 end

@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1d2433">
+  <title>Sample Game</title>
+  <link rel="stylesheet" href="css/sample_game.css">
+  <script type="module" src="js/sample_game.js"></script>
+</head>
+<body>
+  <header class="top-bar">
+    <p id="status-line" class="status-line">Loading the room</p>
+    <button id="invite-button" class="small-button" type="button">Invite</button>
+  </header>
+
+  <main class="play-area">
+    <canvas id="room-canvas" class="room-canvas" width="576" height="480" aria-label="The room"></canvas>
+
+    <section id="invite-panel" class="invite-panel" hidden>
+      <div class="invite-top"><p class="invite-heading">Room code</p><button id="invite-close" class="small-button" type="button">Close</button></div>
+      <p id="invite-code" class="invite-code">----</p>
+      <canvas id="invite-qr" class="invite-qr" width="480" height="480" aria-label="QR code of the invite link"></canvas>
+      <p id="invite-link" class="invite-link"></p>
+      <button id="invite-send" class="wide-button" type="button">Send invite</button>
+    </section>
+
+    <section id="copy-prompt" class="copy-prompt" hidden>
+      <p id="copy-question" class="copy-question"></p>
+      <div class="copy-buttons">
+        <button id="copy-accept" class="wide-button" type="button">Play from theirs</button>
+        <button id="copy-decline" class="small-button" type="button">Keep ours</button>
+      </div>
+    </section>
+  </main>
+
+  <footer class="controls">
+    <div id="stick-base" class="stick-base" aria-label="Thumb stick"><div id="stick-knob" class="stick-knob"></div></div>
+    <div class="control-column">
+      <button id="use-button" class="use-button" type="button">Use</button>
+      <button id="tilt-button" class="small-button" type="button">Tap to steer by tilting</button>
+    </div>
+  </footer>
+
+  <section class="save-row">
+    <button id="save-to-file" class="small-button" type="button">Save to file</button>
+    <label class="small-button file-label">Open a save<input id="open-save" type="file" accept="application/json,.json"></label>
+    <p id="save-note" class="save-note"></p>
+    <p id="newer-copy-note" class="save-note" hidden>You have a newer save of this game: <button id="newer-copy-save" class="small-button" type="button">Save to file</button></p>
+    <details id="other-branches" class="other-branches" hidden>
+      <summary>Other branches</summary>
+      <ul id="other-branch-list" class="other-branch-list"></ul>
+    </details>
+  </section>
+</body>
+</html>

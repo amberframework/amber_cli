@@ -1,5 +1,6 @@
 # :nodoc:
 require "yaml"
+require "./helpers/resolve_crystal_compiler_command"
 
 module Amber::CLI
   AMBER_YML = ".amber.yml" # TODO: move to config/amber.yml
@@ -26,10 +27,26 @@ module Amber::CLI
     # see defaults below
     alias WatchOptions = Hash(String, Hash(String, Array(String)))
 
-    property database : String = "pg"
+    # The `build:` section of .amber.yml, read by `amber build`:
+    #
+    # ```yaml
+    # build:
+    #   target_tier: x86-64-v3
+    # ```
+    class BuildOptions
+      include YAML::Serializable
+
+      property target_tier : String? = nil
+
+      def initialize
+      end
+    end
+
+    property database : String = "sqlite"
     property language : String = "ecr"
-    property model : String = "none"
+    property model : String = "grant"
     property watch : WatchOptions?
+    property build : BuildOptions = BuildOptions.new
 
     def initialize
       @watch = default_watch_options
@@ -45,7 +62,7 @@ module Amber::CLI
         "run" => Hash{
           "build_commands" => [
             "mkdir -p bin",
-            "crystal build ./src/#{appname}.cr -o bin/#{appname}",
+            "#{Process.quote(Amber::CLI.crystal_compiler_command)} build ./src/#{appname}.cr -o bin/#{appname}",
           ],
           "run_commands" => [
             "bin/#{appname}",

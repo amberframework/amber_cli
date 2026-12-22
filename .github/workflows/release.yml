@@ -1,7 +1,7 @@
 name: Build and Release Binaries
 
 permissions:
-  contents: write
+  contents: read
 
 on:
   release:
@@ -13,6 +13,18 @@ on:
         required: true
         type: string
 
+env:
+  # agent-crystal from crimson-knight/homebrew-agent-crystal at a pinned tap commit,
+  # installed with Homebrew 7.0.17 at a pinned Homebrew/brew commit, its dependencies
+  # (LLVM among them) from homebrew/core at a pinned commit.
+  COMPILER_VERSION: 1.22.3-incremental-11
+  TAP_COMMIT: bdd8c299845d12081905f70615ce25641568e656
+  BREW_COMMIT: f0d978b35cf8803c7f3ac877e051949767470cd1
+  CORE_COMMIT: 47c8ff00cad50e517123a6e5b5f17187e39a8a62
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  # Minecart asks this compiler for its version; agent-crystal installs no `crystal`.
+  CRYSTAL: crystal-alpha
+
 jobs:
   build:
     name: Build ${{ matrix.target }}
@@ -23,27 +35,40 @@ jobs:
       matrix:
         include:
           - target: darwin-arm64
-            os: macos-latest
-            crystal_arch: aarch64
+            os: macos-26
+            runner_arch: arm64
+            baseline_cpu: apple-m1
           - target: linux-x86_64
-            os: ubuntu-latest
-            crystal_arch: x86_64
+            os: ubuntu-24.04
+            runner_arch: x86_64
+            baseline_cpu: x86-64
+          - target: linux-arm64
+            os: ubuntu-24.04-arm
+            runner_arch: aarch64
+            baseline_cpu: generic
     
     steps:
     - name: Checkout code
-      uses: actions/checkout@v6
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       with:
         ref: ${{ github.event.release.tag_name || github.event.inputs.ref }}
 
-    - name: Install Crystal (Linux)
-      if: matrix.target == 'linux-x86_64'
-      uses: crystal-lang/install-crystal@v1
-      with:
-        crystal: latest
+    - name: Verify runner architecture
+      run: |
+        actual_arch="$(uname -m)"
+        expected_arch="${{ matrix.runner_arch }}"
+        if [[ "$actual_arch" != "$expected_arch" ]]; then
+          printf 'Runner architecture mismatch: expected %s, got %s\n' "$expected_arch" "$actual_arch" >&2
+          exit 1
+        fi
+        printf 'Verified runner architecture: %s\n' "$actual_arch"
 
-    - name: Install Crystal and OpenSSL (macOS)
-      if: matrix.target == 'darwin-arm64'
-      run: brew install crystal openssl@3
+    # The released crystal-alpha (agent-crystal), poured from its bottle at a pinned
+    # tap commit; Homebrew checks the bottle against the sha256 in the formula.
+    # Its standard library needs no C libraries beyond the OS layer, which is what
+    # lets the archives pass the vision gate's linkage check below.
+    - name: Install the released crystal-alpha
+      run: bash scripts/install_released_crystal_alpha.sh "$BREW_COMMIT" "$CORE_COMMIT" "$TAP_COMMIT" "$COMPILER_VERSION" "$RUNNER_TEMP/compiler-install.txt"
 
     - name: Verify release versions agree
       run: |
@@ -55,25 +80,15 @@ jobs:
           test "v$shard_version" = "$requested_ref"
         fi
     
-    - name: Install dependencies
-      run: |
-        if [ -f shard.lock ]; then
-          shards install --production
-        else
-          shards install
-        fi
-    
-    - name: Build binaries (Linux x86_64)
-      if: matrix.target == 'linux-x86_64'
-      run: |
-        crystal build src/amber_cli.cr -o amber --release --static
-        crystal build src/amber_lsp.cr -o amber-lsp --release --static
+    - name: Build pinned Minecart
+      run: scripts/install_pinned_minecart.sh
 
-    - name: Build binaries (macOS ARM64)
-      if: matrix.target == 'darwin-arm64'
-      run: |
-        crystal build src/amber_cli.cr -o amber --release
-        crystal build src/amber_lsp.cr -o amber-lsp --release
+    # The release recipe (scripts/build_release_binaries.sh, which the vision gate
+    # also builds pull requests with): dependencies as the Homebrew formula installs
+    # them, no extra flags, the architecture's baseline CPU, and on Linux the
+    # compiler called behind its wrapper so no Homebrew RUNPATH is written in.
+    - name: Build binaries
+      run: bash scripts/build_release_binaries.sh .
 
     - name: Verify binaries
       run: |
@@ -82,20 +97,50 @@ jobs:
         file amber-lsp
         test -x amber-lsp
 
-    - name: Reject retired OpenSSL linkage (macOS)
-      if: matrix.target == 'darwin-arm64'
+    # The vision gate's linkage checker: on macOS only /usr/lib/libSystem.B.dylib;
+    # on Linux a dynamic binary loading only libc, libm, libgcc_s, the loader and
+    # the vDSO, through the system loader and with no RPATH or RUNPATH; a full symbol
+    # table; and no PCRE2, libyaml, zlib, libiconv, GMP, OpenSSL or libsqlite3
+    # symbols, imported or linked in.
+    - name: Check linkage
       run: |
-        otool -L amber
-        otool -L amber-lsp
-        ! otool -L amber amber-lsp | grep -F 'openssl@1.1'
+        status=0
+        for binary in amber amber-lsp; do
+          ruby scripts/vision_gate/linkage.rb --kind tool "$binary" linkage-evidence || status=1
+        done
+        exit "$status"
+
+    - name: Upload linkage evidence
+      if: always()
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+      with:
+        name: linkage-evidence-${{ matrix.target }}
+        path: |
+          linkage-evidence
+          ${{ runner.temp }}/compiler-install.txt
+        if-no-files-found: warn
 
     - name: Smoke test generated Amber V2 web app
       run: scripts/smoke_generated_web.sh ./amber
 
     - name: Create archive
       run: |
-        mkdir -p dist
-        tar -czf dist/amber_cli-${{ matrix.target }}.tar.gz amber amber-lsp
+        mkdir -p dist/package/share/amber_cli/api dist/verify
+        cp amber amber-lsp dist/package/
+        cp src/amber_lsp/cards/crystal.yml dist/package/share/amber_cli/api/crystal.yml
+        if command -v sha256sum >/dev/null 2>&1; then
+          (cd dist/package && sha256sum amber amber-lsp > checksums.txt)
+        else
+          (cd dist/package && shasum -a 256 amber amber-lsp > checksums.txt)
+        fi
+        tar -czf dist/amber_cli-${{ matrix.target }}.tar.gz -C dist/package amber amber-lsp checksums.txt share
+        tar -xzf dist/amber_cli-${{ matrix.target }}.tar.gz -C dist/verify
+        if command -v sha256sum >/dev/null 2>&1; then
+          (cd dist/verify && sha256sum --check checksums.txt)
+        else
+          (cd dist/verify && shasum -a 256 -c checksums.txt)
+        fi
+        tar -tzf dist/amber_cli-${{ matrix.target }}.tar.gz | grep -Fx 'share/amber_cli/api/crystal.yml'
         
     - name: Calculate checksum
       id: checksum
@@ -106,36 +151,82 @@ jobs:
         else
           shasum -a 256 amber_cli-${{ matrix.target }}.tar.gz > amber_cli-${{ matrix.target }}.tar.gz.sha256
         fi
-        echo "sha256=$(cat amber_cli-${{ matrix.target }}.tar.gz.sha256 | cut -d' ' -f1)" >> $GITHUB_OUTPUT
+        echo "sha256=$(cat amber_cli-${{ matrix.target }}.tar.gz.sha256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
         
     - name: Upload artifact
-      uses: actions/upload-artifact@v7
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
       with:
         name: amber_cli-${{ matrix.target }}
         path: |
           dist/amber_cli-${{ matrix.target }}.tar.gz
           dist/amber_cli-${{ matrix.target }}.tar.gz.sha256
           
+  package-source:
+    name: Package checksummed source archive
+    runs-on: ubuntu-24.04
+    steps:
+    - name: Checkout source
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      with:
+        ref: ${{ github.event.release.tag_name || github.event.inputs.ref }}
+
+    - name: Verify release version
+      run: |
+        version="$(awk '/^version:/ { print $2; exit }' shard.yml)"
+        requested_ref="${{ github.event.release.tag_name || github.event.inputs.ref }}"
+        if [[ "$requested_ref" == v* ]]; then
+          test "v$version" = "$requested_ref"
+        fi
+
+    - name: Create checksummed source archive
+      run: |
+        version="$(awk '/^version:/ { print $2; exit }' shard.yml)"
+        mkdir -p dist
+        git archive --format=tar.gz --prefix="amber_cli-${version}/" HEAD > "dist/amber_cli-source-${version}.tar.gz"
+        cd dist
+        sha256sum "amber_cli-source-${version}.tar.gz" > "amber_cli-source-${version}.tar.gz.sha256"
+        printf 'CI source archive SHA-256: %s\n' "$(cut -d' ' -f1 < "amber_cli-source-${version}.tar.gz.sha256")"
+
+    - name: Upload source archive for preflight and release
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+      with:
+        name: amber_cli-source
+        path: |
+          dist/amber_cli-source-*.tar.gz
+          dist/amber_cli-source-*.tar.gz.sha256
+
   upload-assets:
     name: Upload Release Assets
-    needs: build
-    runs-on: ubuntu-latest
+    needs: [build, package-source]
+    runs-on: ubuntu-24.04
     if: github.event_name == 'release'
-    
+    permissions:
+      contents: write
+
     steps:
+    - name: Checkout release source
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      with:
+        ref: ${{ github.event.release.tag_name }}
+
     - name: Download all artifacts
-      uses: actions/download-artifact@v8
+      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
       with:
         path: artifacts
         
     - name: Verify artifacts exist
       run: |
-        set -e
+        set -euo pipefail
+        version="$(sed -n 's/^version: *//p' shard.yml | head -1)"
         for f in \
+          "artifacts/amber_cli-source/amber_cli-source-${version}.tar.gz" \
+          "artifacts/amber_cli-source/amber_cli-source-${version}.tar.gz.sha256" \
           artifacts/amber_cli-darwin-arm64/amber_cli-darwin-arm64.tar.gz \
           artifacts/amber_cli-darwin-arm64/amber_cli-darwin-arm64.tar.gz.sha256 \
           artifacts/amber_cli-linux-x86_64/amber_cli-linux-x86_64.tar.gz \
-          artifacts/amber_cli-linux-x86_64/amber_cli-linux-x86_64.tar.gz.sha256; do
+          artifacts/amber_cli-linux-x86_64/amber_cli-linux-x86_64.tar.gz.sha256 \
+          artifacts/amber_cli-linux-arm64/amber_cli-linux-arm64.tar.gz \
+          artifacts/amber_cli-linux-arm64/amber_cli-linux-arm64.tar.gz.sha256; do
           if [ ! -f "$f" ]; then
             echo "ERROR: expected file not found: $f"
             echo "Artifact tree:"
@@ -145,38 +236,45 @@ jobs:
           echo "OK: $f"
         done
 
+    - name: Verify archive hashes and write release notes
+      run: |
+        set -euo pipefail
+        version="$(sed -n 's/^version: *//p' shard.yml | head -1)"
+        commit_hash="$(git rev-parse HEAD)"
+        source_archive="amber_cli-source-${version}.tar.gz"
+        source_checksum_file="artifacts/amber_cli-source/${source_archive}.sha256"
+        (cd artifacts/amber_cli-source && sha256sum --check "${source_archive}.sha256")
+        mkdir -p dist
+        {
+          printf "# Amber CLI v%s\n\n" "$version"
+          printf "Release commit: \`%s\`\n\n" "$commit_hash"
+          printf "Archive SHA-256 values:\n\n"
+          printf "| Archive | SHA-256 |\n|---|---|\n"
+          printf "| \`%s\` | \`%s\` |\n" "$source_archive" "$(cut -d' ' -f1 < "$source_checksum_file")"
+          for target in darwin-arm64 linux-x86_64 linux-arm64; do
+            archive="amber_cli-${target}.tar.gz"
+            checksum_file="artifacts/amber_cli-${target}/${archive}.sha256"
+            (cd "artifacts/amber_cli-${target}" && sha256sum --check "${archive}.sha256") >&2
+            printf "| \`%s\` | \`%s\` |\n" "$archive" "$(cut -d' ' -f1 < "$checksum_file")"
+          done
+        } > dist/release-notes.md
+        cat dist/release-notes.md
+
     - name: Upload release assets
-      uses: softprops/action-gh-release@v3
+      uses: softprops/action-gh-release@3d0d9888cb7fd7b750713d6e236d1fcb99157228 # v3 (the commit tag object c12583777ecd points to)
       with:
         files: |
           artifacts/amber_cli-darwin-arm64/amber_cli-darwin-arm64.tar.gz
           artifacts/amber_cli-darwin-arm64/amber_cli-darwin-arm64.tar.gz.sha256
           artifacts/amber_cli-linux-x86_64/amber_cli-linux-x86_64.tar.gz
           artifacts/amber_cli-linux-x86_64/amber_cli-linux-x86_64.tar.gz.sha256
+          artifacts/amber_cli-linux-arm64/amber_cli-linux-arm64.tar.gz
+          artifacts/amber_cli-linux-arm64/amber_cli-linux-arm64.tar.gz.sha256
+          artifacts/amber_cli-source/amber_cli-source-*.tar.gz
+          artifacts/amber_cli-source/amber_cli-source-*.tar.gz.sha256
         tag_name: ${{ github.event.release.tag_name }}
         fail_on_unmatched_files: true
+        body_path: dist/release-notes.md
+        append_body: true
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        
-  notify-homebrew:
-    name: Notify Homebrew Tap
-    needs: upload-assets
-    runs-on: ubuntu-latest
-    if: github.event_name == 'release'
-
-    steps:
-    - name: Dispatch to underscore tap (homebrew-amber_cli)
-      uses: peter-evans/repository-dispatch@v4
-      with:
-        token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-        repository: amberframework/homebrew-amber_cli
-        event-type: release-published
-        client-payload: '{"version": "${{ github.event.release.tag_name }}"}'
-
-    - name: Dispatch to hyphen tap (homebrew-amber-cli)
-      uses: peter-evans/repository-dispatch@v4
-      with:
-        token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-        repository: amberframework/homebrew-amber-cli
-        event-type: release-published
-        client-payload: '{"version": "${{ github.event.release.tag_name }}"}'

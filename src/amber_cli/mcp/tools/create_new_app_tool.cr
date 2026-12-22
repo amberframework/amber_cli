@@ -2,7 +2,7 @@
 require "json"
 require "../base_tool"
 require "../cli_runner"
-require "../../commands/new"
+require "../../commands/new_command"
 
 module AmberCLI::MCP::Tools
   # Scaffolds a new Amber application. **Writes to the filesystem.**

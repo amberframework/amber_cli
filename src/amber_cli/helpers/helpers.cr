@@ -1,5 +1,6 @@
 # :nodoc:
 require "../config"
+require "./resolve_crystal_compiler_command"
 
 module Amber::CLI::Helpers
   def add_routes(pipeline, route)
@@ -28,7 +29,7 @@ module Amber::CLI::Helpers
         File.write("./config/routes.cr", routes_file.gsub(web_routes[0], replacement))
       end
     end
-    system("crystal tool format ./config/routes.cr")
+    system(Amber::CLI.crystal_compiler_command, ["tool", "format", "./config/routes.cr"])
   end
 
   def add_plugs(pipeline, plug)
@@ -60,7 +61,7 @@ module Amber::CLI::Helpers
       end
     end
 
-    system("crystal tool format ./config/routes.cr")
+    system(Amber::CLI.crystal_compiler_command, ["tool", "format", "./config/routes.cr"])
   end
 
   def add_dependencies(dependencies)
@@ -77,14 +78,24 @@ module Amber::CLI::Helpers
     File.write(app_file_path, application.gsub(injection_marker, replacement)) if deps.size > 0
   end
 
-  def self.run(command, wait = true, shell = true)
-    if wait
-      Process.run(command, shell: shell, output: Process::Redirect::Inherit, error: Process::Redirect::Inherit)
+  def self.run(command : String, wait : Bool = true, shell : Bool = false) : (Process::Status | Process | IO::Error | ArgumentError)?
+    if shell
+      if wait
+        Process.run(command, shell: true, output: Process::Redirect::Inherit, error: Process::Redirect::Inherit)
+      else
+        Process.new(command, shell: true, output: Process::Redirect::Inherit, error: Process::Redirect::Inherit)
+      end
     else
-      Process.new(command, shell: shell, output: Process::Redirect::Inherit, error: Process::Redirect::Inherit)
+      parsed_args = Process.parse_arguments(command)
+      cmd = parsed_args.shift? || return
+      if wait
+        Process.run(cmd, args: parsed_args, shell: false, output: Process::Redirect::Inherit, error: Process::Redirect::Inherit)
+      else
+        Process.new(cmd, args: parsed_args, shell: false, output: Process::Redirect::Inherit, error: Process::Redirect::Inherit)
+      end
     end
-  rescue ex : IO::Error
-    # typically means we could not find the executable
+  rescue ex : IO::Error | ArgumentError
+    # typically means we could not find the executable or parse arguments
     ex
   end
 end

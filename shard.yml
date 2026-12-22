@@ -1,5 +1,5 @@
 name: amber_cli
-version: 2.0.2
+version: 2.0.28
 
 authors:
   - crimson-knight <crimsonknightstudios@gmail.com>
@@ -15,43 +15,50 @@ targets:
     main: src/amber_lsp.cr
 
 dependencies:
+  # Existing entries in shard.lock use git tree hashes, which Minecart
+  # verifies on every platform. Minecart 2025.11.25.9 on Windows computes a
+  # different sha256-v2 for some checkouts (asset_pipeline, db, beryl), so the
+  # CLI keeps those hashes. The new mcprotocol pin uses sha256-v2.
 
-  # Temporary branch until the Apple shell export APIs land in a tagged release.
+  # Stable static-asset compiler used by the CLI and generated applications.
   asset_pipeline:
     github: amberframework/asset_pipeline
-    branch: feature/utility-first-css-asset-pipeline
+    commit: 40e1f534c3dbc9eb98d4afc86b6e839d5513b8ea # v0.44.2
 
-  micrate:
-    github: amberframework/micrate
-    # version: ~> 0.15.0
-    branch: master
+  grant:
+    github: crimson-knight/grant
+    # `amber database` runs migrations on Grant: its PostgreSQL driver on
+    # Beryl TLS 1.3 and its own SQLite engine, as generated SQLite apps do
+    # (v0.32.1, on Mica 0.10.6 and crystal-db 0.15.0), which orders 14-digit
+    # and 17-digit Micrate versions by the moment they name.
+    commit: e21c0f83aceda9734ce3b99479f42d94ca881454 # v0.32.1
 
-  pg:
-    github: will/crystal-pg
-    version: ~> 0.29.0
-
+  # The MySQL driver generated MySQL applications use (0.22.0 on crystal-db
+  # 0.15.0, TLS 1.3 and the password exchanges on Beryl 0.2.10).
   mysql:
-    github: crystal-lang/crystal-mysql
-    version: ~> 0.16.0
+    github: crimson-knight/crystal-mysql
+    commit: ab5128bfe473618e9c86d6303fbf486d61430e8a # v0.22.0
 
-  sqlite3:
-    github: crystal-lang/crystal-sqlite3
-    version: ~> 0.21.0
+  # Pure-Crystal cryptography (AES-CBC, HMAC) for `amber encrypt`, so the CLI
+  # links no OpenSSL. crystal-mysql asks for Beryl by version, so the CLI does
+  # too; shard.lock holds it to tag v0.2.10 by its tree.
+  beryl:
+    github: amberframework/beryl
+    version: "0.2.10"
 
   exception_page:
     github: crystal-loot/exception_page
-    version: ~> 0.2.1
+    version: 0.2.2
 
   # CLI tool item, specifically for when distributing a compiled binary (like the CLI tool will be)
   compiled_license:
     github: elorest/compiled_license
-    version: ~> 1.2.2
+    version: 1.2.2
 
-  # MCP schema bindings for `amber mcp serve`. Branch pin until the
-  # 2026-07-28 / 2025-11-25 revision support lands in a tagged release.
+  # MCP schema bindings for `amber mcp serve`.
   mcprotocol:
     github: crimson-knight/mcprotocol
-    branch: feature/mcp-2026-07-28
+    commit: dbf34cdbc7c6e47f2c936320564099310ec61783 # v2.0.0
 
 development_dependencies:
   ameba:

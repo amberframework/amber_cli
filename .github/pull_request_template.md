@@ -1,3 +1,19 @@
+<!-- Link the issue with Closes #N or Part of #N. Explain any exception allowed by CONTRIBUTING.md. -->
+
+## Issue
+Closes #<!-- number -->
+
+## Scope
+<!-- Identify the behavior or documentation affected. -->
+
+## Files in reading order
+<!-- List each changed path and what changed there. -->
+
+## Boundaries
+<!-- Name the spec and any published standard that defines each boundary. -->
+| Input | Smallest valid | Largest valid | Outside or missing | Expected error | Spec |
+|---|---|---|---|---|---|
+
 ## Why
 
 - What problem does this change solve?
@@ -5,7 +21,7 @@
 
 ## What Changed
 
-- 
+-
 
 ## Decision Record
 
@@ -21,7 +37,7 @@
 
 ## Verification
 
-- 
+-
 
 ## Risks And Rollback
 

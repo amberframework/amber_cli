@@ -1,0 +1,10 @@
+{
+  "game": "sample_game",
+  "url": "http://127.0.0.1:4232/sample_game/",
+  "serve_command": ["/bin/sh", "-c", "cd relay && exec ./bin/relay"],
+  "wasm_entry": "src/sample_game_wasm.cr",
+  "wasm": "web/wasm/sample_game.wasm",
+  "list_of_after_wasm_build_commands": [],
+  "list_of_playtest_steps": ["tooling/playtest_steps.rb"],
+  "soak_bot": "tooling/soak_bot.rb"
+}

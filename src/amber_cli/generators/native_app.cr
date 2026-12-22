@@ -15,9 +15,61 @@
 # - GCD usage instead of Crystal spawn in NSApp applications
 require "../native/apple_shell_generator"
 require "../native/capability_manifest"
+require "../pinned_releases"
+require "./yaml_scalar"
 
 module AmberCLI::Generators
   class NativeApp
+    # Every framework a generated app links on macOS: what asset_pipeline's
+    # Apple bridge, AssetPipelineSwiftKit and crystal-audio's extensions use.
+    MACOS_FRAMEWORKS = %w[
+      AppKit Foundation QuartzCore CoreGraphics UserNotifications WebKit MapKit
+      CoreLocation AVKit AVFoundation SwiftUI Combine AudioToolbox CoreAudio
+      CoreFoundation CoreMedia ScreenCaptureKit
+    ]
+
+    # Commits shard.yml pins for the dependencies that are not Amber releases.
+    CRYSTAL_AUDIO_COMMIT = "e99105e46a5d5793fe4fcc69c7e3cf3fc65c0966" # 0.1.0
+    PG_COMMIT            = "c306b5876760f373c73d472769bc3cf296ed91ef" # v0.32.0
+    SQLITE3_COMMIT       = "91f6c13d8f1df08f2659dfce7261ec9c40666302" # v0.24.0
+
+    # One entry of the shard.lock a generated native app ships with.
+    record LockedShard, shard_name : String, git : String, version : String, checksum : String
+
+    # The shard.lock every generated native app starts from, so `make setup`
+    # installs with `--frozen` and Minecart checks every dependency's checksum
+    # before the build uses it. The Amber, Grant, asset_pipeline, Beryl, Mica
+    # and crystal-mysql entries come from the release constants. Amber and
+    # crystal-mysql ask for Beryl, and Amber for Mica, by version only, so
+    # Minecart locks those two at their bare version. The others are the
+    # commits above (and
+    # crystal-db 0.15.0, which Grant, pg, mysql and sqlite3 require). The
+    # checksums are what Minecart recorded on 2026-12-16 for a fresh
+    # `minecart install --strict-pinning` of these pins; moving a pin means
+    # re-recording its checksum the same way.
+    LIST_OF_LOCKED_SHARDS = [
+      LockedShard.new("amber", "https://github.com/amberframework/amber.git",
+        "#{AmberCLI::AmberRelease::VERSION}+git.commit.#{AmberCLI::AmberRelease::COMMIT}", AmberCLI::AmberRelease::CHECKSUM),
+      LockedShard.new("asset_pipeline", "https://github.com/amberframework/asset_pipeline.git",
+        "#{AmberCLI::AssetPipelineRelease::VERSION}+git.commit.#{AmberCLI::AssetPipelineRelease::COMMIT}", AmberCLI::AssetPipelineRelease::CHECKSUM),
+      LockedShard.new("beryl", "https://github.com/amberframework/beryl.git",
+        AmberCLI::BerylRelease::VERSION, AmberCLI::BerylRelease::CHECKSUM),
+      LockedShard.new("crystal-audio", "https://github.com/crimson-knight/crystal-audio.git",
+        "0.1.0+git.commit.#{CRYSTAL_AUDIO_COMMIT}", "sha256-v2:09bc387831f6d1aa463aae10000228606a2e86268dff9a97bcf3a49901c633b0"),
+      LockedShard.new("db", "https://github.com/crystal-lang/crystal-db.git",
+        "0.15.0", "sha256-v2:e7bed32e11b4d05384a5f2795808ac86682594a390c3c7b5a12d7e961f7b07f8"),
+      LockedShard.new("grant", "https://github.com/crimson-knight/grant.git",
+        "#{AmberCLI::GrantRelease::VERSION}+git.commit.#{AmberCLI::GrantRelease::COMMIT}", AmberCLI::GrantRelease::CHECKSUM),
+      LockedShard.new("mica", "https://github.com/amberframework/mica.git",
+        AmberCLI::MicaRelease::VERSION, AmberCLI::MicaRelease::CHECKSUM),
+      LockedShard.new("mysql", "https://github.com/crimson-knight/crystal-mysql.git",
+        "#{AmberCLI::CrystalMysqlRelease::VERSION}+git.commit.#{AmberCLI::CrystalMysqlRelease::COMMIT}", AmberCLI::CrystalMysqlRelease::CHECKSUM),
+      LockedShard.new("pg", "https://github.com/will/crystal-pg.git",
+        "0.32.0+git.commit.#{PG_COMMIT}", "sha256-v2:831cfc37854e8d71700729d5263df6404677dfe0ab101aad812c098c6291b86b"),
+      LockedShard.new("sqlite3", "https://github.com/crystal-lang/crystal-sqlite3.git",
+        "0.24.0+git.commit.#{SQLITE3_COMMIT}", "sha256-v2:a9ce0fcbdb63c08a80adf5dc1633994dce711b8bcd970d4315bb9afb679b5e55"),
+    ]
+
     getter path : String
     getter name : String
 
@@ -29,6 +81,7 @@ module AmberCLI::Generators
 
       create_directories
       create_shard_yml
+      create_shard_lock
       create_amber_yml
       create_gitignore
       create_makefile
@@ -41,6 +94,7 @@ module AmberCLI::Generators
       create_event_bus
       create_main_view
       create_platform_bridge
+      create_macos_app_host
       create_spec_helper
       create_process_manager_spec
       create_mobile_shared_bridge
@@ -100,61 +154,75 @@ module AmberCLI::Generators
       pascal_name = name.split(/[-_]/).map(&.capitalize).join
 
       content = <<-SHARD
-name: #{name}
+name: #{YAMLScalar.quote(name)}
 version: 0.1.0
+description: #{YAMLScalar.quote("#{pascal_name}, a native Amber V2 app")}
 
 authors:
   - Your Name <your.email@example.com>
 
-crystal: ">= 1.15.0"
+crystal: ">= 1.22.0, < 2.0"
 
 license: UNLICENSED
 
 targets:
-  #{name}:
-    main: src/#{name}.cr
+  #{YAMLScalar.quote(name)}:
+    main: #{YAMLScalar.quote("src/#{name}.cr")}
 
 dependencies:
   # Amber Framework V2 (patterns only, NO HTTP server for native apps)
   amber:
-    github: crimson-knight/amber
-    branch: master
+    github: amberframework/amber
+    commit: #{AmberCLI::AmberRelease::COMMIT} # v#{AmberCLI::AmberRelease::VERSION}
 
   # Grant ORM (ActiveRecord-style, replaces Granite in V2)
   grant:
     github: crimson-knight/grant
-    branch: main
+    commit: #{AmberCLI::GrantRelease::COMMIT} # v#{AmberCLI::GrantRelease::VERSION}
 
   # Asset Pipeline (cross-platform UI: AppKit, UIKit, Android Views)
-  # IMPORTANT: Must use the feature branch for cross-platform UI support
   asset_pipeline:
     github: amberframework/asset_pipeline
-    branch: feature/utility-first-css-asset-pipeline
+    commit: #{AmberCLI::AssetPipelineRelease::COMMIT} # v#{AmberCLI::AssetPipelineRelease::VERSION}
 
   # Audio recording, playback, and transcription
   crystal-audio:
     github: crimson-knight/crystal-audio
+    commit: #{CRYSTAL_AUDIO_COMMIT}
 
-  # Database adapters (all required by Grant at compile time)
+  # Database drivers for Grant (pg, mysql, sqlite3); remove the ones the app
+  # does not use, then run `minecart update` to re-record shard.lock.
   pg:
     github: will/crystal-pg
+    commit: #{PG_COMMIT} # v0.32.0
   mysql:
-    github: crystal-lang/crystal-mysql
+    github: crimson-knight/crystal-mysql
+    commit: #{AmberCLI::CrystalMysqlRelease::COMMIT} # #{AmberCLI::CrystalMysqlRelease::VERSION}
   sqlite3:
     github: crystal-lang/crystal-sqlite3
-
-development_dependencies:
-  ameba:
-    github: crystal-ameba/ameba
-    version: ~> 1.6.4
+    commit: #{SQLITE3_COMMIT} # v0.24.0
 SHARD
 
-      File.write(File.join(path, "shard.yml"), content)
+      write_generated_file(File.join(path, "shard.yml"), content)
+    end
+
+    private def create_shard_lock
+      content = String.build do |lock|
+        lock << "version: 2.0\nshards:\n"
+        LIST_OF_LOCKED_SHARDS.each do |shard|
+          lock << "  #{shard.shard_name}:\n"
+          lock << "    git: #{shard.git}\n"
+          lock << "    version: #{shard.version}\n"
+          lock << "    checksum: #{shard.checksum}\n\n"
+        end
+      end
+
+      write_generated_file(File.join(path, "shard.lock"), content)
     end
 
     private def create_amber_yml
       content = <<-AMBER
-app: #{name}
+app: #{YAMLScalar.quote(name)}
 author: Your Name
 email: your.email@example.com
 database: sqlite
@@ -164,7 +232,7 @@ type: native
 native_manifest: config/native.yml
 AMBER
 
-      File.write(File.join(path, ".amber.yml"), content)
+      write_generated_file(File.join(path, ".amber.yml"), content)
     end
 
     private def create_gitignore
@@ -188,7 +256,12 @@ Thumbs.db
 .idea/
 .vscode/
 
+# Local secrets
+.env
+.encryption_key
+
 # Build artifacts
+/build/
 /tmp/
 /dist/
 
@@ -202,87 +275,156 @@ Thumbs.db
 /mobile/android/local.properties
 GITIGNORE
 
-      File.write(File.join(path, ".gitignore"), content)
+      write_generated_file(File.join(path, ".gitignore"), content)
     end
 
     private def create_makefile
-      pascal_name = name.split(/[-_]/).map(&.capitalize).join
-
       content = <<-MAKEFILE
 PROJECT_DIR := $(shell pwd)
 CRYSTAL := crystal-alpha
+SHARDS := minecart
 BIN := bin/#{name}
 
-# Bridge object files
-AP_BRIDGE := $(PROJECT_DIR)/lib/asset_pipeline/src/ui/native/objc_bridge.o
-AP_BRIDGE_SRC := $(PROJECT_DIR)/lib/asset_pipeline/src/ui/native/objc_bridge.m
-APP_BRIDGE := $(PROJECT_DIR)/src/platform/#{name}_platform_bridge.o
+# Targets run one at a time, so `make setup macos` installs the shards before
+# anything compiles their sources.
+.NOTPARALLEL:
+
+# Everything the macOS build writes lives under build/macos (git-ignored);
+# nothing is written into lib/asset_pipeline.
+BUILD_DIR := $(PROJECT_DIR)/build/macos
+OBJ_DIR := $(BUILD_DIR)/obj
+
+# The oldest macOS the app runs on: the Objective-C bridges and the Crystal link
+# target it. It is 26.0 because the compiler's own Boehm GC (libgc.a in the
+# crystal-alpha bottle) is built for macOS 26.0; it can go down to 13.0, the
+# floor AssetPipelineSwiftKit sets, once the compiler ships a GC built for
+# older releases.
+MACOS_MIN := 26.0
+
+# Bridges
+# asset_pipeline's Apple bridge (every objc_bridge*.m, swiftkit_bridge.m and
+# app_host.m), archived by its own scripts/build_native_bridge.rb. The linker
+# takes only the members the app's Crystal code calls.
+AP_NATIVE_DIR := $(PROJECT_DIR)/lib/asset_pipeline/src/ui/native
+AP_BRIDGE_BUILD := $(PROJECT_DIR)/lib/asset_pipeline/scripts/build_native_bridge.rb
+AP_BRIDGE_DIR := $(BUILD_DIR)/asset_pipeline_bridge
+AP_BRIDGE := $(AP_BRIDGE_DIR)/libasset_pipeline_bridge.a
+# IMPORTANT: -fno-objc-arc is REQUIRED; the bridges manage their own memory.
+APP_BRIDGE := $(OBJ_DIR)/#{name}_platform_bridge.o
 APP_BRIDGE_SRC := $(PROJECT_DIR)/src/platform/#{name}_platform_bridge.m
+OBJC_FLAGS := -fno-objc-arc -mmacosx-version-min=$(MACOS_MIN)
 
-# crystal-audio native extensions
+# AssetPipelineSwiftKit: the SwiftUI facades the AppKit renderer draws with.
+# swiftc compiles them straight from the pinned asset_pipeline checkout, so
+# the build fetches no Swift packages. The recipe lists the sources when it
+# runs, after setup has installed them.
+SWIFTKIT_SRC_DIR := $(PROJECT_DIR)/lib/asset_pipeline/swift/AssetPipelineSwiftKit/Sources/AssetPipelineSwiftKit
+SWIFTKIT_SRCS = $(shell find $(SWIFTKIT_SRC_DIR) -name '*.swift' 2>/dev/null)
+SWIFTKIT_LIB := $(BUILD_DIR)/libAssetPipelineSwiftKit.a
+# SwiftKit builds for its own floor, 13.0, which links into any newer app.
+SWIFTKIT_MACOS_MIN := 13.0
+SWIFTC = $(shell xcrun --find swiftc 2>/dev/null)
+SWIFT_TOOLCHAIN_LIB = $(dir $(SWIFTC))../lib/swift/macosx
+
+# crystal-audio native extensions (the objects its `make ext` builds in its
+# own ext/ directory)
 CA_EXT_DIR := $(PROJECT_DIR)/lib/crystal-audio/ext
-CA_EXT_OBJS := $(wildcard $(CA_EXT_DIR)/*.o)
-ifeq ($(CA_EXT_OBJS),)
-CA_EXT_OBJS := $(CA_EXT_DIR)/block_bridge.o $(CA_EXT_DIR)/objc_helpers.o $(CA_EXT_DIR)/audio_write_helper.o
-endif
+CA_EXT_OBJS := $(CA_EXT_DIR)/block_bridge.o $(CA_EXT_DIR)/objc_helpers.o \\
+	$(CA_EXT_DIR)/system_audio_tap.o $(CA_EXT_DIR)/appkit_helpers.o \\
+	$(CA_EXT_DIR)/audio_write_helper.o
 
-# Framework flags for macOS
-# IMPORTANT: These frameworks are required for Asset Pipeline + crystal-audio
-MACOS_FRAMEWORKS := -framework AppKit -framework Foundation \\
-	-framework AVFoundation -framework AudioToolbox -framework CoreAudio \\
-	-framework CoreFoundation -framework CoreMedia \\
-	-lobjc
+# Every framework the app links on macOS:
+#   asset_pipeline's Apple bridge: AppKit, Foundation, QuartzCore, UserNotifications,
+#     WebKit, MapKit, CoreLocation, AVKit, AVFoundation, CoreGraphics
+#   AssetPipelineSwiftKit: SwiftUI, Combine
+#   crystal-audio: AVFoundation, AudioToolbox, CoreAudio, CoreFoundation,
+#     CoreMedia, ScreenCaptureKit
+MACOS_FRAMEWORKS := #{MACOS_FRAMEWORKS.map { |framework| "-framework #{framework}" }.join(" ")}
 
-# Full link flags for macOS
-MACOS_LINK_FLAGS := $(AP_BRIDGE) $(APP_BRIDGE) $(CA_EXT_OBJS) $(MACOS_FRAMEWORKS)
+# The Swift runtime the SwiftKit archive needs (the OS copy, plus the
+# toolchain's back-deployment libraries).
+SWIFT_LINK_FLAGS = -L/usr/lib/swift -L$(SWIFT_TOOLCHAIN_LIB) -Wl,-rpath,/usr/lib/swift
 
-.PHONY: all setup macos macos-release ext ext-app ext-ap ext-audio run clean spec
+# Everything the app links on macOS besides its Crystal code. `make ext` writes
+# it to LINK_FLAGS_FILE, and the @[Link] annotation on LibMacOSAppHost
+# (src/platform/macos_app_host.cr) reads that file when the app links. Keep it
+# out of --link-flags: the compiler passes those to every macro program it
+# builds, such as the ECR helper, which cannot link the app's bridges.
+LINK_FLAGS_FILE := $(BUILD_DIR)/link_flags
+MACOS_LINK_FLAGS = $(AP_BRIDGE) $(APP_BRIDGE) $(CA_EXT_OBJS) \\
+	-Wl,-force_load,$(SWIFTKIT_LIB) $(MACOS_FRAMEWORKS) $(SWIFT_LINK_FLAGS)
+
+.PHONY: all setup verify-lock check-setup macos macos-release ext ext-app ext-ap ext-swiftkit ext-audio link-flags run clean spec
 
 all: macos
 
 # --- First-time setup ---
 
-setup:
-	shards-alpha install || shards install || true
+# Checks that shard.lock still pins the Amber, Grant and asset_pipeline
+# releases, and crystal-mysql and Beryl whenever it carries them, then
+# installs exactly what it records (Minecart checks each checksum). Any
+# mismatch stops before anything is fetched. Minecart refuses a lib/ that holds
+# anything else, so what an earlier setup and build added goes first.
+setup: verify-lock
+	@rm -f lib/crystal_audio $(CA_EXT_DIR)/*.o
+	$(SHARDS) install --frozen
 	@# crystal-audio shard name has a hyphen but source uses underscore
 	@# Crystal's require resolution needs the underscore directory
-	@if [ ! -e lib/crystal_audio ]; then \\
-		ln -sf crystal-audio lib/crystal_audio; \\
-		echo "Created lib/crystal_audio symlink"; \\
-	fi
+	ln -s crystal-audio lib/crystal_audio
+
+verify-lock:
+#{lock_verification_recipe}
+	@echo "shard.lock records the pinned Amber, Grant, asset_pipeline, Beryl and Mica releases (and crystal-mysql when it carries it)"
+
+# Every build starts here: the lock must pass, the shards must be installed,
+# and swiftc must be on hand.
+check-setup: verify-lock
+	@test -d lib/asset_pipeline || { echo "lib/asset_pipeline is missing: run make setup"; exit 1; }
+	@test -n "$(SWIFTC)" || { echo "swiftc not found: install the command-line tools with xcode-select --install"; exit 1; }
 
 # --- Build targets ---
 
 # CRITICAL: -Dmacos flag is REQUIRED. Asset Pipeline gates AppKit renderer on it.
 # Do NOT rely on auto-detection — Crystal does not auto-set platform flags.
-macos: ext
-	$(CRYSTAL) build src/#{name}.cr -o $(BIN) -Dmacos \\
-		--link-flags="$(MACOS_LINK_FLAGS)"
+macos: ext | bin
+	MACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN) $(CRYSTAL) build src/#{name}.cr -o $(BIN) -Dmacos
 
-macos-release: ext
-	$(CRYSTAL) build src/#{name}.cr -o $(BIN) -Dmacos --release \\
-		--link-flags="$(MACOS_LINK_FLAGS)"
+macos-release: ext | bin
+	MACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN) $(CRYSTAL) build src/#{name}.cr -o $(BIN) -Dmacos --release
+
+# Git ignores bin/, so a fresh clone has none, and the compiler does not create it.
+bin:
+	mkdir -p bin
 
 # --- Native extensions ---
 
-ext: ext-ap ext-app ext-audio
+ext: check-setup ext-ap ext-app ext-swiftkit ext-audio link-flags
 
-# Asset Pipeline ObjC bridge (cross-platform UI rendering)
-# IMPORTANT: -fno-objc-arc is REQUIRED — the bridge manages its own memory
+link-flags: | $(OBJ_DIR)
+	@echo '$(MACOS_LINK_FLAGS)' > $(LINK_FLAGS_FILE)
+
+$(OBJ_DIR):
+	mkdir -p $(OBJ_DIR)
+
+# Asset Pipeline ObjC bridges (cross-platform UI rendering)
 ext-ap: $(AP_BRIDGE)
-$(AP_BRIDGE): $(AP_BRIDGE_SRC)
-	clang -c $(AP_BRIDGE_SRC) -o $(AP_BRIDGE) -fno-objc-arc
+$(AP_BRIDGE): $(AP_BRIDGE_BUILD) $(wildcard $(AP_NATIVE_DIR)/*.m $(AP_NATIVE_DIR)/*.h)
+	/usr/bin/ruby $(AP_BRIDGE_BUILD) --platform macos --minimum-os $(MACOS_MIN) --output $(AP_BRIDGE_DIR) > /dev/null
 
-# Application platform bridge
+# Application platform bridge (GCD helpers and the macOS app host)
 ext-app: $(APP_BRIDGE)
-$(APP_BRIDGE): $(APP_BRIDGE_SRC)
-	clang -c $(APP_BRIDGE_SRC) -o $(APP_BRIDGE) -fno-objc-arc
+$(APP_BRIDGE): $(APP_BRIDGE_SRC) | $(OBJ_DIR)
+	clang -c $< -o $@ $(OBJC_FLAGS)
+
+ext-swiftkit: $(SWIFTKIT_LIB)
+$(SWIFTKIT_LIB): $(SWIFTKIT_SRCS) | $(OBJ_DIR)
+	xcrun swiftc -target arm64-apple-macosx$(SWIFTKIT_MACOS_MIN) -swift-version 5 -parse-as-library \\
+		-emit-library -static -O -module-name AssetPipelineSwiftKit \\
+		-o $@ $(SWIFTKIT_SRCS)
 
 # crystal-audio extensions (recording, playback)
 ext-audio:
-	@if [ -d "$(CA_EXT_DIR)" ]; then \\
-		cd lib/crystal-audio && make ext 2>/dev/null || true; \\
-	fi
+	$(MAKE) -C lib/crystal-audio ext
 
 # --- Run ---
 
@@ -292,17 +434,54 @@ run: macos
 # --- Tests ---
 
 spec:
-	crystal-alpha spec spec/ -Dmacos
+	$(CRYSTAL) spec spec/ -Dmacos
 
 # --- Clean ---
 
+# crystal-audio builds its objects in its own ext/ directory; its own
+# `make clean` removes the same files.
 clean:
-	rm -f $(BIN) $(APP_BRIDGE) $(AP_BRIDGE)
+	rm -f $(BIN)
+	rm -rf $(BUILD_DIR)
 	rm -f $(CA_EXT_DIR)/*.o
 	rm -rf mobile/ios/build mobile/android/build
 MAKEFILE
 
-      File.write(File.join(path, "Makefile"), content)
+      write_generated_file(File.join(path, "Makefile"), content)
+    end
+
+    # Make recipe lines that fail unless shard.lock locks each pinned release
+    # it carries at that release's version, with its commit or bare, and with
+    # its recorded checksum (`sha256-v2:` from Minecart 2025.11.25.9 and
+    # newer, `git-tree:` before). Amber, Grant, asset_pipeline, Beryl and
+    # Mica are always checked. crystal-mysql is checked whenever shard.lock
+    # has an entry for it, so an app that drops the MySQL driver and runs
+    # `minecart update` (which removes the entry) still passes, and a lock
+    # that keeps it holds it to its pin however shard.yml spells the
+    # dependency.
+    private def lock_verification_recipe : String
+      String.build do |recipe|
+        AmberCLI::LIST_OF_PINNED_RELEASES.each do |release|
+          recipe << "\t@" << lock_entry_checks(release).join(" \\\n\t\t&& ") << "\n"
+        end
+        AmberCLI::LIST_OF_MYSQL_PINNED_RELEASES.each do |release|
+          recipe << "\t@if grep -qxF '  #{release.shard_name}:' shard.lock; then \\\n\t\t"
+          recipe << lock_entry_checks(release).join(" \\\n\t\t&& ") << "; \\\n\tfi\n"
+        end
+      end.chomp
+    end
+
+    # Shell commands that each fail with a message unless shard.lock locks
+    # `release` at its version, with its commit or bare, and records its
+    # checksum.
+    private def lock_entry_checks(release : AmberCLI::PinnedRelease) : Array(String)
+      entry = "grep -A3 -xF '  #{release.shard_name}:' shard.lock"
+      [
+        "{ #{entry} | grep -qxF -e '#{release.version_line_with_commit}' -e '#{release.version_line_without_commit}' " \
+        "|| { echo \"shard.lock does not lock #{release.display_name} at v#{release.version} (commit #{release.commit})\"; exit 1; }; }",
+        "{ #{entry} | grep -qxE '    checksum: (#{release.checksum}|git-tree:#{release.tree})' " \
+        "|| { echo \"shard.lock does not record the #{release.display_name} checksum #{release.checksum}\"; exit 1; }; }",
+      ]
     end
 
     private def create_claude_md
@@ -330,7 +509,9 @@ Amber V2 patterns, Asset Pipeline cross-platform UI, and crystal-audio.
 
 Use `crystal-alpha` (NOT `crystal`) for all builds. **CRITICAL:** You MUST pass platform flags:
 ```bash
-crystal-alpha build src/#{name}.cr -o bin/#{name} -Dmacos --link-flags="..."
+make ext   # bridges, SwiftKit and build/macos/link_flags
+mkdir -p bin
+crystal-alpha build src/#{name}.cr -o bin/#{name} -Dmacos
 ```
 Platform flags: `-Dmacos`, `-Dios`, `-Dandroid` (NOT auto-detected by Crystal).
 
@@ -353,9 +534,9 @@ Apple shell surfaces are declared in `config/native.yml`.
 ## Build (macOS Development)
 
 ```bash
-make setup    # First time: install shards + create symlinks
-make macos    # Build for macOS (compiles ObjC bridges + Crystal)
-make run      # Build and run
+make setup    # First time: install shards, verify shard.lock pins, create symlinks
+make macos    # Build bin/#{name} (ObjC bridges, SwiftKit, Crystal)
+make run      # Build and open the app window
 make spec     # Run Crystal specs
 ```
 
@@ -378,7 +559,7 @@ src/
 ├── models/           — Data models (Grant ORM + SQLite)
 ├── process_managers/ — All business logic (FSDD process managers)
 ├── ui/               — Views using Asset Pipeline UI components
-├── platform/         — Platform-specific ObjC bridge
+├── platform/         — ObjC platform bridge and the macOS app host
 └── events/           — Internal event bus
 ```
 
@@ -389,7 +570,7 @@ src/
 - **Android:** `cd mobile/android && ./build_crystal_lib.sh`
 CLAUDEMD
 
-      File.write(File.join(path, "CLAUDE.md"), content)
+      write_generated_file(File.join(path, "CLAUDE.md"), content)
     end
 
     private def create_main_file
@@ -398,40 +579,48 @@ CLAUDEMD
       content = <<-MAIN
 require "amber"
 require "asset_pipeline/ui"
+# Amber.settings for a native app (no HTTP server) live in config/application.cr.
+require "../config/application"
+# Glob requires load files in name order; the base controller loads first.
+require "./controllers/application_controller"
 require "./controllers/**"
 require "./models/**"
 require "./process_managers/**"
 require "./ui/**"
 require "./events/**"
 
-# Configure Amber WITHOUT HTTP server.
-# IMPORTANT: Use Amber.settings directly, NOT Amber::Server.configure.
-# Native apps use an event loop, not an HTTP server.
-Amber.settings.name = "#{pascal_name}"
+{% if flag?(:macos) %}
+  require "asset_pipeline/ui/renderers/appkit_renderer"
+  require "./platform/macos_app_host"
+{% end %}
 
-# Initialize and start the application
 module #{pascal_name}
-  def self.start
-    # Initialize process managers
-    main_pm = ProcessManagers::MainProcessManager.new
+  # Starts the app: the controller hears `app:launched`, the platform host
+  # opens the window and runs the native event loop until the window closes
+  # or the user quits, and the controller hears `app:will_terminate` once
+  # before the app exits (on logout or shutdown too).
+  # IMPORTANT: Never use Crystal `spawn` in NSApp; use GCD via the ObjC bridge.
+  def self.start : Int32
+    controller = MainController.new
+    controller.handle("app:launched")
+    run_platform_host(controller)
+  end
 
-    # Build the initial UI
-    main_view = UI::MainView.new
-    main_view.render
-
-    # Start the native event loop
-    # On macOS, this will be the NSApplication run loop
+  private def self.run_platform_host(controller : MainController) : Int32
     {% if flag?(:macos) %}
-      # macOS: NSApplication run loop is started by Asset Pipeline
-      # IMPORTANT: Never use Crystal `spawn` in NSApp — use GCD via ObjC bridge
+      will_terminate = -> { controller.handle("app:will_terminate") }
+      MacOSAppHost.run(Amber.settings.name, will_terminate: will_terminate) { UI::MainView.new.build }
+    {% else %}
+      controller.handle("app:will_terminate")
+      0
     {% end %}
   end
 end
 
-#{pascal_name}.start
+exit #{pascal_name}.start
 MAIN
 
-      File.write(File.join(path, "src/#{name}.cr"), content)
+      write_generated_file(File.join(path, "src/#{name}.cr"), content)
     end
 
     private def create_config_files
@@ -446,7 +635,7 @@ require "amber"
 Amber.settings.name = "#{pascal_name}"
 CONFIG
 
-      File.write(File.join(path, "config/application.cr"), content)
+      write_generated_file(File.join(path, "config/application.cr"), content)
     end
 
     private def create_application_controller
@@ -456,12 +645,12 @@ CONFIG
 # All business logic should be delegated to process managers.
 class ApplicationController
   # Override in subclasses to handle specific events
-  def handle(event : String, payload : Hash(String, String)? = nil)
+  def handle(event : String, payload : Hash(String, String)? = nil) : Nil
   end
 end
 CONTROLLER
 
-      File.write(File.join(path, "src/controllers/application_controller.cr"), content)
+      write_generated_file(File.join(path, "src/controllers/application_controller.cr"), content)
     end
 
     private def create_main_controller
@@ -477,7 +666,7 @@ class MainController < ApplicationController
   def initialize(@process_manager = ProcessManagers::MainProcessManager.new)
   end
 
-  def handle(event : String, payload : Hash(String, String)? = nil)
+  def handle(event : String, payload : Hash(String, String)? = nil) : Nil
     case event
     when "app:launched"
       @process_manager.on_app_launched
@@ -490,7 +679,7 @@ class MainController < ApplicationController
 end
 CONTROLLER
 
-      File.write(File.join(path, "src/controllers/main_controller.cr"), content)
+      write_generated_file(File.join(path, "src/controllers/main_controller.cr"), content)
     end
 
     private def create_main_process_manager
@@ -521,7 +710,7 @@ module ProcessManagers
 end
 PM
 
-      File.write(File.join(path, "src/process_managers/main_process_manager.cr"), content)
+      write_generated_file(File.join(path, "src/process_managers/main_process_manager.cr"), content)
     end
 
     private def create_event_bus
@@ -553,7 +742,7 @@ module Events
 end
 EVENTS
 
-      File.write(File.join(path, "src/events/event_bus.cr"), content)
+      write_generated_file(File.join(path, "src/events/event_bus.cr"), content)
     end
 
     private def create_main_view
@@ -562,29 +751,32 @@ EVENTS
       content = <<-VIEW
 require "asset_pipeline/ui"
 
-# Main view for #{pascal_name}.
-# Uses Asset Pipeline cross-platform UI components.
+# The first screen of #{pascal_name}, built from Asset Pipeline's cross-platform
+# views. The platform renderer turns this tree into native views:
+# AppKit on macOS, UIKit on iOS, Android Views on Android.
+# test_id convention (FSDD): {epic}.{story}-{element-name}
 # IMPORTANT: require "asset_pipeline/ui" NOT "ui"
 module UI
   class MainView
-    def render
-      # Asset Pipeline renders to the appropriate native backend:
-      # - macOS: AppKit (NSView hierarchy)
-      # - iOS: UIKit (UIView hierarchy)
-      # - Android: Android Views (ViewGroup hierarchy)
-      #
-      # Example view composition:
-      # root = ::UI::VStack.new
-      # root.children << ::UI::Label.new(text: "Welcome to #{pascal_name}")
-      # root.children << ::UI::Button.new(text: "Get Started", test_id: "1.1-get-started-button")
-      #
-      # test_id convention (FSDD): {epic}.{story}-{element-name}
+    def build : UI::View
+      welcome_label = UI::Label.new("Welcome to #{pascal_name}")
+      welcome_label.test_id = "1.1-welcome-label"
+
+      # Give UI::Button.new a block to handle the tap, and have the block
+      # delegate to a controller.
+      get_started_button = UI::Button.new("Get Started")
+      get_started_button.test_id = "1.1-get-started-button"
+
+      stack = UI::VStack.new(spacing: 12.0)
+      stack << welcome_label
+      stack << get_started_button
+      stack
     end
   end
 end
 VIEW
 
-      File.write(File.join(path, "src/ui/main_view.cr"), content)
+      write_generated_file(File.join(path, "src/ui/main_view.cr"), content)
     end
 
     private def create_platform_bridge
@@ -676,9 +868,335 @@ int platform_is_ios(void) {
 //     fun dispatch_to_main(callback : GCDCallback, context : Pointer(Void))
 //     fun show_native_alert(title : LibC::Char*, message : LibC::Char*)
 //   end
+
+// ============================================================================
+// Section 4: macOS App Host
+// ============================================================================
+// Opens the app's window. Crystal owns `main` and calls this once, on the
+// main thread, from `MacOSAppHost.run` (src/platform/macos_app_host.cr). The
+// host builds the application, its menus and the window, asks Crystal for the
+// root NSView, and runs the AppKit event loop.
+//
+// - Closing the window, Cmd-Q or Quit from the Dock stops the loop and
+//   returns to Crystal, which then runs the app's shutdown.
+// - SIGTERM (kill, a launchd stop), SIGINT and SIGHUP stop the loop the same way.
+// - A logout, restart or shutdown calls Crystal's system-quit callback, which
+//   runs the app's shutdown and ends the process through Crystal's `exit`
+//   (at_exit handlers, log flush), so the system quit goes ahead.
+//
+// Returns 0 after a normal close or quit, 1 when Crystal could not render the
+// root view, and 2 when called off the main thread.
+
+#if TARGET_OS_OSX
+#import <CoreServices/CoreServices.h>
+#import <objc/runtime.h>
+#include <signal.h>
+#include <string.h>
+
+typedef void *(*app_host_build_root_view_t)(void *context);
+typedef void (*app_host_system_quit_t)(void *context);
+
+static app_host_system_quit_t app_host_system_quit = NULL;
+static void *app_host_context = NULL;
+
+// Stops the run loop and posts an empty event so -[NSApplication run]
+// returns at once.
+static void app_host_stop(NSApplication *app) {
+    // A modal session (an alert's runModal) would only end the modal.
+    if ([app modalWindow]) [app abortModal];
+    [app stop:nil];
+    NSEvent *wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
+                                       location:NSZeroPoint
+                                  modifierFlags:0
+                                      timestamp:0
+                                   windowNumber:0
+                                        context:nil
+                                        subtype:0
+                                          data1:0
+                                          data2:0];
+    [app postEvent:wake atStart:NO];
+}
+
+// True when the quit comes from a logout, restart or shutdown.
+static BOOL app_host_is_system_quit(void) {
+    NSAppleEventDescriptor *event = [[NSAppleEventManager sharedAppleEventManager] currentAppleEvent];
+    NSAppleEventDescriptor *reason = [event attributeDescriptorForKeyword:kAEQuitReason];
+    switch ([reason enumCodeValue]) {
+        case kAELogOut:
+        case kAEReallyLogOut:
+        case kAEShowRestartDialog:
+        case kAERestart:
+        case kAEShowShutdownDialog:
+        case kAEShutDown:
+            return YES;
+        default:
+            return NO;
+    }
+}
+
+// applicationShouldTerminate: a system quit hands over to Crystal, which runs
+// the app's shutdown and exits (the callback does not return); any other quit
+// becomes a stop, so control returns to Crystal.
+static NSUInteger app_host_should_terminate(id self, SEL _cmd, NSApplication *app) {
+    (void)self; (void)_cmd;
+    if (app_host_is_system_quit() && app_host_system_quit) {
+        app_host_system_quit(app_host_context);
+        return NSTerminateNow;
+    }
+    app_host_stop(app);
+    return NSTerminateCancel;
+}
+
+// The application delegate, a class made at runtime. The caller owns the
+// returned object (+1) and releases it.
+static id app_host_new_delegate(void) {
+    Class delegate_class = objc_getClass("AppHostDelegate");
+    if (!delegate_class) {
+        delegate_class = objc_allocateClassPair([NSObject class], "AppHostDelegate", 0);
+        class_addMethod(delegate_class, @selector(applicationShouldTerminate:),
+                        (IMP)app_host_should_terminate, "Q@:@");
+        objc_registerClassPair(delegate_class);
+    }
+    return [[delegate_class alloc] init];
+}
+
+static NSMenu *app_host_submenu(NSMenu *main_menu, NSString *title) {
+    NSMenuItem *item = [[[NSMenuItem alloc] initWithTitle:title action:NULL keyEquivalent:@""] autorelease];
+    NSMenu *menu = [[[NSMenu alloc] initWithTitle:title] autorelease];
+    [item setSubmenu:menu];
+    [main_menu addItem:item];
+    return menu;
+}
+
+// The standard menus: the app menu (Hide, Quit), Edit (so text fields get
+// undo, cut, copy, paste and select all), and Window (Minimize, Close).
+static NSMenu *app_host_main_menu(NSString *title) {
+    NSMenu *main_menu = [[[NSMenu alloc] initWithTitle:@""] autorelease];
+
+    NSMenu *app_menu = app_host_submenu(main_menu, title);
+    [app_menu addItemWithTitle:[@"Hide " stringByAppendingString:title] action:@selector(hide:) keyEquivalent:@"h"];
+    [app_menu addItem:[NSMenuItem separatorItem]];
+    [app_menu addItemWithTitle:[@"Quit " stringByAppendingString:title] action:@selector(terminate:) keyEquivalent:@"q"];
+
+    NSMenu *edit_menu = app_host_submenu(main_menu, @"Edit");
+    [edit_menu addItemWithTitle:@"Undo" action:@selector(undo:) keyEquivalent:@"z"];
+    [edit_menu addItemWithTitle:@"Redo" action:@selector(redo:) keyEquivalent:@"Z"];
+    [edit_menu addItem:[NSMenuItem separatorItem]];
+    [edit_menu addItemWithTitle:@"Cut" action:@selector(cut:) keyEquivalent:@"x"];
+    [edit_menu addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
+    [edit_menu addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
+    [edit_menu addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
+
+    NSMenu *window_menu = app_host_submenu(main_menu, @"Window");
+    [window_menu addItemWithTitle:@"Minimize" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
+    [window_menu addItemWithTitle:@"Close" action:@selector(performClose:) keyEquivalent:@"w"];
+    return main_menu;
+}
+
+int app_host_run_macos(const char *title, app_host_build_root_view_t build_root_view,
+                       app_host_system_quit_t system_quit, void *context) {
+    if (![NSThread isMainThread]) return 2;
+
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    NSString *window_title = [NSString stringWithUTF8String:title] ?: @"App";
+    app_host_system_quit = system_quit;
+    app_host_context = context;
+
+    NSApplication *app = [NSApplication sharedApplication];
+    id delegate = app_host_new_delegate();
+    [app setDelegate:delegate];
+    [app setActivationPolicy:NSApplicationActivationPolicyRegular];
+    [app setMainMenu:app_host_main_menu(window_title)];
+
+    NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                              NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
+    NSRect frame = NSMakeRect(0, 0, 480, 320);
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:frame
+                                                   styleMask:style
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    [window setReleasedWhenClosed:NO];
+    [window setTitle:window_title];
+
+    NSView *content = [[[NSView alloc] initWithFrame:frame] autorelease];
+    [window setContentView:content];
+
+    int exit_code = 0;
+    NSView *root = (NSView *)build_root_view(context);
+    if (root) {
+        [root setTranslatesAutoresizingMaskIntoConstraints:NO];
+        [content addSubview:root];
+        [NSLayoutConstraint activateConstraints:@[
+            [root.centerXAnchor constraintEqualToAnchor:content.centerXAnchor],
+            [root.centerYAnchor constraintEqualToAnchor:content.centerYAnchor],
+            [root.widthAnchor constraintLessThanOrEqualToAnchor:content.widthAnchor constant:-40],
+        ]];
+
+        id close_observer = [[NSNotificationCenter defaultCenter]
+            addObserverForName:NSWindowWillCloseNotification
+                        object:window
+                         queue:nil
+                    usingBlock:^(NSNotification *note) {
+                        (void)note;
+                        app_host_stop(app);
+                    }];
+
+        // SIGTERM, SIGINT and SIGHUP stop the loop on the main queue instead
+        // of killing the process, so Crystal still runs the app's shutdown.
+        // The previous handlers come back once the loop has stopped.
+        int stop_signals[] = {SIGTERM, SIGINT, SIGHUP};
+        enum { stop_signal_count = 3 };
+        struct sigaction previous_actions[stop_signal_count];
+        dispatch_source_t signal_sources[stop_signal_count];
+        struct sigaction ignore_action;
+        memset(&ignore_action, 0, sizeof(ignore_action));
+        ignore_action.sa_handler = SIG_IGN;
+        for (int i = 0; i < stop_signal_count; i++) {
+            sigaction(stop_signals[i], &ignore_action, &previous_actions[i]);
+            signal_sources[i] = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, stop_signals[i], 0,
+                                                       dispatch_get_main_queue());
+            dispatch_source_set_event_handler(signal_sources[i], ^{
+                app_host_stop(app);
+            });
+            dispatch_resume(signal_sources[i]);
+        }
+
+        [window center];
+        [window makeKeyAndOrderFront:nil];
+        [app activateIgnoringOtherApps:YES];
+        [app run];
+
+        for (int i = 0; i < stop_signal_count; i++) {
+            dispatch_source_cancel(signal_sources[i]);
+            dispatch_release(signal_sources[i]);
+            sigaction(stop_signals[i], &previous_actions[i], NULL);
+        }
+        [[NSNotificationCenter defaultCenter] removeObserver:close_observer];
+        [window orderOut:nil];
+    } else {
+        exit_code = 1;
+    }
+
+    [window release];
+    [app setDelegate:nil];
+    [delegate release];
+    app_host_system_quit = NULL;
+    app_host_context = NULL;
+    [pool drain];
+    return exit_code;
+}
+#endif
 OBJC
 
-      File.write(File.join(path, "src/platform/#{name}_platform_bridge.m"), content)
+      write_generated_file(File.join(path, "src/platform/#{name}_platform_bridge.m"), content)
+    end
+
+    private def create_macos_app_host
+      content = <<-HOST
+# Opens the macOS window and hands it the root view the app builds.
+#
+# `app_host_run_macos` lives in `src/platform/#{name}_platform_bridge.m`: it
+# creates the NSApplication, its menus and the window on the main thread,
+# calls back into Crystal once for the root NSView, and runs the AppKit event
+# loop until the window closes or the user quits.
+#
+# The annotation links the bridges, SwiftKit and frameworks that `make ext`
+# lists in build/macos/link_flags.
+@[Link(ldflags: "`cat \#{__DIR__}/../../build/macos/link_flags`")]
+lib LibMacOSAppHost
+  alias BuildRootView = Void* -> Void*
+  alias SystemQuit = Void* -> Void
+
+  fun app_host_run_macos(title : LibC::Char*, build_root_view : BuildRootView,
+                         system_quit : SystemQuit, context : Void*) : LibC::Int
+end
+
+class MacOSAppHost
+  Log = ::Log.for(self)
+
+  # Exit code the native host returns when called off the main thread.
+  NOT_ON_MAIN_THREAD = 2
+
+  # The host whose window is open. This class variable is the garbage
+  # collector's root for the boxed context the native side calls back with,
+  # and for the renderer and views AppKit shows. Only the main thread touches it.
+  @@running_host : MacOSAppHost? = nil
+
+  # Opens a window titled `title`, shows the view the block builds, and
+  # returns the host's exit code once the event loop stops: 0 after a normal
+  # close or quit, 1 when the root view could not be rendered, 2 when called
+  # off the main thread. `will_terminate` runs exactly once before the app
+  # quits: after a close, Cmd-Q, a Dock quit or SIGTERM, before `run`
+  # returns; on logout, restart or shutdown, just before the process exits
+  # through `exit`, which runs at_exit handlers and flushes the log.
+  #
+  # ```
+  # MacOSAppHost.run("My App", will_terminate: -> { save_state }) { UI::MainView.new.build }
+  # ```
+  def self.run(title : String, will_terminate : -> Nil, &build_view : -> UI::View) : Int32
+    host = new(build_view, will_terminate)
+    @@running_host = host
+    exit_code = LibMacOSAppHost.app_host_run_macos(
+      title,
+      ->(context : Void*) { Box(MacOSAppHost).unbox(context).render_root_view },
+      ->(context : Void*) { Box(MacOSAppHost).unbox(context).finish_for_system_quit },
+      Box.box(host)
+    )
+    Log.error { "MacOSAppHost.run must be called on the main thread" } if exit_code == NOT_ON_MAIN_THREAD
+    host.finish
+    exit_code
+  ensure
+    @@running_host = nil
+  end
+
+  @renderer : UI::AppKit::Renderer? = nil
+  @root_view : UI::NativeView? = nil
+  @finished = false
+
+  def initialize(@build_view : -> UI::View, @will_terminate : -> Nil)
+  end
+
+  # :nodoc:
+  # Called once by the native host after it creates the window. An exception
+  # must not unwind through the Objective-C frames, so a failure is logged and
+  # reported as a null view, which makes `run` return 1.
+  def render_root_view : Void*
+    renderer = UI::AppKit::Renderer.new
+    # The root view goes into this live window: a view with no background stays
+    # clear, so dark mode shows the window's own background.
+    renderer.renders_for_a_live_window = true
+    root_view = renderer.render(@build_view.call)
+    @renderer = renderer
+    @root_view = root_view
+    root_view.handle.ptr!
+  rescue error
+    Log.error(exception: error) { "Could not render the root view" }
+    Pointer(Void).null
+  end
+
+  # :nodoc:
+  # Called by the native host on a logout, restart or shutdown: runs the
+  # app's shutdown, then ends the process through Crystal's `exit` so at_exit
+  # handlers run and the log is flushed. It does not return.
+  def finish_for_system_quit : Nil
+    finish
+    exit 0
+  end
+
+  # :nodoc:
+  # Runs the app's `will_terminate` callback the first time it is called.
+  # Exceptions are logged here for the same reason as in `render_root_view`.
+  def finish : Nil
+    return if @finished
+    @finished = true
+    @will_terminate.call
+  rescue error
+    Log.error(exception: error) { "The app's will_terminate callback failed" }
+  end
+end
+HOST
+
+      write_generated_file(File.join(path, "src/platform/macos_app_host.cr"), content)
     end
 
     private def create_spec_helper
@@ -692,7 +1210,7 @@ require "../src/events/**"
 # via L2 (UI tests) and L3 (E2E scripts) instead.
 SPEC
 
-      File.write(File.join(path, "spec/spec_helper.cr"), content)
+      write_generated_file(File.join(path, "spec/spec_helper.cr"), content)
     end
 
     private def create_process_manager_spec
@@ -745,7 +1263,7 @@ describe Events::EventBus do
 end
 SPEC
 
-      File.write(File.join(path, "spec/macos/process_manager_spec.cr"), content)
+      write_generated_file(File.join(path, "spec/macos/process_manager_spec.cr"), content)
     end
 
     private def create_mobile_shared_bridge
@@ -797,7 +1315,7 @@ module #{pascal_name}::MobileBridge
 end
 BRIDGE
 
-      File.write(File.join(path, "mobile/shared/bridge.cr"), content)
+      write_generated_file(File.join(path, "mobile/shared/bridge.cr"), content)
     end
 
     private def create_mobile_shared_spec
@@ -866,7 +1384,7 @@ describe #{pascal_name}::MobileBridge::Bridge do
 end
 SPEC
 
-      File.write(File.join(path, "mobile/shared/spec/bridge_spec.cr"), content)
+      write_generated_file(File.join(path, "mobile/shared/spec/bridge_spec.cr"), content)
     end
 
     private def create_ios_build_script
@@ -883,7 +1401,7 @@ SPEC
 # Prerequisites
 # -------------
 #   - crystal-alpha installed
-#   - Xcode with iOS SDK: xcode-select --install
+#   - Full Xcode with the iOS SDK (the command-line tools have no iOS SDK)
 #
 # Usage
 # -----
@@ -891,7 +1409,8 @@ SPEC
 #
 # Key learnings from Scribe:
 #   - MUST use ld -r -unexported_symbol _main on Crystal .o to avoid _main clash with Swift @main
-#   - BoehmGC (libgc.a) must be compiled targeting the iOS simulator SDK
+#   - BoehmGC (libgc.a) must be compiled for the target iOS SDK, with
+#     threads on: Crystal calls GC_pthread_create and GC_pthread_detach
 #   - ext files needed: block_bridge.c, objc_helpers.c, trace_helper.c, audio_write_helper.c
 
 set -euo pipefail
@@ -911,7 +1430,10 @@ OUTPUT_LIB="$BUILD_DIR/lib#{name}.a"
 GC_OUTPUT_LIB="$BUILD_DIR/libgc.a"
 BRIDGE_SRC="$MOBILE_DIR/shared/bridge.cr"
 BRIDGE_BASE="$BUILD_DIR/bridge"
-GC_VERSION="8.2.12"
+GC_VERSION="#{AmberCLI::BoehmGcRelease::VERSION}"
+# sha256 of the release tarball (the one Homebrew's bdw-gc formula verifies).
+# A download that hashes differently is deleted and the build stops.
+GC_ARCHIVE_SHA256="#{AmberCLI::BoehmGcRelease::SHA256}"
 GC_ARCHIVE_URL="https://github.com/bdwgc/bdwgc/releases/download/v${GC_VERSION}/gc-${GC_VERSION}.tar.gz"
 GC_ROOT="$BUILD_DIR/bdwgc-${BUILD_TARGET}"
 GC_ARCHIVE="$GC_ROOT/gc-${GC_VERSION}.tar.gz"
@@ -984,16 +1506,26 @@ prepare_boehm_gc() {
     mkdir -p "$GC_ROOT" "$GC_SOURCE_ROOT"
 
     if [[ ! -f "$GC_ARCHIVE" ]]; then
-        curl -L "$GC_ARCHIVE_URL" -o "$GC_ARCHIVE"
+        curl -fsSL "$GC_ARCHIVE_URL" -o "$GC_ARCHIVE.part"
+        mv "$GC_ARCHIVE.part" "$GC_ARCHIVE"
     fi
 
-    if [[ ! -d "$GC_SOURCE_DIR" ]]; then
-        tar -xzf "$GC_ARCHIVE" -C "$GC_SOURCE_ROOT"
+    local actual_sha256
+    actual_sha256="$(shasum -a 256 "$GC_ARCHIVE" | cut -d " " -f 1)"
+    if [[ "$actual_sha256" != "$GC_ARCHIVE_SHA256" ]]; then
+        rm -f "$GC_ARCHIVE"
+        fail "Boehm GC $GC_VERSION archive sha256 is $actual_sha256, expected $GC_ARCHIVE_SHA256"
     fi
+    ok "Boehm GC archive sha256 verified"
+
+    # Extract fresh from the verified archive every time, so no older,
+    # unverified source tree is ever built.
+    rm -rf "$GC_SOURCE_DIR" "$GC_BUILD_DIR"
+    tar -xzf "$GC_ARCHIVE" -C "$GC_SOURCE_ROOT"
 
     cmake -S "$GC_SOURCE_DIR" -B "$GC_BUILD_DIR" \\
         -DBUILD_SHARED_LIBS=OFF \\
-        -Denable_threads=OFF \\
+        -Denable_threads=ON \\
         -DCMAKE_SYSTEM_NAME=iOS \\
         -DCMAKE_OSX_SYSROOT="$SDK_NAME" \\
         -DCMAKE_OSX_ARCHITECTURES=arm64 \\
@@ -1001,6 +1533,10 @@ prepare_boehm_gc() {
 
     cmake --build "$GC_BUILD_DIR" --target gc -j"$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
     cp "$GC_BUILD_DIR/libgc.a" "$GC_OUTPUT_LIB"
+    local gc_symbols
+    gc_symbols="$(nm -g "$GC_OUTPUT_LIB")"
+    [[ "$gc_symbols" == *" T _GC_pthread_create"* ]] \\
+        || fail "libgc.a was built without threads (no GC_pthread_create)"
     ok "Boehm GC ready: $GC_OUTPUT_LIB"
 }
 
@@ -1073,17 +1609,17 @@ done
 ar rcs "$OUTPUT_LIB" $OBJ_FILES
 ok "Static library created: $OUTPUT_LIB"
 
-info "Done! Link with: -L$BUILD_DIR -l#{name}"
+info "Done! Link with: -L$BUILD_DIR -l#{name} -lgc"
 BASH
 
       script_path = File.join(path, "mobile/ios/build_crystal_lib.sh")
-      File.write(script_path, content)
+      write_generated_file(script_path, content)
       File.chmod(script_path, 0o755)
     end
 
     private def create_ios_project_yml(manifest : AmberCLI::Native::CapabilityManifest)
       generator = AmberCLI::Native::AppleShellGenerator.new(manifest, name)
-      File.write(File.join(path, "mobile/ios/project.yml"), generator.ios_project_yml)
+      write_generated_file(File.join(path, "mobile/ios/project.yml"), generator.ios_project_yml)
     end
 
     private def create_apple_shell_files(manifest : AmberCLI::Native::CapabilityManifest)
@@ -1131,7 +1667,7 @@ final class #{pascal_name}UITests: XCTestCase {
 }
 SWIFT
 
-      File.write(File.join(path, "mobile/ios/UITests/UITests.swift"), content)
+      write_generated_file(File.join(path, "mobile/ios/UITests/UITests.swift"), content)
     end
 
     private def create_ios_e2e_script
@@ -1197,7 +1733,7 @@ echo "===================="
 BASH
 
       script_path = File.join(path, "mobile/ios/test_ios.sh")
-      File.write(script_path, content)
+      write_generated_file(script_path, content)
       File.chmod(script_path, 0o755)
     end
 
@@ -1341,7 +1877,7 @@ info "Done!"
 BASH
 
       script_path = File.join(path, "mobile/android/build_crystal_lib.sh")
-      File.write(script_path, content)
+      write_generated_file(script_path, content)
       File.chmod(script_path, 0o755)
     end
 
@@ -1413,7 +1949,7 @@ dependencies {
 }
 GRADLE
 
-      File.write(File.join(path, "mobile/android/build.gradle.kts"), content)
+      write_generated_file(File.join(path, "mobile/android/build.gradle.kts"), content)
     end
 
     private def create_android_ui_tests
@@ -1458,7 +1994,7 @@ class #{pascal_name}UITests {
 }
 KOTLIN
 
-      File.write(File.join(path, "mobile/android/app/src/androidTest/java/com/#{name}/app/#{pascal_name}UITests.kt"), content)
+      write_generated_file(File.join(path, "mobile/android/app/src/androidTest/java/com/#{name}/app/#{pascal_name}UITests.kt"), content)
     end
 
     private def create_android_e2e_script
@@ -1529,7 +2065,7 @@ echo "===================="
 BASH
 
       script_path = File.join(path, "mobile/android/test_android.sh")
-      File.write(script_path, content)
+      write_generated_file(script_path, content)
       File.chmod(script_path, 0o755)
     end
 
@@ -1541,7 +2077,7 @@ BASH
 sdk.dir=/opt/homebrew/share/android-commandlinetools
 PROPS
 
-      File.write(File.join(path, "mobile/android/local.properties"), content)
+      write_generated_file(File.join(path, "mobile/android/local.properties"), content)
     end
 
     private def create_macos_ui_test_script
@@ -1588,7 +2124,7 @@ echo "===================="
 BASH
 
       script_path = File.join(path, "test/macos/test_macos_ui.sh")
-      File.write(script_path, content)
+      write_generated_file(script_path, content)
       File.chmod(script_path, 0o755)
     end
 
@@ -1656,7 +2192,7 @@ echo "===================="
 BASH
 
       script_path = File.join(path, "test/macos/test_macos_e2e.sh")
-      File.write(script_path, content)
+      write_generated_file(script_path, content)
       File.chmod(script_path, 0o755)
     end
 
@@ -1742,7 +2278,7 @@ echo "============================================"
 BASH
 
       script_path = File.join(path, "mobile/run_all_tests.sh")
-      File.write(script_path, content)
+      write_generated_file(script_path, content)
       File.chmod(script_path, 0o755)
     end
 
@@ -1773,7 +2309,7 @@ This project follows Feature Story Driven Development (FSDD) v1.2.0.
 - U-shaped flow: analyst -> architect -> developer -> implementer
 INDEX
 
-      File.write(File.join(path, "docs/fsdd/_index.md"), index_content)
+      write_generated_file(File.join(path, "docs/fsdd/_index.md"), index_content)
 
       # Testing architecture
       testing_content = <<-TESTING
@@ -1810,7 +2346,7 @@ INDEX
 | Android | `contentDescription` / `testTag` | Asset Pipeline `test_id` |
 TESTING
 
-      File.write(File.join(path, "docs/fsdd/testing/TESTING_ARCHITECTURE.md"), testing_content)
+      write_generated_file(File.join(path, "docs/fsdd/testing/TESTING_ARCHITECTURE.md"), testing_content)
 
       # Keep files for empty directories
       ["feature-stories", "conventions", "knowledge-gaps", "process-managers"].each do |dir|
@@ -1828,6 +2364,12 @@ TESTING
         keep_file = File.join(path, dir, ".keep")
         File.write(keep_file, "") unless File.exists?(keep_file)
       end
+    end
+
+    # Writes a generated file so it ends with exactly one newline, the way
+    # `crystal-alpha tool format` and POSIX tools expect.
+    private def write_generated_file(file_path : String, content : String) : Nil
+      File.write(file_path, content.ends_with?('\n') ? content : "#{content}\n")
     end
 
     private def pascal_case(s : String) : String

@@ -1,6 +1,9 @@
+require "yaml"
 require "../core/base_command"
 require "../helpers/process_runner"
+require "../helpers/resolve_crystal_compiler_command"
 require "../helpers/sentry"
+require "../static_assets"
 
 # The `watch` command starts a development server that automatically reloads
 # your application when source files change.
@@ -106,38 +109,52 @@ module AmberCLI::Commands
       end
     end
 
-    private def get_app_name
-      if File.exists?(".amber.yml")
-        content = File.read(".amber.yml")
-        if match = content.match(/app:\s*(.+)/)
-          return match[1].strip
-        end
+    # The keys of `.amber.yml` (`app`) and `shard.yml` (`name`) that name the app.
+    # :nodoc:
+    struct ProjectFile
+      include YAML::Serializable
+
+      getter app : String?
+      getter name : String?
+    end
+
+    private def read_project_file(path : String) : ProjectFile?
+      return nil unless File.exists?(path)
+
+      ProjectFile.from_yaml(File.read(path))
+    rescue ex : YAML::ParseException
+      warning "Could not read the app name from #{path}: #{ex.message}"
+      nil
+    end
+
+    private def get_app_name : String
+      if app_name = read_project_file(".amber.yml").try(&.app).presence
+        return app_name
       end
 
-      if File.exists?("shard.yml")
-        content = File.read("shard.yml")
-        if match = content.match(/name:\s*(.+)/)
-          return match[1].strip
-        end
+      if shard_name = read_project_file("shard.yml").try(&.name).presence
+        return shard_name
       end
 
       File.basename(Dir.current)
     end
 
     private def get_default_build_command
-      "crystal build src/#{@name}.cr -o bin/#{@name}"
+      "#{Process.quote(Amber::CLI.crystal_compiler_command)} build #{Process.quote("src/#{@name}.cr")} -o #{Process.quote("bin/#{@name}")}"
     end
 
     private def get_default_run_command
-      "./bin/#{@name}"
+      Process.quote("./bin/#{@name}")
     end
 
     private def get_default_watch_files
       [
         "src/**/*.cr",
+        "src/**/*.ecr",
         "config/**/*.cr",
         "config/**/*.yml",
         "config/**/*.yaml",
+        "app/assets/**/*",
       ]
     end
 
@@ -147,6 +164,7 @@ module AmberCLI::Commands
         name:       #{@name}
         build:      #{@build_command}
         run:        #{@run_command}
+        assets:     amber assets build (runs in-process before application compile)
         files:      #{@watch_files.join(", ")}
       INFO
     end
@@ -159,6 +177,7 @@ module AmberCLI::Commands
 
       process_runner = Sentry::ProcessRunner.new(
         process_name: @name,
+        before_build: -> { build_static_assets },
         build_commands: build_commands,
         run_commands: run_commands,
         includes: includes,
@@ -166,9 +185,14 @@ module AmberCLI::Commands
       )
 
       info "Watching files: #{@watch_files.join(", ")}"
+      info "Asset step: amber assets build (before application compile)"
       info "Build command: #{@build_command}"
       info "Run command: #{@run_command}"
       info "Press Ctrl+C to stop"
+
+      # Git ignores bin/, so a fresh clone has none, and the compiler does not
+      # create it.
+      Dir.mkdir_p("bin")
 
       # Handle interrupt signal
       Signal::INT.trap do
@@ -177,6 +201,15 @@ module AmberCLI::Commands
       end
 
       process_runner.run
+    end
+
+    private def build_static_assets : Bool
+      manifest = AmberCLI::StaticAssets.build
+      info "Compiled #{manifest.assets.size} fingerprinted static assets"
+      true
+    rescue ex : AssetPipeline::StaticAssets::Error
+      error ex.message || "Static asset build failed"
+      false
     end
   end
 end

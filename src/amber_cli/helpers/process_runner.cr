@@ -7,16 +7,18 @@ module Sentry
 
     property processes = Hash(String, Array(Process)).new
     property process_name : String
-    FILE_TIMESTAMPS = Hash(String, Int64).new
+    getter? app_running : Bool = false
 
     def initialize(
       @process_name : String,
+      @before_build : Proc(Bool)? = nil,
       @build_commands = Hash(String, String).new,  # { "task1" => [ ... ], "task2" => [ ... ] }
       @run_commands = Hash(String, String).new,    # { "task1" => [ ... ], "task2" => [ ... ] }
       @includes = Hash(String, Array(String)).new, # { "task1" => [ ... ], "task2" => [ ... ] }
       @excludes = Hash(String, Array(String)).new, # { "task1" => [ ... ], "task2" => [ ... ] }
     )
-      @app_running = false
+      @file_timestamps = Hash(String, Int64).new
+      @file_tasks = Hash(String, Array(String)).new
     end
 
     def run
@@ -50,14 +52,26 @@ module Sentry
       end
 
       all_files.each do |file, tasks|
+        @file_tasks[file] = tasks
         timestamp = get_timestamp(file)
-        if FILE_TIMESTAMPS[file]? != timestamp
-          FILE_TIMESTAMPS[file] = timestamp
+        if @file_timestamps[file]? != timestamp
+          @file_timestamps[file] = timestamp
           unless no_actions
             log :scan, "File changed: #{file.colorize(:light_gray)} (will notify: #{tasks.join(", ")})"
             changed_files << file
           end
         end
+      end
+
+      deleted_files = @file_timestamps.keys.reject { |file| all_files.has_key?(file) }
+      deleted_files.each do |file|
+        tasks = @file_tasks.delete(file) || [] of String
+        @file_timestamps.delete(file)
+        next if no_actions
+
+        log :scan, "File removed: #{file.colorize(:light_gray)} (will notify: #{tasks.join(", ")})"
+        all_files[file] = tasks
+        changed_files << file
       end
 
       return if no_actions || changed_files.empty?
@@ -120,42 +134,56 @@ module Sentry
           if skip_build
             ok_to_run = true
           else
+            if before_build = @before_build
+              log :run, "Building static assets..."
+              unless before_build.call
+                log :run, "Static asset build failed; application compile skipped.", :red
+                exit_on_failure unless @app_running
+                return
+              end
+            end
+
             log :run, "Building..."
             time = Time.instant
-            build_result = Amber::CLI::Helpers.run(build_command_run)
-            exit 1 unless build_result.is_a? Process::Status
+            build_result = Amber::CLI::Helpers.run(build_command_run, wait: true, shell: true)
+            exit_on_failure unless build_result.is_a? Process::Status
             if build_result.success?
               log :run, "Compiled in #{(Time.instant - time)}"
               stop_processes("run") if @app_running
               ok_to_run = true
             elsif !@app_running # first run
               log :run, "Compile time errors detected, exiting...", :red
-              exit 1
+              exit_on_failure
             end
           end
 
           if ok_to_run
-            start_process(run_command_run)
-            @app_running = true
+            @app_running = start_process(run_command_run)
           end
         else
           log :run, "Build or run commands missing for run task, exiting...", :red
-          exit 1
+          exit_on_failure
         end
       end
 
       run_commands(skip_build, task_to_start)
     end
 
-    private def start_process(run_command_run)
-      process = Amber::CLI::Helpers.run(run_command_run, wait: false, shell: false)
-      if process.is_a? Process
+    private def start_process(run_command_run) : Bool
+      process = Amber::CLI::Helpers.run(run_command_run, wait: false)
+      case process
+      when Process
         @processes["run"] ||= Array(Process).new
         @processes["run"] << process
-      elsif process.is_a? Exception
+        true
+      when Exception
         log :run, "Could not run (#{process.message}), exiting...", :red
         log :run, "Please check your watch config and try again.", :red
-        exit 1
+        exit_on_failure
+      else
+        log :run, "Run command is empty, exiting...", :red
+        log :run, "Please check your watch config and try again.", :red
+        exit_on_failure
       end
     end
 
@@ -166,12 +194,8 @@ module Sentry
 
         if (build_command = @build_commands[task]?) && !skip_build
           log task, "Building..."
-          build_result = Amber::CLI::Helpers.run(build_command)
-          next unless build_result.is_a? Process::Status
-
-          if build_result.success?
-            Amber::CLI::Helpers.run(build_command)
-          else
+          build_result = Amber::CLI::Helpers.run(build_command, wait: true, shell: true)
+          unless build_result.is_a?(Process::Status) && build_result.success?
             log task, "Build step failed."
             next # don't continue to run command step
           end
@@ -186,8 +210,12 @@ module Sentry
       end
     end
 
+    private def exit_on_failure : NoReturn
+      exit 1
+    end
+
     private def get_timestamp(file : String)
-      File.info(file).modification_time.to_unix
+      File.info(file).modification_time.to_unix_ms
     end
 
     private def project_name

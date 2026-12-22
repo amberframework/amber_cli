@@ -1,0 +1,31 @@
+name: sample_game_relay
+
+server:
+  host: 127.0.0.1
+  port: 4233
+  secret_key_base: "agentc-placeholder:spec-only-sample-game-relay-has-no-sessions"
+
+# The largest frame a phone may send: the smallest that carries a party_copy
+# (MessageKindSet#smallest_websocket_message_bytes: twice the party_copy limit
+# plus the envelope allowance at the default max_world_bytes), so no socket can make the relay
+# parse a bigger frame. Raise it with max_world_bytes; the relay refuses to
+# boot below it.
+params:
+  max_websocket_message_bytes: 61440
+
+static:
+  headers:
+    Cache-Control: "no-cache"
+
+logging:
+  severity: "warn"
+  colorize: false
+
+# Phones on one machine find each other through host candidates, so local
+# play needs no STUN or TURN.
+webrtc:
+  enabled: true
+  list_of_stun_urls: []
+  list_of_turn_urls: []
+  turn_shared_secret: ""
+  turn_credential_seconds: 21600

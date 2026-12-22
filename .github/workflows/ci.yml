@@ -2,43 +2,150 @@ name: CI
 
 on:
   push:
-    branches: [ main, master ]
+    # A push to main or master skips macOS; a tag or a release/** branch runs it all.
+    branches: [ main, master, 'release/**' ]
+    tags: [ '**' ]
   pull_request:
     branches: [ main, master ]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number > 0 && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.pull_request.number > 0 }}
+
+permissions:
+  contents: read
 
 jobs:
+  # macOS runs only at release time (tags, release/** branches, manual runs)
+  # until our own macOS test VMs take over; scripts/ci_macos_decision.sh decides.
+  macos-decision:
+    name: Decide whether macOS runs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the macOS decision
+        run: bash scripts/ci_macos_decision_test.sh
+      - name: Decide
+        id: decide
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        # Only `run` or `skip` is accepted; anything else fails this job, and a
+        # failed decision runs macOS only on a release event.
+        run: |
+          decision="$(bash scripts/ci_macos_decision.sh)"
+          case "$decision" in
+            run) echo run=true >> "$GITHUB_OUTPUT" ;;
+            skip) echo run=false >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::unexpected macOS decision: $decision"; exit 1 ;;
+          esac
+
+  # The one check to require for macOS: it passes when every macOS job passed
+  # or was skipped by the decision.
+  macos:
+    name: macOS
+    needs: [macos-decision, test-macos, platform-specific-macos, generated-app-linkage-macos, generated-game]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every macOS job passed or was skipped
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          for result in $RESULTS; do
+            case "$result" in success|skipped) ;; *) echo "a macOS job ended $result"; exit 1 ;; esac
+          done
+
+  version-references:
+    # Every place that shows the current version agrees with shard.yml
+    # (scripts/version_references.yml lists them).
+    name: Version references
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      with:
+        persist-credentials: false
+
+    - name: Test workflow concurrency
+      run: >-
+        docker run --rm --network none --volume "$PWD:/repo:ro" --workdir /repo
+        ruby:3.3.10-slim-bookworm@sha256:5e91410f3dd304de860361dbb7f1eb0347b9675dc4e21036c1d36a309da25b82
+        ruby scripts/ci_concurrency_test.rb
+    - name: Test release compiler defaults and overrides
+      run: >-
+        docker run --rm --network none --volume "$PWD:/repo:ro" --workdir /repo
+        ruby:3.3.10-bookworm@sha256:04f934033c01409e100cbb35ec701990d589b98a4f6dfefbf6e5f4c59af22842
+        ruby scripts/release_compiler_test.rb
+
+    - name: Check the version references
+      run: ruby scripts/version_references.rb check
+
+    - name: Test the check
+      run: ruby scripts/version_references_test.rb
+
+    - name: Check the pins amber new writes
+      run: ruby scripts/pinned_releases.rb check
+
+    - name: Test the pin check
+      run: ruby scripts/pinned_releases_test.rb
+
   test:
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # macos-latest runs in test-macos, gated by macos-decision.
+        os: [ubuntu-24.04]
         crystal: [latest]
 
     name: Test on ${{ matrix.os }} with Crystal ${{ matrix.crystal }}
-    
+
     steps:
     - name: Checkout code
-      uses: actions/checkout@v6
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+    - name: Refresh apt package index
+      # install-crystal runs apt-get install without an update, so a stale
+      # runner image index 404s on superseded packages.
+      if: runner.os == 'Linux'
+      run: sudo apt-get update
 
     - name: Install Crystal
-      uses: crystal-lang/install-crystal@v1
+      if: runner.os == 'Linux'
+      uses: crystal-lang/install-crystal@d8ef131ecec0352ce0e39b81b0a6d95def58fe2f # v1
       with:
         crystal: ${{ matrix.crystal }}
 
+    - name: Install Crystal with Homebrew
+      # Homebrew's Crystal brings llvm-config, which the API lookup specs need to
+      # build the standard library docs; the install-crystal macOS tarball has none.
+      if: runner.os == 'macOS'
+      run: brew install crystal
 
     - name: Cache shards
-      uses: actions/cache@v4
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
       with:
         path: |
           ~/.cache/shards
-          ./lib
         key: ${{ runner.os }}-shards-${{ hashFiles('shard.lock') }}
         restore-keys: |
           ${{ runner.os }}-shards-
 
+    - name: Build pinned Minecart
+      run: scripts/install_pinned_minecart.sh
+
     - name: Install dependencies
-      run: shards install
+      run: minecart install --frozen --skip-ai-docs
 
     - name: Check Amber V2 beta contract
       run: scripts/check_beta_contract.sh
@@ -51,7 +158,7 @@ jobs:
       continue-on-error: true
 
     - name: Compile CLI
-      run: crystal build src/amber_cli.cr --no-debug -o amber
+      run: crystal build src/amber_cli.cr -Dwithout_openssl --no-debug -o amber
 
     - name: Compile LSP
       run: crystal build src/amber_lsp.cr --no-debug -o amber-lsp
@@ -65,55 +172,229 @@ jobs:
       run: crystal spec
 
     - name: Build release binaries
-      if: matrix.os == 'ubuntu-latest'
+      if: matrix.os == 'ubuntu-24.04'
       run: |
-        crystal build src/amber_cli.cr --release --no-debug -o amber_cli
+        crystal build src/amber_cli.cr -Dwithout_openssl --release --no-debug -o amber_cli
         crystal build src/amber_lsp.cr --release --no-debug -o amber_lsp
 
     - name: Upload binary artifacts (Linux)
-      uses: actions/upload-artifact@v7
-      if: matrix.os == 'ubuntu-latest'
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+      if: matrix.os == 'ubuntu-24.04'
       with:
         name: amber-cli-linux
         path: |
           amber_cli
           amber_lsp
 
+  # The test job's macOS cell, split out so the Linux cell always runs.
+  test-macos:
+    runs-on: ${{ matrix.os }}
+    needs: macos-decision
+    if: ${{ !cancelled() && (needs.macos-decision.outputs.run == 'true' || needs.macos-decision.result != 'success' && (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') || startsWith(github.ref, 'refs/heads/release/'))) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest]
+        crystal: [latest]
+
+    name: Test on ${{ matrix.os }} with Crystal ${{ matrix.crystal }}
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+    - name: Install Crystal with Homebrew
+      # Homebrew's Crystal brings llvm-config, which the API lookup specs need to
+      # build the standard library docs; the install-crystal macOS tarball has none.
+      run: brew install crystal
+
+    - name: Cache shards
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: |
+          ~/.cache/shards
+        key: ${{ runner.os }}-shards-${{ hashFiles('shard.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-shards-
+
+    - name: Build pinned Minecart
+      run: scripts/install_pinned_minecart.sh
+
+    - name: Install dependencies
+      run: minecart install --frozen --skip-ai-docs
+
+    - name: Check Amber V2 beta contract
+      run: scripts/check_beta_contract.sh
+
+    - name: Check code formatting
+      run: crystal tool format --check src spec
+
+    - name: Run code climate checks
+      run: ./bin/ameba src/amber_cli/native src/amber_lsp
+      continue-on-error: true
+
+    - name: Compile CLI
+      run: crystal build src/amber_cli.cr -Dwithout_openssl --no-debug -o amber
+
+    - name: Compile LSP
+      run: crystal build src/amber_lsp.cr --no-debug -o amber-lsp
+
+    - name: Build LSP binary for integration specs
+      run: |
+        mkdir -p bin
+        crystal build src/amber_lsp.cr --no-debug -o bin/amber-lsp
+
+    - name: Run tests
+      run: crystal spec
+
+  # crystal-alpha's default Regex engine is Mica, which leaves out lookaround,
+  # backreferences, atomic groups and possessive quantifiers; a literal that
+  # uses one stops the build of every app that reaches it. This job checks
+  # every regex in the CLI's own source, and in the code `amber new` and
+  # every `amber generate` type write, against Mica's dialect. The checker
+  # comes from amberframework/mica at a pinned commit, verified by its Git
+  # tree (scripts/check_regex_on_mica.sh).
+  regex-on-mica:
+    runs-on: ubuntu-24.04
+    name: Every regex runs on Mica
+    env:
+      CRYSTAL_VERSION: 1.22.1
+      CRYSTAL_TARBALL: crystal-1.22.1-1-linux-x86_64-bundled.tar.gz
+      CRYSTAL_SHA256: 8fe554e47ca8c669694956ad8b0fe5847a3304f154e7b52cbd49f5a9deac794d
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      with:
+        persist-credentials: false
+
+    - name: Install build libraries
+      # The libraries install-crystal adds on Linux. The CLI links libyaml on
+      # stock Crystal; it links no OpenSSL and no libsqlite3.
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends libgmp-dev libssl-dev libxml2-dev libyaml-dev libz-dev libsqlite3-dev
+
+    - name: Install Crystal 1.22.1 (sha256-verified)
+      run: |
+        set -euo pipefail
+        archive="$RUNNER_TEMP/$CRYSTAL_TARBALL"
+        curl -fsSL --retry 3 -o "$archive" \
+          "https://github.com/crystal-lang/crystal/releases/download/$CRYSTAL_VERSION/$CRYSTAL_TARBALL"
+        echo "$CRYSTAL_SHA256  $archive" | shasum -a 256 -c -
+        tar -xzf "$archive" -C "$RUNNER_TEMP"
+        echo "$RUNNER_TEMP/crystal-$CRYSTAL_VERSION-1/bin" >> "$GITHUB_PATH"
+
+    - name: Build pinned Minecart
+      run: scripts/install_pinned_minecart.sh
+
+    - name: Install dependencies
+      run: minecart install --frozen --skip-ai-docs
+
+    - name: Check every regex in the CLI against Mica's dialect
+      env:
+        CRYSTAL: crystal
+      run: scripts/check_regex_on_mica.sh
+
+    - name: Compile CLI
+      run: crystal build src/amber_cli.cr -Dwithout_openssl --no-debug -o amber
+
+    - name: Check every regex in generated code against Mica's dialect
+      env:
+        CRYSTAL: crystal
+      run: scripts/check_generated_code_regex_on_mica.sh ./amber "$RUNNER_TEMP/generated-code-regex"
+
   # Separate job for additional platform-specific tests
   platform-specific:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest]
-    
+        # macos-latest runs in platform-specific-macos, gated by macos-decision.
+        os: [ubuntu-24.04]
+
     name: Platform-specific tests on ${{ matrix.os }}
     needs: test
-    
+
     steps:
     - name: Checkout code
-      uses: actions/checkout@v6
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+    - name: Refresh apt package index
+      # install-crystal runs apt-get install without an update, so a stale
+      # runner image index 404s on superseded packages.
+      if: runner.os == 'Linux'
+      run: sudo apt-get update
 
     - name: Install Crystal
-      uses: crystal-lang/install-crystal@v1
+      uses: crystal-lang/install-crystal@d8ef131ecec0352ce0e39b81b0a6d95def58fe2f # v1
       with:
         crystal: latest
 
     - name: Restore tested shard cache
-      uses: actions/cache@v4
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
       with:
         path: |
           ~/.cache/shards
-          ./lib
         key: ${{ runner.os }}-shards-${{ hashFiles('shard.lock') }}
         restore-keys: |
           ${{ runner.os }}-shards-
 
+    - name: Build pinned Minecart
+      run: scripts/install_pinned_minecart.sh
+
     - name: Install dependencies
-      run: shards install
+      run: minecart install --frozen --skip-ai-docs
 
     - name: Test CLI functionality
       run: |
-        crystal build src/amber_cli.cr -o amber_cli
+        crystal build src/amber_cli.cr -Dwithout_openssl -o amber_cli
+        ./amber_cli --help || true
+        ./amber_cli --version || true
+
+    - name: Test LSP functionality
+      run: |
+        crystal build src/amber_lsp.cr -o amber_lsp
+        test -x ./amber_lsp
+
+  # The platform-specific job's macOS cell. It waits for both test jobs, as the
+  # combined matrix waited for both cells.
+  platform-specific-macos:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [macos-latest]
+
+    name: Platform-specific tests on ${{ matrix.os }}
+    needs: [macos-decision, test, test-macos]
+    if: ${{ !cancelled() && needs.test.result == 'success' && needs.test-macos.result == 'success' && (needs.macos-decision.outputs.run == 'true' || needs.macos-decision.result != 'success' && (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') || startsWith(github.ref, 'refs/heads/release/'))) }}
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+    - name: Install Crystal
+      uses: crystal-lang/install-crystal@d8ef131ecec0352ce0e39b81b0a6d95def58fe2f # v1
+      with:
+        crystal: latest
+
+    - name: Restore tested shard cache
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: |
+          ~/.cache/shards
+        key: ${{ runner.os }}-shards-${{ hashFiles('shard.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-shards-
+
+    - name: Build pinned Minecart
+      run: scripts/install_pinned_minecart.sh
+
+    - name: Install dependencies
+      run: minecart install --frozen --skip-ai-docs
+
+    - name: Test CLI functionality
+      run: |
+        crystal build src/amber_cli.cr -Dwithout_openssl -o amber_cli
         ./amber_cli --help || true
         ./amber_cli --version || true
 
@@ -124,21 +405,30 @@ jobs:
 
   # Job to run integration tests
   integration:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     name: Integration tests
     needs: test
 
     steps:
     - name: Checkout code
-      uses: actions/checkout@v6
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+    - name: Refresh apt package index
+      # install-crystal runs apt-get install without an update, so a stale
+      # runner image index 404s on superseded packages.
+      if: runner.os == 'Linux'
+      run: sudo apt-get update
 
     - name: Install Crystal
-      uses: crystal-lang/install-crystal@v1
+      uses: crystal-lang/install-crystal@d8ef131ecec0352ce0e39b81b0a6d95def58fe2f # v1
       with:
         crystal: latest
 
+    - name: Build pinned Minecart
+      run: scripts/install_pinned_minecart.sh
+
     - name: Install dependencies
-      run: shards install
+      run: minecart install --frozen --skip-ai-docs
 
     - name: Run integration tests
       run: |
@@ -147,3 +437,300 @@ jobs:
         else
           echo "No integration tests found, skipping..."
         fi 
+
+  # The app `amber new` generates (SQLite, Grant, asset_pipeline) links no
+  # regex engine, before and after a scaffold adds a Grant model. The stock
+  # tarballs link PCRE2 statically, so the check reads symbols as well as
+  # libraries, and a control program that uses Regex must show them.
+  generated-app-linkage:
+    name: Generated app links no PCRE2 on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            crystal_version: 1.22.2
+            crystal_tarball: crystal-1.22.2-1-linux-x86_64-bundled.tar.gz
+            crystal_sha256: 0dc5c3ff1b5710c3981e207a6241fc06cc28fadb6622d5fdb21999adf1ca2309
+          # macos-15 runs in generated-app-linkage-macos, gated by macos-decision.
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      with:
+        persist-credentials: false
+
+    - name: Install the generated app's system libraries (Linux)
+      if: runner.os == 'Linux'
+      run: |
+        sudo apt-get update
+        # sqlite3 is the C tool the check runs integrity_check with on the
+        # database Grant's engine wrote.
+        sudo apt-get install -y libsqlite3-dev libyaml-dev libssl-dev libgmp-dev zlib1g-dev sqlite3
+
+    - name: Install the generated app's system libraries (macOS)
+      if: runner.os == 'macOS'
+      run: brew install libyaml gmp
+
+    - name: Install Crystal ${{ matrix.crystal_version }} (sha256-verified)
+      env:
+        CRYSTAL_TARBALL: ${{ matrix.crystal_tarball }}
+        CRYSTAL_SHA256: ${{ matrix.crystal_sha256 }}
+        CRYSTAL_VERSION: ${{ matrix.crystal_version }}
+      run: |
+        set -euo pipefail
+        archive="$RUNNER_TEMP/$CRYSTAL_TARBALL"
+        curl -fsSL --retry 3 -o "$archive" \
+          "https://github.com/crystal-lang/crystal/releases/download/$CRYSTAL_VERSION/$CRYSTAL_TARBALL"
+        echo "$CRYSTAL_SHA256  $archive" | shasum -a 256 -c -
+        tar -xzf "$archive" -C "$RUNNER_TEMP"
+        crystal_root="$RUNNER_TEMP/crystal-$CRYSTAL_VERSION-1"
+        # The macOS tarball keeps shards only in embedded/bin, and Minecart runs shards
+        # for postinstall scripts. Each GITHUB_PATH line goes in front, so bin/ wins.
+        if [[ -d "$crystal_root/embedded/bin" ]]; then
+          echo "$crystal_root/embedded/bin" >> "$GITHUB_PATH"
+        fi
+        echo "$crystal_root/bin" >> "$GITHUB_PATH"
+
+    - name: Build pinned Minecart
+      run: scripts/install_pinned_minecart.sh
+
+    - name: Install dependencies
+      run: minecart install --frozen --skip-ai-docs
+
+    - name: Compile CLI
+      run: crystal build src/amber_cli.cr -Dwithout_openssl --no-debug -o amber
+
+    - name: Check what the generated app links
+      run: scripts/check_generated_app_linkage.sh ./amber "$RUNNER_TEMP/generated-app-linkage"
+
+  # The generated-app-linkage job's macOS cell. It waits for both test jobs, as
+  # the combined matrix waited for both cells.
+  generated-app-linkage-macos:
+    name: Generated app links no PCRE2 on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    needs: [macos-decision, test, test-macos]
+    if: ${{ !cancelled() && needs.test.result == 'success' && needs.test-macos.result == 'success' && (needs.macos-decision.outputs.run == 'true' || needs.macos-decision.result != 'success' && (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') || startsWith(github.ref, 'refs/heads/release/'))) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            crystal_version: 1.22.2
+            crystal_tarball: crystal-1.22.2-1-darwin-universal.tar.gz
+            crystal_sha256: 9c73ddd00aa8c9bf9f8fdc5aebdde99a92a63c2e2539b8ad5f9b8a27813ddc6f
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      with:
+        persist-credentials: false
+
+    - name: Install the generated app's system libraries (macOS)
+      run: brew install libyaml gmp
+
+    - name: Install Crystal ${{ matrix.crystal_version }} (sha256-verified)
+      env:
+        CRYSTAL_TARBALL: ${{ matrix.crystal_tarball }}
+        CRYSTAL_SHA256: ${{ matrix.crystal_sha256 }}
+        CRYSTAL_VERSION: ${{ matrix.crystal_version }}
+      run: |
+        set -euo pipefail
+        archive="$RUNNER_TEMP/$CRYSTAL_TARBALL"
+        curl -fsSL --retry 3 -o "$archive" \
+          "https://github.com/crystal-lang/crystal/releases/download/$CRYSTAL_VERSION/$CRYSTAL_TARBALL"
+        echo "$CRYSTAL_SHA256  $archive" | shasum -a 256 -c -
+        tar -xzf "$archive" -C "$RUNNER_TEMP"
+        crystal_root="$RUNNER_TEMP/crystal-$CRYSTAL_VERSION-1"
+        # The macOS tarball keeps shards only in embedded/bin, and Minecart runs shards
+        # for postinstall scripts. Each GITHUB_PATH line goes in front, so bin/ wins.
+        if [[ -d "$crystal_root/embedded/bin" ]]; then
+          echo "$crystal_root/embedded/bin" >> "$GITHUB_PATH"
+        fi
+        echo "$crystal_root/bin" >> "$GITHUB_PATH"
+
+    - name: Build pinned Minecart
+      run: scripts/install_pinned_minecart.sh
+
+    - name: Install dependencies
+      run: minecart install --frozen --skip-ai-docs
+
+    - name: Compile CLI
+      run: crystal build src/amber_cli.cr -Dwithout_openssl --no-debug -o amber
+
+    - name: Check what the generated app links
+      run: scripts/check_generated_app_linkage.sh ./amber "$RUNNER_TEMP/generated-app-linkage"
+
+  # `amber new my_game --type game` writes a game that builds and holds the
+  # Amber Game Kit's budget on GitHub's macos-26 arm64 runner, as the kit's own
+  # sample game does. The kit's toolchain action runs from a checkout of the kit
+  # at the generator's pin (it reads toolchain.lock.json and tooling/ from the
+  # workspace root), so amber_cli is checked out beside it in amber_cli/.
+  generated-game:
+    name: Generated game build, 3-minute playtest, budget (hosted)
+    runs-on: macos-26
+    timeout-minutes: 60
+    needs: macos-decision
+    if: ${{ !cancelled() && (needs.macos-decision.outputs.run == 'true' || needs.macos-decision.result != 'success' && (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') || startsWith(github.ref, 'refs/heads/release/'))) }}
+
+    steps:
+    - name: Check out the Amber Game Kit at the generator's pin
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        repository: amberframework/amber_game_kit
+        ref: f7cd5ad71704b80fdeb1710dc3247d9177ca1695
+        persist-credentials: false
+
+    - name: Check out amber_cli
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        path: amber_cli
+        persist-credentials: false
+
+    - name: The kit checkout is the commit the generator pins
+      run: |
+        set -euo pipefail
+        generator=amber_cli/src/amber_cli/generators/game_app.cr
+        pinned="$(/usr/bin/ruby -e 'puts File.read(ARGV[0])[/KIT_COMMIT\s+= "(\h{40})"/, 1]' "$generator")"
+        checked_out="$(git rev-parse HEAD)"
+        echo "generator pins $pinned; checked out $checked_out"
+        test -n "$pinned" && test "$pinned" = "$checked_out"
+        grep -q "amber_game_kit/.github/actions/kit-toolchain@$pinned" amber_cli/.github/workflows/ci.yml
+
+    - name: Install the kit's pinned toolchain
+      uses: amberframework/amber_game_kit/.github/actions/kit-toolchain@f7cd5ad71704b80fdeb1710dc3247d9177ca1695
+
+    - name: The embedded sample game matches the kit's release tarball (sha256-checked)
+      run: |
+        set -euo pipefail
+        generator=amber_cli/src/amber_cli/generators/game_app.cr
+        tag="$(/usr/bin/ruby -e 'puts File.read(ARGV[0])[/KIT_RELEASE_TAG = "(v[\d.]+)"/, 1]' "$generator")"
+        sha256="$(/usr/bin/ruby -e 'puts File.read(ARGV[0])[/KIT_TARBALL_SHA256 = "(\h{64})"/, 1]' "$generator")"
+        version="${tag#v}"
+        archive="$RUNNER_TEMP/amber_game_kit-$version.tar.gz"
+        curl -fsSL --retry 3 -o "$archive" \
+          "https://github.com/amberframework/amber_game_kit/releases/download/$tag/amber_game_kit-$version.tar.gz"
+        echo "$sha256  $archive" | shasum -a 256 -c -
+        mkdir -p "$RUNNER_TEMP/kit_release"
+        tar -xzf "$archive" -C "$RUNNER_TEMP/kit_release"
+        release_game="$RUNNER_TEMP/kit_release/amber_game_kit-$version/sample_game"
+        # The generator writes these itself: both manifests, both locks, the relay/public link.
+        rm "$release_game/shard.yml" "$release_game/shard.lock" "$release_game/relay/shard.yml" \
+          "$release_game/relay/shard.lock" "$release_game/relay/public/sample_game"
+        # amber_cli stores each .cr file as .cr.template, out of its own docs and format checks.
+        stored_game="$RUNNER_TEMP/stored_game"
+        cp -R amber_cli/src/amber_cli/templates/game/sample_game "$stored_game"
+        find "$stored_game" -name '*.cr.template' -exec sh -c 'mv "$1" "${1%.template}"' _ {} \;
+        diff -r "$release_game" "$stored_game"
+
+    - name: Build amber from this pull request with crystal-alpha
+      working-directory: amber_cli
+      run: |
+        minecart install --frozen --skip-ai-docs
+        crystal-alpha build src/amber_cli.cr -Dwithout_openssl --no-debug -o "$RUNNER_TEMP/amber"
+
+    - name: amber new my_game --type game
+      working-directory: ${{ runner.temp }}
+      run: ./amber new my_game --type game --skip-agent-setup
+
+    - name: First run, build only (frozen installs, wasm, page modules, relay)
+      working-directory: ${{ runner.temp }}/my_game
+      run: /usr/bin/ruby tooling/first_run.rb --build-only
+
+    # The README's Deploy steps: deploy.rb writes <srv_dir>/app.env with the secret
+    # and the unit reads it. The relay starts with only those variables and the unit's
+    # Environment= lines, in production, and refuses to start without the secret.
+    - name: The relay boots in production with the app.env deploy.rb writes, and refuses without its secret
+      timeout-minutes: 5
+      run: amber_cli/scripts/check_generated_game_production_boot.sh "$RUNNER_TEMP/my_game"
+
+    - name: The generated game's rules and relay specs pass
+      working-directory: ${{ runner.temp }}/my_game
+      run: |
+        set -euo pipefail
+        crystal-alpha spec
+        cd relay
+        crystal-alpha spec
+
+    - name: First run serves the game at the printed link
+      working-directory: ${{ runner.temp }}/my_game
+      timeout-minutes: 20
+      run: |
+        set -euo pipefail
+        mkdir -p build
+        # first_run rebuilds the rules and the relay before it serves: on kit v0.1.4
+        # with Amber 2.0.0-beta.21 that takes several minutes on a hosted runner,
+        # so it has up to 900 s to print its link. It runs in its own process group,
+        # as under a terminal: bash starts a background job without job control with
+        # SIGINT ignored, Ruby keeps an inherited ignore, and Control-C (INT to the
+        # group) would never reach it.
+        set -m
+        /usr/bin/ruby tooling/first_run.rb > build/first_run.log 2>&1 &
+        first_run=$!
+        set +m
+        # Whatever ends this step, Control-C stops first_run, the dev server and the
+        # relay before the playtest needs the relay's port; a group that outlives 30 s
+        # is killed.
+        stop_first_run() {
+          kill -INT -- "-$first_run" 2>/dev/null || return 0
+          for attempt in $(seq 1 30); do
+            kill -0 "$first_run" 2>/dev/null || break
+            sleep 1
+          done
+          kill -KILL -- "-$first_run" 2>/dev/null || true
+          wait "$first_run" 2>/dev/null || true
+        }
+        trap stop_first_run EXIT
+        served=no
+        for attempt in $(seq 1 900); do
+          if grep -q "Press Control-C" build/first_run.log; then served=yes; break; fi
+          kill -0 "$first_run" 2>/dev/null || break
+          sleep 1
+        done
+        # first_run's log carries the dev server's and the relay's output.
+        cat build/first_run.log
+        if [ "$served" != yes ]; then
+          echo "first_run did not serve the game within 900 s, or stopped first; its log, with the relay's, is above"
+          exit 1
+        fi
+        curl -fsS -o /dev/null -w "GET http://127.0.0.1:4232/my_game/ -> %{http_code}\n" http://127.0.0.1:4232/my_game/
+        stop_first_run
+        trap - EXIT
+        # Control-C stops the relay too, so the playtest below can serve on its port.
+        for attempt in $(seq 1 10); do
+          curl -s -o /dev/null http://127.0.0.1:4232/my_game/ || exit 0
+          sleep 1
+        done
+        echo "the relay still answers after first_run stopped"; exit 1
+
+    - name: 3-minute playtest and budget check (one rerun on a miss)
+      working-directory: ${{ runner.temp }}/my_game
+      timeout-minutes: 20
+      run: |
+        set +e
+        for attempt in 1 2; do
+          /usr/bin/ruby lib/amber_game_kit/tooling/playtest.rb --minutes 3 --runner hosted --run "hosted-3m-$attempt" --serve
+          played=$?
+          # playtest.rb serves with config/tooling.json serve_command and logs the relay to build/serve.log.
+          if [ "$played" -ne 0 ]; then tail -n 100 build/serve.log 2>/dev/null; fi
+          /usr/bin/ruby lib/amber_game_kit/tooling/hosted_runner_calibration.rb report "build/playtest/hosted-3m-$attempt.json" --label "attempt $attempt" || true
+          if [ "$played" -eq 0 ] && /usr/bin/ruby lib/amber_game_kit/tooling/budget_check.rb "build/playtest/hosted-3m-$attempt.json" --runner hosted; then
+            exit 0
+          fi
+          echo "attempt $attempt missed; the kit's CI allows one automatic rerun"
+        done
+        exit 1
+
+    - name: Keep the playtest runs and logs
+      if: always()
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+      with:
+        name: generated-game-playtest
+        path: |
+          ${{ runner.temp }}/my_game/build/playtest/
+          ${{ runner.temp }}/my_game/build/serve.log
+          ${{ runner.temp }}/my_game/build/first_run.log
+          ${{ runner.temp }}/my_game/build/production_boot/*.log
+        if-no-files-found: ignore

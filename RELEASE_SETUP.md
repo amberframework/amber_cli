@@ -4,26 +4,31 @@ This guide documents the current Amber CLI release path and the checks we expect
 
 ## What "Done" Looks Like
 
-A successful release means all of the following happen without manual file editing:
+A successful release means all of the following have been reviewed and run:
 
 1. A published GitHub release in `amberframework/amber_cli` builds macOS and Linux binaries.
-2. The workflow uploads release archives and checksum files to that release.
-3. The workflow dispatches `amberframework/homebrew-amber_cli`.
-4. The tap rewrites `Formula/amber_cli.rb` with the new version and checksums.
-5. The tap explicitly dispatches its install validation after the bot pushes the
-   formula. This is required because pushes made by `GITHUB_TOKEN` do not start
-   push-triggered workflows.
-6. On Apple Silicon macOS and x86_64 Linux, that validation proves a clean
+2. The workflow uploads binary archives and checksum files. It packages a
+   source archive from the tagged commit and uploads its SHA-256 for Homebrew.
+3. The reviewed tap commit contains the Amber and Minecart source archive URLs
+   and SHA-256 values. It is pushed only after both archives are available.
+4. Tap install validation passes on supported Homebrew platforms.
+5. The vision gate is green on all three platforms before announcing (see
+   [Vision gate](#vision-gate) below).
+6. On Apple Silicon macOS, x86_64 Linux, and ARM64 Linux, validation proves a clean
    machine can:
    - `brew install amberframework/amber_cli/amber_cli`
    - `brew test amber_cli`
    - create the ECR web template with `amber new smoke_app --type web`
-   - install shards, run specs, and build the generated app
-   - launch the built app and request `/` plus `/css/app.css`
+   - use Minecart to write and verify the app lock, build and verify assets, run
+     specs, and build the generated app
+   - launch the built app and request `/` plus its manifest-rendered
+     fingerprinted CSS, JavaScript, image, and favicon URLs
 
-The fully qualified Homebrew command trusts only the `amber_cli` formula under
-Homebrew's third-party tap trust model. Do not replace it with a separate
-`brew tap` step in public installation instructions.
+The assistant runs `brew trust --tap amberframework/amber_cli`, fetches the
+tap, checks out the reviewed full commit, and disables Homebrew auto-update
+for the single `brew install` command. Trust covers the tap; the commit fixes
+the formula content. Homebrew-core dependencies still follow the local core
+catalog rather than exact versions pinned by this tap.
 
 If any one of those steps is red, the release is not ready to announce.
 
@@ -44,24 +49,41 @@ Use the repository PR template for this so release context stays attached to the
   - [`.github/workflows/release.yml`](.github/workflows/release.yml)
   - [`scripts/build_release.sh`](scripts/build_release.sh)
 - `amberframework/homebrew-amber_cli`
-  - `Formula/amber_cli.rb`
-  - `.github/workflows/update-formula.yml`
+  - `Formula/amber_cli.rb` and `Formula/minecart.rb`
   - `.github/workflows/validate-install.yml`
 
 ## Required Secrets
 
-`amberframework/amber_cli` needs a `HOMEBREW_TAP_TOKEN` secret that can dispatch workflows in `amberframework/homebrew-amber_cli`.
-
-Recommended scopes for a classic PAT:
-
-- `repo`
-- `workflow`
+No cross-repository token is needed. Formula updates are reviewed and committed
+with the exact source archive SHA-256 values after the release assets exist.
 
 ## Release Flow
 
 ### 1. Update the version
 
-Update `shard.yml` to the release version you want to publish.
+Set `version:` in `shard.yml` to the release version you want to publish, then run:
+
+```bash
+ruby scripts/version_references.rb write
+```
+
+It updates `AmberCLI::VERSION`, the beta contract check, the README and the
+guides listed in [`scripts/version_references.yml`](scripts/version_references.yml).
+CI runs `ruby scripts/version_references.rb check` on every pull request. Update
+`docs/ONBOARDING.md` by hand; the script leaves it out.
+
+To move the releases `amber new` pins (Amber, Grant, asset_pipeline,
+crystal-mysql, and the Beryl and Mica Amber brings in), change only their
+`tag:` in [`scripts/pinned_releases.yml`](scripts/pinned_releases.yml), then run:
+
+```bash
+ruby scripts/pinned_releases.rb write
+```
+
+It resolves each commit and tree with git and each checksum with `minecart lock`,
+records them in `scripts/pinned_releases.lock.yml`, and rewrites the files the
+source lists. CI runs `ruby scripts/pinned_releases.rb check`; `verify` resolves
+the tags again and compares without writing.
 
 ### 2. Run the local release build
 
@@ -73,7 +95,9 @@ From the CLI repo:
 
 That should produce:
 
-- `dist/amber_cli-darwin-arm64.tar.gz` or `dist/amber_cli-linux-x86_64.tar.gz`
+- `dist/amber_cli-darwin-arm64.tar.gz`,
+  `dist/amber_cli-linux-x86_64.tar.gz`, or
+  `dist/amber_cli-linux-arm64.tar.gz`
 - matching `.sha256` output
 
 ### 3. Dry-run the GitHub build matrix
@@ -103,8 +127,14 @@ Publishing the release triggers the automated flow:
 
 1. build macOS and Linux binaries
 2. upload archives and checksums to the release
-3. dispatch the Homebrew tap update
-4. run the tap smoke test on macOS and Linux
+3. package the tagged source and publish its archive and checksum
+
+Before pushing the tap commit, download the published
+`amber_cli-source-X.Y.Z.tar.gz` archive, verify its sidecar checksum, and compare
+its SHA-256 with `Formula/amber_cli.rb`. The CI-generated gzip archive can
+have different bytes from a local archive of the same commit, so update the
+formula to the published asset hash when they differ. Then run the tap smoke
+on macOS and Linux.
 
 ## CI Gates To Check
 
@@ -114,14 +144,8 @@ In `amberframework/amber_cli`, the release workflow must be green for:
 
 - `Build darwin-arm64`
 - `Build linux-x86_64`
+- `Build linux-arm64`
 - `Upload Release Assets`
-- `Notify Homebrew Tap`
-
-### Tap update
-
-In `amberframework/homebrew-amber_cli`, the formula update workflow must be green for:
-
-- `Update Formula`
 
 ### Tap install smoke
 
@@ -133,27 +157,93 @@ In `amberframework/homebrew-amber_cli`, the install smoke workflow must be green
 That workflow explicitly runs:
 
 ```bash
-brew install amberframework/amber_cli/amber_cli
+brew trust --tap amberframework/amber_cli
+HOMEBREW_NO_AUTO_UPDATE=1 brew install amberframework/amber_cli/amber_cli
 brew test amber_cli
-amber new smoke_app --type web -y --no-deps
+amber new smoke_app --type web -y
 cd smoke_app
-shards install
+minecart install --frozen
+amber assets build
+amber assets check
 crystal spec
 crystal build src/smoke_app.cr -o bin/smoke_app
 ```
 
-It then starts the built application and probes the homepage and generated CSS.
-The macOS job also rejects binaries linked to `openssl@1.1`.
+It then starts the built application and probes the homepage plus the
+manifest-rendered CSS, JavaScript, image, and favicon URLs. It verifies asset
+MIME types, immutable cache headers, SRI, and gzip negotiation. The macOS job
+also rejects binaries linked to `openssl@1.1`.
+
+### Vision gate
+
+Vision gate green on all three platforms before announcing. The `Vision gate`
+workflow ([`.github/workflows/vision-gate.yml`](.github/workflows/vision-gate.yml),
+script [`scripts/vision_gate.rb`](scripts/vision_gate.rb)) must be green for:
+
+- `Vision gate darwin-arm64`
+- `Vision gate linux-arm64`
+- `Vision gate linux-x86_64`
+
+It runs on `release: published` (after waiting for the archives to upload) and
+on pull requests that change the gate, the release recipe or the CLI source.
+Each job installs crystal-alpha from a pinned
+`crimson-knight/homebrew-agent-crystal` commit, with Homebrew and homebrew/core
+at pinned commits (`HOMEBREW_NO_INSTALL_FROM_API=1`, so every dependency and its
+bottle sha256 come from those commits; `compiler-install.txt` records each
+version and bottle sha256). It installs amber and minecart from their Homebrew
+bottles at a pinned `amberframework/homebrew-amber_cli` commit and checks those
+binaries, and checks amber and amber-lsp from the release archive (verified by
+sha256), or on a pull request, built from the pull request's source with the
+release recipe (`scripts/build_release_binaries.sh`, the script `release.yml`
+runs). It then runs every generated-app cell (sqlite, pg, mysql, each with and
+without `--tls`) against TLS 1.3-only PostgreSQL 17 and MySQL 8.4 servers; each
+`--tls` app must complete a TLS 1.3 handshake with the chain verified and refuse
+TLS 1.2. Each platform uploads its evidence as `vision-gate-<target>`, with
+`gate/summary.md` at the top.
+
+The tap update waits for a green gate: push the new `amber_cli` formula to
+`amberframework/homebrew-amber_cli` only after all three jobs pass for the
+release.
+
+What the gate checks for crystal-alpha is the compiler binary itself: the
+libraries it names may be LLVM, the C++ runtime and the OS layer, and it
+holds 0 symbols from the seven families. LLVM's own libraries (libz, libzstd,
+libxml2, libedit, ncurses) are a known exception, listed in the summary under
+"Known exception: LLVM's own libraries".
+
+v2.0.19, the release current when the gate was added, was built before the
+release recipe moved to the released crystal-alpha, so its archive `amber`
+fails the tool check on every platform. The first release built by the current
+`release.yml` is the first that can pass. On Linux, the `crystal-alpha` wrapper
+of agent-crystal 1.22.3-incremental-8 before formula revision 2 exported
+`LD_RUN_PATH`, so apps carried a RUNPATH into Homebrew. Revision 2
+(crimson-knight/homebrew-agent-crystal#44) removed that export. The current
+wrapper supplies `CRYSTAL_PATH` only. The release script clears any inherited
+`LD_RUN_PATH` and checks the binaries for embedded library search paths.
+`compiler_version` is the installed package version, which carries the formula
+revision (`1.22.3-incremental-8_2`).
+
+Dispatch it against a new compiler release before adopting it:
+
+```bash
+gh workflow run vision-gate.yml -R amberframework/amber_cli \
+  -f compiler_version=1.22.3-incremental-11 \
+  -f tap_commit=bdd8c299845d12081905f70615ce25641568e656
+```
+
+For a new CLI release, add `-f cli_tag=vX.Y.Z -f sha256_darwin_arm64=...
+-f sha256_linux_arm64=... -f sha256_linux_x86_64=...`, and commit those values
+as the workflow defaults once the release is green.
 
 ## Manual Recovery
 
 If the tap update fails after a release:
 
 1. Download the release assets and checksum files from GitHub.
-2. Update `Formula/amber_cli.rb` in `amberframework/homebrew-amber_cli`.
-3. Commit and push to `main`.
-4. Explicitly dispatch `.github/workflows/validate-install.yml`; a bot-token
-   push alone will not trigger it.
+2. Compare the source asset hash with `Formula/amber_cli.rb` and the Minecart
+   source asset hash with `Formula/minecart.rb`.
+3. Fix any mismatch in the review branch; never skip verification.
+4. Push the reviewed tap commit only after validation passes.
 
 If the release build fails before the tap update:
 
@@ -163,9 +253,9 @@ If the release build fails before the tap update:
 
 ## Current Packaging Direction
 
-The Homebrew tap and matching release archives are the supported install paths
-for Apple Silicon macOS and x86_64 Linux today. Other operating systems and
-architectures remain preview or contributor build-from-source targets until
-they have published artifacts and the same end-to-end release gates.
+The Homebrew tap is the one-install beginner path after trust and tap pinning.
+Windows x86-64 passes the generated-app CI gate but has no release archive.
 
-For eventual `homebrew/core` inclusion, we should plan for a source-building formula and a clean `brew audit --new --formula amber_cli` story. The current tap keeps release onboarding fast, while the source-build path is the more likely route for upstream Homebrew acceptance.
+The tap builds both Minecart and Amber CLI from hash-checked source archives.
+For eventual `homebrew/core` inclusion, validate the formula against core's
+additional audit rules.

@@ -4,7 +4,7 @@ version: 0.1.0
 authors:
   - {{author_name | "Your Name <email@example.com>"}}
 
-crystal: ">= 1.20.0, < 2.0"
+crystal: ">= 1.22.0, < 2.0"
 
 license: UNLICENSED
 
@@ -15,4 +15,16 @@ targets:
 dependencies:
   amber:
     github: amberframework/amber
-    version: 2.0.0-beta.2
+    commit: b37647a91a07579e1511824c72e21ab250b0aded # v2.0.0-beta.23
+  grant:
+    github: crimson-knight/grant
+    commit: e21c0f83aceda9734ce3b99479f42d94ca881454 # v0.32.1
+  asset_pipeline:
+    github: amberframework/asset_pipeline
+    commit: 40e1f534c3dbc9eb98d4afc86b6e839d5513b8ea # v0.44.2
+<%# Grant ships its own Postgres and SQLite drivers; only MySQL needs a shard. -%>
+<% if @database == "mysql" -%>
+  mysql:
+    github: crimson-knight/crystal-mysql
+    commit: ab5128bfe473618e9c86d6303fbf486d61430e8a # 0.22.0 (Beryl 0.2.10, TLS 1.3)
+<% end -%>

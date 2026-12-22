@@ -2,6 +2,8 @@ class HTTP::Server::Context
   property current_<%= @name %> : <%= class_name %>?
 end
 
+# A WebSocket handshake runs no pipes, so `current_<%= @name %>` is nil in a
+# socket's `on_connect`; read `session["<%= @name %>_id"]?` there.
 class Current<%= class_name %> < Amber::Pipe::Base
   def call(context)
     <%= @name %>_id = context.session["<%= @name %>_id"]?

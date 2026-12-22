@@ -3,44 +3,55 @@ shards:
   ameba:
     git: https://github.com/crystal-ameba/ameba.git
     version: 1.7.0-dev+git.commit.cdd58b34b0d8a9c785d67183a7a8f07541549e55
+    checksum: git-tree:5fe9fbff073fc9a41923f19d8a43b9b35a528ac8
 
   asset_pipeline:
     git: https://github.com/amberframework/asset_pipeline.git
-    version: 0.36.0+git.commit.ded6af312d667b93db29e678ac4b8ff8dc26774e
+    version: 0.44.2+git.commit.40e1f534c3dbc9eb98d4afc86b6e839d5513b8ea
+    checksum: git-tree:85ac6ff2dca9e3bf757cc10542a6265603dc955e
 
   backtracer:
     git: https://github.com/sija/backtracer.cr.git
     version: 1.2.4
+    checksum: git-tree:54afe1195b6229aae7ee38849f857a7d8dc5788f
+
+  beryl:
+    git: https://github.com/amberframework/beryl.git
+    version: 0.2.10
+    checksum: git-tree:95187b723dab7cd67823a5ddb38dd6919933370c
 
   compiled_license:
     git: https://github.com/elorest/compiled_license.git
     version: 1.2.2
+    checksum: git-tree:3e2663f5a593c9a83d05cd9052e3933f45bb2c18
 
   db:
     git: https://github.com/crystal-lang/crystal-db.git
-    version: 0.13.1
+    version: 0.15.0
+    checksum: git-tree:947ce919a48fc8faa01d10a6e1fadfffd6dde369
 
   exception_page:
     git: https://github.com/crystal-loot/exception_page.git
     version: 0.2.2
+    checksum: git-tree:460d68c049fdca6ee6160fdfdf7d58b0c60ae82e
+
+  grant:
+    git: https://github.com/crimson-knight/grant.git
+    version: 0.32.1+git.commit.e21c0f83aceda9734ce3b99479f42d94ca881454
+    checksum: git-tree:23fc712bdb1478e0829fc71794cad1623d6362e4
 
   mcprotocol:
     git: https://github.com/crimson-knight/mcprotocol.git
-    version: 1.0.0+git.commit.f4a52b03c768471f823e813a82281d6bc6f959b7
+    version: 2.0.0+git.commit.dbf34cdbc7c6e47f2c936320564099310ec61783
+    checksum: sha256-v2:5f6092e1d485982ecebc7b9c2942c4f89cd2aee30c34f1242b1563d3f0980ae5
 
-  micrate:
-    git: https://github.com/amberframework/micrate.git
-    version: 0.15.1+git.commit.647fac0490a522956fef305c720e8ebf1422a87d
+  mica:
+    git: https://github.com/amberframework/mica.git
+    version: 0.10.6
+    checksum: git-tree:22bacb5f899d9ba095c6fdd5f0a56bec6594ba7c
 
   mysql:
-    git: https://github.com/crystal-lang/crystal-mysql.git
-    version: 0.16.0
-
-  pg:
-    git: https://github.com/will/crystal-pg.git
-    version: 0.29.0
-
-  sqlite3:
-    git: https://github.com/crystal-lang/crystal-sqlite3.git
-    version: 0.21.0
+    git: https://github.com/crimson-knight/crystal-mysql.git
+    version: 0.22.0+git.commit.ab5128bfe473618e9c86d6303fbf486d61430e8a
+    checksum: git-tree:dbf6d7d5897af44652f4454627861e87ff94d596
 

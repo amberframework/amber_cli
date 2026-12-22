@@ -22,7 +22,7 @@ if [ ! -f "shard.yml" ]; then
 fi
 
 echo "📦 Installing dependencies..."
-shards install
+minecart install --frozen --skip-ai-docs
 
 echo "📖 Generating documentation..."
 
@@ -34,13 +34,19 @@ crystal docs \
   --project-name="Amber CLI" \
   --project-version="$VERSION" \
   --source-url-pattern="https://github.com/amberframework/amber_cli/blob/%{refname}/%{path}#L%{line}" \
-  --output=docs \
+  --output=site \
   --format=html \
   --sitemap-base-url="https://amberframework.github.io/amber_cli/" \
   --canonical-base-url="https://amberframework.github.io/amber_cli/"
 
-echo "✅ Documentation generated successfully in ./docs"
+# The README (the site's index page) links docs/ by its repository path.
+mkdir -p site/docs
+cp -R docs/. site/docs/
+rm -f site/docs/.gitkeep
+ruby scripts/pages_site_links.rb site
+
+echo "✅ Documentation generated successfully in ./site"
 echo ""
 echo "🎉 Done! Documentation is ready."
-echo "   Local files: ./docs/index.html"
-echo "   Live site: https://amberframework.github.io/amber_cli/" 
+echo "   Local files: ./site/index.html"
+echo "   Live site: https://amberframework.github.io/amber_cli/"

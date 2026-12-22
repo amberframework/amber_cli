@@ -1,0 +1,39 @@
+# The relay's systemd unit. lib/amber_game_kit/tooling/deploy.rb installs it from each
+# release as /etc/systemd/system/sample-game-relay.service (config/deploy.json "unit").
+# The paths and the user below must match config/deploy.json: /srv/sample_game is its
+# "srv_dir" and sample_game its "service_user". Change them here when you change them there.
+[Unit]
+Description=Sample Game relay (Amber Game Kit)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sample_game
+Group=sample_game
+WorkingDirectory=/srv/sample_game/current
+# The relay's secret reaches it from this file: AMBER_SERVER_SECRET_KEY_BASE, which
+# signs seat and reopen tokens. The relay's Amber (2.0.0-beta.21) refuses to start in
+# production without it, and production.yml leaves server.secret_key_base blank.
+# deploy.rb writes the file on the first deploy, when it is missing: AMBER_ENV=production,
+# AMBER_SERVER_HOST=127.0.0.1, AMBER_SERVER_PORT (config/deploy.json "plain_port"),
+# AMBER_SERVER_SECRET_KEY_BASE (`openssl rand -hex 32`) and AMBER_LOGGING_COLORIZE=false,
+# owned root:sample_game, mode 640. Later deploys keep it, so the secret stays the same.
+# A file made by hand needs the same lines, the secret from `openssl rand -hex 32`.
+EnvironmentFile=/srv/sample_game/app.env
+# The relay's limits and collector settings (server.max_connections, the request
+# deadlines, gc_max_heap_mib) live in relay/config/environments/production.yml, measured
+# for this kit release on Amber 2.0.0-beta.21; an Environment= line here would override them.
+ExecStart=/srv/sample_game/current/relay
+Restart=on-failure
+RestartSec=2
+# One descriptor per player's WebSocket, well above production.yml's server.max_connections
+# (2,000) and systemd's soft default of 1,024.
+LimitNOFILE=65536
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

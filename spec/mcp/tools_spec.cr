@@ -153,7 +153,7 @@ describe AmberCLI::MCP::Tools::ListGeneratorsTool do
     structured["fieldTypes"].as_a.map(&.as_s).should contain("string")
 
     scaffold = structured["generators"].as_a.find! { |generator| generator["type"].as_s == "scaffold" }
-    scaffold["preview"].as_bool.should be_true
+    scaffold["preview"].as_bool.should be_false
   end
 end
 

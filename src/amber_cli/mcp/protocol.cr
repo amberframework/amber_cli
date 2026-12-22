@@ -69,7 +69,7 @@ module AmberCLI::MCP::Protocol
   # How long a client may cache a list result, in milliseconds. Tool definitions
   # are compiled into the binary, so they cannot change while the process lives;
   # an hour is conservative rather than meaningful.
-  LIST_RESULT_TTL_MS = 3_600_000_i64
+  LIST_RESULT_TTL_MS = 3_600_000_u64
 
   # Tool definitions carry no per-user data, so intermediaries may share them.
   LIST_RESULT_CACHE_SCOPE = "public"

@@ -18,7 +18,8 @@ class SessionController < ApplicationController
   end
 
   def delete
-    session.delete(:<%= @name %>_id)
+    # Also closes the visitor's open sockets.
+    session.destroy
     flash[:info] = "Logged out. See ya later!"
     redirect_to "/"
   end
