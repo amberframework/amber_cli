@@ -176,6 +176,9 @@ end
 
 ## Upgrade an existing app
 
+If you use Grant's own SQLite engine, follow the
+[SQLite upgrade steps](releases/2.0.29.md) before running migrations or starting the app.
+
 Set `crystal: ">= 1.22.0, < 2.0"` in `shard.yml`. Keep `config/environments/production.yml`
 or its encrypted counterpart in production. Pin the release commits and move the lock.
 If `shard.yml` lists `mica` or `beryl`, pin
