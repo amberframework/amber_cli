@@ -7,7 +7,7 @@ require "mcprotocol"
 #
 # The `mcprotocol` shard supplies the message *schema*; this module supplies the
 # Streamable HTTP *binding* details that the schema deliberately leaves out —
-# header names, error codes and the `_meta` keys that carry per-request protocol
+# header names and the `_meta` keys that carry per-request protocol
 # state in the stateless 2026-07-28 revision.
 module AmberCLI::MCP::Protocol
   # The server identity reported in `InitializeResult`, `DiscoverResult` and the
@@ -27,12 +27,6 @@ module AmberCLI::MCP::Protocol
   # `initialize` request with when the client asks for something newer.
   LATEST_LEGACY_VERSION = ::MCProtocol::PROTOCOL_VERSION_2025_11_25
 
-  # Revisions reachable through the `initialize` handshake.
-  LEGACY_VERSIONS = [
-    ::MCProtocol::PROTOCOL_VERSION_2025_11_25,
-    ::MCProtocol::PROTOCOL_VERSION_2025_06_18,
-  ]
-
   # HTTP headers the Streamable HTTP binding mirrors from the request body.
   # Compared case-insensitively per RFC 9110; values are case-sensitive.
   PROTOCOL_VERSION_HEADER = "MCP-Protocol-Version"
@@ -40,27 +34,7 @@ module AmberCLI::MCP::Protocol
   NAME_HEADER             = "Mcp-Name"
 
   # `_meta` keys reserved by the specification for per-request protocol state.
-  META_PROTOCOL_VERSION    = "io.modelcontextprotocol/protocolVersion"
-  META_CLIENT_INFO         = "io.modelcontextprotocol/clientInfo"
-  META_CLIENT_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities"
-  META_SERVER_INFO         = "io.modelcontextprotocol/serverInfo"
-
-  # JSON-RPC error codes. `-32020`..`-32099` is the range the MCP specification
-  # reserves for itself; we emit only codes it defines.
-  PARSE_ERROR      = -32700
-  INVALID_REQUEST  = -32600
-  METHOD_NOT_FOUND = -32601
-  INVALID_PARAMS   = -32602
-  INTERNAL_ERROR   = -32603
-
-  # The HTTP headers do not match the corresponding request body values, or a
-  # required header is missing or malformed.
-  HEADER_MISMATCH = -32020
-  # A capability the request needs was absent from `clientCapabilities`.
-  MISSING_REQUIRED_CLIENT_CAPABILITY = -32021
-  # The requested protocol version is one this server does not implement.
-  UNSUPPORTED_PROTOCOL_VERSION = -32022
-
+  META_PROTOCOL_VERSION = "io.modelcontextprotocol/protocolVersion"
   # Methods whose `Mcp-Name` header mirrors `params.name`.
   NAMED_BY_PARAMS_NAME = ["tools/call", "prompts/get"]
   # Methods whose `Mcp-Name` header mirrors `params.uri`.
@@ -93,13 +67,13 @@ module AmberCLI::MCP::Protocol
     nil
   end
 
-  # Whether *version* uses per-request metadata rather than an `initialize`
+  # Reports whether *version* uses per-request metadata rather than an `initialize`
   # handshake.
   def self.modern?(version : String) : Bool
     version == MODERN_VERSION
   end
 
-  # Whether this server implements *version*.
+  # Reports whether this server implements *version*.
   def self.supported?(version : String) : Bool
     SUPPORTED_VERSIONS.includes?(version)
   end
