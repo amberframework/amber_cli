@@ -1,7 +1,22 @@
 require "../spec_helper"
 
+private class RecordedMcpExit < Exception
+end
+
+private class RecordingMcpCommand < AmberCLI::Commands::McpCommand
+  getter server : AmberCLI::MCP::Server?
+
+  protected def listen(server : AmberCLI::MCP::Server) : Nil
+    @server = server
+  end
+
+  protected def exit!(message : String = "", error : Bool = false) : NoReturn
+    raise RecordedMcpExit.new(message)
+  end
+end
+
 private def parsed_command(args : Array(String)) : AmberCLI::Commands::McpCommand
-  command = AmberCLI::Commands::McpCommand.new("mcp")
+  command = RecordingMcpCommand.new("mcp")
   command.option_parser.unknown_args do |unknown_args, _|
     command.remaining_arguments.concat(unknown_args)
   end
@@ -48,10 +63,10 @@ describe AmberCLI::Commands::McpCommand do
     context "just past the boundary" do
       it "rejects zero, overflow, malformed and missing ports" do
         ["0", "65536", "-1", "1.5", ""].each do |port|
-          error = expect_raises(OptionParser::InvalidOption) { parsed_command(["--port=#{port}"]) }
-          error.message.should eq("Invalid option: --port=#{port}. Expected an integer between 1 and 65535.")
+          error = expect_raises(RecordedMcpExit) { parsed_command(["--port=#{port}"]) }
+          error.message.should eq("Invalid port '#{port}'. Expected an integer between 1 and 65535.")
         end
-        expect_raises(OptionParser::InvalidOption, "Invalid option: --port requires a value.") { parsed_command(["--port"]) }
+        expect_raises(RecordedMcpExit, "--port requires a value.") { parsed_command(["--port"]) }
       end
     end
   end
@@ -85,21 +100,6 @@ describe AmberCLI::Commands::McpCommand do
         end
       end
     end
-  end
-end
-
-private class RecordedMcpExit < Exception
-end
-
-private class RecordingMcpCommand < AmberCLI::Commands::McpCommand
-  getter server : AmberCLI::MCP::Server?
-
-  protected def listen(server : AmberCLI::MCP::Server) : Nil
-    @server = server
-  end
-
-  protected def exit!(message : String = "", error : Bool = false) : NoReturn
-    raise RecordedMcpExit.new(message)
   end
 end
 

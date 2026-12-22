@@ -77,7 +77,7 @@ module AmberCLI::Commands
     # Registers bind options and rejects invalid ports before opening a socket.
     def setup_command_options : Nil
       option_parser.missing_option do |flag|
-        raise OptionParser::InvalidOption.new("#{flag} requires a value.")
+        exit!("#{flag} requires a value.", error: true)
       end
 
       option_parser.on("--host=HOST", "Address to bind (default: #{AmberCLI::MCP::Server::DEFAULT_HOST})") do |value|
@@ -88,7 +88,7 @@ module AmberCLI::Commands
       option_parser.on("--port=PORT", "Port to bind (default: #{AmberCLI::MCP::Server::DEFAULT_PORT})") do |value|
         parsed = value.to_u16?
         unless parsed && (1_u16..65_535_u16).includes?(parsed)
-          raise OptionParser::InvalidOption.new("--port=#{value}. Expected an integer between 1 and 65535.")
+          exit!("Invalid port '#{value}'. Expected an integer between 1 and 65535.", error: true)
         end
         @parsed_options["port"] = value
         @port = parsed
