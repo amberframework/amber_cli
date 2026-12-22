@@ -11,7 +11,7 @@ Homebrew formula pins Amber and Minecart source archives and checksums.
 
 ## 2. CLI release
 
-1. Confirm `shard.yml` and `AmberCLI::VERSION` both say `2.0.29`, committed on
+1. Confirm `shard.yml` and `AmberCLI::VERSION` both say `2.0.30`, committed on
    `release/X.Y.Z` or merged to `main`: that commit is the release commit.
 2. Generate a web app and verify it pins the framework prerelease.
 3. Verify the generated app pins Grant `0.32.2` and Asset Pipeline `0.44.2`
@@ -41,7 +41,7 @@ Homebrew formula pins Amber and Minecart source archives and checksums.
 9. Confirm the CI job "Generated game build, 3-minute playtest, budget
    (hosted)" is green in that run on the release commit: `amber new my_game --type game`
    builds, runs its specs, and plays 3 minutes headless within the kit budget.
-10. Tag `v2.0.29`, publish the release, and wait for the binary and source
+10. Tag `v2.0.30`, publish the release, and wait for the binary and source
     archives and checksum files to upload. Tag only the commit whose macOS run
     passed in step 8. Compare the published source archive hash with the
     reviewed Homebrew formula before pushing the tap.
