@@ -11,7 +11,7 @@ module AmberCLI::MCP
   # binary as a child also gives each call its own working directory, so
   # concurrent requests scaffolding different applications cannot interfere.
   class CliRunner
-    # `amber new` shells out to `shards install` unless told otherwise, so the
+    # `amber new` shells out to `minecart install` unless told otherwise, so the
     # ceiling has to accommodate a cold dependency fetch.
     DEFAULT_TIMEOUT = 10.minutes
 
@@ -25,14 +25,16 @@ module AmberCLI::MCP
       getter stderr : String
       getter? timed_out : Bool
 
-      def initialize(@exit_code : Int32, @stdout : String, @stderr : String, @timed_out : Bool = false)
+      # Captures the exit status and both streams.
+      def initialize(@exit_code : Int32, @stdout : String, @stderr : String, @timed_out : Bool = false) : Nil
       end
 
+      # Reports whether the command exited successfully.
       def success? : Bool
         @exit_code == 0
       end
 
-      # stdout and stderr joined for display, blank sections dropped.
+      # Joins nonblank output streams for display.
       def combined_output : String
         [@stdout, @stderr].reject(&.blank?).join("\n").strip
       end
@@ -40,10 +42,8 @@ module AmberCLI::MCP
 
     getter executable : String
 
-    # *executable* defaults to the running binary so the server always drives the
-    # same CLI build it was launched from. Specs inject a stub instead.
-    def initialize(executable : String? = nil, @timeout : Time::Span = DEFAULT_TIMEOUT)
-      @executable = executable || Process.executable_path || "amber"
+    # Uses the running CLI unless a caller supplies an executable.
+    def initialize(@executable : String = Process.executable_path || "amber", @timeout : Time::Span = DEFAULT_TIMEOUT) : Nil
     end
 
     # Runs `amber <args>` with *chdir* as the working directory.
@@ -64,9 +64,9 @@ module AmberCLI::MCP
       stderr_channel = Channel(String).new(1)
       status_channel = Channel(Process::Status).new(1)
 
-      spawn { stdout_channel.send(read_stream(process.output)) }
-      spawn { stderr_channel.send(read_stream(process.error)) }
-      spawn { status_channel.send(process.wait) }
+      spawn(name: "MCP stdout") { stdout_channel.send(read_stream(process.output)) }
+      spawn(name: "MCP stderr") { stderr_channel.send(read_stream(process.error)) }
+      spawn(name: "MCP child status") { status_channel.send(process.wait) }
 
       select
       when status = status_channel.receive
@@ -91,9 +91,9 @@ module AmberCLI::MCP
       ""
     end
 
-    private def kill(process : Process)
-      process.signal(Signal::KILL)
-    rescue
+    private def kill(process : Process) : Nil
+      process.terminate(graceful: false)
+    rescue RuntimeError
       # Already gone; `wait` still reaps it.
     end
   end
