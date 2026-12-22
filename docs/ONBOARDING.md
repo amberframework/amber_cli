@@ -4,7 +4,7 @@ This page takes a new developer from a bare machine to an Amber V2 app with
 checksum-verified dependencies, and with editor and coding-assistant rules active
 from the first edit, on Apple Silicon macOS and Linux. The tap commits below install
 Amber CLI 2.0.27 with Minecart 2025.11.25.10 and Crystal Alpha 1.22.3-incremental-11.
-That CLI generates apps on Amber beta.22. To move one to Amber 2.0.0-beta.23,
+That CLI generates apps on Amber beta.22. To move one to Amber 2.0.0-beta.24,
 follow [Upgrade an existing app](#upgrade-an-existing-app).
 
 ## What you get
@@ -193,7 +193,7 @@ always moves `mica`, which Amber depends on; add `beryl` to it if `shard.yml` li
 dependencies:
   amber:
     github: amberframework/amber
-    commit: b37647a91a07579e1511824c72e21ab250b0aded # v2.0.0-beta.23
+    commit: f8f542f406798c284e12acdf111b27d18887844a # v2.0.0-beta.24
   grant:
     github: crimson-knight/grant
     commit: db6cea351c9b2a7df5821911f035f8bbea3f7ffa # v0.32.2
@@ -204,7 +204,7 @@ dependencies:
 
 ```bash
 minecart update amber grant asset_pipeline mica
-grep -A3 '^  amber:' shard.lock   # checksum: sha256-v2:2e68a54f6ea1c5f19c04f82d2cf22ba333ac4a92435cc73cfbf3d9a6930fd3b7
+grep -A3 '^  amber:' shard.lock   # checksum: sha256-v2:5b5e3a25033e103788ab0fdb2f27704d4221248e705c904597b8d2cd1936c27e
 amber setup:agent
 ```
 
@@ -218,4 +218,4 @@ notice about them. Since 2025.11.25.9, Minecart stops on a folder in `lib/` that
 `shard.lock` does not pin, and names it. Remove that folder and install again.
 
 Then read the release notes of each release you pass, such as
-[Amber 2.0.0-beta.23](https://github.com/amberframework/amber/releases/tag/v2.0.0-beta.23).
+[Amber 2.0.0-beta.24](https://github.com/amberframework/amber/releases/tag/v2.0.0-beta.24).
