@@ -39,13 +39,11 @@ module AmberCLI::Commands
 
     SUBCOMMANDS = ["serve"]
 
-    # Addresses that expose the server beyond this machine.
-    NON_LOOPBACK_HOSTS = ["0.0.0.0", "::", "*"]
-
     getter host : String = AmberCLI::MCP::Server::DEFAULT_HOST
-    getter port : Int32 = AmberCLI::MCP::Server::DEFAULT_PORT
+    getter port : UInt16 = AmberCLI::MCP::Server::DEFAULT_PORT
     getter? allow_remote : Bool = false
 
+    # Describes the transport, tools and exposure policy.
     def help_description : String
       <<-HELP
         Run an MCP server exposing Amber CLI tools to agents
@@ -76,17 +74,21 @@ module AmberCLI::Commands
         HELP
     end
 
-    def setup_command_options
+    # Registers bind options and rejects invalid ports before opening a socket.
+    def setup_command_options : Nil
+      option_parser.missing_option do |flag|
+        raise OptionParser::InvalidOption.new("#{flag} requires a value.")
+      end
+
       option_parser.on("--host=HOST", "Address to bind (default: #{AmberCLI::MCP::Server::DEFAULT_HOST})") do |value|
         @parsed_options["host"] = value
         @host = value
       end
 
       option_parser.on("--port=PORT", "Port to bind (default: #{AmberCLI::MCP::Server::DEFAULT_PORT})") do |value|
-        parsed = value.to_i?
-        unless parsed && (1..65_535).includes?(parsed)
-          error "Invalid port '#{value}'. Expected an integer between 1 and 65535."
-          exit(1)
+        parsed = value.to_u16?
+        unless parsed && (1_u16..65_535_u16).includes?(parsed)
+          raise OptionParser::InvalidOption.new("--port=#{value}. Expected an integer between 1 and 65535.")
         end
         @parsed_options["port"] = value
         @port = parsed
@@ -101,13 +103,12 @@ module AmberCLI::Commands
       option_parser.separator "Usage: amber mcp serve [options]"
     end
 
-    def execute
+    # Starts the requested MCP subcommand.
+    def execute : Nil
       subcommand = remaining_arguments.first? || "serve"
 
       unless SUBCOMMANDS.includes?(subcommand)
-        error "Unknown mcp subcommand '#{subcommand}'. Available: #{SUBCOMMANDS.join(", ")}"
-        puts option_parser
-        exit!(error: true)
+        exit!("Unknown mcp subcommand '#{subcommand}'. Available: #{SUBCOMMANDS.join(", ")}", error: true)
       end
 
       serve
@@ -118,9 +119,8 @@ module AmberCLI::Commands
     # v1 has no authentication, so a non-loopback bind publishes filesystem-writing
     # tools to every host that can reach the port. The refusal is the security
     # model, not a warning.
-    def validate_bind!
-      return unless NON_LOOPBACK_HOSTS.includes?(@host)
-      return if @allow_remote
+    def validate_bind! : Nil
+      return if @allow_remote || AmberCLI::MCP::Server.loopback?(@host)
 
       raise RemoteBindRefusedError.new(
         "Refusing to bind #{@host}: `amber mcp serve` performs no authentication. " \
@@ -130,29 +130,30 @@ module AmberCLI::Commands
       )
     end
 
-    private def serve
+    private def serve : Nil
       begin
         validate_bind!
       rescue ex : RemoteBindRefusedError
-        error ex.message.to_s
-        exit!(error: true)
+        exit!(ex.message.to_s, error: true)
       end
 
-      server = AmberCLI::MCP::Server.new(host: @host, port: @port, allow_remote: @allow_remote)
+      listen(AmberCLI::MCP::Server.new(host: @host, port: @port, allow_remote: @allow_remote))
+    end
+
+    protected def listen(server : AmberCLI::MCP::Server) : Nil
       address = server.bind
 
-      if @allow_remote && NON_LOOPBACK_HOSTS.includes?(@host)
+      unless AmberCLI::MCP::Server.loopback?(@host)
         warning "Serving on #{address} with no authentication. Remote exposure is unsupported:"
         warning "there is no OAuth in this release, and every reachable client can write files."
       end
 
       info "Amber MCP server listening on #{server.endpoint_url}"
-      info "Health check: http://#{@host}:#{server.port}#{AmberCLI::MCP::Server::HEALTH_PATH}"
+      info "Health check: #{server.endpoint_url.rchop(AmberCLI::MCP::Server::ENDPOINT_PATH)}#{AmberCLI::MCP::Server::HEALTH_PATH}"
       info "Protocol revisions: #{AmberCLI::MCP::Protocol::SUPPORTED_VERSIONS.join(", ")}"
       info "Press Ctrl-C to stop."
 
       Process.on_terminate do
-        puts ""
         info "Shutting down."
         server.close
       end

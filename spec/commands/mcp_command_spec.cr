@@ -1,5 +1,4 @@
-require "spec"
-require "../../src/amber_cli"
+require "../spec_helper"
 
 private def parsed_command(args : Array(String)) : AmberCLI::Commands::McpCommand
   command = AmberCLI::Commands::McpCommand.new("mcp")
@@ -37,37 +36,98 @@ describe AmberCLI::Commands::McpCommand do
     it "accepts --allow-remote" do
       parsed_command(["serve", "--allow-remote"]).allow_remote?.should be_true
     end
+
+    context "at the boundary" do
+      it "accepts both ends of the nonzero UInt16 range" do
+        parsed_command(["--port=1"]).port.should eq(1_u16)
+        parsed_command(["--port=65535"]).port.should eq(UInt16::MAX)
+        parsed_command(["--port=65535"]).port.should be_a(UInt16)
+      end
+    end
+
+    context "just past the boundary" do
+      it "rejects zero, overflow, malformed and missing ports" do
+        ["0", "65536", "-1", "1.5", ""].each do |port|
+          error = expect_raises(OptionParser::InvalidOption) { parsed_command(["--port=#{port}"]) }
+          error.message.should eq("Invalid option: --port=#{port}. Expected an integer between 1 and 65535.")
+        end
+        expect_raises(OptionParser::InvalidOption, "Invalid option: --port requires a value.") { parsed_command(["--port"]) }
+      end
+    end
   end
 
   describe "#validate_bind!" do
-    it "refuses --host 0.0.0.0 without --allow-remote" do
-      command = parsed_command(["serve", "--host=0.0.0.0"])
-
-      error = expect_raises(AmberCLI::Commands::McpCommand::RemoteBindRefusedError) do
-        command.validate_bind!
-      end
-
-      error.message.to_s.should contain("Refusing to bind 0.0.0.0")
-      error.message.to_s.should contain("no authentication")
-      error.message.to_s.should contain("--allow-remote")
+    it "allows the default host" do
+      parsed_command(["serve"]).validate_bind!.should be_nil
     end
 
-    it "refuses a wildcard IPv6 bind without --allow-remote" do
-      command = parsed_command(["serve", "--host=::"])
-
-      expect_raises(AmberCLI::Commands::McpCommand::RemoteBindRefusedError) do
-        command.validate_bind!
+    context "at the boundary" do
+      it "accepts only loopback names and literals including the entire 127/8 range" do
+        ["127.0.0.0", "127.0.0.1", "127.0.0.2", "127.255.255.255", "localhost", "::1", "[::1]"].each do |host|
+          parsed_command(["--host=#{host}"]).validate_bind!.should be_nil
+        end
       end
     end
 
-    it "permits 0.0.0.0 once --allow-remote is given" do
-      command = parsed_command(["serve", "--host=0.0.0.0", "--allow-remote"])
+    context "just past the boundary" do
+      it "requires explicit opt-in for wildcards, LAN addresses, other names and malformed literals" do
+        hosts = %w[0.0.0.0 :: * 192.168.1.10 10.0.0.5 8.8.8.8 example.com 126.255.255.255 128.0.0.0 127.0.0.256 127.0.00.1 127.1 127.0.0.1.example ::ffff:127.0.0.1]
+        (hosts << "").each do |host|
+          command = parsed_command(["--host=#{host}"])
+          error = expect_raises(AmberCLI::Commands::McpCommand::RemoteBindRefusedError) { command.validate_bind! }
+          error.message.should eq(
+            "Refusing to bind #{host}: `amber mcp serve` performs no authentication. " \
+            "Binding a non-loopback address would expose create_new_app and generate_component, " \
+            "which write to this machine's filesystem, to anyone who can reach this port. " \
+            "Pass --allow-remote to override, and put an authenticating proxy in front of it."
+          )
+          parsed_command(["--host=#{host}", "--allow-remote"]).validate_bind!
+        end
+      end
+    end
+  end
+end
 
-      command.validate_bind!
+private class RecordedMcpExit < Exception
+end
+
+private class RecordingMcpCommand < AmberCLI::Commands::McpCommand
+  getter server : AmberCLI::MCP::Server?
+
+  protected def listen(server : AmberCLI::MCP::Server) : Nil
+    @server = server
+  end
+
+  protected def exit!(message : String = "", error : Bool = false) : NoReturn
+    raise RecordedMcpExit.new(message)
+  end
+end
+
+describe AmberCLI::Commands::McpCommand do
+  describe "#execute" do
+    it "defaults to serve" do
+      command = RecordingMcpCommand.new("mcp")
+      command.execute
+      command.server.try(&.endpoint_url).should eq("http://127.0.0.1:5757/mcp")
     end
 
-    it "permits the loopback default" do
-      parsed_command(["serve"]).validate_bind!
+    context "at the boundary" do
+      it "passes an explicit remote override to serve" do
+        command = RecordingMcpCommand.new("mcp")
+        command.parse_and_execute(["serve", "--host=0.0.0.0", "--allow-remote"])
+        command.server.try(&.host).should eq("0.0.0.0")
+      end
+    end
+
+    context "just past the boundary" do
+      it "stops before listening on invalid input" do
+        command = RecordingMcpCommand.new("mcp")
+        expect_raises(RecordedMcpExit, "Unknown mcp subcommand 'start'. Available: serve") { command.parse_and_execute(["start"]) }
+        command.server.should be_nil
+        remote = RecordingMcpCommand.new("mcp")
+        expect_raises(RecordedMcpExit, /Refusing to bind 10.0.0.5/) { remote.parse_and_execute(["serve", "--host=10.0.0.5"]) }
+        remote.server.should be_nil
+      end
     end
   end
 end

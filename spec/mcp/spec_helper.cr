@@ -1,8 +1,7 @@
-require "spec"
+require "../spec_helper"
 require "file_utils"
 require "http/client"
 require "json"
-require "../../src/amber_cli"
 
 # A directory that exists only for the duration of the block.
 def with_mcp_tempdir(&)
@@ -64,9 +63,9 @@ end
 # Boots the MCP server on an ephemeral port, yields a client bound to it, and
 # shuts it down afterwards.
 def with_mcp_server(allow_remote : Bool = false, &)
-  server = AmberCLI::MCP::Server.new(host: "127.0.0.1", port: 0, allow_remote: allow_remote)
+  server = AmberCLI::MCP::Server.new(host: "127.0.0.1", port: 0_u16, allow_remote: allow_remote)
   address = server.bind
-  spawn { server.listen }
+  spawn(name: "MCP test server") { server.listen }
   # Yield to the scheduler so the accept loop is running before the first request.
   Fiber.yield
 

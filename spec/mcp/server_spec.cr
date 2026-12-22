@@ -324,6 +324,7 @@ describe AmberCLI::MCP::Server do
       with_mcp_server do |client|
         response = client.get("/mcp")
         response.status_code.should eq(405)
+        response.body.should eq("Only POST is supported on /mcp.")
         response.headers["Allow"].should eq("POST")
       end
     end
@@ -332,6 +333,8 @@ describe AmberCLI::MCP::Server do
       with_mcp_server do |client|
         response = client.delete("/mcp")
         response.status_code.should eq(405)
+        response.body.should eq("Only POST is supported on /mcp.")
+        response.headers["Allow"].should eq("POST")
       end
     end
 
@@ -440,6 +443,143 @@ describe AmberCLI::MCP::Server do
 
         response.status_code.should eq(400)
         parse_body(response)["id"].as_i.should eq(99)
+      end
+    end
+  end
+end
+
+private def ping_body(size : UInt32) : String
+  %({"jsonrpc":"2.0","id":1,"method":"ping"}).ljust(size.to_i32)
+end
+
+describe AmberCLI::MCP::Server do
+  describe ".new" do
+    it "keeps the requested port until it binds and retains the assigned port after close" do
+      server = AmberCLI::MCP::Server.new(port: 0_u16)
+      server.port.should eq(0_u16)
+      server.closed?.should be_false
+      address = server.bind
+      begin
+        server.port.should be > 0_u16
+        server.port.should eq(address.port.to_u16)
+        server.closed?.should be_false
+      ensure
+        server.close
+      end
+      server.closed?.should be_true
+      server.port.should eq(address.port.to_u16)
+    end
+
+    context "at the boundary" do
+      it "accepts exactly four MiB with and without Content-Length" do
+        limit = AmberCLI::MCP::Server::MAX_BODY_BYTES
+        limit.should be_a(UInt32)
+        limit.should eq(4_194_304_u32)
+        body = ping_body(limit)
+        with_mcp_server do |client|
+          client.post("/mcp", body: body).status_code.should eq(200)
+          client.post("/mcp", body: IO::Sized.new(IO::Memory.new(body), body.bytesize)).status_code.should eq(200)
+        end
+      end
+
+      it "uses JSON for a missing Accept or wildcard and SSE only for an accepted stream" do
+        with_mcp_server do |client|
+          [nil, "text/event-stream, */*", "text/event-stream;q=0", "text/event-stream-extra", "application/json"].each do |accept|
+            headers = HTTP::Headers.new
+            headers["Accept"] = accept if accept
+            response = client.post("/mcp", headers: headers, body: ping_body(64_u32))
+            response.headers["Content-Type"].should eq("application/json")
+            parse_body(response)["id"].should eq(1)
+          end
+          headers = HTTP::Headers{"Accept" => "TEXT/EVENT-STREAM, application/json;q=0"}
+          response = client.post("/mcp", headers: headers, body: ping_body(64_u32))
+          response.headers["Content-Type"].should eq("text/event-stream")
+          response.headers["Cache-Control"].should eq("no-cache")
+          response.body.should end_with("\n\n")
+        end
+      end
+    end
+
+    context "just past the boundary" do
+      it "refuses an oversize Content-Length before reading the payload" do
+        with_mcp_server do |_, port|
+          TCPSocket.open("127.0.0.1", port) do |socket|
+            socket.read_timeout = 5.seconds
+            socket << "POST /mcp HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4194305\r\nConnection: close\r\n\r\n"
+            socket.flush
+            response = HTTP::Client::Response.from_io(socket)
+            response.status_code.should eq(400)
+            parse_body(response)["error"]["message"].should eq("Invalid Request: request body exceeds 4194304 bytes")
+          end
+        end
+      end
+
+      it "rejects the first excess byte and a missing body with null IDs" do
+        body = ping_body(AmberCLI::MCP::Server::MAX_BODY_BYTES + 1_u32)
+        [IO::Sized.new(IO::Memory.new(body), body.bytesize), ""].each do |payload|
+          with_mcp_server do |client|
+            response = client.post("/mcp", body: payload)
+            response.status_code.should eq(400)
+            reply = parse_body(response)
+            reply["id"].raw.should be_nil
+            reply["error"]["code"].should eq(-32600)
+            detail = payload == "" ? "empty request body" : "request body exceeds 4194304 bytes"
+            reply["error"]["message"].should eq("Invalid Request: #{detail}")
+          end
+        end
+      end
+
+      it "refuses foreign or malformed origins before parsing the body" do
+        ["https://localhost.example", "http://127.0.0.1.example", "null", "https://user@localhost", "file://localhost", "http://localhost/path"].each do |origin|
+          with_mcp_server do |client|
+            response = client.post("/mcp", headers: HTTP::Headers{"Origin" => origin}, body: "{}")
+            response.status_code.should eq(403)
+            reply = parse_body(response)
+            reply["id"].raw.should be_nil
+            reply["error"]["code"].should eq(-32600)
+            reply["error"]["message"].should eq("Origin not allowed")
+          end
+        end
+      end
+    end
+  end
+
+  describe ".loopback?" do
+    it "recognizes localhost" do
+      AmberCLI::MCP::Server.loopback?("localhost").should be_true
+    end
+
+    context "at the boundary" do
+      it "includes the last IPv4 loopback address" do
+        AmberCLI::MCP::Server.loopback?("127.255.255.255").should be_true
+      end
+    end
+
+    context "just past the boundary" do
+      it "refuses hosts beyond the address range and an empty host" do
+        AmberCLI::MCP::Server.loopback?("128.0.0.0").should be_false
+        AmberCLI::MCP::Server.loopback?("").should be_false
+      end
+    end
+  end
+
+  describe "#endpoint_url" do
+    it "defaults to the local HTTP endpoint" do
+      AmberCLI::MCP::Server.new.endpoint_url.should eq("http://127.0.0.1:5757/mcp")
+    end
+
+    context "at the boundary" do
+      it "formats IPv6 at the last port" do
+        AmberCLI::MCP::Server.new("::1", UInt16::MAX).endpoint_url.should eq("http://[::1]:65535/mcp")
+      end
+    end
+
+    context "just past the boundary" do
+      it "never adds a second pair of brackets or accepts an oversized port" do
+        url = AmberCLI::MCP::Server.new("[::1]").endpoint_url
+        url.should_not contain("[[")
+        url.should eq("http://[::1]:5757/mcp")
+        expect_raises(OverflowError) { AmberCLI::MCP::Server.new(port: 65_536.to_u16) }
       end
     end
   end

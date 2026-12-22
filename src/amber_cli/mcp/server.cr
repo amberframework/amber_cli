@@ -18,14 +18,14 @@ module AmberCLI::MCP
   # statelessly — and neither path retains anything between requests.
   class Server
     DEFAULT_HOST = "127.0.0.1"
-    DEFAULT_PORT = 5757
+    DEFAULT_PORT = 5757_u16
 
     ENDPOINT_PATH = "/mcp"
     HEALTH_PATH   = "/healthz"
 
     # Ceiling on a request body. A tool call is a small JSON object; anything
     # larger is a mistake or an attempt to exhaust memory.
-    MAX_BODY_BYTES = 4 * 1024 * 1024
+    MAX_BODY_BYTES = 4_u32 * 1024_u32 * 1024_u32
 
     # Hosts whose `Origin` is accepted when bound to loopback. Anything else is a
     # cross-origin browser request, which is the DNS-rebinding path the
@@ -33,15 +33,22 @@ module AmberCLI::MCP
     LOCAL_ORIGIN_HOSTS = ["localhost", "127.0.0.1", "::1", "[::1]"]
 
     getter host : String
-    getter port : Int32
+    getter port : UInt16
     getter dispatcher : Dispatcher
 
+    # Accepts only literal loopback addresses and the reserved localhost name.
+    def self.loopback?(host : String) : Bool
+      LOCAL_ORIGIN_HOSTS.includes?(host) || (host.starts_with?("127.") && Socket::IPAddress.valid_v4?(host))
+    end
+
+    # Creates an unbound server. A zero port asks the operating system to choose.
     def initialize(
       @host : String = DEFAULT_HOST,
-      @port : Int32 = DEFAULT_PORT,
+      @port : UInt16 = DEFAULT_PORT,
       @allow_remote : Bool = false,
       @dispatcher : Dispatcher = Dispatcher.new,
-    )
+    ) : Nil
+      @host = "::1" if @host == "[::1]"
       @server = HTTP::Server.new { |context| handle(context) }
     end
 
@@ -51,31 +58,33 @@ module AmberCLI::MCP
     # ask for port 0, learn the ephemeral port the kernel chose, and only then
     # start serving.
     def bind : Socket::IPAddress
-      address = @server.bind_tcp(@host, @port)
-      @port = address.port
+      address = @server.bind_tcp(@host, @port.to_i32)
+      @port = address.port.to_u16
       address
     end
 
     # Serves until `close`. Blocks the calling fiber.
-    def listen
+    def listen : Nil
       @server.listen
     end
 
-    def close
+    # Stops accepting requests.
+    def close : Nil
       @server.close
     end
 
+    # Reports whether the listener has closed.
     def closed? : Bool
       @server.closed?
     end
 
-    # The URL the endpoint is reachable at, for printing at startup.
+    # Returns the URL advertised at startup.
     def endpoint_url : String
       displayed_host = @host.includes?(':') ? "[#{@host}]" : @host
       "http://#{displayed_host}:#{@port}#{ENDPOINT_PATH}"
     end
 
-    private def handle(context : HTTP::Server::Context)
+    private def handle(context : HTTP::Server::Context) : Nil
       case {context.request.method, context.request.path}
       when {"GET", HEALTH_PATH}
         respond_health(context)
@@ -170,7 +179,7 @@ module AmberCLI::MCP
     # be the trigger — that would force SSE always. SSE is used only when the
     # client accepts the event stream *and not* JSON, i.e. when it asked for a
     # stream specifically.
-    private def write_payload(context : HTTP::Server::Context, payload : String)
+    private def write_payload(context : HTTP::Server::Context, payload : String) : Nil
       if sse_preferred?(context.request.headers["Accept"]?)
         context.response.content_type = "text/event-stream"
         context.response.headers["Cache-Control"] = "no-cache"
@@ -187,10 +196,14 @@ module AmberCLI::MCP
     private def sse_preferred?(accept : String?) : Bool
       return false unless accept
 
-      normalized = accept.downcase
-      return false unless normalized.includes?("text/event-stream")
-
-      !normalized.includes?("application/json") && !normalized.includes?("*/*")
+      stream = false
+      accept.downcase.split(',').each do |media_range|
+        media, *parameters = media_range.split(';').map(&.strip)
+        next if parameters.any? { |param| param.matches?(/\Aq=0(?:\.0*)?\z/) }
+        return false if {"application/json", "application/*", "*/*"}.includes?(media)
+        stream = true if media == "text/event-stream"
+      end
+      stream
     end
 
     private def read_body(request : HTTP::Request) : String
@@ -201,7 +214,8 @@ module AmberCLI::MCP
         raise JsonRpcError.invalid_request("request body exceeds #{MAX_BODY_BYTES} bytes")
       end
 
-      body = io.gets_to_end
+      # Chunked requests have no Content-Length. Stop at the first excess byte.
+      body = IO::Sized.new(io, MAX_BODY_BYTES + 1_u32).gets_to_end
       raise JsonRpcError.invalid_request("empty request body") if body.empty?
       raise JsonRpcError.invalid_request("request body exceeds #{MAX_BODY_BYTES} bytes") if body.bytesize > MAX_BODY_BYTES
 
@@ -218,10 +232,12 @@ module AmberCLI::MCP
       return true if @allow_remote
 
       uri = URI.parse(origin)
+      return false unless {"http", "https"}.includes?(uri.scheme)
+      return false if uri.user || uri.query || uri.fragment || !uri.path.empty?
       host = uri.host
       return false unless host
 
-      LOCAL_ORIGIN_HOSTS.includes?(host)
+      Server.loopback?(host)
     rescue URI::Error
       false
     end
