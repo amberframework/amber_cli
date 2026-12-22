@@ -4,7 +4,7 @@ require "http/client"
 require "json"
 
 # A directory that exists only for the duration of the block.
-def with_mcp_tempdir(&)
+def with_mcp_tempdir(& : String ->) : Nil
   dir = File.join(Dir.tempdir, "amber_mcp_spec_#{Random::Secure.hex(8)}")
   Dir.mkdir_p(dir)
   begin
@@ -19,7 +19,7 @@ end
 # The fixture is written directly rather than produced by `amber new`: running
 # the real generator would need a compiled binary and a `shards install`, which
 # would make every tool spec depend on the network.
-def with_fixture_app(name : String = "fixture_app", &)
+def with_fixture_app(name : String = "fixture_app", & : String ->) : Nil
   with_mcp_tempdir do |dir|
     app = File.join(dir, name)
     Dir.mkdir_p(File.join(app, "config"))
@@ -62,7 +62,7 @@ end
 
 # Boots the MCP server on an ephemeral port, yields a client bound to it, and
 # shuts it down afterwards.
-def with_mcp_server(allow_remote : Bool = false, &)
+def with_mcp_server(allow_remote : Bool = false, & : HTTP::Client, UInt16 ->) : Nil
   server = AmberCLI::MCP::Server.new(host: "127.0.0.1", port: 0_u16, allow_remote: allow_remote)
   address = server.bind
   spawn(name: "MCP test server") { server.listen }
@@ -71,7 +71,7 @@ def with_mcp_server(allow_remote : Bool = false, &)
 
   client = HTTP::Client.new("127.0.0.1", address.port)
   begin
-    yield client, address.port
+    yield client, server.port
   ensure
     client.close
     server.close
@@ -91,12 +91,9 @@ def modern_headers(method : String, name : String? = nil) : HTTP::Headers
 end
 
 # The `_meta` block every modern request must carry.
-def modern_meta(version : String = "2026-07-28") : Hash(String, JSON::Any)
-  {
-    "io.modelcontextprotocol/protocolVersion"    => JSON::Any.new(version),
-    "io.modelcontextprotocol/clientInfo"         => JSON.parse({"name" => "amber-spec", "version" => "1.0.0"}.to_json),
-    "io.modelcontextprotocol/clientCapabilities" => JSON.parse("{}"),
-  }
+def modern_meta(version : String = "2026-07-28") : MCProtocol::RequestMetaObject
+  MCProtocol::RequestMetaObject.new(version, MCProtocol::ClientCapabilities.new,
+    MCProtocol::Implementation.new("amber-spec", "1.0.0"))
 end
 
 # Headers a 2025-11-25 (Claude Desktop era) client sends after the handshake.

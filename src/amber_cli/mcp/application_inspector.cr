@@ -1,156 +1,131 @@
-# :nodoc:
 require "json"
 require "yaml"
 
 module AmberCLI::MCP
-  # Reads facts about an Amber application from an explicit directory.
-  #
-  # Every method takes the application root as an argument. The MCP server answers
-  # concurrent requests for different applications from one process, so nothing
-  # here may consult or change the working directory — `Dir.cd` is process-global
-  # and two in-flight requests would corrupt each other's view of the filesystem.
-  #
-  # Nothing here calls `exit` either. `Amber::CLI.config` exits the process on a
-  # malformed `.amber.yml`, which inside a long-running server would take the
-  # server down with it, so this reads and rescues instead.
+  # Reads an explicit application root without changing the server's working
+  # directory or invoking the CLI's process-exiting configuration loader.
   class ApplicationInspector
-    # Files that, taken together, identify a directory as an Amber application.
-    SHARD_FILE  = "shard.yml"
-    AMBER_FILE  = ".amber.yml"
-    ROUTES_FILE = File.join("config", "routes.cr")
-
-    getter path : String
-
-    @shard_yaml : YAML::Any?
-    @amber_yaml : YAML::Any?
-
-    def initialize(path : String)
-      @path = File.expand_path(path)
-      # Parsed once up front: memoizing a nullable result needs a separate
-      # loaded-flag to avoid re-reading a missing file on every accessor.
-      @shard_yaml = read_yaml(File.join(@path, SHARD_FILE))
-      @amber_yaml = read_yaml(File.join(@path, AMBER_FILE))
+    private struct Dependency
+      include YAML::Serializable
+      getter version : String?
+      getter branch : String?
+      getter commit : String?
     end
 
+    private struct Manifest
+      include YAML::Serializable
+      @[YAML::Field(key: "name")]
+      getter application_name : String?
+      getter version : String?
+      getter dependencies : Hash(String, Dependency) = {} of String => Dependency
+    end
+
+    private struct Configuration
+      include YAML::Serializable
+      getter database : String = "sqlite"
+      getter template : String?
+      getter language : String?
+      getter model : String = "grant"
+
+      # Uses the same defaults as Amber::CLI::Config without consulting the working directory.
+      def initialize : Nil
+      end
+    end
+
+    record Files, shardYml : Bool, amberYml : Bool, configRoutes : Bool, srcDirectory : Bool, specDirectory : Bool do
+      include JSON::Serializable
+    end
+
+    struct Summary
+      include JSON::Serializable
+
+      getter path : String
+      getter? exists : Bool
+      getter? amberApplication : Bool
+      @[JSON::Field(key: "name", emit_null: true)]
+      getter application_name : String?
+      @[JSON::Field(emit_null: true)]
+      getter version : String?
+      @[JSON::Field(emit_null: true)]
+      getter amberDependency : String?
+      getter databaseAdapter : String
+      getter templateLanguage : String
+      getter modelLayer : String
+      getter dependencies : Array(String)
+      getter files : Files
+
+      # Records the project facts returned by project_info.
+      def initialize(@path : String, @exists : Bool, @amberApplication : Bool, @application_name : String?,
+                     @version : String?, @amberDependency : String?, @databaseAdapter : String,
+                     @templateLanguage : String, @modelLayer : String, @dependencies : Array(String), @files : Files) : Nil
+      end
+    end
+
+    getter path : String
+    getter routes_path : String
+    @manifest : Manifest?
+    @config : Configuration
+
+    # Reads optional YAML once so missing or invalid configuration stays local to the call.
+    def initialize(path : String) : Nil
+      @path = File.expand_path(path)
+      @routes_path = File.join(@path, "config", "routes.cr")
+      @shard_path = File.join(@path, "shard.yml")
+      @config_path = File.join(@path, ".amber.yml")
+      @manifest = read_manifest
+      @config = read_config
+    end
+
+    # Reports whether the root exists.
     def exists? : Bool
       Dir.exists?(@path)
     end
 
-    def shard_path : String
-      File.join(@path, SHARD_FILE)
-    end
-
-    def amber_config_path : String
-      File.join(@path, AMBER_FILE)
-    end
-
-    def routes_path : String
-      File.join(@path, ROUTES_FILE)
-    end
-
-    # Whether this looks like an Amber application: a shard that depends on
-    # `amber`, or the `.amber.yml` the CLI writes.
+    # Recognizes either the CLI configuration or an Amber dependency.
     def amber_application? : Bool
-      return false unless exists?
-      return true if File.exists?(amber_config_path)
-
-      !amber_dependency.nil?
+      File.file?(@config_path) || !amber_dependency.nil?
     end
 
-    # The declared `amber` dependency, as a version or branch string.
-    def amber_dependency : String?
-      dependencies = shard_yaml.try(&.["dependencies"]?).try(&.as_h?)
-      return unless dependencies
+    # Returns the declared application name.
+    def application_name : String?
+      @manifest.try(&.application_name)
+    end
 
-      entry = dependencies.find { |key, _| key.as_s? == "amber" }
-      return unless entry
+    # Returns the project facts under the MCP wire keys.
+    def to_json_payload : Summary
+      manifest = @manifest
+      files = Files.new(File.file?(@shard_path), File.file?(@config_path), File.file?(@routes_path),
+        Dir.exists?(File.join(@path, "src")), Dir.exists?(File.join(@path, "spec")))
+      Summary.new(@path, exists?, amber_application?, application_name, manifest.try(&.version),
+        amber_dependency, @config.database, @config.template || @config.language || "ecr",
+        @config.model, manifest.try(&.dependencies.keys) || [] of String, files)
+    end
 
-      spec = entry[1].as_h?
-      return "unspecified" unless spec
-
-      if version = spec["version"]?.try(&.as_s?)
+    private def amber_dependency : String?
+      spec = @manifest.try(&.dependencies["amber"]?)
+      return unless spec
+      if version = spec.version
         version
-      elsif branch = spec["branch"]?.try(&.as_s?)
+      elsif branch = spec.branch
         "branch: #{branch}"
-      elsif commit = spec["commit"]?.try(&.as_s?)
+      elsif commit = spec.commit
         "commit: #{commit}"
       else
         "unspecified"
       end
     end
 
-    def application_name : String?
-      shard_yaml.try(&.["name"]?).try(&.as_s?)
-    end
-
-    def application_version : String?
-      shard_yaml.try(&.["version"]?).try(&.to_s)
-    end
-
-    # Database adapter recorded by `amber new`, defaulting the way `Amber::CLI::Config` does.
-    def database_adapter : String
-      amber_yaml.try(&.["database"]?).try(&.as_s?) || "pg"
-    end
-
-    def template_language : String
-      amber_yaml.try(&.["language"]?).try(&.as_s?) || "ecr"
-    end
-
-    def model_layer : String
-      amber_yaml.try(&.["model"]?).try(&.as_s?) || "none"
-    end
-
-    # Every dependency name declared in the shard, for orientation.
-    def dependency_names : Array(String)
-      shard_yaml.try(&.["dependencies"]?).try(&.as_h?)
-        .try(&.keys.compact_map(&.as_s?)) || [] of String
-    end
-
-    # A structured summary suitable for a tool result.
-    def to_json_payload : JSON::Any
-      unless exists?
-        return JSON.parse({
-          "path"             => @path,
-          "exists"           => false,
-          "amberApplication" => false,
-        }.to_json)
-      end
-
-      JSON.parse({
-        "path"             => @path,
-        "exists"           => true,
-        "amberApplication" => amber_application?,
-        "name"             => application_name,
-        "version"          => application_version,
-        "amberDependency"  => amber_dependency,
-        "databaseAdapter"  => database_adapter,
-        "templateLanguage" => template_language,
-        "modelLayer"       => model_layer,
-        "dependencies"     => dependency_names,
-        "files"            => {
-          "shardYml"      => File.exists?(shard_path),
-          "amberYml"      => File.exists?(amber_config_path),
-          "configRoutes"  => File.exists?(routes_path),
-          "srcDirectory"  => Dir.exists?(File.join(@path, "src")),
-          "specDirectory" => Dir.exists?(File.join(@path, "spec")),
-        },
-      }.to_json)
-    end
-
-    private def shard_yaml : YAML::Any?
-      @shard_yaml
-    end
-
-    private def amber_yaml : YAML::Any?
-      @amber_yaml
-    end
-
-    # A malformed YAML file is a fact about the application, not a server fault.
-    private def read_yaml(file : String) : YAML::Any?
-      return unless File.exists?(file)
-      YAML.parse(File.read(file))
+    private def read_manifest : Manifest?
+      Manifest.from_yaml(File.read(@shard_path)) if File.file?(@shard_path)
     rescue YAML::ParseException
       nil
+    end
+
+    private def read_config : Configuration
+      return Configuration.new unless File.file?(@config_path)
+      Configuration.from_yaml(File.read(@config_path))
+    rescue YAML::ParseException
+      Configuration.new
     end
   end
 end

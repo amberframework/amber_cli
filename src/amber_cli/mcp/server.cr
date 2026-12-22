@@ -30,7 +30,7 @@ module AmberCLI::MCP
     # Hosts whose `Origin` is accepted when bound to loopback. Anything else is a
     # cross-origin browser request, which is the DNS-rebinding path the
     # specification requires servers to close.
-    LOCAL_ORIGIN_HOSTS = ["localhost", "127.0.0.1", "::1", "[::1]"]
+    LOOPBACK_NAMES = {"localhost", "::1", "[::1]"}
 
     getter host : String
     getter port : UInt16
@@ -38,7 +38,7 @@ module AmberCLI::MCP
 
     # Accepts only literal loopback addresses and the reserved localhost name.
     def self.loopback?(host : String) : Bool
-      LOCAL_ORIGIN_HOSTS.includes?(host) || (host.starts_with?("127.") && Socket::IPAddress.valid_v4?(host))
+      LOOPBACK_NAMES.includes?(host) || (host.starts_with?("127.") && Socket::IPAddress.valid_v4?(host))
     end
 
     # Creates an unbound server. A zero port asks the operating system to choose.
@@ -97,76 +97,64 @@ module AmberCLI::MCP
       else
         respond_not_found(context)
       end
-    rescue ex : Exception
-      respond_error(context, JsonRpcError.internal_error(ex.message.to_s), nil)
+    rescue ex : IO::Error
+      respond_error(context, JsonRpcError.internal_error("Could not read the request"), nil)
     end
 
-    private def respond_health(context : HTTP::Server::Context)
+    private def respond_health(context : HTTP::Server::Context) : Nil
       context.response.status = HTTP::Status::OK
       context.response.content_type = "text/plain"
       context.response.print "ok"
     end
 
-    private def respond_method_not_allowed(context : HTTP::Server::Context)
+    private def respond_method_not_allowed(context : HTTP::Server::Context) : Nil
       context.response.status = HTTP::Status::METHOD_NOT_ALLOWED
       context.response.headers["Allow"] = "POST"
       context.response.content_type = "text/plain"
       context.response.print "Only POST is supported on #{ENDPOINT_PATH}."
     end
 
-    private def respond_not_found(context : HTTP::Server::Context)
+    private def respond_not_found(context : HTTP::Server::Context) : Nil
       context.response.status = HTTP::Status::NOT_FOUND
       context.response.content_type = "text/plain"
       context.response.print "Not found. The MCP endpoint is POST #{ENDPOINT_PATH}."
     end
 
-    private def handle_endpoint(context : HTTP::Server::Context)
+    private def handle_endpoint(context : HTTP::Server::Context) : Nil
       unless origin_allowed?(context.request.headers["Origin"]?)
         return respond_forbidden(context)
       end
 
       body = read_body(context.request)
-      # The id is recovered before validation so that an error response can still
-      # be correlated with the request that caused it. A client whose request was
-      # rejected for a bad header cannot match a null-id error to anything.
-      id = peek_id(body)
-
-      begin
-        envelope = RequestEnvelope.parse(body, context.request.headers)
-        outcome = @dispatcher.dispatch(envelope)
-
-        context.response.status = outcome.status
-        if payload = outcome.body
-          write_payload(context, payload)
-        end
-      rescue error : JsonRpcError
-        respond_error(context, error, id)
+      envelope = RequestEnvelope.parse(body, context.request.headers)
+      outcome = @dispatcher.dispatch(envelope)
+      context.response.status = outcome.status
+      if payload = outcome.body
+        write_payload(context, payload)
       end
     rescue error : JsonRpcError
-      respond_error(context, error, nil)
+      # Only re-read a rejected message if validation failed before dispatch.
+      id = envelope ? envelope.id : body.try { |raw| peek_id(raw) }
+      respond_error(context, error, id)
     end
 
-    # Best-effort read of the JSON-RPC id. A body too malformed to yield one gets
-    # a null id, which JSON-RPC allows for exactly this case.
-    private def peek_id(body : String) : JSON::Any?
-      json = JSON.parse(body)
-      candidate = json.as_h?.try(&.["id"]?)
-      candidate.try { |value| value.raw.nil? ? nil : value }
+    private struct Correlation
+      include JSON::Serializable
+      getter id : RequestEnvelope::Id?
+    end
+
+    private def peek_id(body : String) : RequestEnvelope::Id?
+      Correlation.from_json(body).id
     rescue JSON::ParseException
       nil
     end
 
-    private def respond_forbidden(context : HTTP::Server::Context)
-      context.response.status = HTTP::Status::FORBIDDEN
-      context.response.content_type = "application/json"
-      context.response.print JsonRpcError.new(
-        Protocol::INVALID_REQUEST,
-        "Origin not allowed",
-        HTTP::Status::FORBIDDEN
-      ).to_response(nil)
+    private def respond_forbidden(context : HTTP::Server::Context) : Nil
+      error = ::MCProtocol::Errors::InvalidRequestError.new("Origin not allowed")
+      respond_error(context, JsonRpcError.new(error, HTTP::Status::FORBIDDEN), nil)
     end
 
-    private def respond_error(context : HTTP::Server::Context, error : JsonRpcError, id : JSON::Any?)
+    private def respond_error(context : HTTP::Server::Context, error : JsonRpcError, id : RequestEnvelope::Id?) : Nil
       context.response.status = error.http_status
       context.response.content_type = "application/json"
       context.response.print error.to_response(id)

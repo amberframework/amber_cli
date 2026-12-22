@@ -1,101 +1,84 @@
-# :nodoc:
-require "json"
 require "http/status"
 require "./protocol"
 
 module AmberCLI::MCP
-  # A JSON-RPC error that the dispatcher raises and the transport renders.
-  #
-  # Carrying the HTTP status alongside the JSON-RPC code keeps the two in sync:
-  # the specification pairs specific codes with specific statuses (a `-32601`
-  # must be a `404`, a `-32022` must be a `400`), and splitting that pairing
-  # across two layers is how they drift.
+  # Pairs a typed JSON-RPC error with its transport status.
   class JsonRpcError < Exception
-    getter code : Int32
-    getter data : JSON::Any?
-    getter http_status : HTTP::Status
+    private alias Errors = ::MCProtocol::Errors
+    private alias Payload = Errors::ParseError | Errors::InvalidRequestError | Errors::InvalidParamsError |
+                            Errors::MethodNotFoundError | Errors::InternalError | ::MCProtocol::Error |
+                            Errors::RequiredErrorPayload(Errors::UnsupportedProtocolVersionData)
 
-    def initialize(@code : Int32, message : String, @http_status : HTTP::Status = HTTP::Status::BAD_REQUEST, @data : JSON::Any? = nil)
-      super(message)
-    end
+    # The shard omits nil IDs, but a response to an unreadable request needs an
+    # explicit null. Keep that distinction in the transport envelope.
+    private struct Response
+      include JSON::Serializable
+      getter jsonrpc : String = "2.0"
+      @[JSON::Field(emit_null: true)]
+      getter id : RequestEnvelope::Id?
+      getter error : Payload
 
-    # Renders the JSON-RPC error response body.
-    #
-    # *id* is echoed from the request when it could be read; a request too
-    # malformed to yield an id gets a null id, as JSON-RPC requires.
-    def to_response(id : JSON::Any?) : String
-      JSON.build do |json|
-        json.object do
-          json.field "jsonrpc", "2.0"
-          json.field "id" { (id || JSON::Any.new(nil)).to_json(json) }
-          json.field "error" do
-            json.object do
-              json.field "code", code
-              json.field "message", message.to_s
-              if payload = data
-                json.field "data" { payload.to_json(json) }
-              end
-            end
-          end
-        end
+      # Preserves null IDs on the wire.
+      def initialize(@id : RequestEnvelope::Id?, @error : Payload) : Nil
       end
     end
 
-    # The request body could not be parsed as JSON.
+    private record MissingMethod, method : String do
+      include JSON::Serializable
+    end
+
+    getter http_status : HTTP::Status
+
+    # Associates the protocol payload with the status returned to the client.
+    def initialize(@payload : Payload, @http_status : HTTP::Status = HTTP::Status::BAD_REQUEST) : Nil
+      super(@payload.message)
+    end
+
+    # Returns the signed JSON-RPC error code.
+    def code : Int32
+      @payload.code.to_i32
+    end
+
+    # Echoes a readable request ID and emits null otherwise.
+    def to_response(id : RequestEnvelope::Id?) : String
+      Response.new(id, @payload).to_json
+    end
+
+    # Reports invalid JSON syntax.
     def self.parse_error(detail : String) : JsonRpcError
-      new(Protocol::PARSE_ERROR, "Parse error: #{detail}")
+      new(Errors::ParseError.new("Parse error: #{detail}"))
     end
 
-    # The payload parsed but is not a well-formed JSON-RPC request.
+    # Reports an invalid JSON-RPC envelope.
     def self.invalid_request(detail : String) : JsonRpcError
-      new(Protocol::INVALID_REQUEST, "Invalid Request: #{detail}")
+      new(Errors::InvalidRequestError.new("Invalid Request: #{detail}"))
     end
 
-    # The method is well-formed but this server does not implement it.
-    #
-    # The specification requires `404 Not Found` here so that a client can tell a
-    # modern server that lacks the method from a legacy server that does not host
-    # the endpoint at all.
+    # Identifies the missing method in the shard's open data field.
     def self.method_not_found(method : String) : JsonRpcError
-      new(
-        Protocol::METHOD_NOT_FOUND,
-        "Method not found: #{method}",
-        HTTP::Status::NOT_FOUND,
-        JSON.parse({"method" => method}.to_json)
-      )
+      details = JSON::Any.from_json(MissingMethod.new(method).to_json)
+      new(Errors::MethodNotFoundError.new("Method not found: #{method}", details), HTTP::Status::NOT_FOUND)
     end
 
-    # A required parameter is missing or has the wrong shape.
+    # Reports missing or malformed parameters.
     def self.invalid_params(detail : String) : JsonRpcError
-      new(Protocol::INVALID_PARAMS, "Invalid params: #{detail}")
+      new(Errors::InvalidParamsError.new("Invalid params: #{detail}"))
     end
 
-    # A mirrored HTTP header is missing, malformed, or disagrees with the body.
+    # Reports a missing or inconsistent mirrored header.
     def self.header_mismatch(detail : String) : JsonRpcError
-      new(Protocol::HEADER_MISMATCH, "Header mismatch: #{detail}")
+      new(Errors::HeaderMismatchError.build("Header mismatch: #{detail}").error)
     end
 
-    # The client asked for a protocol revision this server does not implement.
-    #
-    # `data.supported` is what lets the client retry rather than give up, so it is
-    # not optional in practice.
+    # Lists the revisions available for a retry.
     def self.unsupported_protocol_version(requested : String) : JsonRpcError
-      new(
-        Protocol::UNSUPPORTED_PROTOCOL_VERSION,
-        "Unsupported protocol version",
-        HTTP::Status::BAD_REQUEST,
-        JSON.parse({
-          "supported" => Protocol::SUPPORTED_VERSIONS,
-          "requested" => requested,
-        }.to_json)
-      )
+      details = Errors::UnsupportedProtocolVersionData.new(requested, Protocol::SUPPORTED_VERSIONS)
+      new(Errors::UnsupportedProtocolVersionError.build("Unsupported protocol version", details).error)
     end
 
-    # An unexpected server-side failure. Tool failures do not come through here —
-    # they are reported inside the tool result with `isError` so the model can see
-    # them and self-correct.
+    # Reports a server failure without including the request body.
     def self.internal_error(detail : String) : JsonRpcError
-      new(Protocol::INTERNAL_ERROR, "Internal error: #{detail}", HTTP::Status::INTERNAL_SERVER_ERROR)
+      new(Errors::InternalError.new("Internal error: #{detail}"), HTTP::Status::INTERNAL_SERVER_ERROR)
     end
   end
 end

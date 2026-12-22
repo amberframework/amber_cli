@@ -6,14 +6,17 @@ require "../application_inspector"
 module AmberCLI::MCP::Tools
   # Reports whether a directory holds an Amber application, and what kind.
   class ProjectInfoTool < AmberCLI::MCP::BaseTool
+    # Returns the tool identifier.
     def name : String
       "project_info"
     end
 
-    def title : String?
+    # Returns the display label.
+    def title : String
       "Inspect an Amber project"
     end
 
+    # Describes the tool to MCP clients.
     def description : String
       <<-TEXT
         Inspect a directory and report whether it is an Amber application, which
@@ -24,28 +27,24 @@ module AmberCLI::MCP::Tools
         TEXT
     end
 
+    # Declares the supported arguments.
     def input_schema : ::MCProtocol::ToolInputSchema
-      ::MCProtocol::ToolInputSchema.new(
-        properties: JSON.parse({
-          "path" => {
-            "type"        => "string",
-            "description" => "Absolute path to the application root directory.",
-          },
-        }.to_json),
-        required: ["path"]
-      )
+      schema({
+        "path" => Property.new("Absolute path to the application root directory."),
+      }, ["path"])
     end
 
-    def call(arguments : Hash(String, JSON::Any)) : AmberCLI::MCP::ToolOutcome
-      path = string_argument(arguments, "path")
-      return AmberCLI::MCP::ToolOutcome.failure("`path` is required and must be a string.") unless path
+    # Runs the tool with the supplied arguments.
+    def call(arguments : ToolArguments) : ToolOutcome
+      path = arguments.path
+      return ToolOutcome.failure("`path` is required and must be a string.") unless path
       unless absolute_path?(path)
-        return AmberCLI::MCP::ToolOutcome.failure("`path` must be absolute, got #{path.inspect}.")
+        return ToolOutcome.failure("`path` must be absolute, got #{path.inspect}.")
       end
 
       inspector = AmberCLI::MCP::ApplicationInspector.new(path)
       unless inspector.exists?
-        return AmberCLI::MCP::ToolOutcome.failure("No such directory: #{inspector.path}")
+        return ToolOutcome.failure("No such directory: #{inspector.path}")
       end
 
       summary =
@@ -55,7 +54,7 @@ module AmberCLI::MCP::Tools
           "#{inspector.path} exists but does not look like an Amber application."
         end
 
-      AmberCLI::MCP::ToolOutcome.data(summary, inspector.to_json_payload)
+      ToolOutcome.data(summary, inspector.to_json_payload)
     end
   end
 end

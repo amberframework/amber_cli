@@ -17,11 +17,12 @@ module AmberCLI::MCP
   class ToolRegistry
     getter tools : Hash(String, BaseTool)
 
-    def initialize
+    # Creates an empty registry.
+    def initialize : Nil
       @tools = {} of String => BaseTool
     end
 
-    # The v1 tool set: read-only introspection plus the two scaffolding tools.
+    # Registers the built-in inspection and scaffolding tools.
     def self.default : ToolRegistry
       registry = new
       registry.register(Tools::AmberVersionTool.new)
@@ -35,23 +36,27 @@ module AmberCLI::MCP
       registry
     end
 
+    # Adds a tool or replaces the existing entry for its identifier.
     def register(tool : BaseTool) : BaseTool
       @tools[tool.name] = tool
     end
 
+    # Looks up a tool by its wire identifier.
     def []?(name : String) : BaseTool?
       @tools[name]?
     end
 
-    def size : Int32
-      @tools.size
+    # Counts distinct tool identifiers.
+    def size : UInt32
+      @tools.size.to_u32
     end
 
+    # Lists registered identifiers in insertion order.
     def names : Array(String)
       @tools.keys.to_a
     end
 
-    # Tool definitions in registration order, for `tools/list`.
+    # Returns tool definitions in registration order for `tools/list`.
     def definitions : Array(::MCProtocol::Tool)
       @tools.values.map(&.definition)
     end

@@ -1,41 +1,67 @@
-# :nodoc:
 require "json"
+require "./document_index"
+require "./application_inspector"
 
 module AmberCLI::MCP
-  # What a tool returns: human-readable text, optional machine-readable data, and
-  # whether the call failed.
-  #
-  # Tool failures travel in the result rather than as JSON-RPC errors so that the
-  # model can see what went wrong and correct itself; a protocol error is invisible
-  # to it.
+  # Carries typed data until the dispatcher serializes the shard's open content field.
   struct ToolOutcome
+    record Version, cliVersion : String, crystalVersion : String, mcpServerName : String, supportedProtocolVersions : Array(String) do
+      include JSON::Serializable
+    end
+
+    record Generator, type : String, summary : String, preview : Bool, options : Array(String), fieldFormat : String do
+      include JSON::Serializable
+    end
+
+    record Catalog, generators : Array(Generator), fieldTypes : Array(String) do
+      include JSON::Serializable
+    end
+
+    record Route, verb : String, uri_pattern : String, controller : String, action : String, pipeline : String, scope : String do
+      include JSON::Serializable
+    end
+
+    record Document, id : String, content : String do
+      include JSON::Serializable
+    end
+
+    record Search, query : String, matches : Array(DocumentIndex::Match), documents : Array(String)? = nil do
+      include JSON::Serializable
+    end
+
+    struct CommandResult
+      include JSON::Serializable
+      getter path : String
+      @[JSON::Field(key: "name")]
+      getter target_name : String
+      getter command : String
+      getter output : String
+      getter type : String?
+      getter fields : Array(String)?
+
+      # Records the command and its output for a successful write.
+      def initialize(@path : String, @target_name : String, @command : String, @output : String,
+                     @type : String? = nil, @fields : Array(String)? = nil) : Nil
+      end
+    end
+
+    alias Payload = Version | Catalog | Array(Route) | Document | Search | Array(DocumentIndex::Entry) |
+                    ApplicationInspector::Summary | CommandResult
+
     getter text : String
-    getter structured : JSON::Any?
+    getter structured : Payload?
     getter? error : Bool
 
-    def initialize(@text : String, @structured : JSON::Any? = nil, @error : Bool = false)
+    # Pairs the transcript with any structured result.
+    def initialize(@text : String, @structured : Payload? = nil, @error : Bool = false) : Nil
     end
 
-    # A successful text-only result.
-    def self.ok(text : String) : ToolOutcome
-      new(text)
+    # Includes the same data in the transcript and structured content.
+    def self.data(summary : String, payload : Payload) : ToolOutcome
+      new("#{summary}\n\n```json\n#{payload.to_pretty_json}\n```", payload)
     end
 
-    # A successful result carrying structured data.
-    #
-    # The payload is emitted twice on purpose: fenced in the text block for models
-    # reading the transcript, and in `structuredContent` for callers that parse.
-    def self.data(summary : String, payload : JSON::Any) : ToolOutcome
-      pretty = payload.to_pretty_json
-      new("#{summary}\n\n```json\n#{pretty}\n```", payload)
-    end
-
-    # :ditto:
-    def self.data(summary : String, payload) : ToolOutcome
-      data(summary, JSON.parse(payload.to_json))
-    end
-
-    # A failed tool call.
+    # Reports a failure that a caller can correct.
     def self.failure(text : String) : ToolOutcome
       new(text, nil, true)
     end

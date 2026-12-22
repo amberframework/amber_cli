@@ -1,83 +1,60 @@
-# :nodoc:
-require "json"
 require "mcprotocol"
+require "./tool_arguments"
 require "./tool_outcome"
 
 module AmberCLI::MCP
-  # Base class for every tool `amber mcp serve` exposes.
-  #
-  # One tool per file, mirroring the one-command-per-file layout under
-  # `src/amber_cli/commands/`.
+  # Defines the schema and behavior shared by the MCP tools.
   abstract class BaseTool
-    # The programmatic identifier the client calls.
+    # Returns the identifier the client calls.
     abstract def name : String
 
-    # What the tool does, in the terms a model needs to decide whether to call it.
-    # Mutating tools state plainly that they write to disk.
+    # Describes the effect of the tool.
     abstract def description : String
 
-    # JSON Schema (2020-12) for the tool's arguments.
+    # Declares the accepted arguments.
     abstract def input_schema : ::MCProtocol::ToolInputSchema
 
-    # Runs the tool. Implementations return a `ToolOutcome` rather than raising;
-    # anything that escapes is caught by the dispatcher and reported as a failed
-    # tool result.
-    abstract def call(arguments : Hash(String, JSON::Any)) : ToolOutcome
+    # Executes a validated tool call.
+    abstract def call(arguments : ToolArguments) : ToolOutcome
 
-    # Whether the tool writes to the filesystem. Advertised to clients through
-    # the `destructiveHint` annotation so a host can gate it behind confirmation.
+    # Reports whether the tool writes to the filesystem.
     def mutating? : Bool
       false
     end
 
-    # Human-readable label; falls back to `name` when absent.
-    def title : String?
-      nil
-    end
+    # Returns the label displayed to a human.
+    abstract def title : String
 
-    # The wire representation sent in `tools/list`.
+    # Publishes standard hints as well as the original Amber metadata.
     def definition : ::MCProtocol::Tool
-      ::MCProtocol::Tool.new(
-        inputSchema: input_schema,
-        name: name,
-        description: description,
-        title: title,
-        meta: annotations
-      )
+      hints = ::MCProtocol::ToolAnnotations.new(readOnlyHint: !mutating?, destructiveHint: mutating?,
+        idempotentHint: !mutating?, openWorldHint: false)
+      tool = ::MCProtocol::Tool.new(inputSchema: input_schema, name: name, description: description,
+        title: title, meta: {"annotations" => JSON::Any.from_json(hints.to_json)})
+      tool.annotations = hints
+      tool
     end
 
-    # Behavioral hints. `readOnlyHint` and `destructiveHint` are what let a host
-    # auto-approve introspection while prompting for scaffolding.
-    private def annotations : Hash(String, JSON::Any)
-      {
-        "annotations" => JSON.parse({
-          "readOnlyHint"    => !mutating?,
-          "destructiveHint" => mutating?,
-          "idempotentHint"  => !mutating?,
-          "openWorldHint"   => false,
-        }.to_json),
-      }
+    protected record Property, description : String, type : String = "string", enum : Array(String)? = nil,
+      minimum : UInt32? = nil, maximum : UInt32? = nil, items : Item? = nil do
+      include JSON::Serializable
     end
 
-    # Reads a required string argument, or returns `nil` when it is absent or of
-    # the wrong type.
-    protected def string_argument(arguments : Hash(String, JSON::Any), key : String) : String?
-      arguments[key]?.try(&.as_s?)
+    protected record Item, type : String do
+      include JSON::Serializable
     end
 
-    # Whether *value* is an absolute path.
-    #
-    # Application-scoped tools require absolute paths: a relative path would be
-    # resolved against the server's working directory, which is wherever the user
-    # happened to launch `amber mcp serve` and has nothing to do with the
-    # application the caller means.
+    # mcprotocol models arbitrary JSON Schema properties as an open JSON field.
+    protected def schema(properties : Hash(String, Property), required : Array(String)) : ::MCProtocol::ToolInputSchema
+      ::MCProtocol::ToolInputSchema.new(JSON::Any.from_json(properties.to_json), required)
+    end
+
     protected def absolute_path?(value : String) : Bool
       Path[value].absolute?
     end
 
-    # Reads an optional array-of-strings argument.
-    protected def string_list_argument(arguments : Hash(String, JSON::Any), key : String) : Array(String)
-      arguments[key]?.try(&.as_a?).try(&.compact_map(&.as_s?)) || [] of String
+    protected def traversal?(path : String) : Bool
+      path.split(/[\\\\\/]/).includes?("..")
     end
   end
 end

@@ -10,17 +10,21 @@ module AmberCLI::MCP::Tools
   class GenerateComponentTool < AmberCLI::MCP::BaseTool
     getter runner : AmberCLI::MCP::CliRunner
 
-    def initialize(@runner : AmberCLI::MCP::CliRunner = AmberCLI::MCP::CliRunner.new)
+    # Uses *runner* to isolate the scaffold command in a child process.
+    def initialize(@runner : AmberCLI::MCP::CliRunner = AmberCLI::MCP::CliRunner.new) : Nil
     end
 
+    # Returns the tool identifier.
     def name : String
       "generate_component"
     end
 
-    def title : String?
+    # Returns the display label.
+    def title : String
       "Generate an Amber component"
     end
 
+    # Describes the tool to MCP clients.
     def description : String
       <<-TEXT
         MUTATING: runs an Amber generator inside an existing application, writing
@@ -32,99 +36,88 @@ module AmberCLI::MCP::Tools
         TEXT
     end
 
+    # Identifies this tool as a filesystem writer.
     def mutating? : Bool
       true
     end
 
+    # Declares the supported arguments.
     def input_schema : ::MCProtocol::ToolInputSchema
-      ::MCProtocol::ToolInputSchema.new(
-        properties: JSON.parse({
-          "path" => {
-            "type"        => "string",
-            "description" => "Absolute path to the Amber application root.",
-          },
-          "type" => {
-            "type"        => "string",
-            "enum"        => AmberCLI::Commands::GenerateCommand::VALID_TYPES,
-            "description" => "Generator to run.",
-          },
-          "name" => {
-            "type"        => "string",
-            "description" => "Name of the component to generate, e.g. \"User\" or \"Posts\".",
-          },
-          "fields" => {
-            "type"        => "array",
-            "items"       => {"type" => "string"},
-            "description" => "Field or action arguments, e.g. [\"title:string\", \"body:text\"] for a model, or [\"index\", \"show\"] for a controller.",
-          },
-        }.to_json),
-        required: ["path", "type", "name"]
-      )
+      schema({
+        "path"   => Property.new("Absolute path to the Amber application root."),
+        "type"   => Property.new("Generator to run.", enum: AmberCLI::Commands::GenerateCommand::VALID_TYPES),
+        "name"   => Property.new("Name of the component to generate, e.g. \"User\" or \"Posts\"."),
+        "fields" => Property.new("Field or action arguments, e.g. [\"title:string\", \"body:text\"] for a model, or [\"index\", \"show\"] for a controller.", type: "array", items: Item.new("string")),
+      }, ["path", "type", "name"])
     end
 
-    def call(arguments : Hash(String, JSON::Any)) : AmberCLI::MCP::ToolOutcome
-      path = string_argument(arguments, "path")
-      return AmberCLI::MCP::ToolOutcome.failure("`path` is required and must be a string.") unless path
+    # Runs the tool with the supplied arguments.
+    def call(arguments : ToolArguments) : ToolOutcome
+      path = arguments.path
+      return ToolOutcome.failure("`path` is required and must be a string.") unless path
+      return ToolOutcome.failure("`path` must not contain parent directory segments.") if traversal?(path)
       unless absolute_path?(path)
-        return AmberCLI::MCP::ToolOutcome.failure("`path` must be absolute, got #{path.inspect}.")
+        return ToolOutcome.failure("`path` must be absolute, got #{path.inspect}.")
       end
 
-      generator_type = string_argument(arguments, "type")
-      return AmberCLI::MCP::ToolOutcome.failure("`type` is required and must be a string.") unless generator_type
+      generator_type = arguments.requested_type
+      return ToolOutcome.failure("`type` is required and must be a string.") unless generator_type
 
       unless AmberCLI::Commands::GenerateCommand::VALID_TYPES.includes?(generator_type)
-        return AmberCLI::MCP::ToolOutcome.failure(
+        return ToolOutcome.failure(
           "Unknown generator #{generator_type.inspect}. Available: " \
           "#{AmberCLI::Commands::GenerateCommand::VALID_TYPES.join(", ")}"
         )
       end
 
-      component_name = string_argument(arguments, "name")
-      return AmberCLI::MCP::ToolOutcome.failure("`name` is required and must be a string.") unless component_name
+      component_name = arguments.component_name
+      return ToolOutcome.failure("`name` is required and must be a string.") unless component_name
       if component_name.blank? || component_name.matches?(/\s/)
-        return AmberCLI::MCP::ToolOutcome.failure("`name` must be a single non-blank token, got #{component_name.inspect}.")
+        return ToolOutcome.failure("`name` must be a single non-blank token, got #{component_name.inspect}.")
+      end
+
+      unless component_name.matches?(/\A[A-Za-z][A-Za-z0-9_-]*\z/)
+        return ToolOutcome.failure("`name` must be a component identifier, got #{component_name.inspect}.")
+      end
+      arguments.fields.each do |field|
+        if field.matches?(/[\\\/\x00]/) || field == ".."
+          return ToolOutcome.failure("Invalid field or action: #{field.inspect}.")
+        end
       end
 
       inspector = AmberCLI::MCP::ApplicationInspector.new(path)
       unless inspector.exists?
-        return AmberCLI::MCP::ToolOutcome.failure("No such directory: #{inspector.path}")
+        return ToolOutcome.failure("No such directory: #{inspector.path}")
       end
       unless inspector.amber_application?
-        return AmberCLI::MCP::ToolOutcome.failure(
+        return ToolOutcome.failure(
           "#{inspector.path} does not look like an Amber application " \
           "(no .amber.yml and no amber dependency in shard.yml). Refusing to generate into it."
         )
       end
 
-      run(inspector.path, generator_type, component_name, string_list_argument(arguments, "fields"))
+      run(inspector.path, generator_type, component_name, arguments.fields)
     end
 
-    private def run(app_path : String, generator_type : String, component_name : String, fields : Array(String)) : AmberCLI::MCP::ToolOutcome
+    private def run(app_path : String, generator_type : String, component_name : String, fields : Array(String)) : ToolOutcome
       args = ["generate", generator_type, component_name] + fields
       outcome = @runner.run(args, chdir: app_path)
 
       if outcome.timed_out?
-        return AmberCLI::MCP::ToolOutcome.failure(
+        return ToolOutcome.failure(
           "amber #{args.join(' ')} timed out and was killed. Partial output:\n#{outcome.combined_output}"
         )
       end
 
       unless outcome.success?
-        return AmberCLI::MCP::ToolOutcome.failure(
+        return ToolOutcome.failure(
           "amber #{args.join(' ')} failed with exit code #{outcome.exit_code}:\n#{outcome.combined_output}"
         )
       end
 
-      AmberCLI::MCP::ToolOutcome.data(
+      ToolOutcome.data(
         "Generated #{generator_type} #{component_name} in #{app_path}",
-        {
-          "path"    => app_path,
-          "type"    => generator_type,
-          "name"    => component_name,
-          "fields"  => fields,
-          "command" => "amber #{args.join(' ')}",
-          "output"  => outcome.combined_output,
-        }
+        ToolOutcome::CommandResult.new(app_path, component_name, "amber #{args.join(' ')}", outcome.combined_output, generator_type, fields)
       )
     end
   end

@@ -6,7 +6,7 @@ class RecordingCliRunner < AmberCLI::MCP::CliRunner
   getter invocations = [] of NamedTuple(args: Array(String), chdir: String)
   property outcome : AmberCLI::MCP::CliRunner::Outcome
 
-  def initialize(@outcome = AmberCLI::MCP::CliRunner::Outcome.new(0, "done", ""))
+  def initialize(@outcome : AmberCLI::MCP::CliRunner::Outcome = AmberCLI::MCP::CliRunner::Outcome.new(0, "done", "")) : Nil
     super(executable: "/nonexistent/amber")
   end
 
@@ -16,8 +16,8 @@ class RecordingCliRunner < AmberCLI::MCP::CliRunner
   end
 end
 
-private def arguments(pairs)
-  JSON.parse(pairs.to_json).as_h
+private def arguments(pairs : Hash(String, T)) : AmberCLI::MCP::ToolArguments forall T
+  AmberCLI::MCP::ToolArguments.from_json(pairs.to_json)
 end
 
 # Narrows a tool's structured payload, failing the example with a readable
@@ -25,19 +25,19 @@ end
 private def structured_of(outcome : AmberCLI::MCP::ToolOutcome) : JSON::Any
   payload = outcome.structured
   fail("expected structured content, got none: #{outcome.text}") if payload.nil?
-  payload.as(JSON::Any)
+  JSON.parse(payload.to_json)
 end
 
 # :ditto:
 private def annotations_of(tool : MCProtocol::Tool) : Hash(String, JSON::Any)
   meta = tool.meta
   fail("expected annotations on #{tool.name}") if meta.nil?
-  meta.as(Hash(String, JSON::Any))
+  meta
 end
 
 describe AmberCLI::MCP::Tools::AmberVersionTool do
   it "reports the CLI version and the protocol revisions it speaks" do
-    outcome = AmberCLI::MCP::Tools::AmberVersionTool.new.call({} of String => JSON::Any)
+    outcome = AmberCLI::MCP::Tools::AmberVersionTool.new.call(AmberCLI::MCP::ToolArguments.new)
 
     outcome.error?.should be_false
     outcome.text.should contain(AmberCLI::VERSION)
@@ -48,103 +48,117 @@ describe AmberCLI::MCP::Tools::AmberVersionTool do
 end
 
 describe AmberCLI::MCP::Tools::ProjectInfoTool do
-  it "identifies a scaffolded application and reports its configuration" do
-    with_fixture_app do |app|
-      outcome = AmberCLI::MCP::Tools::ProjectInfoTool.new.call(arguments({"path" => app}))
+  describe "#call" do
+    it "identifies a scaffolded application and reports its configuration" do
+      with_fixture_app do |app|
+        outcome = AmberCLI::MCP::Tools::ProjectInfoTool.new.call(arguments({"path" => app}))
 
-      outcome.error?.should be_false
-      structured = structured_of(outcome)
-      structured["amberApplication"].as_bool.should be_true
-      structured["name"].as_s.should eq("fixture_app")
-      structured["databaseAdapter"].as_s.should eq("sqlite")
-      structured["templateLanguage"].as_s.should eq("ecr")
-      structured["amberDependency"].as_s.should eq("2.0.0-beta.2")
-      structured["files"]["configRoutes"].as_bool.should be_true
+        outcome.error?.should be_false
+        structured = structured_of(outcome)
+        structured["amberApplication"].as_bool.should be_true
+        structured["name"].as_s.should eq("fixture_app")
+        structured["databaseAdapter"].as_s.should eq("sqlite")
+        structured["templateLanguage"].as_s.should eq("ecr")
+        structured["amberDependency"].as_s.should eq("2.0.0-beta.2")
+        structured["files"]["configRoutes"].as_bool.should be_true
+      end
     end
-  end
 
-  it "reports a plain directory as not an Amber application" do
-    with_mcp_tempdir do |dir|
-      outcome = AmberCLI::MCP::Tools::ProjectInfoTool.new.call(arguments({"path" => dir}))
+    context "at the boundary" do
+      it "reports a plain directory as not an Amber application" do
+        with_mcp_tempdir do |dir|
+          outcome = AmberCLI::MCP::Tools::ProjectInfoTool.new.call(arguments({"path" => dir}))
 
-      outcome.error?.should be_false
-      structured_of(outcome)["amberApplication"].as_bool.should be_false
+          outcome.error?.should be_false
+          structured_of(outcome)["amberApplication"].as_bool.should be_false
+        end
+      end
     end
-  end
 
-  it "fails a relative path rather than resolving it against the server's cwd" do
-    outcome = AmberCLI::MCP::Tools::ProjectInfoTool.new.call(arguments({"path" => "some/relative/path"}))
+    context "just past the boundary" do
+      it "fails a relative path rather than resolving it against the server's cwd" do
+        outcome = AmberCLI::MCP::Tools::ProjectInfoTool.new.call(arguments({"path" => "some/relative/path"}))
 
-    outcome.error?.should be_true
-    outcome.text.should contain("must be absolute")
-  end
+        outcome.error?.should be_true
+        outcome.text.should contain("must be absolute")
+      end
 
-  it "fails a missing directory" do
-    outcome = AmberCLI::MCP::Tools::ProjectInfoTool.new.call(arguments({"path" => "/nonexistent/amber/app"}))
+      it "fails a missing directory" do
+        outcome = AmberCLI::MCP::Tools::ProjectInfoTool.new.call(arguments({"path" => "/nonexistent/amber/app"}))
 
-    outcome.error?.should be_true
-    outcome.text.should contain("No such directory")
+        outcome.error?.should be_true
+        outcome.text.should eq("No such directory: /nonexistent/amber/app")
+        outcome.structured.should be_nil
+      end
+    end
   end
 end
 
 describe AmberCLI::MCP::Tools::ListRoutesTool do
-  it "lists verb routes and expands resources for the app at the given path" do
-    with_fixture_app do |app|
-      outcome = AmberCLI::MCP::Tools::ListRoutesTool.new.call(arguments({"path" => app}))
+  describe "#call" do
+    it "lists verb routes and expands resources for the app at the given path" do
+      with_fixture_app do |app|
+        outcome = AmberCLI::MCP::Tools::ListRoutesTool.new.call(arguments({"path" => app}))
 
-      outcome.error?.should be_false
-      routes = structured_of(outcome).as_a
-      routes.size.should be > 0
+        outcome.error?.should be_false
+        routes = structured_of(outcome).as_a
+        routes.size.should be > 0
 
-      home = routes.find! { |route| route["uri_pattern"].as_s == "/" }
-      home["verb"].as_s.should eq("get")
-      home["controller"].as_s.should eq("HomeController")
-      home["action"].as_s.should eq("index")
-      home["pipeline"].as_s.should eq("web")
+        home = routes.find! { |route| route["uri_pattern"].as_s == "/" }
+        home["verb"].as_s.should eq("get")
+        home["controller"].as_s.should eq("HomeController")
+        home["action"].as_s.should eq("index")
+        home["pipeline"].as_s.should eq("web")
 
-      routes.any? { |route| route["controller"].as_s == "SessionsController" }.should be_true
-      # `resources` expands into the full CRUD set.
-      routes.count { |route| route["controller"].as_s == "PostsController" }.should be > 4
+        routes.any? { |route| route["controller"].as_s == "SessionsController" }.should be_true
+        # `resources` expands into the full CRUD set.
+        routes.count { |route| route["controller"].as_s == "PostsController" }.should be > 4
+      end
     end
-  end
 
-  it "filters by substring" do
-    with_fixture_app do |app|
-      outcome = AmberCLI::MCP::Tools::ListRoutesTool.new.call(
-        arguments({"path" => app, "filter" => "posts"})
-      )
+    context "at the boundary" do
+      it "filters by substring" do
+        with_fixture_app do |app|
+          outcome = AmberCLI::MCP::Tools::ListRoutesTool.new.call(
+            arguments({"path" => app, "filter" => "posts"})
+          )
 
-      routes = structured_of(outcome).as_a
-      routes.should_not be_empty
-      routes.all? { |route| route["controller"].as_s == "PostsController" }.should be_true
+          routes = structured_of(outcome).as_a
+          routes.should_not be_empty
+          routes.all? { |route| route["controller"].as_s == "PostsController" }.should be_true
+        end
+      end
+
+      it "does not depend on the process working directory" do
+        with_fixture_app do |app|
+          # Proves the path argument is what is used: the server's own cwd is the
+          # repository, which has no config/routes.cr of its own.
+          before = Dir.current
+          outcome = AmberCLI::MCP::Tools::ListRoutesTool.new.call(arguments({"path" => app}))
+
+          Dir.current.should eq(before)
+          outcome.error?.should be_false
+        end
+      end
     end
-  end
 
-  it "does not depend on the process working directory" do
-    with_fixture_app do |app|
-      # Proves the path argument is what is used: the server's own cwd is the
-      # repository, which has no config/routes.cr of its own.
-      before = Dir.current
-      outcome = AmberCLI::MCP::Tools::ListRoutesTool.new.call(arguments({"path" => app}))
+    context "just past the boundary" do
+      it "fails when the directory holds no routes file" do
+        with_mcp_tempdir do |dir|
+          outcome = AmberCLI::MCP::Tools::ListRoutesTool.new.call(arguments({"path" => dir}))
 
-      Dir.current.should eq(before)
-      outcome.error?.should be_false
-    end
-  end
-
-  it "fails when the directory holds no routes file" do
-    with_mcp_tempdir do |dir|
-      outcome = AmberCLI::MCP::Tools::ListRoutesTool.new.call(arguments({"path" => dir}))
-
-      outcome.error?.should be_true
-      outcome.text.should contain("No routes file")
+          outcome.error?.should be_true
+          outcome.text.should eq("No routes file at #{dir}/config/routes.cr. Is #{dir} an Amber application?")
+          outcome.structured.should be_nil
+        end
+      end
     end
   end
 end
 
 describe AmberCLI::MCP::Tools::ListGeneratorsTool do
   it "enumerates every generator the generate command accepts" do
-    outcome = AmberCLI::MCP::Tools::ListGeneratorsTool.new.call({} of String => JSON::Any)
+    outcome = AmberCLI::MCP::Tools::ListGeneratorsTool.new.call(AmberCLI::MCP::ToolArguments.new)
 
     outcome.error?.should be_false
     structured = structured_of(outcome)
@@ -158,203 +172,299 @@ describe AmberCLI::MCP::Tools::ListGeneratorsTool do
 end
 
 describe AmberCLI::MCP::Tools::SearchDocsTool do
-  it "finds a term in the bundled documentation" do
-    outcome = AmberCLI::MCP::Tools::SearchDocsTool.new.call(arguments({"query" => "amber"}))
+  describe "#call" do
+    it "finds a term in the bundled documentation" do
+      outcome = AmberCLI::MCP::Tools::SearchDocsTool.new.call(arguments({"query" => "amber"}))
 
-    outcome.error?.should be_false
-    matches = structured_of(outcome)["matches"].as_a
-    matches.should_not be_empty
-    matches.first["document"].as_s.should_not be_empty
-    matches.first["lineNumber"].as_i.should be > 0
-  end
+      outcome.error?.should be_false
+      matches = structured_of(outcome)["matches"].as_a
+      matches.should_not be_empty
+      matches.first["document"].as_s.should_not be_empty
+      matches.first["lineNumber"].as_i.should be > 0
+    end
 
-  it "reports no matches without failing" do
-    outcome = AmberCLI::MCP::Tools::SearchDocsTool.new.call(
-      arguments({"query" => "zzz-no-such-term-zzz"})
-    )
+    context "at the boundary" do
+      it "reports no matches without failing" do
+        outcome = AmberCLI::MCP::Tools::SearchDocsTool.new.call(
+          arguments({"query" => "zzz-no-such-term-zzz"})
+        )
 
-    outcome.error?.should be_false
-    structured_of(outcome)["matches"].as_a.should be_empty
-  end
+        outcome.error?.should be_false
+        structured_of(outcome)["matches"].as_a.should be_empty
+      end
 
-  it "rejects a blank query" do
-    outcome = AmberCLI::MCP::Tools::SearchDocsTool.new.call(arguments({"query" => "  "}))
-    outcome.error?.should be_true
+      it "honors both advertised limits" do
+        [1, 25].each do |limit|
+          result = AmberCLI::MCP::Tools::SearchDocsTool.new.call(arguments({"query" => "amber", "limit" => limit}))
+          structured_of(result)["matches"].as_a.size.should eq(limit)
+        end
+      end
+    end
+
+    context "just past the boundary" do
+      it "rejects limits outside the schema and a missing query" do
+        tool = AmberCLI::MCP::Tools::SearchDocsTool.new
+        [0, 26].each do |limit|
+          result = tool.call(arguments({"query" => "amber", "limit" => limit}))
+          result.text.should eq("`limit` must be between 1 and 25.")
+          result.structured.should be_nil
+        end
+        tool.call(AmberCLI::MCP::ToolArguments.new).text.should eq("`query` is required and must be a string.")
+      end
+
+      it "rejects a blank query" do
+        outcome = AmberCLI::MCP::Tools::SearchDocsTool.new.call(arguments({"query" => "  "}))
+        outcome.error?.should be_true
+      end
+    end
   end
 end
 
 describe AmberCLI::MCP::Tools::ReadDocTool do
-  it "lists the corpus when called with no id" do
-    outcome = AmberCLI::MCP::Tools::ReadDocTool.new.call({} of String => JSON::Any)
+  describe "#call" do
+    it "lists the corpus when called with no id" do
+      outcome = AmberCLI::MCP::Tools::ReadDocTool.new.call(AmberCLI::MCP::ToolArguments.new)
 
-    outcome.error?.should be_false
-    structured_of(outcome).as_a.map(&.["id"].as_s).should contain("README.md")
-  end
+      outcome.error?.should be_false
+      structured_of(outcome).as_a.map(&.["id"].as_s).should contain("README.md")
+    end
 
-  it "returns a document's full text" do
-    outcome = AmberCLI::MCP::Tools::ReadDocTool.new.call(arguments({"id" => "README.md"}))
+    context "at the boundary" do
+      it "returns a document's full text" do
+        outcome = AmberCLI::MCP::Tools::ReadDocTool.new.call(arguments({"id" => "README.md"}))
 
-    outcome.error?.should be_false
-    outcome.text.should contain("Amber")
-    structured_of(outcome)["id"].as_s.should eq("README.md")
-  end
+        outcome.error?.should be_false
+        outcome.text.should contain("Amber")
+        structured_of(outcome)["id"].as_s.should eq("README.md")
+      end
+    end
 
-  it "fails an unknown id" do
-    outcome = AmberCLI::MCP::Tools::ReadDocTool.new.call(arguments({"id" => "docs/nope.md"}))
+    context "just past the boundary" do
+      it "fails an unknown id" do
+        outcome = AmberCLI::MCP::Tools::ReadDocTool.new.call(arguments({"id" => "docs/nope.md"}))
 
-    outcome.error?.should be_true
-    outcome.text.should contain("Unknown document")
+        outcome.error?.should be_true
+        outcome.text.should contain("Unknown document")
+        outcome.structured.should be_nil
+      end
+    end
   end
 end
 
 describe AmberCLI::MCP::Tools::CreateNewAppTool do
-  it "is advertised as mutating" do
-    AmberCLI::MCP::Tools::CreateNewAppTool.new.mutating?.should be_true
-  end
-
-  it "refuses a target directory that already exists" do
-    with_mcp_tempdir do |dir|
-      runner = RecordingCliRunner.new
-      outcome = AmberCLI::MCP::Tools::CreateNewAppTool.new(runner).call(arguments({"path" => dir}))
-
-      outcome.error?.should be_true
-      outcome.text.should contain("already exists")
-      runner.invocations.should be_empty
+  describe "#call" do
+    it "is advertised as mutating" do
+      AmberCLI::MCP::Tools::CreateNewAppTool.new.mutating?.should be_true
     end
-  end
 
-  it "refuses a target file that already exists" do
-    with_mcp_tempdir do |dir|
-      target = File.join(dir, "taken")
-      File.write(target, "occupied")
+    it "runs the CLI non-interactively and without dependency installation by default" do
+      with_mcp_tempdir do |dir|
+        runner = RecordingCliRunner.new
+        outcome = AmberCLI::MCP::Tools::CreateNewAppTool.new(runner).call(
+          arguments({"path" => File.join(dir, "my_app"), "database" => "sqlite"})
+        )
 
-      runner = RecordingCliRunner.new
-      outcome = AmberCLI::MCP::Tools::CreateNewAppTool.new(runner).call(arguments({"path" => target}))
-
-      outcome.error?.should be_true
-      outcome.text.should contain("already exists")
-      runner.invocations.should be_empty
+        outcome.error?.should be_false
+        runner.invocations.size.should eq(1)
+        invocation = runner.invocations.first
+        invocation[:args].should eq(["new", "my_app", "--assume-yes", "--skip-agent-setup", "--database=sqlite", "--no-deps"])
+        invocation[:chdir].should eq(dir)
+      end
     end
-  end
 
-  it "refuses a relative path" do
-    runner = RecordingCliRunner.new
-    outcome = AmberCLI::MCP::Tools::CreateNewAppTool.new(runner).call(arguments({"path" => "my_app"}))
-
-    outcome.error?.should be_true
-    outcome.text.should contain("must be absolute")
-    runner.invocations.should be_empty
-  end
-
-  it "refuses a parent directory that does not exist" do
-    runner = RecordingCliRunner.new
-    outcome = AmberCLI::MCP::Tools::CreateNewAppTool.new(runner).call(
-      arguments({"path" => "/nonexistent/parent/my_app"})
-    )
-
-    outcome.error?.should be_true
-    outcome.text.should contain("Parent directory does not exist")
-    runner.invocations.should be_empty
-  end
-
-  it "refuses an unknown database" do
-    with_mcp_tempdir do |dir|
-      runner = RecordingCliRunner.new
-      outcome = AmberCLI::MCP::Tools::CreateNewAppTool.new(runner).call(
-        arguments({"path" => File.join(dir, "app"), "database" => "oracle"})
-      )
-
-      outcome.error?.should be_true
-      outcome.text.should contain("Invalid `database`")
-      runner.invocations.should be_empty
+    context "at the boundary" do
+      it "allows a new child with every supported database and application type" do
+        with_mcp_tempdir do |dir|
+          runner = RecordingCliRunner.new
+          tool = AmberCLI::MCP::Tools::CreateNewAppTool.new(runner)
+          %w[pg mysql sqlite].zip(%w[web native game]).each do |db, kind|
+            result = tool.call(arguments({"path" => File.join(dir, "demo"), "database" => db, "type" => kind, "install_dependencies" => true}))
+            result.error?.should be_false
+            runner.invocations.last[:args].should eq(["new", "demo", "--assume-yes", "--skip-agent-setup", "--database=#{db}", "--type=#{kind}"])
+          end
+        end
+      end
     end
-  end
 
-  it "runs the CLI non-interactively and without dependency installation by default" do
-    with_mcp_tempdir do |dir|
-      runner = RecordingCliRunner.new
-      outcome = AmberCLI::MCP::Tools::CreateNewAppTool.new(runner).call(
-        arguments({"path" => File.join(dir, "my_app"), "database" => "sqlite"})
-      )
+    context "just past the boundary" do
+      it "refuses traversal before expansion, a missing path and a dangling symlink" do
+        with_mcp_tempdir do |dir|
+          runner = RecordingCliRunner.new
+          tool = AmberCLI::MCP::Tools::CreateNewAppTool.new(runner)
+          tool.call(AmberCLI::MCP::ToolArguments.new).text.should eq("`path` is required and must be a string.")
+          tool.call(arguments({"path" => "#{dir}/sub/../demo"})).text.should eq("`path` must not contain parent directory segments.")
+          link = File.join(dir, "link")
+          File.symlink(File.join(dir, "absent"), link)
+          tool.call(arguments({"path" => link})).text.should eq("Refusing to scaffold into an existing path: #{link} already exists. Choose a path that does not exist yet.")
+          runner.invocations.should be_empty
+        end
+      end
 
-      outcome.error?.should be_false
-      runner.invocations.size.should eq(1)
-      invocation = runner.invocations.first
-      invocation[:args].should eq(["new", "my_app", "--assume-yes", "--database=sqlite", "--no-deps"])
-      invocation[:chdir].should eq(dir)
-    end
-  end
+      it "refuses a target directory that already exists" do
+        with_mcp_tempdir do |dir|
+          runner = RecordingCliRunner.new
+          outcome = AmberCLI::MCP::Tools::CreateNewAppTool.new(runner).call(arguments({"path" => dir}))
 
-  it "reports a failing child process as a tool failure rather than raising" do
-    with_mcp_tempdir do |dir|
-      runner = RecordingCliRunner.new(
-        AmberCLI::MCP::CliRunner::Outcome.new(1, "", "boom")
-      )
-      outcome = AmberCLI::MCP::Tools::CreateNewAppTool.new(runner).call(
-        arguments({"path" => File.join(dir, "my_app")})
-      )
+          outcome.error?.should be_true
+          outcome.text.should eq("Refusing to scaffold into an existing path: #{dir} already exists. Choose a path that does not exist yet.")
+          runner.invocations.should be_empty
+        end
+      end
 
-      outcome.error?.should be_true
-      outcome.text.should contain("exit code 1")
-      outcome.text.should contain("boom")
+      it "refuses a target file that already exists" do
+        with_mcp_tempdir do |dir|
+          target = File.join(dir, "taken")
+          File.write(target, "occupied")
+
+          runner = RecordingCliRunner.new
+          outcome = AmberCLI::MCP::Tools::CreateNewAppTool.new(runner).call(arguments({"path" => target}))
+
+          outcome.error?.should be_true
+          outcome.text.should eq("Refusing to scaffold into an existing path: #{target} already exists. Choose a path that does not exist yet.")
+          runner.invocations.should be_empty
+        end
+      end
+
+      it "refuses a relative path" do
+        runner = RecordingCliRunner.new
+        outcome = AmberCLI::MCP::Tools::CreateNewAppTool.new(runner).call(arguments({"path" => "my_app"}))
+
+        outcome.error?.should be_true
+        outcome.text.should contain("must be absolute")
+        runner.invocations.should be_empty
+      end
+
+      it "refuses a parent directory that does not exist" do
+        runner = RecordingCliRunner.new
+        outcome = AmberCLI::MCP::Tools::CreateNewAppTool.new(runner).call(
+          arguments({"path" => "/nonexistent/parent/my_app"})
+        )
+
+        outcome.error?.should be_true
+        outcome.text.should contain("Parent directory does not exist")
+        runner.invocations.should be_empty
+      end
+
+      it "refuses an unknown database" do
+        with_mcp_tempdir do |dir|
+          runner = RecordingCliRunner.new
+          outcome = AmberCLI::MCP::Tools::CreateNewAppTool.new(runner).call(
+            arguments({"path" => File.join(dir, "app"), "database" => "oracle"})
+          )
+
+          outcome.error?.should be_true
+          outcome.text.should eq(%(Invalid `database` "oracle". Allowed: pg, mysql, sqlite))
+          runner.invocations.should be_empty
+        end
+      end
+
+      it "reports a failing child process as a tool failure rather than raising" do
+        with_mcp_tempdir do |dir|
+          runner = RecordingCliRunner.new(
+            AmberCLI::MCP::CliRunner::Outcome.new(1, "", "boom")
+          )
+          outcome = AmberCLI::MCP::Tools::CreateNewAppTool.new(runner).call(
+            arguments({"path" => File.join(dir, "my_app")})
+          )
+
+          outcome.error?.should be_true
+          outcome.text.should contain("exit code 1")
+          outcome.text.should contain("boom")
+        end
+      end
     end
   end
 end
 
 describe AmberCLI::MCP::Tools::GenerateComponentTool do
-  it "is advertised as mutating" do
-    AmberCLI::MCP::Tools::GenerateComponentTool.new.mutating?.should be_true
-  end
-
-  it "runs the generator in the application directory" do
-    with_fixture_app do |app|
-      runner = RecordingCliRunner.new
-      outcome = AmberCLI::MCP::Tools::GenerateComponentTool.new(runner).call(
-        arguments({"path" => app, "type" => "model", "name" => "User", "fields" => ["name:string"]})
-      )
-
-      outcome.error?.should be_false
-      invocation = runner.invocations.first
-      invocation[:args].should eq(["generate", "model", "User", "name:string"])
-      invocation[:chdir].should eq(File.expand_path(app))
+  describe "#call" do
+    it "is advertised as mutating" do
+      AmberCLI::MCP::Tools::GenerateComponentTool.new.mutating?.should be_true
     end
-  end
 
-  it "refuses to generate into a directory that is not an Amber application" do
-    with_mcp_tempdir do |dir|
-      runner = RecordingCliRunner.new
-      outcome = AmberCLI::MCP::Tools::GenerateComponentTool.new(runner).call(
-        arguments({"path" => dir, "type" => "model", "name" => "User"})
-      )
+    context "at the boundary" do
+      it "runs the generator in the application directory" do
+        with_fixture_app do |app|
+          runner = RecordingCliRunner.new
+          outcome = AmberCLI::MCP::Tools::GenerateComponentTool.new(runner).call(
+            arguments({"path" => app, "type" => "model", "name" => "User", "fields" => ["name:string"]})
+          )
 
-      outcome.error?.should be_true
-      outcome.text.should contain("does not look like an Amber application")
-      runner.invocations.should be_empty
+          outcome.error?.should be_false
+          invocation = runner.invocations.first
+          invocation[:args].should eq(["generate", "model", "User", "name:string"])
+          invocation[:chdir].should eq(File.expand_path(app))
+        end
+      end
+
+      it "passes every registered generator type to the CLI" do
+        with_fixture_app do |app|
+          runner = RecordingCliRunner.new
+          tool = AmberCLI::MCP::Tools::GenerateComponentTool.new(runner)
+          AmberCLI::Commands::GenerateCommand::VALID_TYPES.each do |kind|
+            tool.call(arguments({"path" => app, "type" => kind, "name" => "Post"})).error?.should be_false
+            runner.invocations.last[:args].should eq(["generate", kind, "Post"])
+          end
+        end
+      end
     end
-  end
 
-  it "refuses an unknown generator" do
-    with_fixture_app do |app|
-      runner = RecordingCliRunner.new
-      outcome = AmberCLI::MCP::Tools::GenerateComponentTool.new(runner).call(
-        arguments({"path" => app, "type" => "widget", "name" => "User"})
-      )
+    context "just past the boundary" do
+      it "rejects missing fields and traversal in the project, component or action" do
+        with_fixture_app do |app|
+          runner = RecordingCliRunner.new
+          tool = AmberCLI::MCP::Tools::GenerateComponentTool.new(runner)
+          tool.call(AmberCLI::MCP::ToolArguments.new).text.should eq("`path` is required and must be a string.")
+          tool.call(arguments({"path" => app})).text.should eq("`type` is required and must be a string.")
+          tool.call(arguments({"path" => app, "type" => "model"})).text.should eq("`name` is required and must be a string.")
+          tool.call(arguments({"path" => "#{app}/sub/../", "type" => "model", "name" => "Post"})).text.should eq("`path` must not contain parent directory segments.")
+          ["../Post", "..\\Post", "--help"].each do |component|
+            result = tool.call(arguments({"path" => app, "type" => "model", "name" => component}))
+            result.text.should eq("`name` must be a component identifier, got #{component.inspect}.")
+          end
+          result = tool.call(arguments({"path" => app, "type" => "controller", "name" => "Post", "fields" => ["../edit"]}))
+          result.text.should eq(%(Invalid field or action: "../edit".))
+          runner.invocations.should be_empty
+        end
+      end
 
-      outcome.error?.should be_true
-      outcome.text.should contain("Unknown generator")
-      runner.invocations.should be_empty
-    end
-  end
+      it "refuses to generate into a directory that is not an Amber application" do
+        with_mcp_tempdir do |dir|
+          runner = RecordingCliRunner.new
+          outcome = AmberCLI::MCP::Tools::GenerateComponentTool.new(runner).call(
+            arguments({"path" => dir, "type" => "model", "name" => "User"})
+          )
 
-  it "refuses a name that is not a single token" do
-    with_fixture_app do |app|
-      runner = RecordingCliRunner.new
-      outcome = AmberCLI::MCP::Tools::GenerateComponentTool.new(runner).call(
-        arguments({"path" => app, "type" => "model", "name" => "User Profile"})
-      )
+          outcome.error?.should be_true
+          outcome.text.should contain("does not look like an Amber application")
+          runner.invocations.should be_empty
+        end
+      end
 
-      outcome.error?.should be_true
-      runner.invocations.should be_empty
+      it "refuses an unknown generator" do
+        with_fixture_app do |app|
+          runner = RecordingCliRunner.new
+          outcome = AmberCLI::MCP::Tools::GenerateComponentTool.new(runner).call(
+            arguments({"path" => app, "type" => "widget", "name" => "User"})
+          )
+
+          outcome.error?.should be_true
+          outcome.text.should contain("Unknown generator")
+          runner.invocations.should be_empty
+        end
+      end
+
+      it "refuses a name that is not a single token" do
+        with_fixture_app do |app|
+          runner = RecordingCliRunner.new
+          outcome = AmberCLI::MCP::Tools::GenerateComponentTool.new(runner).call(
+            arguments({"path" => app, "type" => "model", "name" => "User Profile"})
+          )
+
+          outcome.error?.should be_true
+          runner.invocations.should be_empty
+        end
+      end
     end
   end
 end
@@ -377,8 +487,93 @@ describe AmberCLI::MCP::ToolRegistry do
     registry = AmberCLI::MCP::ToolRegistry.default
 
     ["project_info", "list_routes", "create_new_app", "generate_component"].each do |name|
-      tool = registry[name]?.as(AmberCLI::MCP::BaseTool)
-      tool.input_schema.required.as(Array(String)).should contain("path")
+      tool = registry[name]? || fail("missing #{name}")
+      required = tool.input_schema.required || fail("missing required fields")
+      required.should contain("path")
+    end
+  end
+end
+
+describe AmberCLI::MCP::ToolRegistry do
+  describe "#register" do
+    it "grows once per distinct tool and replaces a duplicate in place" do
+      registry = AmberCLI::MCP::ToolRegistry.new
+      registry.size.should be_a(UInt32)
+      registry.size.should eq(0_u32)
+      first = AmberCLI::MCP::Tools::ReadDocTool.new
+      registry.register(first).should be(first)
+      registry.size.should eq(1_u32)
+      registry["read_doc"]?.should be(first)
+      registry.register(AmberCLI::MCP::Tools::SearchDocsTool.new)
+      registry.size.should eq(2_u32)
+      replacement = AmberCLI::MCP::Tools::ReadDocTool.new
+      registry.register(replacement)
+      registry.names.should eq(["read_doc", "search_docs"])
+      registry.size.should eq(2_u32)
+      registry["read_doc"]?.should be(replacement)
+    end
+
+    context "at the boundary" do
+      it "exposes all eight default definitions and their standard annotations" do
+        registry = AmberCLI::MCP::ToolRegistry.default
+        registry.size.should eq(8_u32)
+        registry.definitions.map(&.name).should eq(registry.names)
+        registry.definitions.select(&.annotations.try(&.destructiveHint)).map(&.name).should eq(["create_new_app", "generate_component"])
+      end
+    end
+
+    context "just past the boundary" do
+      it "leaves the registry unchanged after a missing lookup" do
+        registry = AmberCLI::MCP::ToolRegistry.default
+        registry[""]?.should be_nil
+        registry.size.should eq(8_u32)
+      end
+    end
+  end
+end
+
+describe AmberCLI::MCP::ToolOutcome do
+  describe ".data" do
+    it "renders the typed payload exactly once in a fenced block" do
+      payload = AmberCLI::MCP::ToolOutcome::Document.new("a", "body")
+      outcome = AmberCLI::MCP::ToolOutcome.data("Read", payload)
+      outcome.text.should eq("Read\n\n```json\n#{payload.to_pretty_json}\n```")
+      outcome.structured.should eq(payload)
+    end
+
+    context "at the boundary" do
+      it "keeps an empty catalog as an array" do
+        outcome = AmberCLI::MCP::ToolOutcome.data("Empty", [] of AmberCLI::MCP::DocumentIndex::Entry)
+        outcome.structured.to_json.should eq("[]")
+      end
+    end
+
+    context "just past the boundary" do
+      it "does not fabricate data for text-only output" do
+        AmberCLI::MCP::ToolOutcome.new("Empty").structured.should be_nil
+      end
+    end
+  end
+
+  describe ".failure" do
+    it "reports the tool's error text" do
+      result = AmberCLI::MCP::ToolOutcome.failure("Rejected")
+      result.text.should eq("Rejected")
+      result.error?.should be_true
+    end
+
+    context "at the boundary" do
+      it "preserves the failure flag even for an empty message" do
+        AmberCLI::MCP::ToolOutcome.failure("").error?.should be_true
+      end
+    end
+
+    context "just past the boundary" do
+      it "never leaks a previous success into a failed result" do
+        failure = AmberCLI::MCP::ToolOutcome.failure("no result")
+        failure.structured.should be_nil
+        AmberCLI::MCP::ToolOutcome.new("ok").error?.should be_false
+      end
     end
   end
 end

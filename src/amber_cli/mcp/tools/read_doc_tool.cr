@@ -6,14 +6,17 @@ require "../document_index"
 module AmberCLI::MCP::Tools
   # Reads one bundled documentation file in full.
   class ReadDocTool < AmberCLI::MCP::BaseTool
+    # Returns the tool identifier.
     def name : String
       "read_doc"
     end
 
-    def title : String?
+    # Returns the display label.
+    def title : String
       "Read an Amber documentation file"
     end
 
+    # Describes the tool to MCP clients.
     def description : String
       <<-TEXT
         Read one documentation file bundled into this Amber CLI binary, by id.
@@ -23,36 +26,31 @@ module AmberCLI::MCP::Tools
         TEXT
     end
 
+    # Declares the supported arguments.
     def input_schema : ::MCProtocol::ToolInputSchema
-      ::MCProtocol::ToolInputSchema.new(
-        properties: JSON.parse({
-          "id" => {
-            "type"        => "string",
-            "enum"        => AmberCLI::MCP::DocumentIndex.ids,
-            "description" => "Document id to read. Omit to list the available documents.",
-          },
-        }.to_json),
-        required: [] of String
-      )
+      schema({
+        "id" => Property.new("Document id to read. Omit to list the available documents.", enum: DocumentIndex.ids),
+      }, [] of String)
     end
 
-    def call(arguments : Hash(String, JSON::Any)) : AmberCLI::MCP::ToolOutcome
-      id = string_argument(arguments, "id")
+    # Runs the tool with the supplied arguments.
+    def call(arguments : ToolArguments) : ToolOutcome
+      id = arguments.document_id
       return catalog_outcome unless id
 
-      body = AmberCLI::MCP::DocumentIndex.document?(id)
+      body = DocumentIndex.document?(id)
       unless body
-        return AmberCLI::MCP::ToolOutcome.failure(
-          "Unknown document #{id.inspect}. Available: #{AmberCLI::MCP::DocumentIndex.ids.join(", ")}"
+        return ToolOutcome.failure(
+          "Unknown document #{id.inspect}. Available: #{DocumentIndex.ids.join(", ")}"
         )
       end
 
-      AmberCLI::MCP::ToolOutcome.new(body, JSON.parse({"id" => id, "content" => body}.to_json))
+      ToolOutcome.new(body, ToolOutcome::Document.new(id, body))
     end
 
-    private def catalog_outcome : AmberCLI::MCP::ToolOutcome
-      catalog = AmberCLI::MCP::DocumentIndex.catalog
-      AmberCLI::MCP::ToolOutcome.data("#{catalog.size} documents available", catalog)
+    private def catalog_outcome : ToolOutcome
+      catalog = DocumentIndex.catalog
+      ToolOutcome.data("#{catalog.size} documents available", catalog)
     end
   end
 end

@@ -28,14 +28,17 @@ module AmberCLI::MCP::Tools
       "channel"    => ["--topics=a,b"],
     }
 
+    # Returns the tool identifier.
     def name : String
       "list_generators"
     end
 
-    def title : String?
+    # Returns the display label.
+    def title : String
       "List available generators"
     end
 
+    # Describes the tool to MCP clients.
     def description : String
       <<-TEXT
         List every generator `generate_component` can run, with what each produces,
@@ -44,30 +47,20 @@ module AmberCLI::MCP::Tools
         TEXT
     end
 
+    # Declares the supported arguments.
     def input_schema : ::MCProtocol::ToolInputSchema
-      ::MCProtocol::ToolInputSchema.new(
-        properties: JSON.parse("{}"),
-        required: [] of String
-      )
+      schema({} of String => Property, [] of String)
     end
 
-    def call(arguments : Hash(String, JSON::Any)) : AmberCLI::MCP::ToolOutcome
+    # Runs the tool with the supplied arguments.
+    def call(arguments : ToolArguments) : ToolOutcome
       generators = AmberCLI::Commands::GenerateCommand::VALID_TYPES.map do |type|
-        {
-          "type"        => type,
-          "summary"     => GENERATOR_SUMMARIES[type]? || "",
-          "preview"     => AmberCLI::Commands::GenerateCommand::PREVIEW_TYPES.includes?(type),
-          "options"     => GENERATOR_OPTIONS[type]? || [] of String,
-          "fieldFormat" => "name:type[:required]",
-        }
+        ToolOutcome::Generator.new(type, GENERATOR_SUMMARIES[type],
+          AmberCLI::Commands::GenerateCommand::PREVIEW_TYPES.includes?(type),
+          GENERATOR_OPTIONS.fetch(type) { [] of String }, "name:type[:required]")
       end
-
-      payload = {
-        "generators" => generators,
-        "fieldTypes" => AmberCLI::Commands::GenerateCommand::FIELD_TYPE_MAP.keys.to_a,
-      }
-
-      AmberCLI::MCP::ToolOutcome.data("#{generators.size} generators available", payload)
+      payload = ToolOutcome::Catalog.new(generators, AmberCLI::Commands::GenerateCommand::FIELD_TYPE_MAP.keys)
+      ToolOutcome.data("#{generators.size} generators available", payload)
     end
   end
 end

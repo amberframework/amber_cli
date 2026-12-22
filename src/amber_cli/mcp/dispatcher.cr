@@ -10,11 +10,8 @@ require "./tool_registry"
 module AmberCLI::MCP
   # Turns a validated `RequestEnvelope` into an HTTP status and response body.
   #
-  # Dispatch is on the `method` string, and only then are params decoded into a
-  # concrete type. Decoding into a union of MCP request types instead would pick
-  # whichever member happens to parse first: the request classes are almost all
-  # all-optional objects, so a `tools/list` payload decodes cleanly as several of
-  # them and the wrong handler runs with no error anywhere.
+  # The method selects a concrete response type. Most MCP messages share
+  # optional fields, so guessing a handler from their shape would be ambiguous.
   class Dispatcher
     # Guidance handed to clients in `initialize` and `server/discover`.
     INSTRUCTIONS = <<-TEXT
@@ -37,15 +34,18 @@ module AmberCLI::MCP
       getter status : HTTP::Status
       getter body : String?
 
-      def initialize(@status : HTTP::Status, @body : String? = nil)
+      # Stores the status and optional wire response.
+      def initialize(@status : HTTP::Status, @body : String? = nil) : Nil
       end
     end
 
     getter registry : ToolRegistry
 
-    def initialize(@registry : ToolRegistry = ToolRegistry.default)
+    # Selects the tools available for this endpoint.
+    def initialize(@registry : ToolRegistry = ToolRegistry.default) : Nil
     end
 
+    # Routes a request or acknowledges a notification without a body.
     def dispatch(envelope : RequestEnvelope) : Outcome
       # A notification expects no response body, only an acknowledgement.
       return Outcome.new(HTTP::Status::ACCEPTED) if envelope.notification?
@@ -56,7 +56,7 @@ module AmberCLI::MCP
       when "server/discover"
         handle_discover(envelope)
       when "ping"
-        respond(envelope, JSON.parse("{}"))
+        respond(envelope, ::MCProtocol::EmptyResult.new(wire_meta))
       when "tools/list"
         handle_tools_list(envelope)
       when "tools/call"
@@ -76,16 +76,18 @@ module AmberCLI::MCP
         capabilities: server_capabilities,
         protocolVersion: negotiated,
         serverInfo: server_info,
+        _meta: wire_meta,
         instructions: INSTRUCTIONS
       )
 
-      respond(envelope, JSON.parse(result.to_json))
+      respond(envelope, result)
     end
 
     # The stateless replacement for the handshake: advertise every revision we
     # speak and let the client pick.
     private def handle_discover(envelope : RequestEnvelope) : Outcome
       result = ::MCProtocol::DiscoverResult.new(
+        meta: result_meta,
         supportedVersions: Protocol::SUPPORTED_VERSIONS,
         capabilities: server_capabilities,
         instructions: INSTRUCTIONS,
@@ -93,11 +95,11 @@ module AmberCLI::MCP
         cacheScope: Protocol::LIST_RESULT_CACHE_SCOPE
       )
 
-      respond(envelope, JSON.parse(result.to_json))
+      respond(envelope, result)
     end
 
     private def handle_tools_list(envelope : RequestEnvelope) : Outcome
-      result = ::MCProtocol::ListToolsResult.new(tools: @registry.definitions)
+      result = ::MCProtocol::ListToolsResult.new(tools: @registry.definitions, _meta: wire_meta)
 
       # Cache hints are REQUIRED on list results from 2026-07-28 and meaningless
       # to earlier peers, which ignore unknown fields.
@@ -106,14 +108,14 @@ module AmberCLI::MCP
         result.cacheScope = Protocol::LIST_RESULT_CACHE_SCOPE
       end
 
-      respond(envelope, JSON.parse(result.to_json))
+      respond(envelope, result)
     end
 
     private def handle_tools_call(envelope : RequestEnvelope) : Outcome
-      params = envelope.params.try(&.as_h?)
+      params = envelope.params
       raise JsonRpcError.invalid_params("tools/call requires a params object") unless params
 
-      tool_name = params["name"]?.try(&.as_s?)
+      tool_name = params.tool_name
       raise JsonRpcError.invalid_params("tools/call requires params.name") unless tool_name
 
       tool = @registry[tool_name]?
@@ -121,27 +123,24 @@ module AmberCLI::MCP
       # puts at the protocol level rather than inside the result.
       raise JsonRpcError.method_not_found("tools/call: #{tool_name}") unless tool
 
-      arguments = params["arguments"]?.try(&.as_h?) || {} of String => JSON::Any
-
-      outcome =
-        begin
-          tool.call(arguments)
-        rescue ex : Exception
-          # A tool that raises is reported as a failed result, not a protocol
-          # error: the model can only correct what it can see.
-          ToolOutcome.failure("#{tool_name} raised #{ex.class}: #{ex.message}")
-        end
-
+      outcome = begin
+        tool.call(params.arguments || ToolArguments.new)
+      rescue ex : IO::Error | ArgumentError | RuntimeError
+        # A failed tool remains a tool result, so the caller can correct its input.
+        ToolOutcome.failure("#{tool_name} raised #{ex.class}: #{ex.message}")
+      end
+      structured = outcome.structured
       content = [] of ::MCProtocol::ContentBlock
       content << ::MCProtocol::TextContent.new(outcome.text)
 
       result = ::MCProtocol::CallToolResult.new(
         content: content,
         isError: outcome.error? || nil,
-        structuredContent: outcome.structured
+        _meta: wire_meta,
+        structuredContent: structured.try { |payload| JSON::Any.from_json(payload.to_json) }
       )
 
-      respond(envelope, JSON.parse(result.to_json))
+      respond(envelope, result)
     end
 
     private def server_capabilities : ::MCProtocol::ServerCapabilities
@@ -158,38 +157,29 @@ module AmberCLI::MCP
       )
     end
 
-    # Wraps *result* in a JSON-RPC response, adding the fields the negotiated
-    # revision requires.
-    private def respond(envelope : RequestEnvelope, result : JSON::Any) : Outcome
-      fields = result.as_h.dup
+    private alias Result = ::MCProtocol::Result | ::MCProtocol::InitializeResult | ::MCProtocol::DiscoverResult |
+                           ::MCProtocol::ListToolsResult | ::MCProtocol::CallToolResult
 
-      # REQUIRED on every result from 2026-07-28; absent means "complete" to
-      # earlier clients, so emitting it unconditionally would still be safe — but
-      # we keep pre-2026 responses byte-identical to what those clients expect.
-      fields["resultType"] = JSON::Any.new(::MCProtocol::ResultType::COMPLETE) if envelope.modern?
-
-      fields["_meta"] = merged_meta(fields["_meta"]?)
-
-      body = JSON.build do |json|
-        json.object do
-          json.field "jsonrpc", "2.0"
-          json.field "id" { (envelope.id || JSON::Any.new(nil)).to_json(json) }
-          json.field "result" { JSON::Any.new(fields).to_json(json) }
-        end
-      end
-
-      Outcome.new(HTTP::Status::OK, body)
+    private record Response, id : RequestEnvelope::Id, result : Result, jsonrpc : String = "2.0" do
+      include JSON::Serializable
     end
 
-    # Servers SHOULD identify themselves in every result's `_meta` so a stateless
-    # client knows who answered without any prior handshake.
-    private def merged_meta(existing : JSON::Any?) : JSON::Any
-      meta = existing.try(&.as_h?).try(&.dup) || {} of String => JSON::Any
-      meta[Protocol::META_SERVER_INFO] = JSON.parse({
-        "name"    => Protocol::SERVER_NAME,
-        "version" => AmberCLI::VERSION,
-      }.to_json)
-      JSON::Any.new(meta)
+    private def respond(envelope : RequestEnvelope, result : Result) : Outcome
+      id = envelope.id
+      raise JsonRpcError.invalid_request("missing request id") unless id
+      if envelope.modern? && result.responds_to?(:resultType=)
+        result.resultType = ::MCProtocol::ResultType::COMPLETE
+      end
+      Outcome.new(HTTP::Status::OK, Response.new(id, result).to_json)
+    end
+
+    private def result_meta : ::MCProtocol::ResultMetaObject
+      ::MCProtocol::ResultMetaObject.new(::MCProtocol::Implementation.new(Protocol::SERVER_NAME, AmberCLI::VERSION))
+    end
+
+    # Only DiscoverResult has a typed metadata slot in mcprotocol 2.0.
+    private def wire_meta : JSON::Any
+      JSON::Any.from_json(result_meta.to_json)
     end
   end
 end

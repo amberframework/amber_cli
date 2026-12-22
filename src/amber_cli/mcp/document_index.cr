@@ -21,33 +21,50 @@ module AmberCLI::MCP
     }
 
     # Lines of context returned either side of a match.
-    CONTEXT_LINES = 2
+    CONTEXT_LINES = 2_u32
 
     # Ceiling on returned matches, so a one-letter query cannot return the corpus.
-    DEFAULT_MATCH_LIMIT = 25
+    DEFAULT_MATCH_LIMIT = 25_u32
 
-    record Match, document : String, line_number : Int32, line : String, context : String
+    record Entry, id : String, title : String, lines : UInt32, bytes : UInt32 do
+      include JSON::Serializable
+    end
 
-    # Every document id, with its title and size.
-    def self.catalog : Array(NamedTuple(id: String, title: String, lines: Int32, bytes: Int32))
-      DOCUMENTS.map do |id, body|
-        {id: id, title: title_of(body, id), lines: body.lines.size, bytes: body.bytesize}
+    struct Match
+      include JSON::Serializable
+      getter document : String
+      @[JSON::Field(key: "lineNumber")]
+      getter line_number : UInt32
+      getter line : String
+      getter context : String
+
+      # Records a one-based line number and its surrounding text.
+      def initialize(@document : String, @line_number : UInt32, @line : String, @context : String) : Nil
       end
     end
 
+    # Lists document titles and sizes.
+    def self.catalog : Array(Entry)
+      DOCUMENTS.map do |id, body|
+        Entry.new(id, title_of(body, id), body.lines.size.to_u32, body.bytesize.to_u32)
+      end
+    end
+
+    # Lists the IDs available for lookup.
     def self.ids : Array(String)
       DOCUMENTS.keys.to_a
     end
 
+    # Finds the text of a bundled document by ID.
     def self.document?(id : String) : String?
       DOCUMENTS[id]?
     end
 
-    # Case-insensitive substring search across every document.
-    def self.search(query : String, limit : Int32 = DEFAULT_MATCH_LIMIT) : Array(Match)
+    # Finds up to *limit* case-insensitive matches across the corpus.
+    def self.search(query : String, limit : UInt32 = DEFAULT_MATCH_LIMIT) : Array(Match)
       needle = query.downcase
       matches = [] of Match
-      return matches if needle.blank?
+      return matches if needle.blank? || limit.zero?
 
       DOCUMENTS.each do |id, body|
         lines = body.lines
@@ -56,9 +73,9 @@ module AmberCLI::MCP
 
           matches << Match.new(
             document: id,
-            line_number: index + 1,
+            line_number: index.to_u32 + 1_u32,
             line: line.strip,
-            context: context_around(lines, index),
+            context: context_around(lines, index.to_u32),
           )
           return matches if matches.size >= limit
         end
@@ -67,9 +84,9 @@ module AmberCLI::MCP
       matches
     end
 
-    private def self.context_around(lines : Array(String), index : Int32) : String
-      first = Math.max(0, index - CONTEXT_LINES)
-      last = Math.min(lines.size - 1, index + CONTEXT_LINES)
+    private def self.context_around(lines : Array(String), index : UInt32) : String
+      first = index - Math.min(index, CONTEXT_LINES)
+      last = Math.min(lines.size.to_u32 - 1_u32, index + CONTEXT_LINES)
       lines[first..last].join("\n")
     end
 

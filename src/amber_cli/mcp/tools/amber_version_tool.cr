@@ -6,14 +6,17 @@ require "../protocol"
 module AmberCLI::MCP::Tools
   # Reports the CLI build and the protocol revisions this server speaks.
   class AmberVersionTool < AmberCLI::MCP::BaseTool
+    # Returns the tool identifier.
     def name : String
       "amber_version"
     end
 
-    def title : String?
+    # Returns the display label.
+    def title : String
       "Amber CLI version"
     end
 
+    # Describes the tool to MCP clients.
     def description : String
       <<-TEXT
         Report the version of the Amber CLI serving this MCP endpoint, the Crystal
@@ -23,22 +26,15 @@ module AmberCLI::MCP::Tools
         TEXT
     end
 
+    # Declares the supported arguments.
     def input_schema : ::MCProtocol::ToolInputSchema
-      ::MCProtocol::ToolInputSchema.new(
-        properties: JSON.parse("{}"),
-        required: [] of String
-      )
+      schema({} of String => Property, [] of String)
     end
 
-    def call(arguments : Hash(String, JSON::Any)) : AmberCLI::MCP::ToolOutcome
-      payload = {
-        "cliVersion"                => AmberCLI::VERSION,
-        "crystalVersion"            => Crystal::VERSION,
-        "mcpServerName"             => AmberCLI::MCP::Protocol::SERVER_NAME,
-        "supportedProtocolVersions" => AmberCLI::MCP::Protocol::SUPPORTED_VERSIONS,
-      }
-
-      AmberCLI::MCP::ToolOutcome.data("Amber CLI v#{AmberCLI::VERSION}", payload)
+    # Runs the tool with the supplied arguments.
+    def call(arguments : ToolArguments) : ToolOutcome
+      payload = ToolOutcome::Version.new(AmberCLI::VERSION, Crystal::VERSION, Protocol::SERVER_NAME, Protocol::SUPPORTED_VERSIONS)
+      ToolOutcome.data("Amber CLI v#{AmberCLI::VERSION}", payload)
     end
   end
 end
