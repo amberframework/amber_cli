@@ -31,15 +31,18 @@ contract before continuing:
 
 ```bash
 grep -A2 'amber:' shard.yml
+grep -A3 '^  grant:$' shard.lock
+grep -Fx 'require "grant/adapter/sqlite/grant_engine"' config/database.cr
 grep -E '^(template|database|model):' .amber.yml
 ```
 
 The dependency must be `amberframework/amber` at commit
 `b37647a91a07579e1511824c72e21ab250b0aded` (`v2.0.0-beta.23`); the
 template must be `ecr`, the database must be `sqlite`, and the model layer must
-be `grant`. `shard.yml` must include Grant and Asset Pipeline pinned by commit,
-and no database driver shard unless you selected MySQL. Grant ships its own
-Postgres and SQLite drivers.
+be `grant`. `shard.lock` must record Grant
+`0.32.2+git.commit.db6cea351c9b2a7df5821911f035f8bbea3f7ffa`.
+`shard.yml` must pin Grant and Asset Pipeline by commit. SQLite uses Grant's
+own engine. Only MySQL needs a separate driver shard.
 
 The first page carries a compact version of Amber's V2 visual language: warm
 paper colors, a fingerprinted SVG crystal, editorial heading scale, status

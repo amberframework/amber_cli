@@ -29,9 +29,9 @@ dependencies:
     github: crimson-knight/grant
     # `amber database` runs migrations on Grant: its PostgreSQL driver on
     # Beryl TLS 1.3 and its own SQLite engine, as generated SQLite apps do
-    # (v0.32.1, on Mica 0.10.6 and crystal-db 0.15.0), which orders 14-digit
+    # (v0.32.2, on Mica 0.10.6 and crystal-db 0.15.0), which orders 14-digit
     # and 17-digit Micrate versions by the moment they name.
-    commit: e21c0f83aceda9734ce3b99479f42d94ca881454 # v0.32.1
+    commit: db6cea351c9b2a7df5821911f035f8bbea3f7ffa # v0.32.2
 
   # The MySQL driver generated MySQL applications use (0.22.0 on crystal-db
   # 0.15.0, TLS 1.3 and the password exchanges on Beryl 0.2.10).

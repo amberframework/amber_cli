@@ -50,8 +50,12 @@ grep -F "commit: b37647a91a07579e1511824c72e21ab250b0aded # v2.0.0-beta.23" "$ap
 grep -F "github: crimson-knight/grant" "$app_path/shard.yml"
 grep -F "github: amberframework/asset_pipeline" "$app_path/shard.yml"
 grep -F "commit: 40e1f534c3dbc9eb98d4afc86b6e839d5513b8ea # v0.44.2" "$app_path/shard.yml"
-grep -F "commit: e21c0f83aceda9734ce3b99479f42d94ca881454" "$app_path/shard.yml"
-! grep -F "crystal-sqlite3" "$app_path/shard.yml"
+grep -F "commit: db6cea351c9b2a7df5821911f035f8bbea3f7ffa" "$app_path/shard.yml"
+if grep -F "crystal-sqlite3" "$app_path/shard.yml"; then
+  echo "Generated shard.yml lists a separate SQLite driver" >&2
+  exit 1
+fi
+grep -Fx 'require "grant/adapter/sqlite/grant_engine"' "$app_path/config/database.cr"
 grep -F "template: ecr" "$app_path/.amber.yml"
 grep -F "database: sqlite" "$app_path/.amber.yml"
 grep -F "model: grant" "$app_path/.amber.yml"
@@ -86,8 +90,8 @@ else
   minecart install --frozen
 fi
 test -s shard.lock
-grep -F "version: 0.32.1+git.commit.e21c0f83aceda9734ce3b99479f42d94ca881454" shard.lock
-grep -A3 '^  grant:$' shard.lock | grep -qE '^    checksum: (sha256-v2:d23e6fb1514ab3637ca0230b2cf652b2388fddc91b179e8620c6e74b2760637d|git-tree:23fc712bdb1478e0829fc71794cad1623d6362e4)$'
+grep -F "version: 0.32.2+git.commit.db6cea351c9b2a7df5821911f035f8bbea3f7ffa" shard.lock
+grep -A3 '^  grant:$' shard.lock | grep -qE '^    checksum: (sha256-v2:1519e2d2032eeb665ae65b8b1dcedf964d8f7fa3f4ce9415dc369981df06b328|git-tree:f3b2d70233d5386b7469e88ddcacaf674846ef30)$'
 grep -F "version: 0.44.2+git.commit.40e1f534c3dbc9eb98d4afc86b6e839d5513b8ea" shard.lock
 grep -A3 '^  asset_pipeline:$' shard.lock | grep -qE '^    checksum: (sha256-v2:981f05dec2fc76ac4c7b7d5270c34d13d2cfbe13d19319c2ed7dbadc5913f16f|git-tree:85ac6ff2dca9e3bf757cc10542a6265603dc955e)$'
 grep -A3 '^  db:$' shard.lock | grep -qF '    version: 0.15.0'
