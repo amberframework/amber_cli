@@ -13,6 +13,7 @@ module AmberLSP
   USAGE = <<-TEXT
   Usage:
     amber-lsp                     run the language server over stdin and stdout (editors start this)
+    amber-lsp --stdio             run the language server over stdin and stdout (explicit mode)
     amber-lsp lookup QUERY        look up a Crystal API: Type.method, Type#method, or Type
     amber-lsp hint                read compiler output on stdin and print matching API card hints
     amber-lsp --check FILE.cr     check one file with the Amber V2 rules
