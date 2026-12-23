@@ -181,8 +181,11 @@ module AmberCLI::Commands
       STDOUT.flush
 
       Process.on_terminate do
-        info "Shutting down." unless server.closed?
+        is_first_signal = !server.closed?
+        # Before the message: when the signal came because the terminal closed,
+        # writing to it may wait forever.
         server.close
+        info "Shutting down." if is_first_signal
       end
 
       server.listen

@@ -13,6 +13,25 @@ private WAITING_MINECART = <<-'RUBY'
   Process.wait(child)
   RUBY
 
+# Starts the server in a terminal, closes the terminal once it serves and
+# reports how the server ended.
+private CLOSING_TERMINAL = <<-'RUBY'
+  require "pty"
+  require "timeout"
+  screen, keyboard, server = PTY.spawn(*ARGV)
+  text = +""
+  text << screen.readpartial(4096) until text.include?("Ctrl-C")
+  # The terminal is gone once both of its ends here are closed.
+  [screen, keyboard].each(&:close)
+  begin
+    Timeout.timeout(20) { Process.wait(server) }
+    print "exit #{$?.exitstatus}"
+  rescue Timeout::Error
+    Process.kill(:KILL, server)
+    print "still running"
+  end
+  RUBY
+
 private class BuiltCli
   FOLDER = File.join(Dir.tempdir, "amber_mcp_spec_#{Process.pid}")
 
@@ -31,12 +50,17 @@ end
 
 Spec.after_suite { FileUtils.rm_rf(BuiltCli::FOLDER) }
 
+private def unused_port : Int32
+  probe = TCPServer.new("127.0.0.1", 0)
+  probe.local_address.port
+ensure
+  probe.try(&.close)
+end
+
 # Runs `amber mcp serve` in *dir* and yields the process and a client for it.
 private def with_built_server(dir : String, env : Hash(String, String) = {} of String => String,
                               list_of_options : Array(String) = [] of String, & : Process, HTTP::Client ->) : Nil
-  probe = TCPServer.new("127.0.0.1", 0)
-  port = probe.local_address.port
-  probe.close
+  port = unused_port
   log_path = File.join(dir, "server.log")
   File.open(log_path, "w") do |log|
     server = Process.new(BuiltCli.path, ["mcp", "serve", "--port", port.to_s] + list_of_options, env: env, chdir: dir, output: log, error: log)
@@ -108,6 +132,12 @@ describe "amber mcp serve" do
       end
     end
   {% end %}
+
+  it "ends when its terminal closes, though it can no longer print" do
+    output = IO::Memory.new
+    Process.run("ruby", ["-e", CLOSING_TERMINAL, BuiltCli.path, "mcp", "serve", "--port", unused_port.to_s], output: output, error: output)
+    output.to_s.should eq("exit 0")
+  end
 
   it "creates each type of application with the storage that type has" do
     with_mcp_tempdir do |dir|
