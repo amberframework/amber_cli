@@ -170,7 +170,7 @@ end
 
 ## Upgrade an existing app
 
-If you use Grant's own SQLite engine, follow the
+If your app keeps its data in SQLite, follow the
 [SQLite upgrade steps](releases/2.0.31.md) before running migrations or starting the app.
 
 Set `crystal: ">= 1.22.0, < 2.0"` in `shard.yml`. Keep `config/environments/production.yml`
