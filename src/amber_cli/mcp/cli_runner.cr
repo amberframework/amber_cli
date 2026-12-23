@@ -182,7 +182,7 @@ module AmberCLI::MCP
       ending
     end
 
-    private def receive(ending : Channel(Process::Status | Exception), patience : Time::Span) : Process::Status | Exception | Nil
+    private def receive(ending : Channel(Process::Status | Exception), patience : Time::Span) : (Process::Status | Exception)?
       select
       when result = ending.receive
         result
@@ -191,7 +191,7 @@ module AmberCLI::MCP
       end
     end
 
-    private def problem_with_ending(result : Process::Status | Exception | Nil) : String?
+    private def problem_with_ending(result : (Process::Status | Exception)?) : String?
       case result
       when Exception then "could not learn how the command ended: #{result.message}"
       when Nil       then "the command did not end within #{CLEANUP_LIMIT.total_seconds.to_i} seconds of being killed"
