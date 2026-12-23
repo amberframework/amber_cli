@@ -91,25 +91,24 @@ grep -F 'favicon_tag("images/favicon.svg")' src/amber_cli/templates/app/src/view
 grep -F 'image_tag("images/amber-crystal.svg"' src/amber_cli/templates/app/src/views/home/index.ecr.ecr
 grep -F '/public/assets/' src/amber_cli/templates/app/.gitignore.ecr
 # Homebrew 7 loads formulae from non-official taps only after they are trusted,
-# and the install uses reviewed tap commits, so each install guide taps both
-# taps, trusts the three formulae, fetches and pins both taps, then installs, in
-# that order, with the pin and install steps chained by && so a failed fetch or
-# checkout stops the install.
+# so each install guide taps both taps, trusts the three formulae, then installs,
+# in that order. The formulae pin each release and its checksums.
 # require_ordered_lines comes from scripts/ordered_lines.sh; run its boundary
 # cases first so a broken matcher cannot pass the docs.
 "$(dirname "$0")/ordered_lines_test.sh"
 . "$(dirname "$0")/ordered_lines.sh"
-for doc in README.md docs/guides/ai-assistants.md; do
+for doc in README.md docs/ONBOARDING.md docs/guides/ai-assistants.md; do
   require_ordered_lines "$doc" \
     'brew tap crimson-knight/agent-crystal' \
     'brew tap amberframework/amber_cli' \
     'brew trust --formula crimson-knight/agent-crystal/agent-crystal amberframework/amber_cli/minecart amberframework/amber_cli/amber_cli' \
-    'git -C "$(brew --repo crimson-knight/agent-crystal)" fetch origin &&' \
-    'git -C "$(brew --repo crimson-knight/agent-crystal)" checkout --detach bdd8c299845d12081905f70615ce25641568e656 &&' \
-    'git -C "$(brew --repo amberframework/amber_cli)" fetch origin &&' \
-    'git -C "$(brew --repo amberframework/amber_cli)" checkout --detach 4ce433bb47c855afa7a660e4e5f48b9ff5b4bc4e &&' \
-    'HOMEBREW_NO_AUTO_UPDATE=1 brew install amberframework/amber_cli/amber_cli'
+    'brew install amberframework/amber_cli/amber_cli'
 done
+
+"$(dirname "$0")/installed_versions_test.sh"
+# fixed_tap_revisions.rb keeps fixed tap commits out of the guides.
+ruby "$(dirname "$0")/fixed_tap_revisions_test.rb"
+ruby "$(dirname "$0")/fixed_tap_revisions.rb" README.md docs/ONBOARDING.md docs/guides/*.md
 
 files=(
   README.md

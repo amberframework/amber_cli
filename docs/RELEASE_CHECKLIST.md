@@ -50,9 +50,8 @@ Homebrew formula pins Amber and Minecart source archives and checksums.
 
 1. Update the underscore tap, `amberframework/homebrew-amber_cli`.
 2. Verify both source archive checksums in the formula.
-3. Run `brew trust --tap amberframework/amber_cli`, pin the reviewed tap commit,
-   then run `HOMEBREW_NO_AUTO_UPDATE=1 brew install
-   amberframework/amber_cli/amber_cli` on macOS and Linux.
+3. Once the tap's pull request is merged, run the README's install block on macOS
+   and Linux. The Install guide workflow does this on Linux when dispatched.
 4. Repeat the complete generated-web-app smoke test from the installed formula.
 
 ## 4. Documentation
@@ -60,7 +59,7 @@ Homebrew formula pins Amber and Minecart source archives and checksums.
 1. Publish framework, CLI, and website guides with the same command names,
    versions, platform matrix, and preview labels.
 2. Check that no onboarding page uses a hyphenated tap or formula name, a
-   tap without trust and a commit pin, a personal Amber fork, a moving `v2-dev` dependency, or
+   tap without trusted formulae, a fixed tap commit, a personal Amber fork, a moving `v2-dev` dependency, or
    Slang for a new V2 app.
 3. Verify all release/download links and commands from a clean shell.
 

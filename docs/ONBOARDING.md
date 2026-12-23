@@ -2,10 +2,9 @@
 
 This page takes a new developer from a bare machine to an Amber V2 app with
 checksum-verified dependencies, and with editor and coding-assistant rules active
-from the first edit, on Apple Silicon macOS and Linux. The tap commits below install
-Amber CLI 2.0.27 with Minecart 2025.11.25.10 and Crystal Alpha 1.22.3-incremental-11.
-That CLI generates apps on Amber beta.22. To move one to Amber 2.0.0-beta.24,
-follow [Upgrade an existing app](#upgrade-an-existing-app).
+from the first edit, on Apple Silicon macOS and Linux. New apps use
+the newest Amber 2.0 beta that the CLI knows. To move an app you already have, follow
+[Upgrade an existing app](#upgrade-an-existing-app).
 
 ## What you get
 
@@ -22,33 +21,28 @@ follow [Upgrade an existing app](#upgrade-an-existing-app).
 
 ## 1. Install the tools
 
-You need [Homebrew](https://brew.sh) 7 or newer and Git. This pins both taps, the
-compiler's and the CLI's, to reviewed formula commits, so everyone on the team gets
-the same versions. Homebrew checks each download against the SHA-256 in its formula:
+You need [Homebrew](https://brew.sh) 7 or newer and Git. These lines install the
+released packages. Homebrew checks each download against the SHA-256 in its formula:
 
 ```bash
 brew tap crimson-knight/agent-crystal
-brew trust --tap crimson-knight/agent-crystal
-compiler_tap_path="$(brew --repo crimson-knight/agent-crystal)"
-git -C "$compiler_tap_path" fetch origin
-git -C "$compiler_tap_path" checkout --detach bdd8c299845d12081905f70615ce25641568e656
-
 brew tap amberframework/amber_cli
-brew trust --tap amberframework/amber_cli
-tap_path="$(brew --repo amberframework/amber_cli)"
-git -C "$tap_path" fetch origin
-git -C "$tap_path" checkout --detach 4ce433bb47c855afa7a660e4e5f48b9ff5b4bc4e
-HOMEBREW_NO_AUTO_UPDATE=1 brew install amberframework/amber_cli/amber_cli
+brew trust --formula crimson-knight/agent-crystal/agent-crystal amberframework/amber_cli/minecart amberframework/amber_cli/amber_cli
+brew install amberframework/amber_cli/amber_cli
 ```
 
 Check the result:
 
 ```bash
-amber --version          # Amber CLI v2.0.27
-amber-lsp --version      # amber-lsp 1.0.0 (amber_cli 2.0.27, commit 673306f9c9bf)
-minecart --version       # Minecart 2025.11.25.10
-brew list --versions agent-crystal   # agent-crystal 1.22.3-incremental-11
+amber --version          # Amber CLI v2
+amber-lsp --version      # amber_cli 2
+minecart --version       # Minecart 2025
+brew list --versions agent-crystal   # agent-crystal 1.22
 ```
+
+Your numbers go on from there: the newest ones are on the
+[releases page](https://github.com/amberframework/amber_cli/releases). Installed the
+tools earlier? The [README](../README.md#homebrew-on-macos-or-linux) shows how to update.
 
 ## 2. Create an app
 
@@ -91,8 +85,8 @@ Teammates who clone the app run one command to install exactly what the lock say
 minecart install --frozen
 ```
 
-Everyone on the team uses Minecart 2025.11.25.9 or newer; the tap commit above
-installs 2025.11.25.10. An older Minecart reports a checksum mismatch on this `shard.lock`.
+Everyone on the team uses Minecart 2025.11.25.9 or newer, which the install above
+brings. An older Minecart reports a checksum mismatch on this `shard.lock`.
 
 ## 4. See the rules work
 

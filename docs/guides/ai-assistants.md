@@ -24,11 +24,7 @@ Both work in any Crystal project. You do not need an Amber app.
 brew tap crimson-knight/agent-crystal
 brew tap amberframework/amber_cli
 brew trust --formula crimson-knight/agent-crystal/agent-crystal amberframework/amber_cli/minecart amberframework/amber_cli/amber_cli
-git -C "$(brew --repo crimson-knight/agent-crystal)" fetch origin &&
-  git -C "$(brew --repo crimson-knight/agent-crystal)" checkout --detach bdd8c299845d12081905f70615ce25641568e656 &&
-  git -C "$(brew --repo amberframework/amber_cli)" fetch origin &&
-  git -C "$(brew --repo amberframework/amber_cli)" checkout --detach 4ce433bb47c855afa7a660e4e5f48b9ff5b4bc4e &&
-  HOMEBREW_NO_AUTO_UPDATE=1 brew install amberframework/amber_cli/amber_cli
+brew install amberframework/amber_cli/amber_cli
 amber --version
 amber-lsp --version
 ```
@@ -36,10 +32,8 @@ amber-lsp --version
 Homebrew installs `amber`, `amber-lsp`, the checksum file that the hooks
 verify `amber-lsp` against, the bundled Crystal API card, Crystal, and
 Minecart. The trust line lets Homebrew load the compiler and Minecart
-formulae that `amber_cli` depends on, and the two checkouts pin each tap to its
-reviewed formula commit; the `&&` chain stops before the install if a fetch or
-checkout fails. See the [README](../../README.md#install) for direct
-release archives.
+formulae that `amber_cli` depends on. See the
+[README](../../README.md#install) for updates and direct release archives.
 
 `amber-lsp` uses `crystal-alpha` when it is installed and stock `crystal`
 otherwise.
