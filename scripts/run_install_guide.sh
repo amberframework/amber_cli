@@ -39,8 +39,21 @@ echo "== README install block"
 printf '%s\n' "$install_block"
 bash -euo pipefail -c "$install_block"
 
-echo "== ONBOARDING checks"
+echo "== Installed versions are the ones the taps release"
 failures=0
+for formula in crimson-knight/agent-crystal/agent-crystal amberframework/amber_cli/minecart amberframework/amber_cli/amber_cli; do
+  name="${formula##*/}"
+  released="$(brew info --json=v2 "$formula" | jq -r '.formulae[0].versions.stable')"
+  installed="$(brew list --versions "$name")"
+  if [[ "$installed" =~ ^"$name $released"(_[0-9]+)?$ ]]; then
+    echo "ok: $installed"
+  else
+    echo "MISMATCH: installed '$installed', the tap releases $name $released" >&2
+    failures=$((failures + 1))
+  fi
+done
+
+echo "== ONBOARDING checks"
 while IFS= read -r line; do
   [ -n "$line" ] || continue
   command="${line%%#*}"

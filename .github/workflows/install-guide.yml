@@ -1,8 +1,7 @@
 name: Install guide
 
-# Runs the README's pinned Homebrew install on a hosted Linux runner whose
-# Homebrew has neither tap, and checks the versions docs/ONBOARDING.md
-# promises. Runs when an install example or this check changes.
+# Runs the README's Homebrew install on a hosted Linux runner whose Homebrew
+# has neither tap, and checks that it brings the versions the taps release. Runs when an install example or this check changes.
 on:
   pull_request:
     branches: [ main ]
