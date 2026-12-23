@@ -46,7 +46,7 @@ grep -F 'AMBER_ENV=test crystal spec' "$script_dir/../src/amber_cli/templates/ap
 ! grep -F 'crystal-alpha' "$script_dir/../src/amber_cli/templates/app/.amber.yml.ecr"
 
 grep -F "github: amberframework/amber" "$app_path/shard.yml"
-grep -F "commit: b37647a91a07579e1511824c72e21ab250b0aded # v2.0.0-beta.23" "$app_path/shard.yml"
+grep -F "commit: f8f542f406798c284e12acdf111b27d18887844a # v2.0.0-beta.24" "$app_path/shard.yml"
 grep -F "github: crimson-knight/grant" "$app_path/shard.yml"
 grep -F "github: amberframework/asset_pipeline" "$app_path/shard.yml"
 grep -F "commit: 40e1f534c3dbc9eb98d4afc86b6e839d5513b8ea # v0.44.2" "$app_path/shard.yml"
@@ -72,7 +72,7 @@ fi
 
 if [[ -n "$framework_commit" ]]; then
   sed -i.bak -E "s#    github: amberframework/amber#    github: ${framework_repository}#" "$app_path/shard.yml"
-  sed -i.bak -E "s/    commit: b37647a91a07579e1511824c72e21ab250b0aded( # [^#]+)?$/    commit: ${framework_commit}/" "$app_path/shard.yml"
+  sed -i.bak -E "s/    commit: f8f542f406798c284e12acdf111b27d18887844a( # [^#]+)?$/    commit: ${framework_commit}/" "$app_path/shard.yml"
   rm -f "$app_path/shard.yml.bak"
 fi
 
@@ -108,14 +108,14 @@ if [[ -n "$framework_commit" ]]; then
   expected_amber_commit="$framework_commit"
   expected_amber_git="https://github.com/${framework_repository}.git"
 else
-  expected_amber_commit="b37647a91a07579e1511824c72e21ab250b0aded"
+  expected_amber_commit="f8f542f406798c284e12acdf111b27d18887844a"
   expected_amber_git="https://github.com/amberframework/amber.git"
 fi
 grep -qxF "    git: ${expected_amber_git}" <<<"$amber_entry"
 grep -qE "^    version: [^ ]+\+git\.commit\.${expected_amber_commit}$" <<<"$amber_entry"
 if [[ -z "$framework_commit" ]]; then
-  grep -qxF "    version: 2.0.0-beta.23+git.commit.b37647a91a07579e1511824c72e21ab250b0aded" <<<"$amber_entry"
-  grep -qxF "    checksum: sha256-v2:2e68a54f6ea1c5f19c04f82d2cf22ba333ac4a92435cc73cfbf3d9a6930fd3b7" <<<"$amber_entry"
+  grep -qxF "    version: 2.0.0-beta.24+git.commit.f8f542f406798c284e12acdf111b27d18887844a" <<<"$amber_entry"
+  grep -qxF "    checksum: sha256-v2:5b5e3a25033e103788ab0fdb2f27704d4221248e705c904597b8d2cd1936c27e" <<<"$amber_entry"
 fi
 "$cli_path" assets build
 "$cli_path" assets check
@@ -132,6 +132,13 @@ fi
 "$cli_path" generate scaffold Address street:string:required
 "$cli_path" generate scaffold Post title:string:required
 "$cli_path" generate scaffold Comment body:text post:reference
+# Sign-in and registration renew the session; the app's own specs below run them
+# against the pinned Amber.
+"$cli_path" generate auth User
+grep -F "context.regenerate_session!" src/controllers/session_controller.cr
+grep -F "context.regenerate_session!" src/controllers/registration_controller.cr
+test -s spec/controllers/authentication_controller_spec.cr
+test -s spec/models/user_spec.cr
 grep -F "field :post_id, Int64, required: true" src/schemas/comment_schema.cr
 # The channel generator writes a socket; routing it proves the app compiles it.
 sed -i.bak -E "s#^  routes :web do\$#  routes :web do\\
