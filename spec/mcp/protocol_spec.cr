@@ -43,10 +43,22 @@ describe AmberCLI::MCP::Protocol do
   describe ".method?" do
     it "follows the method table of each revision" do
       AmberCLI::MCP::Protocol.method?("ping", "2025-11-25").should be_true
-      AmberCLI::MCP::Protocol.method?("ping", "2026-07-28").should be_false
       AmberCLI::MCP::Protocol.method?("server/discover", "2026-07-28").should be_true
-      AmberCLI::MCP::Protocol.method?("server/discover", "2025-06-18").should be_false
-      AmberCLI::MCP::Protocol.method?("ping", "1900-01-01").should be_false
+    end
+
+    context "at the boundary" do
+      it "knows the oldest revision, and methods this server does not implement" do
+        AmberCLI::MCP::Protocol.method?("ping", "2025-06-18").should be_true
+        AmberCLI::MCP::Protocol.method?("resources/list", "2025-06-18").should be_true
+      end
+    end
+
+    context "just past the boundary" do
+      it "refuses a method of another revision, and every method of an unknown one" do
+        AmberCLI::MCP::Protocol.method?("ping", "2026-07-28").should be_false
+        AmberCLI::MCP::Protocol.method?("server/discover", "2025-06-18").should be_false
+        AmberCLI::MCP::Protocol.method?("ping", "1900-01-01").should be_false
+      end
     end
   end
 
@@ -143,7 +155,9 @@ describe AmberCLI::MCP::RequestEnvelope do
           refusal(whole[0, length], legacy_headers).code.should eq(-32700)
         end
         refusal("#{whole} x", legacy_headers).code.should eq(-32700)
-        refusal("\xff", legacy_headers).message.should eq("Parse error: the body is not valid UTF-8")
+        expect_raises(AmberCLI::MCP::JsonRpcError, "Parse error: the body is not valid UTF-8") do
+          AmberCLI::MCP::RequestEnvelope.parse("\xff", legacy_headers)
+        end
         ["[]", "[#{whole}]", "null", "5", %("text"), %({"jsonrpc":"2.0","id":1,"method":5})].each do |body|
           refusal(body, legacy_headers).message.should eq("Invalid Request: #{AmberCLI::MCP::RequestEnvelope::INVALID_SHAPE}")
         end
@@ -261,6 +275,39 @@ describe AmberCLI::MCP::RequestEnvelope do
   end
 end
 
+private struct NamedParams
+  include JSON::Serializable
+  @[JSON::Field(key: "name")]
+  getter target_name : String
+end
+
+private def params_of(params_json : String) : NamedParams
+  body = %({"jsonrpc":"2.0","id":1,"method":"prompts/get"#{params_json}})
+  AmberCLI::MCP::RequestEnvelope.parse(body, legacy_headers).params(NamedParams)
+end
+
+describe AmberCLI::MCP::RequestEnvelope do
+  describe "#params" do
+    it "decodes the parameters as the type a handler asks for" do
+      params_of(%(,"params":{"name":"greeting","other":1})).target_name.should eq("greeting")
+    end
+
+    context "at the boundary" do
+      it "keeps an empty value" do
+        params_of(%(,"params":{"name":""})).target_name.should eq("")
+      end
+    end
+
+    context "just past the boundary" do
+      it "names the field that is missing or of the wrong type" do
+        ["", %(,"params":{}), %(,"params":{"name":5})].each do |params_json|
+          expect_raises(AmberCLI::MCP::JsonRpcError, "Invalid params: invalid params.name") { params_of(params_json) }
+        end
+      end
+    end
+  end
+end
+
 private def dispatched(body : String, headers : HTTP::Headers = legacy_headers) : AmberCLI::MCP::Dispatcher::Outcome
   AmberCLI::MCP::Dispatcher.new.dispatch(AmberCLI::MCP::RequestEnvelope.parse(body, headers))
 end
@@ -278,7 +325,7 @@ private class RaisingTool < AmberCLI::MCP::BaseTool
     "Fails in a way nobody foresaw."
   end
 
-  protected def perform(arguments : AmberCLI::MCP::ToolArguments) : AmberCLI::MCP::ToolOutcome
+  def call(arguments : AmberCLI::MCP::ToolArguments) : AmberCLI::MCP::ToolOutcome
     raise KeyError.new("no such key")
   end
 end

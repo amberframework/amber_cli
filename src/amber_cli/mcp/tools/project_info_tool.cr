@@ -46,9 +46,9 @@ module AmberCLI::MCP::Tools
       ["path"]
     end
 
-    # Runs the tool with the supplied arguments.
-    protected def perform(arguments : ToolArguments) : ToolOutcome
-      path = absolute_path(decode(Arguments, arguments).path)
+    # Runs the tool. A mistake in *arguments* is a failed result, not an error.
+    def call(arguments : ToolArguments) : ToolOutcome
+      path = ToolArguments.absolute_path(decode(Arguments, arguments).path)
       inspector = AmberCLI::MCP::ApplicationInspector.new(path)
       return ToolOutcome.failure("No such directory: #{inspector.path}") unless inspector.exists?
 
@@ -62,6 +62,8 @@ module AmberCLI::MCP::Tools
         end
 
       ToolOutcome.data(summary, inspector.summary)
+    rescue ex : ToolArguments::InvalidArgumentError
+      ToolOutcome.failure(ex.message.to_s)
     end
   end
 end

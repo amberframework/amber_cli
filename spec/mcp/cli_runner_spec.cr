@@ -222,25 +222,6 @@ describe AmberCLI::MCP::CliRunner do
   end
 
   describe "#close" do
-    it "ends a command that was being started at that moment" do
-      started = Time.instant
-      result = ClosedWhileStartingCliRunner.new("/bin/sh").run(["-c", "sleep 30"], chdir: Dir.tempdir)
-      result.exit_code.should eq(137)
-      (Time.instant - started).should be < 10.seconds
-    end
-
-    it "starts nothing afterward, and is harmless when called again" do
-      with_mcp_tempdir do |dir|
-        runner = AmberCLI::MCP::CliRunner.new("/bin/sh")
-        runner.run(["-c", "printf done"], chdir: dir).stdout.should eq("done")
-        2.times { runner.close }
-        refused = runner.run(["-c", "touch started"], chdir: dir)
-        refused.exit_code.should eq(-1)
-        refused.stderr.should eq("Could not run /bin/sh: the server is shutting down")
-        Dir.empty?(dir).should be_true
-      end
-    end
-
     it "ends a running child and what it started" do
       runner = AmberCLI::MCP::CliRunner.new("ruby")
       results = Channel(AmberCLI::MCP::CliRunner::Outcome).new(1)
@@ -258,6 +239,30 @@ describe AmberCLI::MCP::CliRunner do
         result.exit_code.should eq(137)
         result.timed_out?.should be_false
         wait_until_gone(result.stdout.to_i64).should be_true
+      end
+    end
+
+    context "at the boundary" do
+      it "ends a command that was being started at that moment" do
+        started = Time.instant
+        result = ClosedWhileStartingCliRunner.new("/bin/sh").run(["-c", "sleep 30"], chdir: Dir.tempdir)
+        result.exit_code.should eq(137)
+        (Time.instant - started).should be < 10.seconds
+      end
+    end
+
+    context "just past the boundary" do
+      it "starts nothing afterward, and is harmless when called again" do
+        with_mcp_tempdir do |dir|
+          runner = AmberCLI::MCP::CliRunner.new("/bin/sh")
+          runner.run(["-c", "printf done"], chdir: dir).stdout.should eq("done")
+          2.times { runner.close }
+          refused = runner.run(["-c", "touch started"], chdir: dir)
+          refused.success?.should be_false
+          refused.exit_code.should eq(-1)
+          refused.stderr.should eq("Could not run /bin/sh: the server is shutting down")
+          Dir.empty?(dir).should be_true
+        end
       end
     end
   end

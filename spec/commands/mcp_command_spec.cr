@@ -162,7 +162,7 @@ describe AmberCLI::Commands::McpCommand do
     end
   end
 
-  describe "#listen" do
+  describe "a port that is taken" do
     it "explains an address it cannot have" do
       taken = TCPServer.new("127.0.0.1", 0)
       begin

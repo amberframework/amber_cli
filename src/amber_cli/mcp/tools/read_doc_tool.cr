@@ -39,8 +39,8 @@ module AmberCLI::MCP::Tools
       }
     end
 
-    # Runs the tool with the supplied arguments.
-    protected def perform(arguments : ToolArguments) : ToolOutcome
+    # Runs the tool. A mistake in *arguments* is a failed result, not an error.
+    def call(arguments : ToolArguments) : ToolOutcome
       id = decode(Arguments, arguments).document_id
       return catalog_outcome unless id
 
@@ -52,6 +52,8 @@ module AmberCLI::MCP::Tools
       end
 
       ToolOutcome.new(body, ToolOutcome::Document.new(id, body))
+    rescue ex : ToolArguments::InvalidArgumentError
+      ToolOutcome.failure(ex.message.to_s)
     end
 
     private def catalog_outcome : ToolOutcome

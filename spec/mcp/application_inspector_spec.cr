@@ -155,3 +155,56 @@ describe AmberCLI::MCP::ApplicationInspector do
     end
   end
 end
+
+describe AmberCLI::MCP::ApplicationInspector do
+  describe "#game?" do
+    it "recognizes a game by its dependency" do
+      with_mcp_tempdir do |root|
+        File.write(File.join(root, "shard.yml"), "dependencies: {amber_game_kit: {commit: abc}}")
+        AmberCLI::MCP::ApplicationInspector.new(root).game?.should be_true
+      end
+    end
+
+    context "at the boundary" do
+      it "recognizes the dependency without a pin" do
+        with_mcp_tempdir do |root|
+          File.write(File.join(root, "shard.yml"), "dependencies:\n  amber_game_kit:\n")
+          AmberCLI::MCP::ApplicationInspector.new(root).game?.should be_true
+        end
+      end
+    end
+
+    context "just past the boundary" do
+      it "calls neither an Amber application nor an empty folder a game" do
+        with_mcp_tempdir do |root|
+          AmberCLI::MCP::ApplicationInspector.new(root).game?.should be_false
+          File.write(File.join(root, "shard.yml"), "dependencies: {amber: {tag: v2}, amber_game_kit: {commit: abc}}")
+          AmberCLI::MCP::ApplicationInspector.new(root).game?.should be_false
+        end
+      end
+    end
+  end
+end
+
+describe AmberCLI::MCP::ApplicationInspector::Dependency do
+  describe "#pin" do
+    it "states the pin as shard.yml does" do
+      AmberCLI::MCP::ApplicationInspector::Dependency.from_yaml("branch: main").pin.should eq("branch: main")
+      AmberCLI::MCP::ApplicationInspector::Dependency.from_yaml("version: ~> 2.0").pin.should eq("~> 2.0")
+    end
+
+    context "at the boundary" do
+      it "prefers the version over a branch" do
+        AmberCLI::MCP::ApplicationInspector::Dependency.from_yaml("{version: 2.0.0, branch: main}").pin.should eq("2.0.0")
+      end
+    end
+
+    context "just past the boundary" do
+      it "says so when there is no pin" do
+        dependency = AmberCLI::MCP::ApplicationInspector::Dependency.from_yaml("github: amberframework/amber")
+        dependency.version.should be_nil
+        dependency.pin.should eq("unspecified")
+      end
+    end
+  end
+end

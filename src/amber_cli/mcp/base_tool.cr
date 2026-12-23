@@ -27,9 +27,9 @@ module AmberCLI::MCP
       [] of String
     end
 
-    # Runs the tool. Raises `ToolArguments::InvalidArgumentError` for arguments
-    # it cannot take.
-    protected abstract def perform(arguments : ToolArguments) : ToolOutcome
+    # Runs the tool. A mistake in the arguments is answered as a failed result,
+    # which the caller can correct.
+    abstract def call(arguments : ToolArguments) : ToolOutcome
 
     # Reports whether the tool writes to the filesystem.
     def mutating? : Bool
@@ -39,14 +39,6 @@ module AmberCLI::MCP
     # Reports whether the tool can reach beyond this machine.
     def open_world? : Bool
       false
-    end
-
-    # Runs the tool and answers a mistake in the arguments as a failed result,
-    # which the caller can correct.
-    def call(arguments : ToolArguments) : ToolOutcome
-      perform(arguments)
-    rescue ex : ToolArguments::InvalidArgumentError
-      ToolOutcome.failure(ex.message.to_s)
     end
 
     # Releases what the tool still holds when the server shuts down. The tool
@@ -67,27 +59,6 @@ module AmberCLI::MCP
     # Decodes *arguments* as *type* against this tool's own schema.
     protected def decode(type : T.class, arguments : ToolArguments) : T forall T
       arguments.decode(T, properties, list_of_required_names)
-    end
-
-    # Answers *path* expanded, or raises when it does not name one place on this
-    # machine whatever directory the server runs in.
-    protected def absolute_path(path : String) : String
-      if path.includes?('\0')
-        raise ToolArguments::InvalidArgumentError.new("`path` must not contain a null character.")
-      end
-      unless Path[path].absolute?
-        raise ToolArguments::InvalidArgumentError.new("`path` must be absolute, got #{path.inspect}.")
-      end
-      File.expand_path(path)
-    end
-
-    # As `absolute_path`, for a tool that writes: `..` is refused, so the text the
-    # user approved is the place that is written to.
-    protected def absolute_path_to_write(path : String) : String
-      if path.split(/[\\\/]/).includes?("..")
-        raise ToolArguments::InvalidArgumentError.new("`path` must not contain parent directory segments.")
-      end
-      absolute_path(path)
     end
   end
 end

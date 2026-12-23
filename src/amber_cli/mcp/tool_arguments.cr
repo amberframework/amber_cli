@@ -53,6 +53,27 @@ module AmberCLI::MCP
     def initialize(@json : String = "{}") : Nil
     end
 
+    # Answers *path* expanded, or raises when it does not name one place on this
+    # machine whatever directory the server runs in.
+    def self.absolute_path(path : String) : String
+      if path.includes?('\0')
+        raise InvalidArgumentError.new("`path` must not contain a null character.")
+      end
+      unless Path[path].absolute?
+        raise InvalidArgumentError.new("`path` must be absolute, got #{path.inspect}.")
+      end
+      File.expand_path(path)
+    end
+
+    # As `absolute_path`, for a tool that writes: `..` is refused, so the text the
+    # user approved is the place that is written to.
+    def self.absolute_path_to_write(path : String) : String
+      if path.split(/[\\\/]/).includes?("..")
+        raise InvalidArgumentError.new("`path` must not contain parent directory segments.")
+      end
+      absolute_path(path)
+    end
+
     # Decodes the arguments as *type*. Raises `InvalidArgumentError` for an
     # argument that *properties* does not list, that is null, given twice or of
     # another type, and for a missing one that *list_of_required_names* lists.

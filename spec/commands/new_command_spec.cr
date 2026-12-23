@@ -247,6 +247,28 @@ describe AmberCLI::Commands::NewCommand do
     end
   end
 
+  describe ".problem_with_path" do
+    it "accepts a path without whitespace" do
+      AmberCLI::Commands::NewCommand.problem_with_path("/srv/my-shop_2").should be_nil
+    end
+
+    context "at the boundary" do
+      it "accepts the root" do
+        AmberCLI::Commands::NewCommand.problem_with_path("/").should be_nil
+      end
+    end
+
+    context "just past the boundary" do
+      it "refuses whitespace anywhere in the path and proposes another" do
+        problem = AmberCLI::Commands::NewCommand.problem_with_path("/srv/my  apps/shop")
+        problem.should_not be_nil
+        problem.should eq("Path and project name can't contain a space. Replace spaces with underscores or dashes: " \
+                          "/srv/my  apps/shop should be /srv/my_apps/shop")
+        AmberCLI::Commands::NewCommand.problem_with_path("/srv/shop\t").should_not be_nil
+      end
+    end
+  end
+
   describe ".route_table_spec_content" do
     it "runs the route audit in the new app's own spec suite" do
       content = AmberCLI::Commands::NewCommand.route_table_spec_content

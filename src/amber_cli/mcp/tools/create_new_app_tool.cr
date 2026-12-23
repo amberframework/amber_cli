@@ -83,10 +83,10 @@ module AmberCLI::MCP::Tools
       ["path"]
     end
 
-    # Runs the tool with the supplied arguments.
-    protected def perform(arguments : ToolArguments) : ToolOutcome
+    # Runs the tool. A mistake in *arguments* is a failed result, not an error.
+    def call(arguments : ToolArguments) : ToolOutcome
       input = decode(Arguments, arguments)
-      target = absolute_path_to_write(input.path)
+      target = ToolArguments.absolute_path_to_write(input.path)
       if problem = problem_with(input, target)
         return ToolOutcome.failure(problem)
       end
@@ -105,6 +105,8 @@ module AmberCLI::MCP::Tools
       end
 
       run(input, target)
+    rescue ex : ToolArguments::InvalidArgumentError
+      ToolOutcome.failure(ex.message.to_s)
     end
 
     # Everything `amber new` would refuse, found before anything is written.

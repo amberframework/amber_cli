@@ -280,6 +280,7 @@ module AmberCLI::Commands
     # Refuses, before anything is written, a web or native app name outside
     # `Generators::ApplicationName`'s rule (a game checks its own, stricter
     # rule) and a path with whitespace in it.
+    # collar: none, its examples are under "amber new application names" in new_command_spec.cr
     protected def refuse_an_unusable_name(full_path_name : String, project_name : String) : Nil
       unless app_type == "game"
         if problem = Generators::ApplicationName.problem_with(project_name)

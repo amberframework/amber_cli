@@ -50,10 +50,10 @@ module AmberCLI::MCP::Tools
       ["path"]
     end
 
-    # Runs the tool with the supplied arguments.
-    protected def perform(arguments : ToolArguments) : ToolOutcome
+    # Runs the tool. A mistake in *arguments* is a failed result, not an error.
+    def call(arguments : ToolArguments) : ToolOutcome
       input = decode(Arguments, arguments)
-      inspector = AmberCLI::MCP::ApplicationInspector.new(absolute_path(input.path))
+      inspector = AmberCLI::MCP::ApplicationInspector.new(ToolArguments.absolute_path(input.path))
       unless File.file?(inspector.routes_path)
         return ToolOutcome.failure(
           "No routes file at #{inspector.routes_path}. Is #{inspector.path} an Amber application?"
@@ -71,6 +71,8 @@ module AmberCLI::MCP::Tools
       ToolOutcome.data("#{list_of_routes.size} route(s) written out in #{inspector.routes_path}", ToolOutcome::RouteTable.new(list_of_routes))
     rescue ex : IO::Error
       ToolOutcome.failure("Could not read routes: #{ex.message}")
+    rescue ex : ToolArguments::InvalidArgumentError
+      ToolOutcome.failure(ex.message.to_s)
     end
 
     # Reuses `RoutesCommand`'s parser rather than duplicating its regexes, driving

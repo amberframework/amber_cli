@@ -8,7 +8,7 @@ module AmberCLI::MCP
     # The template engines a `language:` entry named before `template:` existed.
     LEGACY_TEMPLATE_LANGUAGES = {"ecr", "slang"}
 
-    # :nodoc: One entry of `dependencies:` in shard.yml.
+    # One entry of `dependencies:` in shard.yml.
     struct Dependency
       include YAML::Serializable
       getter version : String?

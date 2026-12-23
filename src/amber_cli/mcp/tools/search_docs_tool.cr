@@ -46,8 +46,8 @@ module AmberCLI::MCP::Tools
       ["query"]
     end
 
-    # Runs the tool with the supplied arguments.
-    protected def perform(arguments : ToolArguments) : ToolOutcome
+    # Runs the tool. A mistake in *arguments* is a failed result, not an error.
+    def call(arguments : ToolArguments) : ToolOutcome
       input = decode(Arguments, arguments)
       return ToolOutcome.failure("`query` must not be blank.") if input.query.blank?
       unless (1_u8..DocumentIndex::MAXIMUM_MATCH_LIMIT).includes?(input.limit)
@@ -60,6 +60,8 @@ module AmberCLI::MCP::Tools
       list_of_matches = list_of_matches.first(input.limit)
       ToolOutcome.data(summary_of(input.query, list_of_matches.size, more_matches),
         ToolOutcome::Search.new(input.query, list_of_matches, more_matches))
+    rescue ex : ToolArguments::InvalidArgumentError
+      ToolOutcome.failure(ex.message.to_s)
     end
 
     private def summary_of(query : String, match_count : Int32, more_matches : Bool) : String

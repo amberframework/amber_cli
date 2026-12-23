@@ -45,6 +45,13 @@ describe AmberCLI::MCP::OriginPolicy do
       AmberCLI::MCP::OriginPolicy.canonical("HTTPS://MCP.Example.com").should eq("https://mcp.example.com:443")
     end
 
+    context "at the boundary" do
+      it "accepts a one-letter host, an IPv6 address and the last port" do
+        AmberCLI::MCP::OriginPolicy.canonical("http://a").should eq("http://a:80")
+        AmberCLI::MCP::OriginPolicy.canonical("http://[::1]:65535").should eq("http://[::1]:65535")
+      end
+    end
+
     context "just past the boundary" do
       it "refuses a value that is no web origin" do
         ["", "*", "null", "mcp.example.com", "ftp://mcp.example.com", "https://", "https://mcp.example.com/mcp", "https://a b"].each do |origin|

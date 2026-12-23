@@ -85,10 +85,10 @@ module AmberCLI::MCP::Tools
       ["path", "type", "name"]
     end
 
-    # Runs the tool with the supplied arguments.
-    protected def perform(arguments : ToolArguments) : ToolOutcome
+    # Runs the tool. A mistake in *arguments* is a failed result, not an error.
+    def call(arguments : ToolArguments) : ToolOutcome
       input = decode(Arguments, arguments)
-      path = absolute_path_to_write(input.path)
+      path = ToolArguments.absolute_path_to_write(input.path)
       guide = GeneratorGuide.for?(input.generator_type)
       unless guide
         return ToolOutcome.failure(
@@ -101,6 +101,8 @@ module AmberCLI::MCP::Tools
       end
 
       @one_at_a_time.synchronize { run(path, input) }
+    rescue ex : ToolArguments::InvalidArgumentError
+      ToolOutcome.failure(ex.message.to_s)
     end
 
     private def problem_with_application(path : String) : String?

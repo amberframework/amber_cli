@@ -7,24 +7,74 @@ end
 
 private RESERVED_COLUMN = "every generated table has id, created_at, updated_at."
 
+private def guide_for(generator_type : String) : AmberCLI::MCP::GeneratorGuide
+  AmberCLI::MCP::GeneratorGuide.for?(generator_type) || fail("no guide for #{generator_type}")
+end
+
 describe AmberCLI::MCP::GeneratorGuide do
   it "describes every generator the command has, in its order" do
     AmberCLI::MCP::GeneratorGuide::LIST_OF_GUIDES.map(&.generator_type).should eq(AmberCLI::Commands::GenerateCommand::VALID_TYPES)
-    AmberCLI::MCP::GeneratorGuide.for?("widget").should be_nil
   end
 
-  it "publishes the format of fields for each kind of generator" do
-    {
-      "model"      => {AmberCLI::MCP::GeneratorGuide::COLUMNS_FORMAT, ["title:string:required", "body:text", "price:decimal{10,2}", "author:reference"]},
-      "scaffold"   => {AmberCLI::MCP::GeneratorGuide::COLUMNS_FORMAT, ["title:string:required", "body:text", "price:decimal{10,2}", "author:reference"]},
-      "controller" => {"Action names, one per entry. Without any, the controller gets index.", ["index", "show"]},
-      "job"        => {"--queue=NAME (default) and --max-retries=N (3), each optional.", ["--queue=mailers", "--max-retries=5"]},
-      "mailer"     => {"--actions=NAME,NAME, optional. Without it, the mailer gets welcome.", ["--actions=welcome,notify"]},
-      "channel"    => {"Takes no fields.", [] of String},
-      "auth"       => {"Takes no fields.", [] of String},
-    }.each do |generator_type, published|
-      guide = AmberCLI::MCP::GeneratorGuide.for?(generator_type) || fail("no guide for #{generator_type}")
-      {guide.fields_format, guide.fields_example}.should eq(published)
+  describe ".for?" do
+    it "finds the guide of a generator" do
+      AmberCLI::MCP::GeneratorGuide.for?("model").try(&.generator_type).should eq("model")
+    end
+
+    context "at the boundary" do
+      it "finds the last one of the list" do
+        AmberCLI::MCP::GeneratorGuide.for?("auth").try(&.generator_type).should eq("auth")
+      end
+    end
+
+    context "just past the boundary" do
+      it "answers nil for another word" do
+        ["", "Model", "widget"].each { |generator_type| AmberCLI::MCP::GeneratorGuide.for?(generator_type).should be_nil }
+      end
+    end
+  end
+
+  describe "#fields_format" do
+    it "says what the generator reads from fields" do
+      guide_for("model").fields_format.should eq(AmberCLI::MCP::GeneratorGuide::COLUMNS_FORMAT)
+      guide_for("scaffold").fields_format.should eq(AmberCLI::MCP::GeneratorGuide::COLUMNS_FORMAT)
+      guide_for("controller").fields_format.should eq("Action names, one per entry. Without any, the controller gets index.")
+      guide_for("job").fields_format.should eq("--queue=NAME (default) and --max-retries=N (3), each optional.")
+    end
+
+    context "at the boundary" do
+      it "names the single option of a mailer" do
+        guide_for("mailer").fields_format.should eq("--actions=NAME,NAME, optional. Without it, the mailer gets welcome.")
+      end
+    end
+
+    context "just past the boundary" do
+      it "promises nothing where fields have no use" do
+        ["channel", "auth"].each do |generator_type|
+          guide_for(generator_type).fields_format.should eq("Takes no fields.")
+          guide_for(generator_type).fields_format.should_not contain("name")
+        end
+      end
+    end
+  end
+
+  describe "#fields_example" do
+    it "gives columns, actions or options" do
+      guide_for("model").fields_example.should eq(["title:string:required", "body:text", "price:decimal{10,2}", "author:reference"])
+      guide_for("controller").fields_example.should eq(["index", "show"])
+      guide_for("job").fields_example.should eq(["--queue=mailers", "--max-retries=5"])
+    end
+
+    context "at the boundary" do
+      it "gives the single option of a mailer" do
+        guide_for("mailer").fields_example.should eq(["--actions=welcome,notify"])
+      end
+    end
+
+    context "just past the boundary" do
+      it "is empty where fields have no use" do
+        ["channel", "auth"].each { |generator_type| guide_for(generator_type).fields_example.should be_empty }
+      end
     end
   end
 

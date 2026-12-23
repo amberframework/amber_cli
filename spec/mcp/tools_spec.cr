@@ -41,21 +41,31 @@ private def structured_of(outcome : AmberCLI::MCP::ToolOutcome) : JSON::Any
 end
 
 describe AmberCLI::MCP::Tools::AmberVersionTool do
-  it "reports the CLI version and the protocol revisions it speaks" do
-    outcome = AmberCLI::MCP::Tools::AmberVersionTool.new.call(AmberCLI::MCP::ToolArguments.new)
+  describe "#call" do
+    it "reports the CLI version and the protocol revisions it speaks" do
+      outcome = AmberCLI::MCP::Tools::AmberVersionTool.new.call(AmberCLI::MCP::ToolArguments.new)
+      outcome.error?.should be_false
+      outcome.text.should contain(AmberCLI::VERSION)
+      structured = structured_of(outcome)
+      structured.as_h.keys.should eq(%w[cliVersion crystalVersion mcpServerName supportedProtocolVersions])
+      structured["cliVersion"].should eq(AmberCLI::VERSION)
+      structured["supportedProtocolVersions"].should eq(["2026-07-28", "2025-11-25", "2025-06-18"])
+    end
 
-    outcome.error?.should be_false
-    outcome.text.should contain(AmberCLI::VERSION)
-    structured = structured_of(outcome)
-    structured["cliVersion"].as_s.should eq(AmberCLI::VERSION)
-    structured["supportedProtocolVersions"].as_a.map(&.as_s).should contain("2026-07-28")
-    structured.as_h.keys.should eq(%w[cliVersion crystalVersion mcpServerName supportedProtocolVersions])
-  end
+    context "at the boundary" do
+      it "takes an empty object for no arguments" do
+        AmberCLI::MCP::Tools::AmberVersionTool.new.call(AmberCLI::MCP::ToolArguments.new("{ }")).error?.should be_false
+      end
+    end
 
-  it "refuses an argument, since it takes none" do
-    outcome = AmberCLI::MCP::Tools::AmberVersionTool.new.call(arguments({"verbose" => true}))
-    outcome.error?.should be_true
-    outcome.text.should eq(%(Unknown argument "verbose". This tool takes no arguments.))
+    context "just past the boundary" do
+      it "refuses an argument, since it takes none" do
+        outcome = AmberCLI::MCP::Tools::AmberVersionTool.new.call(arguments({"verbose" => true}))
+        outcome.error?.should be_true
+        outcome.structured.should be_nil
+        outcome.text.should eq(%(Unknown argument "verbose". This tool takes no arguments.))
+      end
+    end
   end
 end
 
@@ -225,23 +235,41 @@ describe AmberCLI::MCP::Tools::ListRoutesTool do
 end
 
 describe AmberCLI::MCP::Tools::ListGeneratorsTool do
-  it "enumerates every generator the generate command accepts" do
-    outcome = AmberCLI::MCP::Tools::ListGeneratorsTool.new.call(AmberCLI::MCP::ToolArguments.new)
+  describe "#call" do
+    it "enumerates every generator the generate command accepts" do
+      outcome = AmberCLI::MCP::Tools::ListGeneratorsTool.new.call(AmberCLI::MCP::ToolArguments.new)
 
-    outcome.error?.should be_false
-    structured = structured_of(outcome)
-    types = structured["generators"].as_a.map(&.["type"].as_s)
-    types.should eq(AmberCLI::Commands::GenerateCommand::VALID_TYPES)
-    structured["fieldTypes"].as_a.map(&.as_s).should contain("string")
+      outcome.error?.should be_false
+      structured = structured_of(outcome)
+      types = structured["generators"].as_a.map(&.["type"].as_s)
+      types.should eq(AmberCLI::Commands::GenerateCommand::VALID_TYPES)
+      structured["fieldTypes"].as_a.map(&.as_s).should contain("string")
 
-    scaffold = structured["generators"].as_a.find! { |generator| generator["type"].as_s == "scaffold" }
-    scaffold["preview"].as_bool.should be_false
-    scaffold.as_h.keys.should eq(%w[type summary preview fieldsFormat fieldsExample])
-    scaffold["fieldsFormat"].should eq(AmberCLI::MCP::GeneratorGuide::COLUMNS_FORMAT)
-    controller = structured["generators"].as_a.find! { |generator| generator["type"].as_s == "controller" }
-    controller["fieldsFormat"].should eq("Action names, one per entry. Without any, the controller gets index.")
-    controller["fieldsExample"].should eq(["index", "show"])
-    structured["generators"].as_a.select(&.["preview"].as_bool).map(&.["type"].as_s).should eq(%w[api auth])
+      scaffold = structured["generators"].as_a.find! { |generator| generator["type"].as_s == "scaffold" }
+      scaffold["preview"].as_bool.should be_false
+      scaffold.as_h.keys.should eq(%w[type summary preview fieldsFormat fieldsExample])
+      scaffold["fieldsFormat"].should eq(AmberCLI::MCP::GeneratorGuide::COLUMNS_FORMAT)
+      controller = structured["generators"].as_a.find! { |generator| generator["type"].as_s == "controller" }
+      controller["fieldsFormat"].should eq("Action names, one per entry. Without any, the controller gets index.")
+      controller["fieldsExample"].should eq(["index", "show"])
+      structured["generators"].as_a.select(&.["preview"].as_bool).map(&.["type"].as_s).should eq(%w[api auth])
+    end
+
+    context "at the boundary" do
+      it "publishes an empty example where fields have no use" do
+        structured = structured_of(AmberCLI::MCP::Tools::ListGeneratorsTool.new.call(AmberCLI::MCP::ToolArguments.new))
+        structured["generators"].as_a.last["type"].should eq("auth")
+        structured["generators"].as_a.last["fieldsExample"].as_a.should be_empty
+      end
+    end
+
+    context "just past the boundary" do
+      it "refuses an argument, since it takes none" do
+        outcome = AmberCLI::MCP::Tools::ListGeneratorsTool.new.call(arguments({"type" => "model"}))
+        outcome.structured.should be_nil
+        outcome.text.should eq(%(Unknown argument "type". This tool takes no arguments.))
+      end
+    end
   end
 end
 
@@ -806,6 +834,31 @@ describe AmberCLI::MCP::ToolOutcome do
         failure = AmberCLI::MCP::ToolOutcome.failure("no result")
         failure.structured.should be_nil
         AmberCLI::MCP::ToolOutcome.new("ok").error?.should be_false
+      end
+    end
+  end
+end
+
+describe AmberCLI::MCP::ToolOutcome do
+  describe ".failed_command" do
+    it "gives the exit code and everything the command said" do
+      outcome = AmberCLI::MCP::ToolOutcome.failed_command("amber new x", AmberCLI::MCP::CliRunner::Outcome.new(3, "out", "err"))
+      outcome.error?.should be_true
+      outcome.text.should eq("amber new x failed with exit code 3:\nout\nerr")
+    end
+
+    context "at the boundary" do
+      it "reports a command that said nothing" do
+        AmberCLI::MCP::ToolOutcome.failed_command("amber new x", AmberCLI::MCP::CliRunner::Outcome.new(1, "", "")).text
+          .should eq("amber new x failed with exit code 1:\n")
+      end
+    end
+
+    context "just past the boundary" do
+      it "gives no exit code for a command that was ended at its deadline" do
+        outcome = AmberCLI::MCP::ToolOutcome.failed_command("amber new x", AmberCLI::MCP::CliRunner::Outcome.new(-1, "half", "", true))
+        outcome.text.should eq("amber new x timed out and was killed. Partial output:\nhalf")
+        outcome.structured.should be_nil
       end
     end
   end

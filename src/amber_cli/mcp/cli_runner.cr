@@ -167,15 +167,15 @@ module AmberCLI::MCP
       Outcome.new(exit_code, stdout.text, stderr.text, timed_out, list_of_notes)
     end
 
-    # Waits for *process* in a fiber of its own. The fiber answers in every case:
-    # a wait that raised would otherwise leave the caller waiting for a status
-    # that never comes.
+    # Waits for *process* in a fiber of its own. The fiber also answers when the
+    # wait raised, which would otherwise leave the caller waiting for a status that
+    # never comes.
     private def ending_of(process : Process) : Channel(Process::Status | Exception)
       ending = Channel(Process::Status | Exception).new(1)
       spawn(name: "MCP child status") do
         ending.send(begin
           wait_for(process)
-        rescue ex
+        rescue ex : RuntimeError | IO::Error
           ex
         end)
       end

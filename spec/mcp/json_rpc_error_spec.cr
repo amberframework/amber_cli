@@ -21,6 +21,7 @@ describe AmberCLI::MCP::JsonRpcError do
     context "just past the boundary" do
       it "leaves out an ID it could not read, as MCP's error response does" do
         error = AmberCLI::MCP::JsonRpcError.parse_error("EOF")
+        JSON.parse(error.to_response(nil))["id"]?.should be_nil
         error.to_response(nil).should eq(%({"jsonrpc":"2.0","error":{"code":-32700,"message":"Parse error: EOF"}}))
       end
     end

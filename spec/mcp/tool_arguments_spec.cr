@@ -60,3 +60,75 @@ describe AmberCLI::MCP::ToolArguments do
     end
   end
 end
+
+describe AmberCLI::MCP::ToolArguments do
+  describe ".absolute_path" do
+    it "answers the path without its detours" do
+      AmberCLI::MCP::ToolArguments.absolute_path("/srv/apps/../shop/").should eq(File.expand_path("/srv/shop/"))
+    end
+
+    context "at the boundary" do
+      it "accepts the root" do
+        AmberCLI::MCP::ToolArguments.absolute_path("/").should eq("/")
+      end
+    end
+
+    context "just past the boundary" do
+      it "refuses a relative path, an empty one and a null character" do
+        ["shop", "", "./shop", "~/shop"].each do |path|
+          expect_raises(AmberCLI::MCP::ToolArguments::InvalidArgumentError, "`path` must be absolute, got #{path.inspect}.") do
+            AmberCLI::MCP::ToolArguments.absolute_path(path)
+          end
+        end
+        expect_raises(AmberCLI::MCP::ToolArguments::InvalidArgumentError, "`path` must not contain a null character.") do
+          AmberCLI::MCP::ToolArguments.absolute_path("/srv/a\0b")
+        end
+      end
+    end
+  end
+
+  describe ".absolute_path_to_write" do
+    it "answers a plain path as it is" do
+      AmberCLI::MCP::ToolArguments.absolute_path_to_write("/srv/shop").should eq("/srv/shop")
+    end
+
+    context "at the boundary" do
+      it "accepts names that only start or end with dots" do
+        AmberCLI::MCP::ToolArguments.absolute_path_to_write("/srv/..shop/a..").should eq("/srv/..shop/a..")
+      end
+    end
+
+    context "just past the boundary" do
+      it "refuses a parent segment wherever it stands" do
+        ["/srv/../shop", "/srv/..", "../shop", "/srv\\..\\shop"].each do |path|
+          expect_raises(AmberCLI::MCP::ToolArguments::InvalidArgumentError, "`path` must not contain parent directory segments.") do
+            AmberCLI::MCP::ToolArguments.absolute_path_to_write(path)
+          end
+        end
+      end
+    end
+  end
+end
+
+describe AmberCLI::MCP::ToolArguments::Property do
+  describe "#requirement" do
+    it "names the type in words" do
+      AmberCLI::MCP::ToolArguments::Property.new("Text.").requirement.should eq("a string")
+      AmberCLI::MCP::ToolArguments::Property.new("Volume.", type: "boolean").requirement.should eq("true or false")
+      AmberCLI::MCP::ToolArguments::Property.new("Words.", type: "array").requirement.should eq("an array of strings")
+    end
+
+    context "at the boundary" do
+      it "names both ends of a range" do
+        AmberCLI::MCP::ToolArguments::Property.new("Count.", type: "integer", minimum: 0_u8, maximum: UInt8::MAX).requirement
+          .should eq("an integer from 0 to 255")
+      end
+    end
+
+    context "just past the boundary" do
+      it "names no range when an end is missing" do
+        AmberCLI::MCP::ToolArguments::Property.new("Text.", maximum: 5_u8).requirement.should_not contain("from")
+      end
+    end
+  end
+end

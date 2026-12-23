@@ -30,8 +30,8 @@ module AmberCLI::MCP::Tools
         TEXT
     end
 
-    # Runs the tool with the supplied arguments.
-    protected def perform(arguments : ToolArguments) : ToolOutcome
+    # Runs the tool. A mistake in *arguments* is a failed result, not an error.
+    def call(arguments : ToolArguments) : ToolOutcome
       decode(Arguments, arguments)
       list_of_generators = GeneratorGuide::LIST_OF_GUIDES.map do |guide|
         ToolOutcome::Generator.new(guide.generator_type, guide.summary,
@@ -40,6 +40,8 @@ module AmberCLI::MCP::Tools
       end
       ToolOutcome.data("#{list_of_generators.size} generators available",
         ToolOutcome::Catalog.new(list_of_generators, AmberCLI::Commands::GenerateCommand::FIELD_TYPE_MAP.keys))
+    rescue ex : ToolArguments::InvalidArgumentError
+      ToolOutcome.failure(ex.message.to_s)
     end
   end
 end

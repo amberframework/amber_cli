@@ -95,7 +95,7 @@ describe AmberCLI::Commands::RoutesCommand do
     end
   end
 
-  describe "#execute" do
+  describe "without a path" do
     it "reads config/routes.cr of the working directory without a path" do
       with_fixture_app do |app|
         Dir.cd(app) do

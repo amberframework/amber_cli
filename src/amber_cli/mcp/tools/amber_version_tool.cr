@@ -31,10 +31,12 @@ module AmberCLI::MCP::Tools
         TEXT
     end
 
-    # Runs the tool with the supplied arguments.
-    protected def perform(arguments : ToolArguments) : ToolOutcome
+    # Runs the tool. A mistake in *arguments* is a failed result, not an error.
+    def call(arguments : ToolArguments) : ToolOutcome
       decode(Arguments, arguments)
       ToolOutcome.data("Amber CLI v#{AmberCLI::VERSION}", ToolOutcome::Version.new)
+    rescue ex : ToolArguments::InvalidArgumentError
+      ToolOutcome.failure(ex.message.to_s)
     end
   end
 end

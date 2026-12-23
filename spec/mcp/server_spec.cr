@@ -521,7 +521,7 @@ private class ClosingTool < AmberCLI::MCP::BaseTool
     "Records its own close."
   end
 
-  protected def perform(arguments : AmberCLI::MCP::ToolArguments) : AmberCLI::MCP::ToolOutcome
+  def call(arguments : AmberCLI::MCP::ToolArguments) : AmberCLI::MCP::ToolOutcome
     AmberCLI::MCP::ToolOutcome.new("")
   end
 
@@ -548,7 +548,7 @@ private class WaitingTool < AmberCLI::MCP::BaseTool
     "Works until it is closed, and a moment longer."
   end
 
-  protected def perform(arguments : AmberCLI::MCP::ToolArguments) : AmberCLI::MCP::ToolOutcome
+  def call(arguments : AmberCLI::MCP::ToolArguments) : AmberCLI::MCP::ToolOutcome
     @starts += 1
     until @closed
       sleep 10.milliseconds
@@ -749,13 +749,6 @@ describe AmberCLI::MCP::Server do
   end
 
   describe "#close" do
-    it "is harmless when called again" do
-      server = AmberCLI::MCP::Server.new(port: 0_u16)
-      server.bind
-      3.times { server.close }
-      server.closed?.should be_true
-    end
-
     it "lets the admitted call answer, ends its work and starts no other" do
       tool = WaitingTool.new
       registry = AmberCLI::MCP::ToolRegistry.new
@@ -800,6 +793,56 @@ describe AmberCLI::MCP::Server do
       tool.ended?.should be_true
       within(20.seconds) { admitted.receive }.should eq(200)
       tool.starts.should eq(1)
+    end
+
+    context "at the boundary" do
+      it "is harmless when called again" do
+        server = AmberCLI::MCP::Server.new(port: 0_u16)
+        server.bind
+        3.times { server.close }
+        server.closed?.should be_true
+      end
+    end
+
+    context "just past the boundary" do
+      it "takes no connection afterward" do
+        server = AmberCLI::MCP::Server.new(port: 0_u16)
+        port = server.bind.port
+        server.close
+        expect_raises(Socket::ConnectError) { TCPSocket.new("127.0.0.1", port) }
+      end
+    end
+  end
+
+  describe "#bind" do
+    it "answers the port the system chose" do
+      server = AmberCLI::MCP::Server.new(port: 0_u16)
+      address = server.bind
+      address.port.should be > 0
+      server.port.should eq(address.port)
+      server.close
+    end
+
+    context "at the boundary" do
+      it "takes the IPv6 loopback address with or without brackets" do
+        ["::1", "[::1]"].each do |host|
+          server = AmberCLI::MCP::Server.new(host: host, port: 0_u16)
+          server.bind.address.should eq("::1")
+          server.close
+        end
+      end
+    end
+
+    context "just past the boundary" do
+      it "raises for a port that is taken" do
+        taken = TCPServer.new("127.0.0.1", 0)
+        begin
+          server = AmberCLI::MCP::Server.new(port: taken.local_address.port.to_u16)
+          expect_raises(Socket::BindError) { server.bind }
+        ensure
+          taken.close
+        end
+      end
     end
   end
 
