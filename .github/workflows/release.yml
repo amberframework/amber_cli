@@ -261,7 +261,7 @@ jobs:
         cat dist/release-notes.md
 
     - name: Upload release assets
-      uses: softprops/action-gh-release@3d0d9888cb7fd7b750713d6e236d1fcb99157228 # v3 (the commit tag object c12583777ecd points to)
+      uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3 (the commit tag object c12583777ecd points to)
       with:
         files: |
           artifacts/amber_cli-darwin-arm64/amber_cli-darwin-arm64.tar.gz
