@@ -146,7 +146,7 @@ module AmberCLI::MCP
 
     private def problem_with_actions(list_of_actions : Array(String)) : String?
       list_of_actions.each_with_index do |action, index|
-        unless action.matches?(IDENTIFIER) && !LIST_OF_RESERVED_ACTIONS.includes?(action)
+        if !action.matches?(IDENTIFIER) || LIST_OF_RESERVED_ACTIONS.includes?(action)
           return "#{action.inspect} cannot name an action. #{expected}"
         end
         return "The action #{action} is given twice." if list_of_actions.index(action) != index
@@ -158,7 +158,7 @@ module AmberCLI::MCP
       list_of_found_names = [] of String
       list_of_options.each do |option|
         option_name, equals_sign, value = option.lchop("--").partition('=')
-        unless option.starts_with?("--") && !equals_sign.empty? && option_names.includes?(option_name)
+        if !option.starts_with?("--") || equals_sign.empty? || !option_names.includes?(option_name)
           return "#{option.inspect} is no option of the #{generator_type} generator. #{expected}"
         end
         return "--#{option_name} is given twice." if list_of_found_names.includes?(option_name)

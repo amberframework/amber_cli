@@ -12,6 +12,10 @@ module AmberCLI::MCP
   struct RequestEnvelope
     alias Id = String | Int64
 
+    # The deepest nesting of arrays and objects a message may have. `params` is
+    # kept as text on the way to its handler, and Crystal writes JSON no deeper.
+    MAXIMUM_NESTING = 99_u8
+
     INVALID_SHAPE = "expected a JSON-RPC object with a string method and a string or integer id"
 
     # Keeps the ID available if the method, headers or params fail validation.
@@ -77,6 +81,7 @@ module AmberCLI::MCP
       raise JsonRpcError.parse_error("the body is not valid UTF-8") unless body.valid_encoding?
 
       parser = JSON::PullParser.new(body)
+      parser.max_nesting = MAXIMUM_NESTING.to_i32
       parser.skip
       raise JsonRpcError.parse_error("unexpected text after the JSON value") unless parser.kind.eof?
     rescue ex : JSON::ParseException

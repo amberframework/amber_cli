@@ -156,6 +156,9 @@ module AmberCLI::MCP
       @active_requests += 1
       begin
         route(context)
+        # The rest of an unread body would be taken for the next request, so the
+        # connection ends here, and the client is told.
+        context.response.headers["Connection"] = "close" if context.request.body
         context.response.flush
       ensure
         @active_requests -= 1
@@ -221,7 +224,6 @@ module AmberCLI::MCP
     end
 
     private def respond_error(context : HTTP::Server::Context, error : JsonRpcError, id : RequestEnvelope::Id?) : Nil
-      context.response.headers["Connection"] = "close" if error.http_status.request_timeout?
       respond(context, error.http_status, "application/json", error.to_response(id))
     end
 
@@ -235,7 +237,8 @@ module AmberCLI::MCP
 
     # Reads the body in a fiber of its own, so a client that stops sending, or
     # sends one byte at a time, holds the request no longer than the deadline.
-    # The connection closes after a refusal, which ends that fiber.
+    # A body read to its end is taken off *request*; `handle` closes the
+    # connection of any other, which ends that fiber.
     private def read_body(request : HTTP::Request) : String
       io = request.body
       raise JsonRpcError.invalid_request("empty request body") unless io
@@ -256,6 +259,7 @@ module AmberCLI::MCP
 
       body = select
       when arrived = arrival.receive
+        request.body = nil if arrived.is_a?(String) && arrived.bytesize <= MAX_BODY_BYTES
         arrived
       when timeout(@body_deadline)
         raise JsonRpcError.invalid_request(

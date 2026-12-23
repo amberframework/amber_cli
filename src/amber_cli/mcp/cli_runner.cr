@@ -90,15 +90,7 @@ module AmberCLI::MCP
       # output that is still unread, so the runner owns these two.
       IO.pipe do |stdout_reader, stdout_writer|
         IO.pipe do |stderr_reader, stderr_writer|
-          process = Process.new(
-            @executable,
-            args,
-            env: {LEAD_GROUP_VARIABLE => "1"},
-            chdir: chdir,
-            input: Process::Redirect::Close,
-            output: stdout_writer,
-            error: stderr_writer,
-          )
+          process = start(args, chdir, stdout_writer, stderr_writer)
           @running << process
           begin
             stdout_writer.close
@@ -120,6 +112,12 @@ module AmberCLI::MCP
       @running.dup.each { |process| end_process(process) }
     end
 
+    # Starts the command. A separate method, so a spec can act at that moment.
+    protected def start(args : Array(String), chdir : String, stdout : IO::FileDescriptor, stderr : IO::FileDescriptor) : Process
+      Process.new(@executable, args, env: {LEAD_GROUP_VARIABLE => "1"}, chdir: chdir,
+        input: Process::Redirect::Close, output: stdout, error: stderr)
+    end
+
     # Reads *stream* with this runner's retention limit.
     protected def capture(stream : IO) : StreamCapture
       StreamCapture.new(stream, @retention_limit)
@@ -139,8 +137,40 @@ module AmberCLI::MCP
       # blocks forever if nobody reads the other end.
       stdout.start
       stderr.start
-      # The fiber answers in every case. A wait that raised would otherwise leave
-      # this call waiting for a status that never comes.
+      ending = ending_of(process)
+
+      # `close` may have run while the child was being started.
+      end_process(process) if @stopping
+
+      result = receive(ending, @timeout)
+      timed_out = result.nil?
+
+      # Whatever ended the command, nothing it started in its group outlives it.
+      cleanup_deadline = Time.instant + CLEANUP_LIMIT
+      list_of_notes = [] of String
+      if result.is_a?(Process::Status)
+        end_group(process)
+      elsif problem = end_process(process)
+        list_of_notes << problem
+      end
+
+      result ||= receive(ending, remaining(cleanup_deadline))
+      if problem = problem_with_ending(result)
+        list_of_notes << problem
+      end
+      {"stdout" => stdout, "stderr" => stderr}.each do |stream_name, stream|
+        stream.finish(remaining(cleanup_deadline))
+        list_of_notes.concat(notes_about(stream_name, stream))
+      end
+
+      exit_code = result.is_a?(Process::Status) && !timed_out ? exit_code_of(result) : UNKNOWN_EXIT_CODE
+      Outcome.new(exit_code, stdout.text, stderr.text, timed_out, list_of_notes)
+    end
+
+    # Waits for *process* in a fiber of its own. The fiber answers in every case:
+    # a wait that raised would otherwise leave the caller waiting for a status
+    # that never comes.
+    private def ending_of(process : Process) : Channel(Process::Status | Exception)
       ending = Channel(Process::Status | Exception).new(1)
       spawn(name: "MCP child status") do
         ending.send(begin
@@ -149,49 +179,23 @@ module AmberCLI::MCP
           ex
         end)
       end
+      ending
+    end
 
-      # `close` may have run while the child was being started.
-      end_process(process) if @stopping
-
-      list_of_notes = [] of String
-      timed_out = false
-      result = select
-      when finished = ending.receive
-        finished
-      when timeout(@timeout)
-        timed_out = true
+    private def receive(ending : Channel(Process::Status | Exception), patience : Time::Span) : Process::Status | Exception | Nil
+      select
+      when result = ending.receive
+        result
+      when timeout(patience)
         nil
       end
+    end
 
-      # Whatever ended the command, nothing it started in its group outlives it.
-      cleanup_deadline = Time.instant + CLEANUP_LIMIT
-      if result.is_a?(Process::Status)
-        end_group(process)
-      else
-        if problem = end_process(process)
-          list_of_notes << problem
-        end
+    private def problem_with_ending(result : Process::Status | Exception | Nil) : String?
+      case result
+      when Exception then "could not learn how the command ended: #{result.message}"
+      when Nil       then "the command did not end within #{CLEANUP_LIMIT.total_seconds.to_i} seconds of being killed"
       end
-
-      if result.nil?
-        select
-        when finished = ending.receive
-          result = finished
-        when timeout(remaining(cleanup_deadline))
-          list_of_notes << "the command did not end within #{CLEANUP_LIMIT.total_seconds.to_i} seconds of being killed"
-        end
-      end
-      if result.is_a?(Exception)
-        list_of_notes << "could not learn how the command ended: #{result.message}"
-      end
-
-      {"stdout" => stdout, "stderr" => stderr}.each do |stream_name, stream|
-        stream.finish(remaining(cleanup_deadline))
-        list_of_notes.concat(notes_about(stream_name, stream))
-      end
-
-      exit_code = result.is_a?(Process::Status) && !timed_out ? exit_code_of(result) : UNKNOWN_EXIT_CODE
-      Outcome.new(exit_code, stdout.text, stderr.text, timed_out, list_of_notes)
     end
 
     private def notes_about(stream_name : String, stream : StreamCapture) : Array(String)

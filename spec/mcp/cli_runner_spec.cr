@@ -72,6 +72,15 @@ private class BlindCliRunner < AmberCLI::MCP::CliRunner
   end
 end
 
+# The server stops at the moment the command starts.
+private class ClosedWhileStartingCliRunner < AmberCLI::MCP::CliRunner
+  protected def start(args : Array(String), chdir : String, stdout : IO::FileDescriptor, stderr : IO::FileDescriptor) : Process
+    process = super
+    close
+    process
+  end
+end
+
 # Loses its child's output after the first read.
 private class DeafCliRunner < AmberCLI::MCP::CliRunner
   private class LosingStream < IO
@@ -165,7 +174,7 @@ describe AmberCLI::MCP::CliRunner do
       end
 
       it "answers, and says so, when a program outside the group keeps the output open" do
-        result = AmberCLI::MCP::CliRunner.new("ruby").run(["-e", LEAVING_LEADER, "detached"], chdir: Dir.tempdir)
+        result = within(20.seconds) { AmberCLI::MCP::CliRunner.new("ruby").run(["-e", LEAVING_LEADER, "detached"], chdir: Dir.tempdir) }
         program = result.stdout.to_i64
         begin
           result.success?.should be_true
@@ -178,7 +187,7 @@ describe AmberCLI::MCP::CliRunner do
       end
 
       it "answers when it cannot learn how the command ended" do
-        result = BlindCliRunner.new("/bin/sh").run(["-c", "printf said"], chdir: Dir.tempdir)
+        result = within(20.seconds) { BlindCliRunner.new("/bin/sh").run(["-c", "printf said"], chdir: Dir.tempdir) }
         result.success?.should be_false
         result.exit_code.should eq(-1)
         result.combined_output.should eq("said\n[could not learn how the command ended: no status]")
@@ -201,9 +210,9 @@ describe AmberCLI::MCP::CliRunner do
       end
 
       it "terminates a late child, reaps it and can run another command" do
-        runner = AmberCLI::MCP::CliRunner.new("/bin/sh", timeout: 250.milliseconds)
+        runner = AmberCLI::MCP::CliRunner.new("/bin/sh", timeout: 3.seconds)
         runner.run(["-c", "exit 0"], chdir: Dir.tempdir).success?.should be_true
-        result = runner.run(["-c", "exec sleep 5"], chdir: Dir.tempdir)
+        result = runner.run(["-c", "exec sleep 60"], chdir: Dir.tempdir)
         result.success?.should be_false
         result.timed_out?.should be_true
         result.exit_code.should eq(-1)
@@ -213,6 +222,13 @@ describe AmberCLI::MCP::CliRunner do
   end
 
   describe "#close" do
+    it "ends a command that was being started at that moment" do
+      started = Time.instant
+      result = ClosedWhileStartingCliRunner.new("/bin/sh").run(["-c", "sleep 30"], chdir: Dir.tempdir)
+      result.exit_code.should eq(137)
+      (Time.instant - started).should be < 10.seconds
+    end
+
     it "starts nothing afterward, and is harmless when called again" do
       with_mcp_tempdir do |dir|
         runner = AmberCLI::MCP::CliRunner.new("/bin/sh")

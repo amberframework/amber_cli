@@ -52,9 +52,11 @@ module AmberCLI::MCP::Tools
         MUTATING: runs an Amber generator inside an existing application. It writes
         new source files, never replaces one that is there, and reports which files
         it created, updated and skipped. scaffold, api and auth also add routes to
-        config/routes.cr. Requires an absolute `path` to an Amber application root,
-        a generator `type` and a component `name`. What `fields` means depends on
-        the type: call `list_generators` for the format and an example of each.
+        config/routes.cr. Repeating a model, scaffold, migration, api or auth call
+        adds another migration file. Requires an absolute `path` to an Amber
+        application root, a generator `type` and a component `name`. What `fields`
+        means depends on the type: call `list_generators` for the format and an
+        example of each.
         TEXT
     end
 

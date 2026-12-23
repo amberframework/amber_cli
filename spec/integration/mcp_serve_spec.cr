@@ -32,13 +32,14 @@ end
 Spec.after_suite { FileUtils.rm_rf(BuiltCli::FOLDER) }
 
 # Runs `amber mcp serve` in *dir* and yields the process and a client for it.
-private def with_built_server(dir : String, env : Hash(String, String) = {} of String => String, & : Process, HTTP::Client ->) : Nil
+private def with_built_server(dir : String, env : Hash(String, String) = {} of String => String,
+                              list_of_options : Array(String) = [] of String, & : Process, HTTP::Client ->) : Nil
   probe = TCPServer.new("127.0.0.1", 0)
   port = probe.local_address.port
   probe.close
   log_path = File.join(dir, "server.log")
   File.open(log_path, "w") do |log|
-    server = Process.new(BuiltCli.path, ["mcp", "serve", "--port", port.to_s], env: env, chdir: dir, output: log, error: log)
+    server = Process.new(BuiltCli.path, ["mcp", "serve", "--port", port.to_s] + list_of_options, env: env, chdir: dir, output: log, error: log)
     begin
       is_ready = eventually(20.seconds) do
         HTTP::Client.get("http://127.0.0.1:#{port}/healthz").body == "ok"
@@ -95,11 +96,11 @@ describe "amber mcp serve" do
           directory.should eq(target)
 
           server.signal(Signal::{{signal.id}})
-          answer = answers.receive
+          answer = within(30.seconds) { answers.receive }
           fail("the running call got no answer: #{answer.message}") if answer.is_a?(Exception)
           answer["isError"].should eq(true)
           answer["content"][0]["text"].as_s.should contain("failed with exit code 137")
-          server.wait.exit_code.should eq(0)
+          within(30.seconds) { server.wait }.exit_code.should eq(0)
           [minecart, grandchild, command].each do |process_id|
             eventually { !Process.exists?(process_id.to_i64) }.should be_true
           end
@@ -168,6 +169,24 @@ describe "amber mcp serve" do
         repeated["structuredContent"]["skippedFiles"].should eq(["src/jobs/job_sample.cr", "spec/jobs/job_sample_spec.cr"])
         repeated["content"][0]["text"].as_s.should start_with("job JobSample in #{app}: 0 file(s) created, 0 updated, 2 skipped because they exist")
         File.read(job_path).should eq("# mine\n")
+      end
+    end
+  end
+
+  it "answers web pages from every origin given with --allow-origin, and no other" do
+    with_mcp_tempdir do |dir|
+      options = ["--allow-origin", "https://mcp.example.com", "--allow-origin=http://desk.example:8080"]
+      with_built_server(dir, list_of_options: options) do |_, client|
+        {
+          "https://mcp.example.com"  => 200,
+          "http://desk.example:8080" => 200,
+          "http://desk.example"      => 403,
+          "https://evil.example.com" => 403,
+        }.each do |origin, status_code|
+          headers = legacy_headers
+          headers["Origin"] = origin
+          client.post("/mcp", headers: headers, body: %({"jsonrpc":"2.0","id":1,"method":"ping"})).status_code.should eq(status_code)
+        end
       end
     end
   end

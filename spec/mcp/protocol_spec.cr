@@ -118,6 +118,13 @@ describe AmberCLI::MCP::RequestEnvelope do
         end
       end
 
+      it "accepts the deepest nesting, also inside the arguments of a tool" do
+        arguments_json = %({"path":#{"[" * 96}#{"]" * 96}})
+        body = %({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"project_info","arguments":#{arguments_json}}})
+        envelope = AmberCLI::MCP::RequestEnvelope.parse(body, legacy_headers)
+        AmberCLI::MCP::Dispatcher.new.dispatch(envelope).body.to_s.should contain("`path` must be a string.")
+      end
+
       it "accepts a notification without metadata in every revision" do
         body = %({"jsonrpc":"2.0","method":"notifications/cancelled"})
         AmberCLI::MCP::RequestEnvelope.parse(body, legacy_headers).notification?.should be_true
@@ -139,6 +146,14 @@ describe AmberCLI::MCP::RequestEnvelope do
         refusal("\xff", legacy_headers).message.should eq("Parse error: the body is not valid UTF-8")
         ["[]", "[#{whole}]", "null", "5", %("text"), %({"jsonrpc":"2.0","id":1,"method":5})].each do |body|
           refusal(body, legacy_headers).message.should eq("Invalid Request: #{AmberCLI::MCP::RequestEnvelope::INVALID_SHAPE}")
+        end
+      end
+
+      it "refuses nesting one level too deep" do
+        [99, 512, 100_000].each do |depth|
+          error = refusal(%({"jsonrpc":"2.0","id":1,"method":"ping","params":#{"[" * depth}#{"]" * depth}}), legacy_headers)
+          error.code.should eq(-32700)
+          error.message.to_s.should start_with("Parse error: Nesting of 100 is too deep")
         end
       end
 

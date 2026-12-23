@@ -136,8 +136,8 @@ module AmberCLI::MCP::Tools
 
       AmberCLI::Generators::GameApp::GameIdentity.from_project_name(project_name)
       nil
-    rescue refusal : AmberCLI::Generators::GameApp::InvalidGameName
-      "#{refusal.message}."
+    rescue ex : AmberCLI::Generators::GameApp::InvalidGameName
+      "#{ex.message}."
     end
 
     private def problem_with_parent(parent : String) : String?

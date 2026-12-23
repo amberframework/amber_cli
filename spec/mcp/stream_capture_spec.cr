@@ -17,10 +17,17 @@ private class FailingStream < IO
   end
 end
 
+# Shows how much of the stream is held in memory.
+private class MeasuredCapture < AmberCLI::MCP::StreamCapture
+  def retained_bytes : UInt32
+    @retained.bytesize.to_u32
+  end
+end
+
 private def captured(source : IO, retention_limit : UInt32 = 8_u32, patience : Time::Span = 5.seconds) : AmberCLI::MCP::StreamCapture
   capture = AmberCLI::MCP::StreamCapture.new(source, retention_limit)
   capture.start
-  capture.finish(patience)
+  within(20.seconds) { capture.finish(patience) }
   capture
 end
 
@@ -55,6 +62,14 @@ describe AmberCLI::MCP::StreamCapture do
       capture = captured(IO::Memory.new(text), 100_u32)
       capture.text.should eq(text[-100..])
       capture.omitted_from_text.should eq(text.bytesize - 100)
+    end
+
+    it "holds at most twice the limit in memory" do
+      capture = MeasuredCapture.new(IO::Memory.new("x" * 1_000_000), 10_000_u32)
+      capture.start
+      capture.finish(5.seconds)
+      capture.retained_bytes.should be <= 20_000
+      capture.omitted_from_text.should eq(990_000_u64)
     end
 
     it "starts at a whole character when the cut falls inside one" do

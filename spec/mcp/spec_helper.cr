@@ -135,6 +135,26 @@ def eventually(patience : Time::Span = 5.seconds, & : -> Bool) : Bool
   true
 end
 
+# Runs the block and answers its result, or fails the example when it has not
+# finished within *patience*. For steps that would wait forever if they broke.
+def within(patience : Time::Span, &block : -> T) : T forall T
+  finished = Channel(T | Exception).new(1)
+  spawn(name: "MCP spec step") do
+    finished.send(begin
+      block.call
+    rescue ex
+      ex
+    end)
+  end
+  select
+  when result = finished.receive
+    raise result if result.is_a?(Exception)
+    result
+  when timeout(patience)
+    fail("not finished within #{patience.total_seconds.to_i} seconds")
+  end
+end
+
 def parse_body(response : HTTP::Client::Response) : JSON::Any
   JSON.parse(response.body)
 end

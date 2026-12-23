@@ -533,6 +533,7 @@ end
 # Works until the server closes it, and counts how often it was started.
 private class WaitingTool < AmberCLI::MCP::BaseTool
   getter starts : UInt8 = 0_u8
+  getter? ended : Bool = false
   @closed : Bool = false
 
   def tool_name : String
@@ -544,7 +545,7 @@ private class WaitingTool < AmberCLI::MCP::BaseTool
   end
 
   def description : String
-    "Works until it is closed."
+    "Works until it is closed, and a moment longer."
   end
 
   protected def perform(arguments : AmberCLI::MCP::ToolArguments) : AmberCLI::MCP::ToolOutcome
@@ -552,6 +553,8 @@ private class WaitingTool < AmberCLI::MCP::BaseTool
     until @closed
       sleep 10.milliseconds
     end
+    sleep 200.milliseconds
+    @ended = true
     AmberCLI::MCP::ToolOutcome.new("ended")
   end
 
@@ -642,6 +645,33 @@ describe AmberCLI::MCP::Server do
         end
       end
 
+      it "says that a connection ends when it answers without reading the body" do
+        with_mcp_server do |client, port|
+          foreign = legacy_headers
+          foreign["Origin"] = "https://evil.example.com"
+          chunked = "4\r\n#{"x" * 4}\r\n0\r\n\r\n"
+          {
+            client.post("/mcp", headers: foreign, body: ping_body(64_u32))                         => {403, "close"},
+            HTTP::Client.post("http://127.0.0.1:#{port}/other", body: "{}")                        => {404, "close"},
+            HTTP::Client.exec("PUT", "http://127.0.0.1:#{port}/mcp", body: "{}")                   => {405, "close"},
+            HTTP::Client.post("http://127.0.0.1:#{port}/mcp", headers: legacy_headers, body: "[]") => {400, nil},
+            HTTP::Client.get("http://127.0.0.1:#{port}/healthz")                                   => {200, nil},
+          }.each do |response, (status_code, connection)|
+            response.status_code.should eq(status_code)
+            response.headers["Connection"]?.should eq(connection)
+          end
+          # A kept connection serves the next request, whether the body came with
+          # a length or in chunks.
+          TCPSocket.open("127.0.0.1", port) do |socket|
+            socket.read_timeout = 10.seconds
+            socket << "POST /mcp HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n" << chunked
+            HTTP::Client::Response.from_io(socket).status_code.should eq(400)
+            socket << "GET /healthz HTTP/1.1\r\nHost: localhost\r\n\r\n"
+            HTTP::Client::Response.from_io(socket).body.should eq("ok")
+          end
+        end
+      end
+
       it "ends a connection that stays silent" do
         with_mcp_server(AmberCLI::MCP::Server.new(port: 0_u16, connection_timeout: 500.milliseconds)) do |client, port|
           TCPSocket.open("127.0.0.1", port) do |socket|
@@ -649,6 +679,24 @@ describe AmberCLI::MCP::Server do
             socket << "POST /mcp HTT"
             socket.flush
             socket.gets_to_end.should be_empty
+          end
+          client.get("/healthz").body.should eq("ok")
+        end
+      end
+
+      it "ends a connection whose answers nobody reads" do
+        with_mcp_server(AmberCLI::MCP::Server.new(port: 0_u16, connection_timeout: 500.milliseconds)) do |client, port|
+          body = {jsonrpc: "2.0", id: 1, method: "tools/list"}.to_json
+          request = "POST /mcp HTTP/1.1\r\nHost: localhost\r\nMCP-Protocol-Version: 2025-11-25\r\nContent-Length: #{body.bytesize}\r\n\r\n#{body}"
+          socket = TCPSocket.new("127.0.0.1", port)
+          begin
+            socket.write_timeout = 10.seconds
+            # The answers fill the buffers between the two, then the server waits.
+            # Without a limit it would wait forever, and this side would time out.
+            error = expect_raises(IO::Error) { loop { socket << request } }
+            error.should_not be_a(IO::TimeoutError)
+          ensure
+            socket.close rescue nil
           end
           client.get("/healthz").body.should eq("ok")
         end
@@ -671,7 +719,7 @@ describe AmberCLI::MCP::Server do
       HTTP::Client.get("http://127.0.0.1:#{address.port}/healthz").body.should eq("ok")
       tool.closed?.should be_false
       server.close
-      stopped.receive
+      within(20.seconds) { stopped.receive }
       tool.closed?.should be_true
     end
 
@@ -686,7 +734,7 @@ describe AmberCLI::MCP::Server do
         end
         Fiber.yield
         server.close
-        stopped.receive.should be_nil
+        within(20.seconds) { stopped.receive }.should be_nil
       end
     end
 
@@ -747,8 +795,10 @@ describe AmberCLI::MCP::Server do
         reply["error"]["message"].should eq("Internal error: the server is shutting down")
       end
 
-      stopped.receive
-      admitted.receive.should eq(200)
+      within(20.seconds) { stopped.receive }
+      # A program ends when `listen` returns, so the call had to be over by then.
+      tool.ended?.should be_true
+      within(20.seconds) { admitted.receive }.should eq(200)
       tool.starts.should eq(1)
     end
   end
