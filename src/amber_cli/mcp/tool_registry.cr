@@ -12,58 +12,60 @@ require "./tools/generate_component_tool"
 module AmberCLI::MCP
   # The set of tools an MCP server exposes.
   #
-  # Ordinary construction registers the v1 set; specs build empty registries and
-  # register stubs so a tool spec never has to boot the whole server.
+  # `ToolRegistry.default` holds the eight built-in tools. `ToolRegistry.new` is
+  # empty; specs register stand-ins there.
   class ToolRegistry
-    getter tools : Hash(String, BaseTool)
+    getter tools_by_name : Hash(String, BaseTool)
 
     # Creates an empty registry.
     def initialize : Nil
-      @tools = {} of String => BaseTool
+      @tools_by_name = {} of String => BaseTool
     end
 
-    # Registers the built-in inspection and scaffolding tools.
+    # Registers the built-in tools: six that read and two that write. The two
+    # share one runner, so closing the registry ends every command at once.
     def self.default : ToolRegistry
       registry = new
+      runner = CliRunner.new
       registry.register(Tools::AmberVersionTool.new)
       registry.register(Tools::ProjectInfoTool.new)
       registry.register(Tools::ListRoutesTool.new)
       registry.register(Tools::ListGeneratorsTool.new)
       registry.register(Tools::SearchDocsTool.new)
       registry.register(Tools::ReadDocTool.new)
-      registry.register(Tools::CreateNewAppTool.new)
-      registry.register(Tools::GenerateComponentTool.new)
+      registry.register(Tools::CreateNewAppTool.new(runner))
+      registry.register(Tools::GenerateComponentTool.new(runner))
       registry
     end
 
     # Adds a tool or replaces the existing entry for its identifier.
     def register(tool : BaseTool) : BaseTool
-      @tools[tool.name] = tool
+      @tools_by_name[tool.tool_name] = tool
     end
 
     # Looks up a tool by its wire identifier.
-    def []?(name : String) : BaseTool?
-      @tools[name]?
+    def []?(tool_name : String) : BaseTool?
+      @tools_by_name[tool_name]?
     end
 
     # Counts distinct tool identifiers.
     def size : UInt32
-      @tools.size.to_u32
+      @tools_by_name.size.to_u32
     end
 
     # Lists registered identifiers in insertion order.
-    def names : Array(String)
-      @tools.keys.to_a
+    def list_of_tool_names : Array(String)
+      @tools_by_name.keys
     end
 
     # Closes every tool, ending the commands that still run.
     def close : Nil
-      @tools.each_value(&.close)
+      @tools_by_name.each_value(&.close)
     end
 
     # Returns tool definitions in registration order for `tools/list`.
-    def definitions : Array(::MCProtocol::Tool)
-      @tools.values.map(&.definition)
+    def list_of_definitions : Array(::MCProtocol::Tool)
+      @tools_by_name.values.map(&.definition)
     end
   end
 end

@@ -6,8 +6,14 @@ require "../document_index"
 module AmberCLI::MCP::Tools
   # Reads one bundled documentation file in full.
   class ReadDocTool < AmberCLI::MCP::BaseTool
+    private struct Arguments
+      include JSON::Serializable
+      @[JSON::Field(key: "id")]
+      getter document_id : String?
+    end
+
     # Returns the tool identifier.
-    def name : String
+    def tool_name : String
       "read_doc"
     end
 
@@ -27,15 +33,15 @@ module AmberCLI::MCP::Tools
     end
 
     # Declares the supported arguments.
-    def input_schema : ::MCProtocol::ToolInputSchema
-      schema({
-        "id" => Property.new("Document id to read. Omit to list the available documents.", enum: DocumentIndex.ids),
-      }, [] of String)
+    def properties : Hash(String, Property)
+      {
+        "id" => Property.new("Document id to read. Omit to list the available documents.", list_of_choices: DocumentIndex.ids),
+      }
     end
 
     # Runs the tool with the supplied arguments.
-    def call(arguments : ToolArguments) : ToolOutcome
-      id = arguments.document_id
+    protected def perform(arguments : ToolArguments) : ToolOutcome
+      id = decode(Arguments, arguments).document_id
       return catalog_outcome unless id
 
       body = DocumentIndex.document?(id)

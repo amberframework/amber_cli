@@ -6,8 +6,13 @@ require "../protocol"
 module AmberCLI::MCP::Tools
   # Reports the CLI build and the protocol revisions this server speaks.
   class AmberVersionTool < AmberCLI::MCP::BaseTool
+    # Takes no arguments; decoding refuses any that are given.
+    private struct Arguments
+      include JSON::Serializable
+    end
+
     # Returns the tool identifier.
-    def name : String
+    def tool_name : String
       "amber_version"
     end
 
@@ -26,15 +31,10 @@ module AmberCLI::MCP::Tools
         TEXT
     end
 
-    # Declares the supported arguments.
-    def input_schema : ::MCProtocol::ToolInputSchema
-      schema({} of String => Property, [] of String)
-    end
-
     # Runs the tool with the supplied arguments.
-    def call(arguments : ToolArguments) : ToolOutcome
-      payload = ToolOutcome::Version.new(AmberCLI::VERSION, Crystal::VERSION, Protocol::SERVER_NAME, Protocol::SUPPORTED_VERSIONS)
-      ToolOutcome.data("Amber CLI v#{AmberCLI::VERSION}", payload)
+    protected def perform(arguments : ToolArguments) : ToolOutcome
+      decode(Arguments, arguments)
+      ToolOutcome.data("Amber CLI v#{AmberCLI::VERSION}", ToolOutcome::Version.new)
     end
   end
 end

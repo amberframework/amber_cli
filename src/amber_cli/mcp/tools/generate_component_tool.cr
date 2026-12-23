@@ -4,19 +4,40 @@ require "../base_tool"
 require "../cli_runner"
 require "../application_inspector"
 require "../../commands/generate"
-require "./list_generators_tool"
+require "../generator_guide"
 
 module AmberCLI::MCP::Tools
   # Runs an Amber generator inside an existing application. **Writes to the filesystem.**
   class GenerateComponentTool < AmberCLI::MCP::BaseTool
+    private struct Arguments
+      include JSON::Serializable
+      getter path : String
+      @[JSON::Field(key: "type")]
+      getter generator_type : String
+      @[JSON::Field(key: "name")]
+      getter component_name : String
+      @[JSON::Field(key: "fields")]
+      getter list_of_fields : Array(String) = [] of String
+    end
+
+    # How `amber generate` starts the line about each file it handled.
+    CREATED_LINE = "Created: "
+    UPDATED_LINE = "Updated: "
+    SKIPPED_LINE = "Skipped (exists): "
+
+    ROUTES_FILE = "config/routes.cr"
+
     getter runner : AmberCLI::MCP::CliRunner
 
     # Uses *runner* to isolate the scaffold command in a child process.
     def initialize(@runner : AmberCLI::MCP::CliRunner = AmberCLI::MCP::CliRunner.new) : Nil
+      # Generators read and rewrite config/routes.cr and number their migrations
+      # by the clock, so two at once could lose a route or share a number.
+      @one_at_a_time = Mutex.new
     end
 
     # Returns the tool identifier.
-    def name : String
+    def tool_name : String
       "generate_component"
     end
 
@@ -28,12 +49,12 @@ module AmberCLI::MCP::Tools
     # Describes the tool to MCP clients.
     def description : String
       <<-TEXT
-        MUTATING: runs an Amber generator inside an existing application, writing
-        new source files (and, for some generators, migrations and specs) under the
-        given path. Existing files may be overwritten by the generator. Requires an
-        absolute `path` to an Amber application root, a generator `type`, and a
-        component `name`. Call `list_generators` for the available types and their
-        arguments. Runs non-interactively.
+        MUTATING: runs an Amber generator inside an existing application. It writes
+        new source files, never replaces one that is there, and reports which files
+        it created, updated and skipped. scaffold, api and auth also add routes to
+        config/routes.cr. Requires an absolute `path` to an Amber application root,
+        a generator `type` and a component `name`. What `fields` means depends on
+        the type: call `list_generators` for the format and an example of each.
         TEXT
     end
 
@@ -48,94 +69,77 @@ module AmberCLI::MCP::Tools
     end
 
     # Declares the supported arguments.
-    def input_schema : ::MCProtocol::ToolInputSchema
-      schema({
+    def properties : Hash(String, Property)
+      {
         "path"   => Property.new("Absolute path to the Amber application root."),
-        "type"   => Property.new("Generator to run.", enum: AmberCLI::Commands::GenerateCommand::VALID_TYPES),
-        "name"   => Property.new("Name of the component to generate, e.g. \"User\" or \"Posts\"."),
-        "fields" => Property.new("Field or action arguments, e.g. [\"title:string\", \"body:text\"] for a model, or [\"index\", \"show\"] for a controller.", type: "array", items: Item.new("string")),
-      }, ["path", "type", "name"])
+        "type"   => Property.new("Generator to run.", list_of_choices: AmberCLI::Commands::GenerateCommand::VALID_TYPES),
+        "name"   => Property.new("Name of the component, in letters, digits and single underscores, e.g. \"User\" or \"blog_post\"."),
+        "fields" => Property.new("Columns, actions or options, as list_generators describes for the type, e.g. [\"title:string\", \"body:text\"] for a model or [\"index\", \"show\"] for a controller.", type: "array", items: Item.new("string")),
+      }
+    end
+
+    # Names the arguments a call must have.
+    def list_of_required_names : Array(String)
+      ["path", "type", "name"]
     end
 
     # Runs the tool with the supplied arguments.
-    def call(arguments : ToolArguments) : ToolOutcome
-      path = arguments.path
-      return ToolOutcome.failure("`path` is required and must be a string.") unless path
-      return ToolOutcome.failure("`path` must not contain parent directory segments.") if traversal?(path)
-      unless absolute_path?(path)
-        return ToolOutcome.failure("`path` must be absolute, got #{path.inspect}.")
-      end
-
-      generator_type = arguments.requested_type
-      return ToolOutcome.failure("`type` is required and must be a string.") unless generator_type
-
-      unless AmberCLI::Commands::GenerateCommand::VALID_TYPES.includes?(generator_type)
+    protected def perform(arguments : ToolArguments) : ToolOutcome
+      input = decode(Arguments, arguments)
+      path = absolute_path_to_write(input.path)
+      guide = GeneratorGuide.for?(input.generator_type)
+      unless guide
         return ToolOutcome.failure(
-          "Unknown generator #{generator_type.inspect}. Available: " \
+          "Unknown generator #{input.generator_type.inspect}. Available: " \
           "#{AmberCLI::Commands::GenerateCommand::VALID_TYPES.join(", ")}"
         )
       end
-
-      component_name = arguments.component_name
-      return ToolOutcome.failure("`name` is required and must be a string.") unless component_name
-      if component_name.blank? || component_name.matches?(/\s/)
-        return ToolOutcome.failure("`name` must be a single non-blank token, got #{component_name.inspect}.")
+      if problem = guide.problem_with(input.component_name, input.list_of_fields) || problem_with_application(path)
+        return ToolOutcome.failure(problem)
       end
 
-      unless component_name.matches?(/\A[A-Za-z][A-Za-z0-9_-]*\z/)
-        return ToolOutcome.failure("`name` must be a component identifier, got #{component_name.inspect}.")
-      end
-      arguments.fields.each do |field|
-        if field.matches?(/[\\\/\x00]/) || field == ".." || (field.starts_with?('-') && !option_of?(generator_type, field))
-          return ToolOutcome.failure("Invalid field or action: #{field.inspect}.")
-        end
-      end
+      @one_at_a_time.synchronize { run(path, input) }
+    end
 
+    private def problem_with_application(path : String) : String?
       inspector = AmberCLI::MCP::ApplicationInspector.new(path)
-      unless inspector.exists?
-        return ToolOutcome.failure("No such directory: #{inspector.path}")
-      end
-      unless inspector.amber_application?
-        return ToolOutcome.failure(
-          "#{inspector.path} does not look like an Amber application " \
-          "(no .amber.yml and no amber dependency in shard.yml). Refusing to generate into it."
-        )
-      end
+      return "No such directory: #{path}" unless inspector.exists?
+      return if inspector.amber_application?
 
-      run(inspector.path, generator_type, component_name, arguments.fields)
+      "#{path} does not look like an Amber application " \
+      "(no .amber.yml and no amber dependency in shard.yml). Refusing to generate into it."
     end
 
-    # Accepts only the options `list_generators` advertises for this generator, so
-    # no other command-line flag can travel as a field.
-    private def option_of?(generator_type : String, field : String) : Bool
-      list_of_options = ListGeneratorsTool::GENERATOR_OPTIONS[generator_type]?
-      return false unless list_of_options
+    private def run(path : String, input : Arguments) : ToolOutcome
+      command_arguments = ["generate", input.generator_type, input.component_name] + input.list_of_fields
+      command = "amber #{command_arguments.join(' ')}"
+      routes_before = routes_of(path)
+      outcome = @runner.run(command_arguments, chdir: path)
+      return ToolOutcome.failed_command(command, outcome) unless outcome.success?
 
-      list_of_options.any? do |option|
-        option.starts_with?("--") && field.starts_with?("#{option.partition('=').first}=")
-      end
+      list_of_created_files = files_in(outcome, CREATED_LINE)
+      list_of_updated_files = files_in(outcome, UPDATED_LINE)
+      list_of_updated_files << ROUTES_FILE if routes_of(path) != routes_before
+      list_of_skipped_files = files_in(outcome, SKIPPED_LINE)
+
+      summary = "#{input.generator_type} #{input.component_name} in #{path}: #{list_of_created_files.size} file(s) created, " \
+                "#{list_of_updated_files.size} updated, #{list_of_skipped_files.size} skipped because they exist"
+      ToolOutcome.data(summary, ToolOutcome::CommandResult.new(path, input.component_name, command, outcome.combined_output,
+        outcome.output_complete?, list_of_created_files, list_of_updated_files, list_of_skipped_files))
     end
 
-    private def run(app_path : String, generator_type : String, component_name : String, fields : Array(String)) : ToolOutcome
-      args = ["generate", generator_type, component_name] + fields
-      outcome = @runner.run(args, chdir: app_path)
+    # The generator adds routes without a line about it.
+    private def routes_of(path : String) : String?
+      routes_path = File.join(path, ROUTES_FILE)
+      File.read(routes_path) if File.file?(routes_path)
+    end
 
-      if outcome.timed_out?
-        return ToolOutcome.failure(
-          "amber #{args.join(' ')} timed out and was killed. Partial output:\n#{outcome.combined_output}"
-        )
-      end
-
-      unless outcome.success?
-        return ToolOutcome.failure(
-          "amber #{args.join(' ')} failed with exit code #{outcome.exit_code}:\n#{outcome.combined_output}"
-        )
-      end
-
-      ToolOutcome.data(
-        "Generated #{generator_type} #{component_name} in #{app_path}",
-        ToolOutcome::CommandResult.new(app_path, component_name, "amber #{args.join(' ')}", outcome.combined_output, generator_type, fields)
-      )
+    # The files on the lines of *outcome* that start with *line_start*, without
+    # the terminal colors and the remark an "Updated" line ends with.
+    private def files_in(outcome : AmberCLI::MCP::CliRunner::Outcome, line_start : String) : Array(String)
+      outcome.stdout.gsub(/\e\[[0-9;]*m/, "").each_line.compact_map do |line|
+        line.lchop?(line_start).try(&.partition(" (").first)
+      end.to_a
     end
   end
 end

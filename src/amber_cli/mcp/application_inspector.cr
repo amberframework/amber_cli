@@ -5,11 +5,24 @@ module AmberCLI::MCP
   # Reads an explicit application root without changing the server's working
   # directory or invoking the CLI's process-exiting configuration loader.
   class ApplicationInspector
+    # The template engines a `language:` entry named before `template:` existed.
+    LEGACY_TEMPLATE_LANGUAGES = {"ecr", "slang"}
+
     private struct Dependency
       include YAML::Serializable
       getter version : String?
       getter branch : String?
+      getter tag : String?
       getter commit : String?
+      getter path : String?
+
+      # The pin as `shard.yml` states it.
+      def pin : String
+        {"tag" => tag, "branch" => branch, "commit" => commit, "path" => path}.each do |key, value|
+          return "#{key}: #{value}" if value && version.nil?
+        end
+        version || "unspecified"
+      end
     end
 
     private struct Manifest
@@ -17,7 +30,7 @@ module AmberCLI::MCP
       @[YAML::Field(key: "name")]
       getter application_name : String?
       getter version : String?
-      getter dependencies : Hash(String, Dependency) = {} of String => Dependency
+      getter dependencies : Hash(String, Dependency?)?
     end
 
     private struct Configuration
@@ -26,43 +39,80 @@ module AmberCLI::MCP
       getter template : String?
       getter language : String?
       getter model : String = "grant"
+      @[YAML::Field(key: "type")]
+      getter application_type : String = "web"
 
       # Uses the same defaults as Amber::CLI::Config without consulting the working directory.
       def initialize : Nil
       end
     end
 
-    record Files, shardYml : Bool, amberYml : Bool, configRoutes : Bool, srcDirectory : Bool, specDirectory : Bool do
+    # Which of the files and folders of an Amber application are present.
+    struct Files
       include JSON::Serializable
+
+      @[JSON::Field(key: "shardYml")]
+      getter? has_a_shard_yml : Bool
+      @[JSON::Field(key: "amberYml")]
+      getter? has_an_amber_yml : Bool
+      @[JSON::Field(key: "configRoutes")]
+      getter? has_a_routes_file : Bool
+      @[JSON::Field(key: "srcDirectory")]
+      getter? has_a_src_directory : Bool
+      @[JSON::Field(key: "specDirectory")]
+      getter? has_a_spec_directory : Bool
+
+      # Looks for each of them under *root*.
+      def initialize(root : String) : Nil
+        @has_a_shard_yml = File.file?(File.join(root, "shard.yml"))
+        @has_an_amber_yml = File.file?(File.join(root, ".amber.yml"))
+        @has_a_routes_file = File.file?(File.join(root, "config", "routes.cr"))
+        @has_a_src_directory = Dir.exists?(File.join(root, "src"))
+        @has_a_spec_directory = Dir.exists?(File.join(root, "spec"))
+      end
     end
 
+    # What `project_info` reports. A field that has no answer is null: a folder
+    # that is no Amber application has no database, and a native application has
+    # no template language.
+    @[JSON::Serializable::Options(emit_nulls: true)]
     struct Summary
       include JSON::Serializable
 
       getter path : String
-      getter? exists : Bool
-      getter? amberApplication : Bool
-      @[JSON::Field(key: "name", emit_null: true)]
+      @[JSON::Field(key: "amberApplication")]
+      getter? amber_application : Bool
+      @[JSON::Field(key: "applicationType")]
+      getter application_type : String?
+      @[JSON::Field(key: "name")]
       getter application_name : String?
-      @[JSON::Field(emit_null: true)]
       getter version : String?
-      @[JSON::Field(emit_null: true)]
-      getter amberDependency : String?
-      getter databaseAdapter : String
-      getter templateLanguage : String
-      getter modelLayer : String
-      getter dependencies : Array(String)
+      @[JSON::Field(key: "amberDependency")]
+      getter amber_dependency : String?
+      @[JSON::Field(key: "databaseAdapter")]
+      getter database_adapter : String?
+      @[JSON::Field(key: "templateLanguage")]
+      getter template_language : String?
+      @[JSON::Field(key: "modelLayer")]
+      getter model_layer : String?
+      @[JSON::Field(key: "dependencies")]
+      getter list_of_dependency_names : Array(String)
       getter files : Files
+      @[JSON::Field(key: "problems")]
+      getter list_of_problems : Array(String)
 
       # Records the project facts returned by project_info.
-      def initialize(@path : String, @exists : Bool, @amberApplication : Bool, @application_name : String?,
-                     @version : String?, @amberDependency : String?, @databaseAdapter : String,
-                     @templateLanguage : String, @modelLayer : String, @dependencies : Array(String), @files : Files) : Nil
+      def initialize(@path : String, @amber_application : Bool, @application_type : String?, @application_name : String?,
+                     @version : String?, @amber_dependency : String?, @database_adapter : String?,
+                     @template_language : String?, @model_layer : String?, @list_of_dependency_names : Array(String),
+                     @files : Files, @list_of_problems : Array(String)) : Nil
       end
     end
 
     getter path : String
     getter routes_path : String
+    # The files that are there but could not be read, each with the reason.
+    getter list_of_problems = [] of String
     @manifest : Manifest?
     @config : Configuration
 
@@ -70,10 +120,12 @@ module AmberCLI::MCP
     def initialize(path : String) : Nil
       @path = File.expand_path(path)
       @routes_path = File.join(@path, "config", "routes.cr")
-      @shard_path = File.join(@path, "shard.yml")
       @config_path = File.join(@path, ".amber.yml")
-      @manifest = read_manifest
-      @config = read_config
+      @config = Configuration.new
+      @manifest = read(Manifest, "shard.yml")
+      if config = read(Configuration, ".amber.yml")
+        @config = config
+      end
     end
 
     # Reports whether the root exists.
@@ -86,46 +138,61 @@ module AmberCLI::MCP
       File.file?(@config_path) || !amber_dependency.nil?
     end
 
+    # Reports whether the root holds a game made by `amber new --type game`. Its
+    # Amber application is the relay in `relay/`.
+    def game? : Bool
+      list_of_dependency_names.includes?("amber_game_kit") && !amber_application?
+    end
+
     # Returns the declared application name.
     def application_name : String?
       @manifest.try(&.application_name)
     end
 
-    # Returns the project facts under the MCP wire keys.
-    def to_json_payload : Summary
-      manifest = @manifest
-      files = Files.new(File.file?(@shard_path), File.file?(@config_path), File.file?(@routes_path),
-        Dir.exists?(File.join(@path, "src")), Dir.exists?(File.join(@path, "spec")))
-      Summary.new(@path, exists?, amber_application?, application_name, manifest.try(&.version),
-        amber_dependency, @config.database, @config.template || @config.language || "ecr",
-        @config.model, manifest.try(&.dependencies.keys) || [] of String, files)
+    # Collects the project facts.
+    def summary : Summary
+      is_an_application = amber_application?
+      Summary.new(@path, is_an_application, application_type, application_name, @manifest.try(&.version),
+        amber_dependency, is_an_application ? @config.database : nil, template_language,
+        is_an_application ? @config.model : nil, list_of_dependency_names, Files.new(@path), list_of_problems)
+    end
+
+    private def application_type : String?
+      return @config.application_type if amber_application?
+      "game" if game?
+    end
+
+    # A web application without an entry uses ECR, as the generators do. A native
+    # application has no templates; its `language:` is the programming language.
+    private def template_language : String?
+      return unless application_type == "web"
+
+      template = @config.template
+      return template if template
+
+      language = @config.language
+      language && LEGACY_TEMPLATE_LANGUAGES.includes?(language) ? language : "ecr"
+    end
+
+    private def list_of_dependency_names : Array(String)
+      @manifest.try(&.dependencies).try(&.keys) || [] of String
     end
 
     private def amber_dependency : String?
-      spec = @manifest.try(&.dependencies["amber"]?)
-      return unless spec
-      if version = spec.version
-        version
-      elsif branch = spec.branch
-        "branch: #{branch}"
-      elsif commit = spec.commit
-        "commit: #{commit}"
-      else
-        "unspecified"
-      end
+      dependencies = @manifest.try(&.dependencies)
+      return unless dependencies && dependencies.has_key?("amber")
+
+      dependencies["amber"].try(&.pin) || "unspecified"
     end
 
-    private def read_manifest : Manifest?
-      Manifest.from_yaml(File.read(@shard_path)) if File.file?(@shard_path)
-    rescue YAML::ParseException
+    private def read(type : T.class, file_name : String) : T? forall T
+      file_path = File.join(@path, file_name)
+      return unless File.file?(file_path)
+
+      T.from_yaml(File.read(file_path))
+    rescue ex : YAML::ParseException | IO::Error
+      list_of_problems << "Could not read #{file_name}: #{ex.message.to_s.lines.first?}"
       nil
-    end
-
-    private def read_config : Configuration
-      return Configuration.new unless File.file?(@config_path)
-      Configuration.from_yaml(File.read(@config_path))
-    rescue YAML::ParseException
-      Configuration.new
     end
   end
 end

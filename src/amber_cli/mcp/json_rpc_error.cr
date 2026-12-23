@@ -9,22 +9,29 @@ module AmberCLI::MCP
                             Errors::MethodNotFoundError | Errors::InternalError | ::MCProtocol::Error |
                             Errors::RequiredErrorPayload(Errors::UnsupportedProtocolVersionData)
 
-    # The shard omits nil IDs, but a response to an unreadable request needs an
-    # explicit null. Keep that distinction in the transport envelope.
+    # A request ID that could not be read is left out. JSON-RPC 2.0 asks for a
+    # null there; MCP narrows that: a present ID is a string or an integer, and
+    # its HTTP binding answers with an error response "that has no `id`".
     private struct Response
       include JSON::Serializable
       getter jsonrpc : String = "2.0"
-      @[JSON::Field(emit_null: true)]
       getter id : RequestEnvelope::Id?
       getter error : Payload
 
-      # Preserves null IDs on the wire.
+      # Pairs an error with the request it answers.
       def initialize(@id : RequestEnvelope::Id?, @error : Payload) : Nil
       end
     end
 
-    private record MissingMethod, method : String do
+    private struct MissingMethod
       include JSON::Serializable
+      getter method : String
+      @[JSON::Field(key: "protocolVersion")]
+      getter protocol_version : String?
+
+      # Names the method and the revision it was asked for in.
+      def initialize(@method : String, @protocol_version : String?) : Nil
+      end
     end
 
     getter http_status : HTTP::Status
@@ -39,7 +46,7 @@ module AmberCLI::MCP
       @payload.code.to_i32
     end
 
-    # Echoes a readable request ID and emits null otherwise.
+    # Echoes a readable request ID and leaves it out otherwise.
     def to_response(id : RequestEnvelope::Id?) : String
       Response.new(id, @payload).to_json
     end
@@ -49,14 +56,15 @@ module AmberCLI::MCP
       new(Errors::ParseError.new("Parse error: #{detail}"))
     end
 
-    # Reports an invalid JSON-RPC envelope.
-    def self.invalid_request(detail : String) : JsonRpcError
-      new(Errors::InvalidRequestError.new("Invalid Request: #{detail}"))
+    # Reports an invalid JSON-RPC envelope, or a body HTTP did not deliver.
+    def self.invalid_request(detail : String, http_status : HTTP::Status = HTTP::Status::BAD_REQUEST) : JsonRpcError
+      new(Errors::InvalidRequestError.new("Invalid Request: #{detail}"), http_status)
     end
 
-    # Identifies the missing method in the shard's open data field.
-    def self.method_not_found(method : String) : JsonRpcError
-      details = JSON::Any.from_json(MissingMethod.new(method).to_json)
+    # Identifies the missing method, and the revision that lacks it, in the
+    # shard's open data field.
+    def self.method_not_found(method : String, protocol_version : String? = nil) : JsonRpcError
+      details = JSON::Any.from_json(MissingMethod.new(method, protocol_version).to_json)
       new(Errors::MethodNotFoundError.new("Method not found: #{method}", details), HTTP::Status::NOT_FOUND)
     end
 
@@ -77,8 +85,8 @@ module AmberCLI::MCP
     end
 
     # Reports a server failure without including the request body.
-    def self.internal_error(detail : String) : JsonRpcError
-      new(Errors::InternalError.new("Internal error: #{detail}"), HTTP::Status::INTERNAL_SERVER_ERROR)
+    def self.internal_error(detail : String, http_status : HTTP::Status = HTTP::Status::INTERNAL_SERVER_ERROR) : JsonRpcError
+      new(Errors::InternalError.new("Internal error: #{detail}"), http_status)
     end
   end
 end

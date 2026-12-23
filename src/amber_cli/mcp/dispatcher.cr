@@ -19,13 +19,13 @@ module AmberCLI::MCP
 
       Every application-scoped tool takes an explicit absolute `path`; this server
       never infers a project from its own working directory. Start with
-      `project_info` to confirm a directory is an Amber application, `list_routes`
-      and `list_generators` to introspect it, and `search_docs` / `read_doc` for
-      reference material.
+      `project_info` to confirm a directory is an Amber application, then use
+      `list_routes` to read its routes, `list_generators` to see what can be
+      generated, and `search_docs` / `read_doc` for reference material.
 
-      `create_new_app` and `generate_component` write to the filesystem. They are
-      marked with a destructive hint and should be confirmed with the user before
-      being called.
+      `create_new_app` and `generate_component` write to the filesystem with the
+      permissions of the user who started the server. Confirm them with the user
+      before calling them.
       TEXT
 
     # What a dispatched request becomes on the wire. A `nil` body means the status
@@ -38,6 +38,23 @@ module AmberCLI::MCP
       def initialize(@status : HTTP::Status, @body : String? = nil) : Nil
       end
     end
+
+    private struct ListToolsParams
+      include JSON::Serializable
+      getter cursor : String?
+    end
+
+    private struct CallToolParams
+      include JSON::Serializable
+      @[JSON::Field(key: "name")]
+      getter tool_name : String?
+      @[JSON::Field(key: "arguments", converter: String::RawConverter, presence: true)]
+      getter arguments_json : String?
+      @[JSON::Field(ignore: true)]
+      getter? arguments_json_present : Bool = false
+    end
+
+    Log = ::Log.for(self)
 
     getter registry : ToolRegistry
 
@@ -99,7 +116,12 @@ module AmberCLI::MCP
     end
 
     private def handle_tools_list(envelope : RequestEnvelope) : Outcome
-      result = ::MCProtocol::ListToolsResult.new(tools: @registry.definitions, _meta: wire_meta)
+      # The whole list fits one page, so this server never handed out a cursor.
+      if envelope.params(ListToolsParams).cursor
+        raise JsonRpcError.invalid_params("unknown cursor; tools/list answers in one page")
+      end
+
+      result = ::MCProtocol::ListToolsResult.new(tools: @registry.list_of_definitions, _meta: wire_meta)
 
       # Cache hints are REQUIRED on list results from 2026-07-28 and meaningless
       # to earlier peers, which ignore unknown fields.
@@ -112,23 +134,14 @@ module AmberCLI::MCP
     end
 
     private def handle_tools_call(envelope : RequestEnvelope) : Outcome
-      params = envelope.params
-      raise JsonRpcError.invalid_params("tools/call requires a params object") unless params
-
+      params = envelope.params(CallToolParams)
       tool_name = params.tool_name
       raise JsonRpcError.invalid_params("tools/call requires params.name") unless tool_name
 
       tool = @registry[tool_name]?
-      # An unknown tool is a failure to *find* the tool, which the specification
-      # puts at the protocol level rather than inside the result.
-      raise JsonRpcError.method_not_found("tools/call: #{tool_name}") unless tool
+      raise JsonRpcError.invalid_params("unknown tool #{tool_name.inspect}") unless tool
 
-      outcome = begin
-        tool.call(params.arguments || ToolArguments.new)
-      rescue ex : IO::Error | ArgumentError | RuntimeError
-        # A failed tool remains a tool result, so the caller can correct its input.
-        ToolOutcome.failure("#{tool_name} raised #{ex.class}: #{ex.message}")
-      end
+      outcome = call_tool(tool, arguments_of(params))
       structured = outcome.structured
       content = [] of ::MCProtocol::ContentBlock
       content << ::MCProtocol::TextContent.new(outcome.text)
@@ -141,6 +154,26 @@ module AmberCLI::MCP
       )
 
       respond(envelope, result)
+    end
+
+    private def arguments_of(params : CallToolParams) : ToolArguments
+      return ToolArguments.new unless params.arguments_json_present?
+
+      arguments_json = params.arguments_json
+      unless arguments_json && arguments_json.starts_with?('{')
+        raise JsonRpcError.invalid_params("params.arguments must be an object")
+      end
+      ToolArguments.new(arguments_json)
+    end
+
+    # A tool that fails still answers with a tool result, so the caller can
+    # correct its input or report the cause. Nothing a tool raises may end the
+    # request without one.
+    private def call_tool(tool : BaseTool, arguments : ToolArguments) : ToolOutcome
+      tool.call(arguments)
+    rescue ex : Exception
+      Log.warn(exception: ex) { "#{tool.tool_name} failed" }
+      ToolOutcome.failure("#{tool.tool_name} failed: #{ex.message || ex.class.name}")
     end
 
     private def server_capabilities : ::MCProtocol::ServerCapabilities

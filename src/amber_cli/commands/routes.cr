@@ -37,10 +37,11 @@ require "./build"
 # ```
 module AmberCLI::Commands
   class RoutesCommand < AmberCLI::Core::BaseCommand
-    RESOURCE_ROUTE_REGEX  = /(\w+)\s+\"([^\"]+)\",\s*([\w:]+)(?:,\s*(\w+)\:\s*\[([^\]]+)\])?/
+    RESOURCE_ROUTE_REGEX  = /(\w+)\s+\"([^\"]+)\",\s*([\w:]+)/
+    RESOURCE_FILTER_REGEX = /\b(only|except)\:\s*\[([^\]]*)\]/
     VERB_ROUTE_REGEX      = /(\w+)\s+\"([^\"]+)\",\s*([\w:]+),\s*:(\w+)/
     WEBSOCKET_ROUTE_REGEX = /(websocket)\s+\"([^\"]+)\",\s*([\w:]+)/
-    PIPE_SCOPE_REGEX      = /(routes)\s+\:(\w+)(?:,\s+\"([^\"]+)\")?/
+    PIPE_SCOPE_REGEX      = /(routes)\s+\:(\w+)(?:,\s*(?:scope:\s*)?\"([^\"]+)\")?/
 
     LABELS         = ["Verb", "Controller", "Action", "Pipeline", "Scope", "URI Pattern"]
     ACTION_MAPPING = {
@@ -155,26 +156,29 @@ module AmberCLI::Commands
     end
 
     private def set_resources(resource_string)
-      if route_match = resource_string.to_s.match(RESOURCE_ROUTE_REGEX)
-        filter = route_match[4]?
-        filter_actions = route_match[5]?.to_s.gsub(/\:|\s/, "").split(",")
-        ACTION_MAPPING.each do |verb, v|
-          v.each do |action|
-            case filter
-            when "only"
-              next unless filter_actions.includes?(action)
-            when "except"
-              next if filter_actions.includes?(action)
-            else
-              build_route(
-                verb: verb, controller: route_match[3]?, action: action,
-                pipeline: current_pipe, scope: current_scope,
-                uri_pattern: build_uri_pattern(route_match[2]?, action, current_scope)
-              )
-            end
+      declaration = resource_string.to_s
+      if route_match = declaration.match(RESOURCE_ROUTE_REGEX)
+        ACTION_MAPPING.each do |verb, list_of_actions|
+          list_of_actions.each do |action|
+            next unless draws_action?(declaration, action)
+
+            build_route(
+              verb: verb, controller: route_match[3]?, action: action,
+              pipeline: current_pipe, scope: current_scope,
+              uri_pattern: build_uri_pattern("/#{route_match[2]}", action, current_scope)
+            )
           end
         end
       end
+    end
+
+    # Whether a `resources` line draws *action*: every action, or those `only:`
+    # names, or those `except:` leaves.
+    private def draws_action?(declaration : String, action : String) : Bool
+      return true unless filter = declaration.match(RESOURCE_FILTER_REGEX)
+
+      list_of_named_actions = filter[2].delete(": ").split(',')
+      list_of_named_actions.includes?(action) == (filter[1] == "only")
     end
 
     def build_route(verb, uri_pattern, controller, action, pipeline, scope = "")
@@ -191,7 +195,7 @@ module AmberCLI::Commands
       build_route(
         verb: route_match[1]?, controller: route_match[3]?,
         action: route_match[4]? || "", pipeline: current_pipe,
-        scope: current_scope, uri_pattern: route_match[2]?
+        scope: current_scope, uri_pattern: build_uri_pattern(route_match[2]?, "", current_scope)
       )
     end
 

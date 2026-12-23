@@ -22,9 +22,8 @@ module AmberCLI::MCP::Protocol
   # mirrored HTTP headers and `server/discover`.
   MODERN_VERSION = ::MCProtocol::PROTOCOL_VERSION_2026_07_28
 
-  # The newest revision that still uses the `initialize` handshake. This is the
-  # revision Claude Desktop negotiates today, so it is what we answer an
-  # `initialize` request with when the client asks for something newer.
+  # The newest revision that still uses the `initialize` handshake: the
+  # counteroffer when a client proposes a version this server does not speak.
   LATEST_LEGACY_VERSION = ::MCProtocol::PROTOCOL_VERSION_2025_11_25
 
   # HTTP headers the Streamable HTTP binding mirrors from the request body.
@@ -71,6 +70,11 @@ module AmberCLI::MCP::Protocol
   # handshake.
   def self.modern?(version : String) : Bool
     version == MODERN_VERSION
+  end
+
+  # Reports whether *method* exists in revision *version*, implemented here or not.
+  def self.method?(method : String, version : String) : Bool
+    ::MCProtocol::METHODS_BY_PROTOCOL_VERSION[version]?.try(&.includes?(method)) || false
   end
 
   # Reports whether this server implements *version*.

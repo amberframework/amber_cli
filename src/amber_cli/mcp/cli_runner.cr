@@ -1,5 +1,6 @@
 # :nodoc:
 require "process"
+require "./stream_capture"
 
 {% if flag?(:unix) %}
   lib LibC
@@ -8,27 +9,27 @@ require "process"
 {% end %}
 
 module AmberCLI::MCP
-  # Runs the `amber` CLI as a child process on behalf of the mutating tools.
+  # Runs the `amber` CLI as a child process on behalf of the writing tools.
   #
   # The scaffolding commands cannot be called in-process. `NewCommand` and
-  # `GenerateCommand` report every validation failure with `exit(1)` — fine for a
-  # one-shot CLI, fatal for a long-running server, where a single bad tool call
-  # would terminate the process and drop every other client. Re-invoking the same
-  # binary as a child also gives each call its own working directory, so
-  # concurrent requests scaffolding different applications cannot interfere.
+  # `GenerateCommand` report every validation failure with `exit(1)`, which is
+  # fine for a one-shot CLI and fatal for a server: a single bad tool call would
+  # drop every other client. A child also gets a working directory of its own, so
+  # requests for different applications do not interfere.
   class CliRunner
-    # `amber new` shells out to `minecart install` unless told otherwise, so the
-    # ceiling has to accommodate a cold dependency fetch.
+    # `amber new` runs `minecart install` when asked to, so the ceiling has to
+    # accommodate a cold dependency fetch.
     DEFAULT_TIMEOUT = 10.minutes
 
-    # Reported when the child is killed for exceeding its deadline or never started.
-    TIMEOUT_EXIT_CODE = -1
+    # Reported when the child was ended at its deadline, never started, or could
+    # not be waited for.
+    UNKNOWN_EXIT_CODE = -1
 
     # Asks the child `amber` to lead its own process group.
     LEAD_GROUP_VARIABLE = "AMBER_MCP_LEAD_GROUP"
 
-    # How long a killed child's group and pipes may take to go away.
-    STREAM_GRACE = 2.seconds
+    # How long the end of a child, its group and its pipes may take together.
+    CLEANUP_LIMIT = 2.seconds
 
     # The outcome of one child invocation.
     struct Outcome
@@ -36,9 +37,13 @@ module AmberCLI::MCP
       getter stdout : String
       getter stderr : String
       getter? timed_out : Bool
+      # What the caller has to know beside the command's own words: output that
+      # was left out, or a step that failed after the command had started.
+      getter list_of_notes : Array(String)
 
-      # Captures the exit status and both streams.
-      def initialize(@exit_code : Int32, @stdout : String, @stderr : String, @timed_out : Bool = false) : Nil
+      # Captures the exit status, both streams and the runner's notes.
+      def initialize(@exit_code : Int32, @stdout : String, @stderr : String, @timed_out : Bool = false,
+                     @list_of_notes : Array(String) = [] of String) : Nil
       end
 
       # Reports whether the command exited successfully.
@@ -46,17 +51,24 @@ module AmberCLI::MCP
         @exit_code == 0
       end
 
-      # Joins nonblank output streams for display.
+      # Whether both streams hold everything the command wrote.
+      def output_complete? : Bool
+        @list_of_notes.empty?
+      end
+
+      # Joins the nonblank output streams and the notes for display.
       def combined_output : String
-        [@stdout, @stderr].reject(&.blank?).join("\n").strip
+        ([@stdout, @stderr] + @list_of_notes.map { |note| "[#{note}]" }).reject(&.blank?).join("\n").strip
       end
     end
 
     getter executable : String
     @running = [] of Process
+    @stopping : Bool = false
 
     # Uses the running CLI unless a caller supplies an executable.
-    def initialize(@executable : String = Process.executable_path || "amber", @timeout : Time::Span = DEFAULT_TIMEOUT) : Nil
+    def initialize(@executable : String = Process.executable_path || "amber", @timeout : Time::Span = DEFAULT_TIMEOUT,
+                   @retention_limit : UInt32 = StreamCapture::DEFAULT_RETENTION_LIMIT) : Nil
     end
 
     # Makes *process_id*, by default this process, the leader of its own process
@@ -69,8 +81,11 @@ module AmberCLI::MCP
       {% end %}
     end
 
-    # Runs `amber <args>` with *chdir* as the working directory.
+    # Runs `amber <args>` with *chdir* as the working directory. After `close` it
+    # starts nothing.
     def run(args : Array(String), chdir : String) : Outcome
+      return not_started("the server is shutting down") if @stopping
+
       # `Process#wait` closes the pipes `Process` makes itself, which can drop
       # output that is still unread, so the runner owns these two.
       IO.pipe do |stdout_reader, stdout_writer|
@@ -84,61 +99,115 @@ module AmberCLI::MCP
             output: stdout_writer,
             error: stderr_writer,
           )
-          stdout_writer.close
-          stderr_writer.close
           @running << process
           begin
-            collect(process, stdout_reader, stderr_reader)
+            stdout_writer.close
+            stderr_writer.close
+            collect(process, capture(stdout_reader), capture(stderr_reader))
           ensure
             @running.delete(process)
           end
         end
       end
     rescue ex : IO::Error | RuntimeError
-      Outcome.new(TIMEOUT_EXIT_CODE, "", "Could not run #{@executable}: #{ex.message}")
+      not_started(ex.message.to_s)
     end
 
-    # Ends every child that is still running. The server calls this as it shuts down.
+    # Ends every child that is still running and refuses new ones. The server
+    # calls this as it shuts down; calling it again is harmless.
     def close : Nil
-      @running.dup.each { |process| kill(process) }
+      @stopping = true
+      @running.dup.each { |process| end_process(process) }
     end
 
-    private def collect(process : Process, stdout_reader : IO, stderr_reader : IO) : Outcome
-      stdout = IO::Memory.new
-      stderr = IO::Memory.new
-      # stdout and stderr are drained in their own fibers: a child that fills a
-      # pipe buffer blocks forever if nobody is reading the other end, which no
-      # timeout on `wait` alone would catch.
-      stream_channel = Channel(Nil).new(2)
-      status_channel = Channel(Process::Status).new(1)
-      spawn(name: "MCP stdout") { stream_channel.send(drain(stdout_reader, stdout)) }
-      spawn(name: "MCP stderr") { stream_channel.send(drain(stderr_reader, stderr)) }
-      spawn(name: "MCP child status") { status_channel.send(process.wait) }
+    # Reads *stream* with this runner's retention limit.
+    protected def capture(stream : IO) : StreamCapture
+      StreamCapture.new(stream, @retention_limit)
+    end
 
+    # Waits for *process*. A separate method, so a spec can make the wait fail.
+    protected def wait_for(process : Process) : Process::Status
+      process.wait
+    end
+
+    private def not_started(reason : String) : Outcome
+      Outcome.new(UNKNOWN_EXIT_CODE, "", "Could not run #{@executable}: #{reason}")
+    end
+
+    private def collect(process : Process, stdout : StreamCapture, stderr : StreamCapture) : Outcome
+      # Both streams are read in fibers of their own: a child that fills a pipe
+      # blocks forever if nobody reads the other end.
+      stdout.start
+      stderr.start
+      # The fiber answers in every case. A wait that raised would otherwise leave
+      # this call waiting for a status that never comes.
+      ending = Channel(Process::Status | Exception).new(1)
+      spawn(name: "MCP child status") do
+        ending.send(begin
+          wait_for(process)
+        rescue ex
+          ex
+        end)
+      end
+
+      # `close` may have run while the child was being started.
+      end_process(process) if @stopping
+
+      list_of_notes = [] of String
       timed_out = false
-      status = select
-      when finished = status_channel.receive
+      result = select
+      when finished = ending.receive
         finished
       when timeout(@timeout)
         timed_out = true
-        kill(process)
-        status_channel.receive
+        nil
       end
 
-      2.times do
-        select
-        when stream_channel.receive
-        when timeout(STREAM_GRACE)
-          # A program the child left behind still holds the pipes. Closing this
-          # end finishes both readers with the text read so far.
-          stdout_reader.close
-          stderr_reader.close
-          stream_channel.receive
+      # Whatever ended the command, nothing it started in its group outlives it.
+      cleanup_deadline = Time.instant + CLEANUP_LIMIT
+      if result.is_a?(Process::Status)
+        end_group(process)
+      else
+        if problem = end_process(process)
+          list_of_notes << problem
         end
       end
 
-      exit_code = timed_out ? TIMEOUT_EXIT_CODE : exit_code_of(status)
-      Outcome.new(exit_code, stdout.to_s, stderr.to_s, timed_out)
+      if result.nil?
+        select
+        when finished = ending.receive
+          result = finished
+        when timeout(remaining(cleanup_deadline))
+          list_of_notes << "the command did not end within #{CLEANUP_LIMIT.total_seconds.to_i} seconds of being killed"
+        end
+      end
+      if result.is_a?(Exception)
+        list_of_notes << "could not learn how the command ended: #{result.message}"
+      end
+
+      {"stdout" => stdout, "stderr" => stderr}.each do |stream_name, stream|
+        stream.finish(remaining(cleanup_deadline))
+        list_of_notes.concat(notes_about(stream_name, stream))
+      end
+
+      exit_code = result.is_a?(Process::Status) && !timed_out ? exit_code_of(result) : UNKNOWN_EXIT_CODE
+      Outcome.new(exit_code, stdout.text, stderr.text, timed_out, list_of_notes)
+    end
+
+    private def notes_about(stream_name : String, stream : StreamCapture) : Array(String)
+      list_of_notes = [] of String
+      if (omitted = stream.omitted_from_text) > 0
+        list_of_notes << "the first #{omitted} bytes of #{stream_name} are left out"
+      end
+      if read_error = stream.read_error
+        list_of_notes << "#{stream_name} may be incomplete: #{read_error}"
+      end
+      list_of_notes
+    end
+
+    private def remaining(deadline : Time::Instant) : Time::Span
+      left = deadline - Time.instant
+      left > Time::Span.zero ? left : Time::Span.zero
     end
 
     # Reports a child ended by a signal the way a shell does, as 128 plus the signal.
@@ -148,29 +217,27 @@ module AmberCLI::MCP
       elsif signal = status.exit_signal?
         128 + signal.value
       else
-        TIMEOUT_EXIT_CODE
+        UNKNOWN_EXIT_CODE
       end
     end
 
-    private def drain(io : IO, buffer : IO::Memory) : Nil
-      IO.copy(io, buffer)
-    rescue IO::Error
-      # The pipe was closed above; the text read so far is kept.
-    end
-
-    private def kill(process : Process) : Nil
-      kill_group(process)
-      process.terminate(graceful: false)
-    rescue RuntimeError
-      # Already gone; `wait` still reaps it.
+    # Ends *process* and its group. Answers what went wrong, or nil. A process
+    # that is already gone is not a problem.
+    private def end_process(process : Process) : String?
+      end_group(process)
+      process.terminate(graceful: false) if process.exists?
+      nil
+    rescue ex : RuntimeError
+      "could not end the command: #{ex.message}" if process.exists?
     end
 
     # One KILL can miss a program that is being started at that moment, so it is
     # repeated until the group is gone: ESRCH, or EPERM on macOS when only
-    # zombies are left. A child that leads no group is covered by `terminate`.
-    private def kill_group(process : Process) : Nil
+    # zombies are left. A child that leads no group has no group to end, and
+    # Windows has no process groups: there only the child itself ends.
+    private def end_group(process : Process) : Nil
       {% if flag?(:unix) %}
-        deadline = Time.instant + STREAM_GRACE
+        deadline = Time.instant + CLEANUP_LIMIT
         while Time.instant < deadline
           break unless LibC.kill(LibC::PidT.new(-process.pid), Signal::KILL.value) == 0
           sleep 10.milliseconds

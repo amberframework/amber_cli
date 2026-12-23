@@ -287,10 +287,17 @@ module AmberCLI::Commands
         end
       end
 
-      if full_path_name =~ /\s+/
-        refuse("Path and project name can't contain a space. Replace spaces with underscores or dashes: " \
-               "#{full_path_name} should be #{full_path_name.gsub(/\s+/, "_")}")
+      if problem = self.class.problem_with_path(full_path_name)
+        refuse(problem)
       end
+    end
+
+    # Answers why no application can live at *full_path_name*, or nil when one can.
+    def self.problem_with_path(full_path_name : String) : String?
+      return unless full_path_name.matches?(/\s/)
+
+      "Path and project name can't contain a space. Replace spaces with underscores or dashes: " \
+      "#{full_path_name} should be #{full_path_name.gsub(/\s+/, "_")}"
     end
 
     # Prints why the command cannot go on and exits 1.

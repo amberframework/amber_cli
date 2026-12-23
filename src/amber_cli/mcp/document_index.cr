@@ -20,16 +20,19 @@ module AmberCLI::MCP
       "docs/adr/0001-homebrew-release-distribution.md" => {{ read_file("#{__DIR__}/../../../docs/adr/0001-homebrew-release-distribution.md") }},
     }
 
-    # Lines of context returned either side of a match.
-    CONTEXT_LINES = 2_u32
+    # Lines of context returned on either side of a match.
+    CONTEXT_LINES = 2_u8
 
-    # Ceiling on returned matches, so a one-letter query cannot return the corpus.
-    DEFAULT_MATCH_LIMIT = 25_u32
+    # Ceiling on the matches one search reports, so a one-letter query cannot
+    # return the corpus. A search that asks for no limit gets this one.
+    MAXIMUM_MATCH_LIMIT = 25_u8
 
+    # One document of the catalog. *lines* and *bytes* are its size.
     record Entry, id : String, title : String, lines : UInt32, bytes : UInt32 do
       include JSON::Serializable
     end
 
+    # One matching line, with the lines around it.
     struct Match
       include JSON::Serializable
       getter document : String
@@ -61,7 +64,7 @@ module AmberCLI::MCP
     end
 
     # Finds up to *limit* case-insensitive matches across the corpus.
-    def self.search(query : String, limit : UInt32 = DEFAULT_MATCH_LIMIT) : Array(Match)
+    def self.search(query : String, limit : UInt8 = MAXIMUM_MATCH_LIMIT) : Array(Match)
       needle = query.downcase
       matches = [] of Match
       return matches if needle.blank? || limit.zero?

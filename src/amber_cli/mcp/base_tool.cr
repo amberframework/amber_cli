@@ -5,60 +5,89 @@ require "./tool_outcome"
 module AmberCLI::MCP
   # Defines the schema and behavior shared by the MCP tools.
   abstract class BaseTool
+    alias Property = ToolArguments::Property
+    alias Item = ToolArguments::Item
+
     # Returns the identifier the client calls.
-    abstract def name : String
+    abstract def tool_name : String
+
+    # Returns the label displayed to a human.
+    abstract def title : String
 
     # Describes the effect of the tool.
     abstract def description : String
 
-    # Declares the accepted arguments.
-    abstract def input_schema : ::MCProtocol::ToolInputSchema
+    # Declares the accepted arguments by name.
+    def properties : Hash(String, Property)
+      {} of String => Property
+    end
 
-    # Executes a validated tool call.
-    abstract def call(arguments : ToolArguments) : ToolOutcome
+    # Names the arguments a call must have.
+    def list_of_required_names : Array(String)
+      [] of String
+    end
+
+    # Runs the tool. Raises `ToolArguments::InvalidArgumentError` for arguments
+    # it cannot take.
+    protected abstract def perform(arguments : ToolArguments) : ToolOutcome
 
     # Reports whether the tool writes to the filesystem.
     def mutating? : Bool
       false
     end
 
-    # Returns the label displayed to a human.
-    abstract def title : String
+    # Reports whether the tool can reach beyond this machine.
+    def open_world? : Bool
+      false
+    end
 
-    # Releases what the tool still holds when the server shuts down.
+    # Runs the tool and answers a mistake in the arguments as a failed result,
+    # which the caller can correct.
+    def call(arguments : ToolArguments) : ToolOutcome
+      perform(arguments)
+    rescue ex : ToolArguments::InvalidArgumentError
+      ToolOutcome.failure(ex.message.to_s)
+    end
+
+    # Releases what the tool still holds when the server shuts down. The tool
+    # starts nothing new afterward. Calling it again is harmless.
     def close : Nil
     end
 
-    # Publishes standard hints as well as the original Amber metadata.
+    # The definition `tools/list` publishes, with the standard hints.
     def definition : ::MCProtocol::Tool
-      hints = ::MCProtocol::ToolAnnotations.new(readOnlyHint: !mutating?, destructiveHint: mutating?,
-        idempotentHint: !mutating?, openWorldHint: false)
-      tool = ::MCProtocol::Tool.new(inputSchema: input_schema, name: name, description: description,
-        title: title, meta: {"annotations" => JSON::Any.from_json(hints.to_json)})
-      tool.annotations = hints
+      schema = ::MCProtocol::ToolInputSchema.new(JSON::Any.from_json(properties.to_json), list_of_required_names)
+      schema.json_unmapped["additionalProperties"] = JSON::Any.new(false)
+      tool = ::MCProtocol::Tool.new(inputSchema: schema, name: tool_name, description: description, title: title)
+      tool.annotations = ::MCProtocol::ToolAnnotations.new(readOnlyHint: !mutating?, destructiveHint: mutating?,
+        idempotentHint: !mutating?, openWorldHint: open_world?)
       tool
     end
 
-    protected record Property, description : String, type : String = "string", enum : Array(String)? = nil,
-      minimum : UInt32? = nil, maximum : UInt32? = nil, items : Item? = nil do
-      include JSON::Serializable
+    # Decodes *arguments* as *type* against this tool's own schema.
+    protected def decode(type : T.class, arguments : ToolArguments) : T forall T
+      arguments.decode(T, properties, list_of_required_names)
     end
 
-    protected record Item, type : String do
-      include JSON::Serializable
+    # Answers *path* expanded, or raises when it does not name one place on this
+    # machine whatever directory the server runs in.
+    protected def absolute_path(path : String) : String
+      if path.includes?('\0')
+        raise ToolArguments::InvalidArgumentError.new("`path` must not contain a null character.")
+      end
+      unless Path[path].absolute?
+        raise ToolArguments::InvalidArgumentError.new("`path` must be absolute, got #{path.inspect}.")
+      end
+      File.expand_path(path)
     end
 
-    # mcprotocol models arbitrary JSON Schema properties as an open JSON field.
-    protected def schema(properties : Hash(String, Property), required : Array(String)) : ::MCProtocol::ToolInputSchema
-      ::MCProtocol::ToolInputSchema.new(JSON::Any.from_json(properties.to_json), required)
-    end
-
-    protected def absolute_path?(value : String) : Bool
-      Path[value].absolute?
-    end
-
-    protected def traversal?(path : String) : Bool
-      path.split(/[\\\\\/]/).includes?("..")
+    # As `absolute_path`, for a tool that writes: `..` is refused, so the text the
+    # user approved is the place that is written to.
+    protected def absolute_path_to_write(path : String) : String
+      if path.split(/[\\\/]/).includes?("..")
+        raise ToolArguments::InvalidArgumentError.new("`path` must not contain parent directory segments.")
+      end
+      absolute_path(path)
     end
   end
 end

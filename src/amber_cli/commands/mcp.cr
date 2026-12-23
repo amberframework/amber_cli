@@ -2,7 +2,7 @@ require "../core/base_command"
 require "../mcp/server"
 
 # The `mcp` command runs an MCP (Model Context Protocol) server so agents can
-# introspect and scaffold Amber applications.
+# inspect and scaffold Amber applications.
 #
 # ## Usage
 # ```
@@ -13,6 +13,7 @@ require "../mcp/server"
 # - `--host HOST` - Address to bind (default: 127.0.0.1)
 # - `--port PORT` - Port to bind (default: 5757)
 # - `--allow-remote` - Permit binding to a non-loopback address
+# - `--allow-origin ORIGIN` - Also answer web pages from this origin (repeatable)
 #
 # ## Examples
 # ```
@@ -24,8 +25,10 @@ require "../mcp/server"
 # ```
 #
 # ## Security
-# The server has no authentication. It binds to loopback only, and refuses a
-# non-loopback bind unless `--allow-remote` is given explicitly.
+# The server has no authentication: every program that can reach the port can
+# write files as the user who started it. It binds to loopback only, and refuses
+# a non-loopback bind unless `--allow-remote` is given explicitly. A web page may
+# call it only from the server's own address or from an `--allow-origin` origin.
 module AmberCLI::Commands
   class McpCommand < AmberCLI::Core::BaseCommand
     # Raised when the requested bind would expose the server beyond this machine
@@ -42,6 +45,7 @@ module AmberCLI::Commands
     getter host : String = AmberCLI::MCP::Server::DEFAULT_HOST
     getter port : UInt16 = AmberCLI::MCP::Server::DEFAULT_PORT
     getter? allow_remote : Bool = false
+    getter list_of_allowed_origins : Array(String) = [] of String
 
     # Describes the transport, tools and exposure policy.
     def help_description : String
@@ -58,15 +62,17 @@ module AmberCLI::Commands
         Tools:
           amber_version       Report CLI, Crystal and protocol versions
           project_info        Inspect a directory for an Amber application
-          list_routes         List routes declared in config/routes.cr
+          list_routes         List routes written out in config/routes.cr
           list_generators     List available generators and their arguments
           search_docs         Search the bundled documentation
           read_doc            Read one bundled documentation file
           create_new_app      Scaffold a new application (writes to disk)
           generate_component  Run a generator in an application (writes to disk)
 
-        Security: there is no authentication. The server binds to 127.0.0.1 and
-        refuses a non-loopback bind unless --allow-remote is passed.
+        Security: there is no authentication. Every program that can reach the
+        port can write files as you. The server binds to 127.0.0.1 and refuses a
+        non-loopback bind unless --allow-remote is passed. A web page may call it
+        only from the server's own address or from an --allow-origin origin.
 
         Examples:
           amber mcp serve
@@ -99,6 +105,16 @@ module AmberCLI::Commands
         @allow_remote = true
       end
 
+      option_parser.on("--allow-origin=ORIGIN", "Also answer web pages from this origin, e.g. https://mcp.example.com (repeatable)") do |value|
+        begin
+          AmberCLI::MCP::OriginPolicy.canonical(value)
+        rescue ex : AmberCLI::MCP::OriginPolicy::InvalidOriginError
+          exit!(ex.message.to_s, error: true)
+        end
+        @list_of_allowed_origins << value
+        @parsed_options["allow_origin"] = @list_of_allowed_origins
+      end
+
       option_parser.separator ""
       option_parser.separator "Usage: amber mcp serve [options]"
     end
@@ -109,6 +125,10 @@ module AmberCLI::Commands
 
       unless SUBCOMMANDS.includes?(subcommand)
         exit!("Unknown mcp subcommand '#{subcommand}'. Available: #{SUBCOMMANDS.join(", ")}", error: true)
+      end
+
+      if unexpected_argument = remaining_arguments[1]?
+        exit!("Unexpected argument '#{unexpected_argument}'. Usage: amber mcp serve [options]", error: true)
       end
 
       serve
@@ -137,11 +157,16 @@ module AmberCLI::Commands
         exit!(ex.message.to_s, error: true)
       end
 
-      listen(AmberCLI::MCP::Server.new(host: @host, port: @port, allow_remote: @allow_remote))
+      listen(AmberCLI::MCP::Server.new(host: @host, port: @port,
+        origin_policy: AmberCLI::MCP::OriginPolicy.new(@list_of_allowed_origins)))
     end
 
     protected def listen(server : AmberCLI::MCP::Server) : Nil
-      address = server.bind
+      begin
+        address = server.bind
+      rescue ex : Socket::Error
+        exit!("Could not listen on #{@host}:#{@port}: #{ex.message}", error: true)
+      end
 
       unless AmberCLI::MCP::Server.loopback?(@host)
         warning "Serving on #{address} with no authentication. Remote exposure is unsupported:"
@@ -149,12 +174,14 @@ module AmberCLI::Commands
       end
 
       info "Amber MCP server listening on #{server.endpoint_url}"
-      info "Health check: #{server.endpoint_url.rchop(AmberCLI::MCP::Server::ENDPOINT_PATH)}#{AmberCLI::MCP::Server::HEALTH_PATH}"
+      info "Health check: #{server.health_url}"
       info "Protocol revisions: #{AmberCLI::MCP::Protocol::SUPPORTED_VERSIONS.join(", ")}"
       info "Press Ctrl-C to stop."
+      # A program that started this server reads the address through a pipe.
+      STDOUT.flush
 
       Process.on_terminate do
-        info "Shutting down."
+        info "Shutting down." unless server.closed?
         server.close
       end
 
