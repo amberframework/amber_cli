@@ -76,7 +76,8 @@ module AmberCLI::MCP::Tools
         "path"   => Property.new("Absolute path to the Amber application root."),
         "type"   => Property.new("Generator to run.", list_of_choices: AmberCLI::Commands::GenerateCommand::VALID_TYPES),
         "name"   => Property.new("Name of the component, in letters, digits and single underscores, e.g. \"User\" or \"blog_post\"."),
-        "fields" => Property.new("Columns, actions or options, as list_generators describes for the type, e.g. [\"title:string\", \"body:text\"] for a model or [\"index\", \"show\"] for a controller.", type: "array", items: Item.new("string")),
+        "fields" => Property.new("Columns, actions or options, as list_generators describes for the type, e.g. [\"title:string\", \"body:text\"] for a model or [\"index\", \"show\"] for a controller.", type: "array", items: Item.new("string"),
+          maximum_entry_count: GeneratorGuide::MAXIMUM_ENTRY_COUNT),
       }
     end
 

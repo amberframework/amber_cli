@@ -22,16 +22,23 @@ module AmberCLI::MCP
       getter minimum : UInt8?
       getter maximum : UInt8?
       getter items : Item?
+      @[JSON::Field(key: "maxItems")]
+      getter maximum_entry_count : UInt8?
 
       # Describes one argument. *list_of_choices* becomes the schema's `enum`.
       def initialize(@description : String, @type : String = "string", @list_of_choices : Array(String)? = nil,
-                     @minimum : UInt8? = nil, @maximum : UInt8? = nil, @items : Item? = nil) : Nil
+                     @minimum : UInt8? = nil, @maximum : UInt8? = nil, @items : Item? = nil,
+                     @maximum_entry_count : UInt8? = nil) : Nil
       end
 
       # States in words what the schema asks for.
       def requirement : String
         if (first = minimum) && (last = maximum)
           return "an integer from #{first} to #{last}"
+        end
+
+        if limit = maximum_entry_count
+          return "an array of at most #{limit} strings"
         end
 
         case type
@@ -76,7 +83,8 @@ module AmberCLI::MCP
 
     # Decodes the arguments as *type*. Raises `InvalidArgumentError` for an
     # argument that *properties* does not list, that is null, given twice or of
-    # another type, and for a missing one that *list_of_required_names* lists.
+    # another type or a list longer than its limit, and for a missing one that
+    # *list_of_required_names* lists.
     def decode(type : T.class, properties : Hash(String, Property), list_of_required_names : Array(String)) : T forall T
       check_names(properties, list_of_required_names)
       T.from_json(@json)
@@ -98,11 +106,25 @@ module AmberCLI::MCP
         if parser.kind.null?
           raise InvalidArgumentError.new("`#{argument_name}` must be #{property.requirement}, not null.")
         end
-        parser.skip
+        skip_value(parser, argument_name, property)
       end
 
       if missing_name = list_of_required_names.find { |required_name| !found_names.includes?(required_name) }
         raise InvalidArgumentError.new("`#{missing_name}` is required and must be #{properties[missing_name].requirement}.")
+      end
+    end
+
+    # Passes over one value, and stops at the first entry a list has too many, so
+    # a list of any length costs no more than one at its limit.
+    private def skip_value(parser : JSON::PullParser, argument_name : String, property : Property) : Nil
+      limit = property.maximum_entry_count
+      return parser.skip unless limit && parser.kind.begin_array?
+
+      entry_count = 0_u8
+      parser.read_array do
+        raise InvalidArgumentError.new("`#{argument_name}` must have at most #{limit} entries.") if entry_count == limit
+        entry_count += 1_u8
+        parser.skip
       end
     end
 

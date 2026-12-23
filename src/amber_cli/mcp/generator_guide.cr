@@ -19,11 +19,14 @@ module AmberCLI::MCP
       Nothing
     end
 
+    # The most entries `fields`, or the `--actions` of a mailer, may have.
+    MAXIMUM_ENTRY_COUNT = 100_u8
+
     COLUMNS_FORMAT = "name:type or name:type:required, with a type from fieldTypes. decimal takes {precision,scale}, " \
                      "money takes {precision,scale}, {CURRENCY} or {precision,scale,CURRENCY}. name:reference makes a name_id column."
     ACTIONS_FORMAT        = "Action names, one per entry. Without any, the controller gets index."
     JOB_OPTIONS_FORMAT    = "--queue=NAME (default) and --max-retries=N (3), each optional."
-    MAILER_OPTIONS_FORMAT = "--actions=NAME,NAME, optional. Without it, the mailer gets welcome."
+    MAILER_OPTIONS_FORMAT = "--actions=NAME,NAME, optional, with at most #{MAXIMUM_ENTRY_COUNT} names. Without it, the mailer gets welcome."
     NOTHING_FORMAT        = "Takes no fields."
 
     COLUMNS_EXAMPLE = ["title:string:required", "body:text", "price:decimal{10,2}", "author:reference"]
@@ -57,6 +60,61 @@ module AmberCLI::MCP
       instance_alignof instance_sizeof lib macro module next nil offsetof out pointerof private protected
       require return select self sizeof struct true typeof unless until while with yield
     ]
+
+    # Generators that write a Grant model.
+    LIST_OF_TYPES_THAT_WRITE_A_MODEL = %w[model scaffold api]
+
+    # What every Grant model already defines, from `Grant::Base` down to `Object`:
+    # its instance variables and its methods. A column with one of these names
+    # stops the application from compiling or takes the method's place. The spec
+    # compares this list with the Grant that shard.lock pins.
+    LIST_OF_GRANT_MODEL_NAMES = Set{
+      "after_commit", "after_create", "after_create_commit", "after_destroy", "after_destroy_commit",
+      "after_find", "after_initialize", "after_rollback", "after_save", "after_save_commit", "after_touch",
+      "after_update", "after_update_commit", "after_validation", "aggregation_changes", "aggregation_was",
+      "assign_attributes", "assign_mass_assignment_column", "assigned_attributes", "association",
+      "attribute_before_last_save", "attribute_before_type_cast", "attribute_change_to_be_saved",
+      "attribute_in_database", "attribute_names", "attribute_previously_was", "attribute_was", "attributes",
+      "attributes_before_type_cast", "attributes_in_database", "baseline_dirty_value", "before_create",
+      "before_destroy", "before_save", "before_update", "before_validation", "cache_key",
+      "cache_key_with_version", "cache_version", "capture_before_type_cast",
+      "capture_column_values_for_transaction", "capture_mutation_baselines", "capture_original_attributes",
+      "changed", "changed_attribute_names_to_save", "changed_attributes", "changes", "changes_applied",
+      "changes_to_save", "ciphertext_for", "class", "clear_assigned_attributes", "clear_attribute_changes",
+      "clear_before_type_cast", "clear_changes_information", "clear_commit_callbacks", "clear_dirty_state",
+      "clear_dirty_tracking_for", "clear_encryption_cache", "clear_loaded_associations",
+      "clear_nullable_attribute", "clone", "colorize", "content_values", "crystal_type_id",
+      "current_attribute_change", "custom_attribute_names", "decrement", "decrypt", "delete", "destroy",
+      "destroyed", "destroyed_by_association", "dirty_originals", "dirty_pending", "dirty_tracking_hashes",
+      "dirty_tracking_suspended", "discard_before_type_cast", "dispatch_commit_callbacks",
+      "dispatch_rollback_callbacks", "dup", "encrypt", "encrypted_attribute_cache",
+      "encrypted_attribute_named", "enlist_transaction_record", "ensure_dirty_tracking_initialized",
+      "errors", "establish_initial_dirty_baseline", "exec_recursive", "exec_recursive_clone",
+      "extra_attribute", "extra_attributes", "forced_change_names", "forced_changes", "from_rs",
+      "get_loaded_association", "hash", "id", "id_before_last_save", "id_before_type_cast", "id_change",
+      "id_change_to_be_saved", "id_in_database", "id_previously_was", "id_was", "increment", "initialize",
+      "inspect", "inspect_attribute_value", "itself", "last_save_failed_validation",
+      "last_save_statement_error", "loaded_associations", "mark_destroyed", "mark_for_destruction",
+      "mark_readonly", "nested_attributes_data", "new_record", "object_id", "on_to_json", "on_to_yaml",
+      "on_unknown_json_attribute", "on_unknown_yaml_attribute", "original_attributes",
+      "prepare_serialized_attribute", "pretty_inspect", "pretty_print", "previous_changes",
+      "primary_key_value", "primary_key_values", "process_single_nested_attributes",
+      "queue_commit_callback", "read_aggregation", "read_attribute", "read_column_value", "readonly",
+      "refresh_dirty", "refresh_mutations", "reload", "reload_association", "reload_with_lock",
+      "replace_with_locked_row", "reset_association", "reset_destruction", "reset_dirty_state",
+      "resolve_commit_action", "resolved_attribute_name", "restore_attributes",
+      "restore_column_values_for_transaction", "restore_destroyed_state", "rewrite_encrypted_columns",
+      "run_callbacks", "run_commit_callbacks", "run_rollback_callbacks", "save", "save_failure_error",
+      "saved_change_to_attribute", "saved_change_to_id", "saved_changes", "set_attributes",
+      "set_loaded_association", "set_timestamps", "settle_commit_contribution", "settle_deferred_commit",
+      "settle_deferred_rollback", "settle_rollback_contribution", "signed_id", "signed_id_key", "slice",
+      "snapshot_dirty_value", "store_extra_attribute", "strict_loading", "strict_loading_mode",
+      "sync_mutated_serialization", "sync_mutated_value", "tap", "to_h", "to_json", "to_key", "to_param",
+      "to_pretty_json", "to_s", "to_yaml", "toggle", "touch", "track_aggregation_change", "transaction",
+      "try", "unconvertible_inputs", "unsafe_as", "update", "update_attribute", "update_column",
+      "update_columns", "validate", "validation_context", "validation_contexts", "values_at",
+      "virtual_attribute_names", "with_lock", "write_aggregation", "write_attribute",
+    }
 
     # Names an action cannot have: two the parser refuses after `def`, and two
     # that would replace how the controller itself is made and unmade.
@@ -145,11 +203,12 @@ module AmberCLI::MCP
     end
 
     private def problem_with_actions(list_of_actions : Array(String)) : String?
-      list_of_actions.each_with_index do |action, index|
+      found_actions = Set(String).new(list_of_actions.size)
+      list_of_actions.each do |action|
         if !action.matches?(IDENTIFIER) || LIST_OF_RESERVED_ACTIONS.includes?(action)
           return "#{action.inspect} cannot name an action. #{expected}"
         end
-        return "The action #{action} is given twice." if list_of_actions.index(action) != index
+        return "The action #{action} is given twice." unless found_actions.add?(action)
       end
       nil
     end
@@ -162,6 +221,9 @@ module AmberCLI::MCP
           return "#{option.inspect} is no option of the #{generator_type} generator. #{expected}"
         end
         return "--#{option_name} is given twice." if list_of_found_names.includes?(option_name)
+        if option_name == "actions" && value.count(',') >= MAXIMUM_ENTRY_COUNT
+          return "--actions must have at most #{MAXIMUM_ENTRY_COUNT} entries."
+        end
         return "#{option.inspect} has a value the #{generator_type} generator cannot use. #{expected}" unless usable_value?(option_name, value)
 
         list_of_found_names << option_name
@@ -182,20 +244,32 @@ module AmberCLI::MCP
     end
 
     private def problem_with_columns(list_of_fields : Array(String)) : String?
-      list_of_column_names = [] of String
+      found_column_names = Set(String).new(list_of_fields.size)
       list_of_fields.each do |field|
-        columns_of(field).each do |column_name|
+        list_of_column_names = columns_of(field)
+        list_of_column_names.each do |column_name|
           if LIST_OF_TYPES_THAT_CREATE_A_TABLE.includes?(generator_type) && LIST_OF_GIVEN_COLUMNS.includes?(column_name)
             return "#{field.inspect} is not needed: every generated table has #{LIST_OF_GIVEN_COLUMNS.join(", ")}."
           end
-          return "#{field.inspect} defines the column #{column_name} a second time." if list_of_column_names.includes?(column_name)
-
-          list_of_column_names << column_name
+          return "#{field.inspect} defines the column #{column_name} a second time." unless found_column_names.add?(column_name)
+        end
+        if taken_name = taken_model_name(field, list_of_column_names)
+          return "#{field.inspect} cannot be a column: every Grant model already defines #{taken_name}."
         end
       end
       nil
     rescue ex : UnusableFieldError
       ex.message
+    end
+
+    # The name in *field*, or the column it makes, that a Grant model has already.
+    # A reference makes both `author` and `author_id`.
+    private def taken_model_name(field : String, list_of_column_names : Array(String)) : String?
+      return unless LIST_OF_TYPES_THAT_WRITE_A_MODEL.includes?(generator_type)
+
+      field_name = field.partition(':').first
+      return field_name if LIST_OF_GRANT_MODEL_NAMES.includes?(field_name)
+      list_of_column_names.find { |column_name| LIST_OF_GRANT_MODEL_NAMES.includes?(column_name) }
     end
 
     private class UnusableFieldError < Exception

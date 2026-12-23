@@ -7,6 +7,10 @@ module AmberCLI::MCP
   # let through. A request that has one must come from the server's own address
   # or from an origin the operator named with `--allow-origin`. The bind option
   # has no part in this: `--allow-remote` opens the port, not the policy.
+  #
+  # A named origin is one a proxy serves both the page and the endpoint under.
+  # Pages on another origin than the endpoint are not supported, because the
+  # server answers no preflight.
   class OriginPolicy
     # Raised for an `--allow-origin` value that names no web origin.
     class InvalidOriginError < Exception

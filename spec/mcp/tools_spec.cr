@@ -742,6 +742,14 @@ describe AmberCLI::MCP::ToolRegistry do
       {"description" => "How many matches to return. Defaults to 25.", "type" => "integer", "minimum" => 1, "maximum" => 25})
   end
 
+  it "publishes the largest number of entries of every list a tool takes" do
+    list_of_limits = JSON.parse(AmberCLI::MCP::ToolRegistry.default.list_of_definitions.to_json).as_a.flat_map do |definition|
+      list_of_lists = definition["inputSchema"]["properties"].as_h.select { |_, property| property["type"] == "array" }
+      list_of_lists.map { |property_name, property| {definition["name"].as_s, property_name, property["maxItems"]?.try(&.as_i)} }
+    end
+    list_of_limits.should eq([{"generate_component", "fields", 100}])
+  end
+
   it "requires an explicit path on every application-scoped tool" do
     registry = AmberCLI::MCP::ToolRegistry.default
 

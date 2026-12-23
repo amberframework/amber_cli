@@ -1,7 +1,6 @@
 # Agent tooling for Crystal projects
 
-Amber CLI ships two tools that help coding agents such as Claude Code and Codex
-write Crystal that compiles the first time:
+Amber CLI ships three tools for coding agents such as Claude Code and Codex:
 
 - **`amber-lsp`** answers API questions from your project's real code: its
   own source, every shard in `lib/`, and the Crystal standard library. It also
@@ -9,8 +8,11 @@ write Crystal that compiles the first time:
 - **`amber setup:agent`** connects Claude Code and Codex to `amber-lsp` in one
   project. It installs hooks that tell the agent to look methods up before it
   calls them, and that hold back Crystal edits until the tooling is ready.
+- **`amber mcp serve`** lets agents create Amber apps, run the generators, list
+  routes and read the bundled documentation over the Model Context Protocol. See
+  [Serve Amber's tools over MCP](#serve-ambers-tools-over-mcp).
 
-Both work in any Crystal project. You do not need an Amber app.
+The first two work in any Crystal project, without an Amber app:
 
 | Project | API lookup and compiler hints | Edit gate and formatting | Amber V2 rule checks |
 |---|---|---|---|
@@ -141,10 +143,12 @@ all eight tools as you.
 
 - It listens on 127.0.0.1. Another address needs `--allow-remote`; put an
   authenticating proxy in front of it.
-- A web page may call it only from the server's own address, on the same port.
-  Any other `Origin` header gets a 403, on every path. Approve one more origin,
-  such as your proxy's, with `--allow-origin https://mcp.example.com`; the option
-  can be repeated.
+- A request with an `Origin` header must name the server's own address, on the
+  same port. Any other origin gets a 403, on every path. When a proxy serves the
+  page and the endpoint under one origin, name that origin with
+  `--allow-origin https://mcp.example.com`; the option can be repeated.
+- Browser pages on another origin than the endpoint are not supported: the server
+  answers no preflight, so the browser stops their calls.
 
 The two writing tools run `amber` as a command of their own, with the
 environment of the server. A command is ended after 10 minutes, and when you stop

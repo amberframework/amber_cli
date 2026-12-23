@@ -30,10 +30,11 @@ module AmberCLI::MCP::Tools
         the HTTP verb, URI pattern, controller, action, pipeline and scope of each.
         Reads the file line by line without running it: `get`, `post`, `put`,
         `patch`, `delete` and `websocket` lines, and `resources` lines with `only:`
-        or `except:`, each on one line. The prefix of a `namespace`, `api_version`
-        or `resources ... do` block is not added, and routes made by a macro or a
-        loop are missing; `amber routes --check` audits the table the application
-        really draws. Read-only. Requires an absolute `path` to the application root.
+        or `except:`, each on one line, with or without parentheses. The prefix of a
+        `namespace`, `api_version` or `resources ... do` block is not added, and
+        routes made by a macro or a loop are missing; `amber routes --check` audits
+        the table the application really draws. Read-only. Requires an absolute
+        `path` to the application root.
         TEXT
     end
 

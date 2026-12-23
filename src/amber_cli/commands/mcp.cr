@@ -13,7 +13,8 @@ require "../mcp/server"
 # - `--host HOST` - Address to bind (default: 127.0.0.1)
 # - `--port PORT` - Port to bind (default: 5757)
 # - `--allow-remote` - Permit binding to a non-loopback address
-# - `--allow-origin ORIGIN` - Also answer web pages from this origin (repeatable)
+# - `--allow-origin ORIGIN` - Accept requests whose Origin header names this
+#   origin, for a proxy that serves the page and the endpoint under it (repeatable)
 #
 # ## Examples
 # ```
@@ -27,8 +28,10 @@ require "../mcp/server"
 # ## Security
 # The server has no authentication: every program that can reach the port can
 # write files as the user who started it. It binds to loopback only, and refuses
-# a non-loopback bind unless `--allow-remote` is given explicitly. A web page may
-# call it only from the server's own address or from an `--allow-origin` origin.
+# a non-loopback bind unless `--allow-remote` is given explicitly. A request
+# with an `Origin` header must name the server's own address or an
+# `--allow-origin` origin. Browser pages on another origin than the endpoint are
+# not supported: the server answers no preflight.
 module AmberCLI::Commands
   class McpCommand < AmberCLI::Core::BaseCommand
     # Raised when the requested bind would expose the server beyond this machine
@@ -71,8 +74,10 @@ module AmberCLI::Commands
 
         Security: there is no authentication. Every program that can reach the
         port can write files as you. The server binds to 127.0.0.1 and refuses a
-        non-loopback bind unless --allow-remote is passed. A web page may call it
-        only from the server's own address or from an --allow-origin origin.
+        non-loopback bind unless --allow-remote is passed. A request with an
+        Origin header must name the server's own address or an --allow-origin
+        origin. Browser pages on another origin than the endpoint are not
+        supported: the server answers no preflight.
 
         Examples:
           amber mcp serve
@@ -105,7 +110,7 @@ module AmberCLI::Commands
         @allow_remote = true
       end
 
-      option_parser.on("--allow-origin=ORIGIN", "Also answer web pages from this origin, e.g. https://mcp.example.com (repeatable)") do |value|
+      option_parser.on("--allow-origin=ORIGIN", "Accept requests whose Origin header names this origin, for a proxy that serves the page and the endpoint under it, e.g. https://mcp.example.com (repeatable)") do |value|
         begin
           AmberCLI::MCP::OriginPolicy.canonical(value)
         rescue ex : AmberCLI::MCP::OriginPolicy::InvalidOriginError

@@ -55,7 +55,59 @@ describe AmberCLI::Commands::RoutesCommand do
         CRYSTAL
     end
 
+    {
+      %(get "/pets", PetController, :index)                                              => [{"get", "/pets", "index"}],
+      %(post "/pets", PetController, :create)                                            => [{"post", "/pets", "create"}],
+      %(put "/pets", PetController, :update)                                             => [{"put", "/pets", "update"}],
+      %(patch "/pets", PetController, :update)                                           => [{"patch", "/pets", "update"}],
+      %(delete "/pets", PetController, :destroy)                                         => [{"delete", "/pets", "destroy"}],
+      %(websocket "/chat", ChatSocket)                                                   => [{"websocket", "/chat", ""}],
+      %(get("/pets", PetController, :index))                                             => [{"get", "/pets", "index"}],
+      %(post("/pets", PetController, :create))                                           => [{"post", "/pets", "create"}],
+      %(put("/pets", PetController, :update))                                            => [{"put", "/pets", "update"}],
+      %(patch("/pets", PetController, :update))                                          => [{"patch", "/pets", "update"}],
+      %(delete("/pets", PetController, :destroy))                                        => [{"delete", "/pets", "destroy"}],
+      %(websocket("/chat", ChatSocket))                                                  => [{"websocket", "/chat", ""}],
+      %(get "/a#b", PetController, :index)                                               => [{"get", "/a#b", "index"}],
+      %(resources "pets", PetController, only: [:index, :create])                        => [{"get", "/pets", "index"}, {"post", "/pets", "create"}],
+      %(resources "pets", PetController, only: %i[index create])                         => [{"get", "/pets", "index"}, {"post", "/pets", "create"}],
+      %(resources "pets", PetController, only: %w[index create])                         => [{"get", "/pets", "index"}, {"post", "/pets", "create"}],
+      %(resources "pets", PetController, except: %i[index show new edit update destroy]) => [{"post", "/pets", "create"}],
+      %(resources "pets", PetController, except: %w[index show new edit update destroy]) => [{"post", "/pets", "create"}],
+      %(resources("pets", PetController, only: [:index]))                                => [{"get", "/pets", "index"}],
+      %(resources("pets", PetController, only: %i[index]))                               => [{"get", "/pets", "index"}],
+      %(resources( "pets", PetController, only: %w(index) ))                             => [{"get", "/pets", "index"}],
+    }.each do |declaration, expected|
+      it "reads #{declaration}, also before a comment" do
+        routes_from(declaration).should eq(expected)
+        routes_from("  #{declaration} # only: [:show]").should eq(expected)
+        routes_from("  #{declaration} # except: [:index, :create], it's \"all\"").should eq(expected)
+      end
+    end
+
+    it "draws all seven actions when only a comment names some" do
+      routes_from(%(resources "/pets", PetController # only: [:index])).size.should eq(8)
+      routes_from(%(resources("/pets", PetController) # except: [:index])).size.should eq(8)
+    end
+
+    it "reads the pipeline and scope of a block in parentheses" do
+      routes_from(<<-CRYSTAL).should eq([{"get", "/api/status", "show"}])
+        routes(:api, "/api") do # scope: "/v2"
+          get "/status", StatusController, :show
+        end
+        CRYSTAL
+    end
+
     context "at the boundary" do
+      it "reads past a quote that is a character or escaped" do
+        routes_from(%q(get "/a", PetController, :index, {"id" => '"'} # only: [:show])).should eq([{"get", "/a", "index"}])
+        routes_from(%q(resources "/a", PetController, {"id" => "\"#"}, only: [:index] # only: [:show])).should eq([{"get", "/a", "index"}])
+      end
+
+      it "reads a line of 200,000 letters at once" do
+        within(5.seconds) { routes_from("a" * 200_000).should be_empty }
+      end
+
       it "draws nothing for an empty only: and everything for an empty except:" do
         routes_from(%(resources "/pets", PetController, only: [])).should be_empty
         routes_from(%(resources "/pets", PetController, except: [])).size.should eq(8)

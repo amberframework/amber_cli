@@ -37,11 +37,12 @@ require "./build"
 # ```
 module AmberCLI::Commands
   class RoutesCommand < AmberCLI::Core::BaseCommand
-    RESOURCE_ROUTE_REGEX  = /(\w+)\s+\"([^\"]+)\",\s*([\w:]+)/
-    RESOURCE_FILTER_REGEX = /\b(only|except)\:\s*\[([^\]]*)\]/
-    VERB_ROUTE_REGEX      = /(\w+)\s+\"([^\"]+)\",\s*([\w:]+),\s*:(\w+)/
-    WEBSOCKET_ROUTE_REGEX = /(websocket)\s+\"([^\"]+)\",\s*([\w:]+)/
-    PIPE_SCOPE_REGEX      = /(routes)\s+\:(\w+)(?:,\s*(?:scope:\s*)?\"([^\"]+)\")?/
+    # Each declaration takes its arguments after a space or in parentheses.
+    RESOURCE_ROUTE_REGEX  = /\Aresources(?:\s*\(\s*|\s+)"([^"]+)"\s*,\s*([\w:]+)/
+    RESOURCE_FILTER_REGEX = /\b(only|except):\s*(?:\[|%[iw][\[({<|])([^\])}>|]*)/
+    VERB_ROUTE_REGEX      = /\b(get|post|put|patch|delete)(?:\s*\(\s*|\s+)"([^"]+)"\s*,\s*([\w:]+)\s*,\s*:(\w+)/
+    WEBSOCKET_ROUTE_REGEX = /\b(websocket)(?:\s*\(\s*|\s+)"([^"]+)"\s*,\s*([\w:]+)/
+    PIPE_SCOPE_REGEX      = /\Aroutes(?:\s*\(\s*|\s+):(\w+)(?:\s*,\s*(?:scope:\s*)?"([^"]+)")?/
 
     LABELS         = ["Verb", "Controller", "Action", "Pipeline", "Scope", "URI Pattern"]
     ACTION_MAPPING = {
@@ -134,38 +135,57 @@ module AmberCLI::Commands
     # Reads *routes_file* without changing the working directory shared by MCP requests.
     def parse_routes(routes_file : String = File.join("config", "routes.cr")) : Nil
       File.read_lines(routes_file).each do |line|
-        case line.strip
+        declaration = without_comment(line).strip
+        case declaration
         when .starts_with?("routes")
-          set_pipe(line)
+          set_pipe(declaration)
         when .starts_with?("resources")
-          set_resources(line)
+          set_resources(declaration)
         else
-          set_route(line)
+          set_route(declaration)
         end
       end
     end
 
-    private def set_route(route_string)
-      return if route_string.to_s.lstrip.starts_with?("#")
-      if route_match = route_string.to_s.match(VERB_ROUTE_REGEX)
-        return unless ACTION_MAPPING.keys.includes?(route_match[1]?.to_s)
+    # *line* up to the `#` that starts a comment: the first one outside a string
+    # or character literal.
+    private def without_comment(line : String) : String
+      open_quote : Char? = nil
+      is_escaped = false
+      line.each_char_with_index do |char, index|
+        if is_escaped
+          is_escaped = false
+        elsif char == '\\'
+          is_escaped = true
+        elsif quote = open_quote
+          open_quote = nil if char == quote
+        elsif char.in?('"', '\'')
+          open_quote = char
+        elsif char == '#'
+          return line[0, index]
+        end
+      end
+      line
+    end
+
+    private def set_route(declaration : String) : Nil
+      if route_match = declaration.match(VERB_ROUTE_REGEX)
         build_route(route_match)
-      elsif route_match = route_string.to_s.match(WEBSOCKET_ROUTE_REGEX)
+      elsif route_match = declaration.match(WEBSOCKET_ROUTE_REGEX)
         build_route(route_match)
       end
     end
 
-    private def set_resources(resource_string)
-      declaration = resource_string.to_s
+    private def set_resources(declaration : String) : Nil
       if route_match = declaration.match(RESOURCE_ROUTE_REGEX)
         ACTION_MAPPING.each do |verb, list_of_actions|
           list_of_actions.each do |action|
             next unless draws_action?(declaration, action)
 
             build_route(
-              verb: verb, controller: route_match[3]?, action: action,
+              verb: verb, controller: route_match[2]?, action: action,
               pipeline: current_pipe, scope: current_scope,
-              uri_pattern: build_uri_pattern("/#{route_match[2]}", action, current_scope)
+              uri_pattern: build_uri_pattern("/#{route_match[1]}", action, current_scope)
             )
           end
         end
@@ -177,7 +197,7 @@ module AmberCLI::Commands
     private def draws_action?(declaration : String, action : String) : Bool
       return true unless filter = declaration.match(RESOURCE_FILTER_REGEX)
 
-      list_of_named_actions = filter[2].delete(": ").split(',')
+      list_of_named_actions = filter[2].scan(/\w+/).map(&.[0])
       list_of_named_actions.includes?(action) == (filter[1] == "only")
     end
 
@@ -204,10 +224,10 @@ module AmberCLI::Commands
       [scope, route, route_end[action]?].compact.join("/").gsub("//", "/")
     end
 
-    private def set_pipe(pipe_string)
-      if route_match = pipe_string.to_s.match(PIPE_SCOPE_REGEX)
-        @current_pipe = route_match[2]?
-        @current_scope = route_match[3]?
+    private def set_pipe(declaration : String) : Nil
+      if route_match = declaration.match(PIPE_SCOPE_REGEX)
+        @current_pipe = route_match[1]?
+        @current_scope = route_match[2]?
       end
     end
 

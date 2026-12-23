@@ -13,7 +13,8 @@ private def decoded(json : String) : SampleArguments
     "query" => AmberCLI::MCP::ToolArguments::Property.new("Text."),
     "limit" => AmberCLI::MCP::ToolArguments::Property.new("Count.", type: "integer", minimum: 1_u8, maximum: 25_u8),
     "loud"  => AmberCLI::MCP::ToolArguments::Property.new("Volume.", type: "boolean"),
-    "list"  => AmberCLI::MCP::ToolArguments::Property.new("Words.", type: "array", items: AmberCLI::MCP::ToolArguments::Item.new("string")),
+    "list"  => AmberCLI::MCP::ToolArguments::Property.new("Words.", type: "array", items: AmberCLI::MCP::ToolArguments::Item.new("string"),
+      maximum_entry_count: 100_u8),
   }
   AmberCLI::MCP::ToolArguments.new(json).decode(SampleArguments, properties, ["query"])
 end
@@ -32,9 +33,21 @@ describe AmberCLI::MCP::ToolArguments do
         decoded(%({"query":"","limit":0})).limit.should eq(0_u8)
         decoded(%({"query":"","limit":255})).limit.should eq(UInt8::MAX)
       end
+
+      it "accepts a list of 100 entries" do
+        list_of_words = (1..100).map(&.to_s)
+        decoded({query: "", list: list_of_words}.to_json).list.should eq(list_of_words)
+      end
     end
 
     context "just past the boundary" do
+      it "refuses a list of 101 entries, whatever the rest of it holds" do
+        [Array.new(101, "a").to_json, "[#{Array.new(100, %("a")).join(",")},5]", Array.new(400_000, "a").to_json].each do |list|
+          error = expect_raises(AmberCLI::MCP::ToolArguments::InvalidArgumentError) { decoded(%({"query":"a","list":#{list}})) }
+          error.message.should eq("`list` must have at most 100 entries.")
+        end
+      end
+
       it "names the argument at fault and what the schema asks for" do
         {
           %({})                                         => "`query` is required and must be a string.",
@@ -47,9 +60,9 @@ describe AmberCLI::MCP::ToolArguments do
           %({"query":"a","limit":99999999999999999999}) => "`limit` must be an integer from 1 to 25.",
           %({"query":"a","limit":null})                 => "`limit` must be an integer from 1 to 25, not null.",
           %({"query":"a","loud":"yes"})                 => "`loud` must be true or false.",
-          %({"query":"a","list":"b"})                   => "`list` must be an array of strings.",
-          %({"query":"a","list":["b",5]})               => "`list` must be an array of strings.",
-          %({"query":"a","list":[null]})                => "`list` must be an array of strings.",
+          %({"query":"a","list":"b"})                   => "`list` must be an array of at most 100 strings.",
+          %({"query":"a","list":["b",5]})               => "`list` must be an array of at most 100 strings.",
+          %({"query":"a","list":[null]})                => "`list` must be an array of at most 100 strings.",
           %({"query":"a","query":"b"})                  => "`query` is given twice.",
           %({"query":"a","color":"red"})                => %(Unknown argument "color". This tool takes: query, limit, loud, list.),
         }.each do |json, message|
@@ -116,6 +129,8 @@ describe AmberCLI::MCP::ToolArguments::Property do
       AmberCLI::MCP::ToolArguments::Property.new("Text.").requirement.should eq("a string")
       AmberCLI::MCP::ToolArguments::Property.new("Volume.", type: "boolean").requirement.should eq("true or false")
       AmberCLI::MCP::ToolArguments::Property.new("Words.", type: "array").requirement.should eq("an array of strings")
+      AmberCLI::MCP::ToolArguments::Property.new("Words.", type: "array", maximum_entry_count: 100_u8).requirement
+        .should eq("an array of at most 100 strings")
     end
 
     context "at the boundary" do

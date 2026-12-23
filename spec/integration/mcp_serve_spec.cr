@@ -119,6 +119,10 @@ describe "amber mcp serve" do
           has_marker.should eq("false")
           directory.should eq(target)
 
+          other_client = HTTP::Client.new("127.0.0.1", client.port)
+          within(5.seconds) { other_client.get("/healthz").body }.should eq("ok")
+          other_client.close
+
           server.signal(Signal::{{signal.id}})
           answer = within(30.seconds) { answers.receive }
           fail("the running call got no answer: #{answer.message}") if answer.is_a?(Exception)
@@ -203,7 +207,7 @@ describe "amber mcp serve" do
     end
   end
 
-  it "answers web pages from every origin given with --allow-origin, and no other" do
+  it "accepts the Origin header of every origin given with --allow-origin, and no other" do
     with_mcp_tempdir do |dir|
       options = ["--allow-origin", "https://mcp.example.com", "--allow-origin=http://desk.example:8080"]
       with_built_server(dir, list_of_options: options) do |_, client|
@@ -216,6 +220,38 @@ describe "amber mcp serve" do
           headers = legacy_headers
           headers["Origin"] = origin
           client.post("/mcp", headers: headers, body: %({"jsonrpc":"2.0","id":1,"method":"ping"})).status_code.should eq(status_code)
+        end
+      end
+    end
+  end
+
+  it "answers no preflight, also for an origin given with --allow-origin" do
+    with_mcp_tempdir do |dir|
+      with_built_server(dir, list_of_options: ["--allow-origin", "https://mcp.example.com"]) do |_, client|
+        response = client.exec("OPTIONS", "/mcp", headers: HTTP::Headers{
+          "Origin" => "https://mcp.example.com", "Access-Control-Request-Method" => "POST",
+        })
+        response.status_code.should eq(405)
+        response.headers["Allow"].should eq("POST")
+        response.headers.has_key?("Access-Control-Allow-Origin").should be_false
+      end
+    end
+  end
+
+  it "refuses at once the longest lists a request can carry" do
+    with_mcp_tempdir do |dir|
+      with_built_server(dir) do |_, client|
+        list_of_actions = (1..300_000).map { |number| "a#{number}" }
+        {
+          {type: "controller", fields: list_of_actions}                        => "`fields` must have at most 100 entries.",
+          {type: "mailer", fields: ["--actions=#{list_of_actions.join(",")}"]} => "--actions must have at most 100 entries.",
+        }.each do |given, message|
+          within(10.seconds) do
+            result = call_tool(client, "generate_component", {path: dir, type: given[:type], name: "Post", fields: given[:fields]})
+            result["isError"].should be_true
+            result["content"][0]["text"].should eq(message)
+            client.get("/healthz").body.should eq("ok")
+          end
         end
       end
     end

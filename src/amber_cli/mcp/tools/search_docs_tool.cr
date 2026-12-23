@@ -58,13 +58,13 @@ module AmberCLI::MCP::Tools
       list_of_matches = DocumentIndex.search(input.query, input.limit + 1)
       more_matches = list_of_matches.size > input.limit
       list_of_matches = list_of_matches.first(input.limit)
-      ToolOutcome.data(summary_of(input.query, list_of_matches.size, more_matches),
+      ToolOutcome.data(summary_of(input.query, list_of_matches.size.to_u8, more_matches),
         ToolOutcome::Search.new(input.query, list_of_matches, more_matches))
     rescue ex : ToolArguments::InvalidArgumentError
       ToolOutcome.failure(ex.message.to_s)
     end
 
-    private def summary_of(query : String, match_count : Int32, more_matches : Bool) : String
+    private def summary_of(query : String, match_count : UInt8, more_matches : Bool) : String
       return "No matches for #{query.inspect} in #{DocumentIndex.ids.join(", ")}." if match_count.zero?
 
       more_matches ? "The first #{match_count} matches for #{query.inspect}; there are more" : "#{match_count} match(es) for #{query.inspect}"
