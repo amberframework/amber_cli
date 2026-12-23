@@ -71,20 +71,28 @@ module AmberCLI::MCP
 
     # Runs `amber <args>` with *chdir* as the working directory.
     def run(args : Array(String), chdir : String) : Outcome
-      process = Process.new(
-        @executable,
-        args,
-        env: {LEAD_GROUP_VARIABLE => "1"},
-        chdir: chdir,
-        input: Process::Redirect::Close,
-        output: Process::Redirect::Pipe,
-        error: Process::Redirect::Pipe,
-      )
-      @running << process
-      begin
-        collect(process)
-      ensure
-        @running.delete(process)
+      # `Process#wait` closes the pipes `Process` makes itself, which can drop
+      # output that is still unread, so the runner owns these two.
+      IO.pipe do |stdout_reader, stdout_writer|
+        IO.pipe do |stderr_reader, stderr_writer|
+          process = Process.new(
+            @executable,
+            args,
+            env: {LEAD_GROUP_VARIABLE => "1"},
+            chdir: chdir,
+            input: Process::Redirect::Close,
+            output: stdout_writer,
+            error: stderr_writer,
+          )
+          stdout_writer.close
+          stderr_writer.close
+          @running << process
+          begin
+            collect(process, stdout_reader, stderr_reader)
+          ensure
+            @running.delete(process)
+          end
+        end
       end
     rescue ex : IO::Error | RuntimeError
       Outcome.new(TIMEOUT_EXIT_CODE, "", "Could not run #{@executable}: #{ex.message}")
@@ -95,7 +103,7 @@ module AmberCLI::MCP
       @running.dup.each { |process| kill(process) }
     end
 
-    private def collect(process : Process) : Outcome
+    private def collect(process : Process, stdout_reader : IO, stderr_reader : IO) : Outcome
       stdout = IO::Memory.new
       stderr = IO::Memory.new
       # stdout and stderr are drained in their own fibers: a child that fills a
@@ -103,35 +111,32 @@ module AmberCLI::MCP
       # timeout on `wait` alone would catch.
       stream_channel = Channel(Nil).new(2)
       status_channel = Channel(Process::Status).new(1)
-      spawn(name: "MCP stdout") { stream_channel.send(drain(process.output, stdout)) }
-      spawn(name: "MCP stderr") { stream_channel.send(drain(process.error, stderr)) }
-
-      # The deadline covers the streams too: a program the child started can hold
-      # them open after the child itself has exited.
-      finished_channel = Channel(Nil).new(1)
-      spawn(name: "MCP child") do
-        status_channel.send(process.wait)
-        2.times { stream_channel.receive }
-        finished_channel.send(nil)
-      end
+      spawn(name: "MCP stdout") { stream_channel.send(drain(stdout_reader, stdout)) }
+      spawn(name: "MCP stderr") { stream_channel.send(drain(stderr_reader, stderr)) }
+      spawn(name: "MCP child status") { status_channel.send(process.wait) }
 
       timed_out = false
-      select
-      when finished_channel.receive
+      status = select
+      when finished = status_channel.receive
+        finished
       when timeout(@timeout)
         timed_out = true
         kill(process)
+        status_channel.receive
+      end
+
+      2.times do
         select
-        when finished_channel.receive
+        when stream_channel.receive
         when timeout(STREAM_GRACE)
-          # A descendant left the group and still holds the pipes.
-          process.output.close
-          process.error.close
-          finished_channel.receive
+          # A program the child left behind still holds the pipes. Closing this
+          # end finishes both readers with the text read so far.
+          stdout_reader.close
+          stderr_reader.close
+          stream_channel.receive
         end
       end
 
-      status = status_channel.receive
       exit_code = timed_out ? TIMEOUT_EXIT_CODE : exit_code_of(status)
       Outcome.new(exit_code, stdout.to_s, stderr.to_s, timed_out)
     end
@@ -150,7 +155,7 @@ module AmberCLI::MCP
     private def drain(io : IO, buffer : IO::Memory) : Nil
       IO.copy(io, buffer)
     rescue IO::Error
-      # The pipe was closed at the deadline; the text read so far is kept.
+      # The pipe was closed above; the text read so far is kept.
     end
 
     private def kill(process : Process) : Nil

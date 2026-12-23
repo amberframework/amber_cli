@@ -34,6 +34,14 @@ describe AmberCLI::MCP::CliRunner do
     end
 
     context "at the boundary" do
+      it "keeps all output of a child that fills both pipes and exits at once" do
+        script = "$stdout.write('o' * 1_000_000); $stderr.write('e' * 1_000_000)"
+        result = AmberCLI::MCP::CliRunner.new("ruby").run(["-e", script], chdir: Dir.tempdir)
+        result.stdout.bytesize.should eq(1_000_000)
+        result.stderr.bytesize.should eq(1_000_000)
+        result.success?.should be_true
+      end
+
       it "counts exit zero with no output as success" do
         runner = AmberCLI::MCP::CliRunner.new("/bin/sh")
         result = runner.run(["-c", "exit 0"], chdir: Dir.tempdir)
@@ -53,11 +61,11 @@ describe AmberCLI::MCP::CliRunner do
         (Time.instant - started).should be < 10.seconds
       end
 
-      it "stops reading when a program outside the group holds the pipes" do
-        runner = AmberCLI::MCP::CliRunner.new("/bin/sh", timeout: 250.milliseconds)
+      it "answers when a program the child left behind still holds the pipes" do
         started = Time.instant
-        result = runner.run(["-c", "sleep 8 & printf started"], chdir: Dir.tempdir)
-        result.timed_out?.should be_true
+        result = AmberCLI::MCP::CliRunner.new("/bin/sh").run(["-c", "sleep 8 & printf started"], chdir: Dir.tempdir)
+        result.success?.should be_true
+        result.timed_out?.should be_false
         result.stdout.should eq("started")
         (Time.instant - started).should be < 6.seconds
       end
