@@ -472,7 +472,7 @@ describe "amber-lsp binary" do
 
       initialize_frame = lsp_frame(AmberLSP::InitializeResponse.new(1_i64))
       shutdown_frame = lsp_frame(AmberLSP::ShutdownResponse.new(2_i64))
-      [([] of String), ["--stdio"]].each do |list_of_arguments|
+      [([] of String), ["--stdio"], ["--stdio", "--clientProcessId=1"]].each do |list_of_arguments|
         [false, true].each do |keep_stdin_open|
           status, output, error_output = run_binary(list_of_arguments, keep_stdin_open, messages.join)
           status.success?.should be_true

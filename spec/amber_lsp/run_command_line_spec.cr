@@ -38,9 +38,16 @@ describe AmberLSP::RunCommandLine do
     end
 
     context "at the boundary" do
-      it "runs the server with no arguments or only --stdio" do
-        run_command_line([] of String).should eq({0_u8, "server: request", ""})
-        run_command_line(["--stdio"]).should eq({0_u8, "server: request", ""})
+      it "runs the server with no arguments or the ones editors pass" do
+        [
+          [] of String,
+          ["--stdio"],
+          ["--clientProcessId=1"],
+          ["--stdio", "--clientProcessId=4194304"],
+          ["--clientProcessId=4194304", "--stdio"],
+        ].each do |list_of_arguments|
+          run_command_line(list_of_arguments).should eq({0_u8, "server: request", ""})
+        end
       end
 
       it "checks a single file" do
@@ -59,6 +66,13 @@ describe AmberLSP::RunCommandLine do
           status.should eq(2)
           output.should be_empty
           error_output.should eq("amber-lsp: unexpected argument '--bad' after '#{argument}'\n#{AmberLSP::USAGE}\n")
+        end
+      end
+
+      it "refuses a client process id that is not a number" do
+        ["--clientProcessId", "--clientProcessId=", "--clientProcessId=1x"].each do |argument|
+          run_command_line([argument]).should eq({2_u8, "", "amber-lsp: unknown option '#{argument}'\n#{AmberLSP::USAGE}\n"})
+          run_command_line(["--stdio", argument]).should eq({2_u8, "", "amber-lsp: unexpected argument '#{argument}' after '--stdio'\n#{AmberLSP::USAGE}\n"})
         end
       end
 

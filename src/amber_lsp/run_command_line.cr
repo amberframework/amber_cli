@@ -7,6 +7,10 @@ module AmberLSP
   class RunCommandLine
     private alias ServerRunner = Proc(IO, IO, Nil)
 
+    # LSP 3.17 asks an editor to add its process id to the server's arguments.
+    # The initialize request carries the same id, so this one is only accepted.
+    CLIENT_PROCESS_ID = /\A--clientProcessId=[0-9]+\z/
+
     # Binds the command streams and the runner for editor sessions.
     def initialize(
       @list_of_arguments : Array(String),
@@ -20,20 +24,15 @@ module AmberLSP
     # Runs the selected mode and returns its process exit status.
     def perform : UInt8
       command = @list_of_arguments.first?
+      return run_server if command.nil? || server_argument?(command)
+
       case command
-      when nil, "--stdio", "--help", "-h", "help", "--version"
+      when "--help", "-h", "help", "--version"
         if extra = @list_of_arguments[1]?
           return usage_error("unexpected argument '#{extra}' after '#{command}'")
         end
 
-        case command
-        when nil, "--stdio"
-          @server_runner.call(@input, @output)
-        when "--version"
-          @output << AmberLSP.version_line << '\n'
-        else
-          @output << USAGE << '\n'
-        end
+        @output << (command == "--version" ? AmberLSP.version_line : USAGE) << '\n'
         0_u8
       when "lookup"
         Lookup::RunLookupCommand.new(@list_of_arguments[1..], stdout: @output, stderr: @error_output).perform.to_u8
@@ -55,6 +54,19 @@ module AmberLSP
         kind = command.starts_with?('-') ? "option" : "command"
         usage_error("unknown #{kind} '#{command}'")
       end
+    end
+
+    private def server_argument?(argument : String) : Bool
+      argument == "--stdio" || argument.matches?(CLIENT_PROCESS_ID)
+    end
+
+    private def run_server : UInt8
+      if index = @list_of_arguments.index { |argument| !server_argument?(argument) }
+        return usage_error("unexpected argument '#{@list_of_arguments[index]}' after '#{@list_of_arguments[index - 1]}'")
+      end
+
+      @server_runner.call(@input, @output)
+      0_u8
     end
 
     private def usage_error(message : String) : UInt8
