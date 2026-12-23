@@ -40,6 +40,16 @@ describe AmberCLI::MCP::Protocol do
     end
   end
 
+  describe ".method?" do
+    it "follows the method table of each revision" do
+      AmberCLI::MCP::Protocol.method?("ping", "2025-11-25").should be_true
+      AmberCLI::MCP::Protocol.method?("ping", "2026-07-28").should be_false
+      AmberCLI::MCP::Protocol.method?("server/discover", "2026-07-28").should be_true
+      AmberCLI::MCP::Protocol.method?("server/discover", "2025-06-18").should be_false
+      AmberCLI::MCP::Protocol.method?("ping", "1900-01-01").should be_false
+    end
+  end
+
   describe ".supported?" do
     it "accepts the newest version" do
       AmberCLI::MCP::Protocol.supported?("2026-07-28").should be_true
@@ -60,81 +70,174 @@ describe AmberCLI::MCP::Protocol do
   end
 end
 
+private def refusal(body : String, headers : HTTP::Headers) : AmberCLI::MCP::JsonRpcError
+  expect_raises(AmberCLI::MCP::JsonRpcError) { AmberCLI::MCP::RequestEnvelope.parse(body, headers) }
+end
+
 describe AmberCLI::MCP::RequestEnvelope do
   describe ".parse" do
-    it "decodes modern metadata including client identity" do
-      body = {jsonrpc: "2.0", id: "abc", method: "ping", params: {_meta: modern_meta}}.to_json
-      envelope = AmberCLI::MCP::RequestEnvelope.parse(body, modern_headers("ping"))
+    it "reads a modern request" do
+      body = {jsonrpc: "2.0", id: "abc", method: "tools/list", params: {_meta: modern_meta}}.to_json
+      envelope = AmberCLI::MCP::RequestEnvelope.parse(body, modern_headers("tools/list"))
       envelope.id.should eq("abc")
-      meta = envelope.params.try(&.meta)
-      meta.should be_a(MCProtocol::RequestMetaObject)
-      if meta.is_a?(MCProtocol::RequestMetaObject)
-        meta.client_info.try(&.name).should eq("amber-spec")
+      envelope.modern?.should be_true
+    end
+
+    it "reads a request of each handshake revision by its header" do
+      ["2025-06-18", "2025-11-25"].each do |version|
+        envelope = AmberCLI::MCP::RequestEnvelope.parse(%({"jsonrpc":"2.0","id":1,"method":"ping"}), legacy_headers(version))
+        envelope.protocol_version.should eq(version)
+        envelope.modern?.should be_false
+      end
+    end
+
+    it "answers a handshake with the proposal, or with the newest handshake revision" do
+      {
+        "2025-11-25" => "2025-11-25",
+        "2025-06-18" => "2025-06-18",
+        "2025-03-26" => "2025-11-25",
+        "2026-07-28" => "2025-11-25",
+        "2099-01-01" => "2025-11-25",
+      }.each do |proposal, answer|
+        AmberCLI::MCP::RequestEnvelope.parse(handshake_body(proposal), legacy_headers(nil)).protocol_version.should eq(answer)
       end
     end
 
     context "at the boundary" do
-      it "accepts legacy progress metadata with no mirrors and a zero ID" do
+      it "accepts legacy progress metadata and a zero ID" do
         body = %({"jsonrpc":"2.0","id":0,"method":"ping","params":{"_meta":{"progressToken":0}}})
         envelope = AmberCLI::MCP::RequestEnvelope.parse(body, legacy_headers)
-        envelope.params.try(&.meta).should be_a(MCProtocol::LegacyRequestMetaObject)
+        envelope.id.should eq(0)
         envelope.notification?.should be_false
-        envelope.protocol_version.should eq("2025-11-25")
       end
 
-      it "accepts the oldest handshake and the largest integer ID" do
-        body = {jsonrpc: "2.0", id: Int64::MAX, method: "initialize", params: {protocolVersion: "2025-06-18"}}.to_json
-        envelope = AmberCLI::MCP::RequestEnvelope.parse(body, legacy_headers)
-        envelope.id.should eq(Int64::MAX)
-        envelope.protocol_version.should eq("2025-06-18")
+      it "accepts both ends of the integer IDs and an empty string" do
+        [Int64::MIN, Int64::MAX, ""].each do |id|
+          body = {jsonrpc: "2.0", id: id, method: "ping"}.to_json
+          AmberCLI::MCP::RequestEnvelope.parse(body, legacy_headers).id.should eq(id)
+        end
+      end
+
+      it "accepts a notification without metadata in every revision" do
+        body = %({"jsonrpc":"2.0","method":"notifications/cancelled"})
+        AmberCLI::MCP::RequestEnvelope.parse(body, legacy_headers).notification?.should be_true
+        AmberCLI::MCP::RequestEnvelope.parse(body, legacy_headers("2026-07-28")).notification?.should be_true
+      end
+
+      it "accepts a handshake whose version header repeats the proposal" do
+        AmberCLI::MCP::RequestEnvelope.parse(handshake_body("2025-06-18"), legacy_headers("2025-06-18")).protocol_version.should eq("2025-06-18")
       end
     end
 
     context "just past the boundary" do
-      it "distinguishes null, invalid IDs and missing methods from notifications" do
-        cases = {
-          %({"jsonrpc":"2.0","method":"ping","id":null})  => %("id" must not be null),
-          %({"jsonrpc":"2.0","method":"ping","id":false}) => "expected a JSON-RPC object with a string method and a string or integer id",
-          %({"jsonrpc":"2.0","id":3})                     => %(missing or non-string "method"),
-          %({"method":"ping"})                            => "jsonrpc must be 2.0",
-        }
-        cases.each do |body, detail|
-          error = expect_raises(AmberCLI::MCP::JsonRpcError) { AmberCLI::MCP::RequestEnvelope.parse(body, legacy_headers) }
+      it "tells invalid JSON from valid JSON that is no request" do
+        whole = %({"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"cursor":"abc"}})
+        (1...whole.size).each do |length|
+          refusal(whole[0, length], legacy_headers).code.should eq(-32700)
+        end
+        refusal("#{whole} x", legacy_headers).code.should eq(-32700)
+        refusal("\xff", legacy_headers).message.should eq("Parse error: the body is not valid UTF-8")
+        ["[]", "[#{whole}]", "null", "5", %("text"), %({"jsonrpc":"2.0","id":1,"method":5})].each do |body|
+          refusal(body, legacy_headers).message.should eq("Invalid Request: #{AmberCLI::MCP::RequestEnvelope::INVALID_SHAPE}")
+        end
+      end
+
+      it "refuses an ID that is null, of another type or past the integers" do
+        shape = "Invalid Request: #{AmberCLI::MCP::RequestEnvelope::INVALID_SHAPE}"
+        {
+          "null"                 => %(Invalid Request: "id" must not be null),
+          "false"                => shape,
+          "1.5"                  => shape,
+          "{}"                   => shape,
+          "9223372036854775808"  => shape,
+          "-9223372036854775809" => shape,
+        }.each do |id, message|
+          error = refusal(%({"jsonrpc":"2.0","method":"ping","id":#{id}}), legacy_headers)
           error.code.should eq(-32600)
-          error.message.should eq("Invalid Request: #{detail}")
+          error.message.should eq(message)
+        end
+      end
+
+      it "refuses a missing method, a missing jsonrpc and a request without an ID" do
+        {
+          %({"jsonrpc":"2.0","id":3})                 => %(Invalid Request: missing or non-string "method"),
+          %({"id":3,"method":"ping"})                 => "Invalid Request: jsonrpc must be 2.0",
+          %({"jsonrpc":"1.0","id":3,"method":"ping"}) => "Invalid Request: jsonrpc must be 2.0",
+          %({"jsonrpc":"2.0","method":"tools/call"})  => %(Invalid Request: tools/call is a request and needs an "id"),
+        }.each { |body, message| refusal(body, legacy_headers).message.should eq(message) }
+      end
+
+      it "refuses a handshake that is incomplete" do
+        {
+          %({"jsonrpc":"2.0","id":1,"method":"initialize"})                                                                      => "initialize requires a params object",
+          %({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{}}})          => "invalid params.clientInfo",
+          %({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{},"clientInfo":{"name":"a","version":"1"}}}) => "invalid params.protocolVersion",
+          %({"jsonrpc":"2.0","id":1,"method":"initialize","params":[]})                                                          => "invalid params.object",
+        }.each do |body, detail|
+          error = refusal(body, legacy_headers(nil))
+          error.code.should eq(-32602)
+          error.message.should eq("Invalid params: #{detail}")
+        end
+      end
+
+      it "refuses a handshake whose version header says something else" do
+        refusal(handshake_body("2025-06-18"), legacy_headers("2025-11-25")).code.should eq(-32020)
+        refusal(handshake_body("2025-06-18"), legacy_headers("1900-01-01")).code.should eq(-32022)
+      end
+
+      it "refuses every other message without a version header" do
+        [
+          %({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
+          %({"jsonrpc":"2.0","method":"notifications/initialized"}),
+          {jsonrpc: "2.0", id: 1, method: "tools/list", params: {_meta: modern_meta}}.to_json,
+        ].each do |body|
+          error = refusal(body, legacy_headers(nil))
+          error.code.should eq(-32020)
+          error.message.should eq("Header mismatch: missing required MCP-Protocol-Version header")
+        end
+      end
+
+      it "refuses a method its revision does not have" do
+        {
+          {"ping", modern_headers("ping")},
+          {"initialize", modern_headers("initialize")},
+          {"logging/setLevel", modern_headers("logging/setLevel")},
+          {"server/discover", legacy_headers},
+          {"tasks/get", legacy_headers("2025-06-18")},
+          {"no/such", legacy_headers},
+        }.each do |method, headers|
+          body = headers["MCP-Protocol-Version"] == "2026-07-28" ? {jsonrpc: "2.0", id: 1, method: method, params: {_meta: modern_meta}}.to_json : {jsonrpc: "2.0", id: 1, method: method}.to_json
+          error = refusal(body, headers)
+          error.code.should eq(-32601)
+          error.http_status.code.should eq(404)
+          error.message.should eq("Method not found: #{method}")
         end
       end
 
       it "refuses missing mirrors, invalid Base64 and mismatched values" do
         body = {jsonrpc: "2.0", id: 1, method: "tools/call", params: {name: "read_doc", _meta: modern_meta}}.to_json
-        {
-          "MCP-Protocol-Version" => "missing required MCP-Protocol-Version header",
-          "Mcp-Method"           => "missing required Mcp-Method header",
-          "Mcp-Name"             => "missing required Mcp-Name header",
-        }.each do |key, detail|
+        ["MCP-Protocol-Version", "Mcp-Method", "Mcp-Name"].each do |key|
           headers = modern_headers("tools/call", "read_doc")
           headers.delete(key)
-          error = expect_raises(AmberCLI::MCP::JsonRpcError) { AmberCLI::MCP::RequestEnvelope.parse(body, headers) }
+          error = refusal(body, headers)
           error.code.should eq(-32020)
-          error.message.should eq("Header mismatch: #{detail}")
+          error.message.should eq("Header mismatch: missing required #{key} header")
         end
         {"=?base64?*?=" => "header value is not valid Base64", "READ_DOC" => %(header value "READ_DOC" does not match body value "read_doc")}.each do |name, detail|
-          error = expect_raises(AmberCLI::MCP::JsonRpcError) { AmberCLI::MCP::RequestEnvelope.parse(body, modern_headers("tools/call", name)) }
-          error.message.should eq("Header mismatch: Mcp-Name #{detail}")
+          refusal(body, modern_headers("tools/call", name)).message.should eq("Header mismatch: Mcp-Name #{detail}")
         end
       end
 
       it "rejects missing, incomplete or malformed modern metadata" do
         cases = {
-          "{}"                                                                                                                  => "modern requests require a params._meta object",
+          %({})                                                                                                                 => "modern requests require a params._meta object",
           %({"_meta":{}})                                                                                                       => "params._meta.io.modelcontextprotocol/protocolVersion is required",
+          %({"_meta":[]})                                                                                                       => "invalid params._meta",
           %({"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}})                                                 => "invalid params._meta",
-          %({"_meta":{"io.modelcontextprotocol/clientCapabilities":{}}})                                                        => "invalid params._meta",
           %({"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":[]}}) => "invalid params._meta",
         }
         cases.each do |params, detail|
-          body = %({"jsonrpc":"2.0","id":1,"method":"ping","params":#{params}})
-          error = expect_raises(AmberCLI::MCP::JsonRpcError) { AmberCLI::MCP::RequestEnvelope.parse(body, modern_headers("ping")) }
+          error = refusal(%({"jsonrpc":"2.0","id":1,"method":"tools/list","params":#{params}}), modern_headers("tools/list"))
           error.code.should eq(-32602)
           error.message.should eq("Invalid params: #{detail}")
         end
@@ -143,32 +246,89 @@ describe AmberCLI::MCP::RequestEnvelope do
   end
 end
 
+private def dispatched(body : String, headers : HTTP::Headers = legacy_headers) : AmberCLI::MCP::Dispatcher::Outcome
+  AmberCLI::MCP::Dispatcher.new.dispatch(AmberCLI::MCP::RequestEnvelope.parse(body, headers))
+end
+
+private class RaisingTool < AmberCLI::MCP::BaseTool
+  def tool_name : String
+    "raising"
+  end
+
+  def title : String
+    "Raising"
+  end
+
+  def description : String
+    "Fails in a way nobody foresaw."
+  end
+
+  protected def perform(arguments : AmberCLI::MCP::ToolArguments) : AmberCLI::MCP::ToolOutcome
+    raise KeyError.new("no such key")
+  end
+end
+
 describe AmberCLI::MCP::Dispatcher do
   describe "#dispatch" do
     it "echoes a string ID and omits modern result fields on legacy calls" do
-      envelope = AmberCLI::MCP::RequestEnvelope.parse(%({"jsonrpc":"2.0","id":"x","method":"ping"}), legacy_headers)
-      response = AmberCLI::MCP::Dispatcher.new.dispatch(envelope)
+      response = dispatched(%({"jsonrpc":"2.0","id":"x","method":"ping"}))
       response.status.should eq(HTTP::Status::OK)
       response.body.should eq(%({"id":"x","result":{"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"amber-cli","version":"#{AmberCLI::VERSION}"}}},"jsonrpc":"2.0"}))
     end
 
+    it "lists the tools without a cursor" do
+      ["{}", %({"cursor":null})].each do |params|
+        response = dispatched(%({"jsonrpc":"2.0","id":1,"method":"tools/list","params":#{params}}))
+        JSON.parse(response.body.to_s)["result"]["tools"].as_a.size.should eq(8)
+      end
+    end
+
+    it "answers a tool that raised with a failed result" do
+      registry = AmberCLI::MCP::ToolRegistry.new
+      registry.register(RaisingTool.new)
+      envelope = AmberCLI::MCP::RequestEnvelope.parse(legacy_call_body("raising", {} of String => String), legacy_headers)
+      result = JSON.parse(AmberCLI::MCP::Dispatcher.new(registry).dispatch(envelope).body.to_s)["result"]
+      result["isError"].should eq(true)
+      result["content"][0]["text"].should eq("raising failed: no such key")
+    end
+
     context "at the boundary" do
-      it "acknowledges a missing ID as a notification" do
-        envelope = AmberCLI::MCP::RequestEnvelope.parse(%({"jsonrpc":"2.0","method":"ping"}), legacy_headers)
-        response = AmberCLI::MCP::Dispatcher.new.dispatch(envelope)
+      it "acknowledges a notification without a body" do
+        response = dispatched(%({"jsonrpc":"2.0","method":"notifications/initialized"}))
         response.status.should eq(HTTP::Status::ACCEPTED)
         response.body.should be_nil
       end
     end
 
     context "just past the boundary" do
-      it "distinguishes a missing tool name from a tool outside the registry" do
-        {"{}" => "Invalid params: tools/call requires params.name", %({"name":"absent"}) => "Method not found: tools/call: absent"}.each do |params, message|
-          body = %({"jsonrpc":"2.0","id":1,"method":"tools/call","params":#{params}})
-          envelope = AmberCLI::MCP::RequestEnvelope.parse(body, legacy_headers)
-          error = expect_raises(AmberCLI::MCP::JsonRpcError) { AmberCLI::MCP::Dispatcher.new.dispatch(envelope) }
-          error.message.should eq(message)
+      it "refuses a cursor it never handed out" do
+        one_page = "unknown cursor; tools/list answers in one page"
+        {"\"stale\"" => one_page, "\"\"" => one_page, "5" => "invalid params.cursor"}.each do |cursor, detail|
+          error = expect_raises(AmberCLI::MCP::JsonRpcError) { dispatched(%({"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"cursor":#{cursor}}})) }
+          error.code.should eq(-32602)
+          error.message.should eq("Invalid params: #{detail}")
         end
+      end
+
+      it "refuses a tools/call it cannot read or whose tool does not exist" do
+        {
+          "{}"                                    => "tools/call requires params.name",
+          %({"name":5})                           => "invalid params.name",
+          %({"name":"absent"})                    => %(unknown tool "absent"),
+          %({"name":"read_doc","arguments":null}) => "params.arguments must be an object",
+          %({"name":"read_doc","arguments":[]})   => "params.arguments must be an object",
+          %({"name":"read_doc","arguments":"id"}) => "params.arguments must be an object",
+        }.each do |params, detail|
+          error = expect_raises(AmberCLI::MCP::JsonRpcError) { dispatched(%({"jsonrpc":"2.0","id":1,"method":"tools/call","params":#{params}})) }
+          error.code.should eq(-32602)
+          error.http_status.code.should eq(400)
+          error.message.should eq("Invalid params: #{detail}")
+        end
+      end
+
+      it "reports a method of the revision that this server does not implement" do
+        error = expect_raises(AmberCLI::MCP::JsonRpcError) { dispatched(%({"jsonrpc":"2.0","id":1,"method":"resources/list"})) }
+        error.code.should eq(-32601)
       end
     end
   end

@@ -19,9 +19,9 @@ describe AmberCLI::MCP::JsonRpcError do
     end
 
     context "just past the boundary" do
-      it "emits an explicit null for an unreadable ID" do
+      it "leaves out an ID it could not read, as MCP's error response does" do
         error = AmberCLI::MCP::JsonRpcError.parse_error("EOF")
-        JSON.parse(error.to_response(nil))["id"].raw.should be_nil
+        error.to_response(nil).should eq(%({"jsonrpc":"2.0","error":{"code":-32700,"message":"Parse error: EOF"}}))
       end
     end
   end
@@ -46,7 +46,7 @@ describe AmberCLI::MCP::JsonRpcError do
       it "returns an error without a result when the ID is unavailable" do
         reply = JSON.parse(AmberCLI::MCP::JsonRpcError.parse_error("detail").to_response(nil))
         reply["result"]?.should be_nil
-        reply["id"].raw.should be_nil
+        reply["id"]?.should be_nil
         reply["error"]["code"].should eq(-32700)
       end
     end
@@ -72,7 +72,7 @@ describe AmberCLI::MCP::JsonRpcError do
       it "returns an error without a result when the ID is unavailable" do
         reply = JSON.parse(AmberCLI::MCP::JsonRpcError.invalid_request("detail").to_response(nil))
         reply["result"]?.should be_nil
-        reply["id"].raw.should be_nil
+        reply["id"]?.should be_nil
         reply["error"]["code"].should eq(-32600)
       end
     end
@@ -98,7 +98,7 @@ describe AmberCLI::MCP::JsonRpcError do
       it "returns an error without a result when the ID is unavailable" do
         reply = JSON.parse(AmberCLI::MCP::JsonRpcError.invalid_params("detail").to_response(nil))
         reply["result"]?.should be_nil
-        reply["id"].raw.should be_nil
+        reply["id"]?.should be_nil
         reply["error"]["code"].should eq(-32602)
       end
     end
@@ -124,7 +124,7 @@ describe AmberCLI::MCP::JsonRpcError do
       it "returns an error without a result when the ID is unavailable" do
         reply = JSON.parse(AmberCLI::MCP::JsonRpcError.header_mismatch("detail").to_response(nil))
         reply["result"]?.should be_nil
-        reply["id"].raw.should be_nil
+        reply["id"]?.should be_nil
         reply["error"]["code"].should eq(-32020)
       end
     end
@@ -143,6 +143,7 @@ describe AmberCLI::MCP::JsonRpcError do
         reply = JSON.parse(AmberCLI::MCP::JsonRpcError.method_not_found("").to_response(0_i64))
         reply["id"].should eq(0)
         reply["error"]["data"]["method"].should eq("")
+        reply["error"]["data"]["protocolVersion"]?.should be_nil
       end
     end
 
@@ -150,7 +151,7 @@ describe AmberCLI::MCP::JsonRpcError do
       it "returns an error without a result when the ID is unavailable" do
         reply = JSON.parse(AmberCLI::MCP::JsonRpcError.method_not_found("detail").to_response(nil))
         reply["result"]?.should be_nil
-        reply["id"].raw.should be_nil
+        reply["id"]?.should be_nil
         reply["error"]["code"].should eq(-32601)
       end
     end
@@ -176,7 +177,7 @@ describe AmberCLI::MCP::JsonRpcError do
       it "returns an error without a result when the ID is unavailable" do
         reply = JSON.parse(AmberCLI::MCP::JsonRpcError.unsupported_protocol_version("detail").to_response(nil))
         reply["result"]?.should be_nil
-        reply["id"].raw.should be_nil
+        reply["id"]?.should be_nil
         reply["error"]["code"].should eq(-32022)
       end
     end
@@ -202,7 +203,7 @@ describe AmberCLI::MCP::JsonRpcError do
       it "returns an error without a result when the ID is unavailable" do
         reply = JSON.parse(AmberCLI::MCP::JsonRpcError.internal_error("detail").to_response(nil))
         reply["result"]?.should be_nil
-        reply["id"].raw.should be_nil
+        reply["id"]?.should be_nil
         reply["error"]["code"].should eq(-32603)
       end
     end

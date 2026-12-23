@@ -1,6 +1,11 @@
 require "../spec_helper"
 
 private class RecordedMcpExit < Exception
+  getter? error : Bool
+
+  def initialize(message : String, @error : Bool) : Nil
+    super(message)
+  end
 end
 
 private class RecordingMcpCommand < AmberCLI::Commands::McpCommand
@@ -11,7 +16,13 @@ private class RecordingMcpCommand < AmberCLI::Commands::McpCommand
   end
 
   protected def exit!(message : String = "", error : Bool = false) : NoReturn
-    raise RecordedMcpExit.new(message)
+    raise RecordedMcpExit.new(message, error)
+  end
+end
+
+private class ListeningMcpCommand < AmberCLI::Commands::McpCommand
+  protected def exit!(message : String = "", error : Bool = false) : NoReturn
+    raise RecordedMcpExit.new(message, error)
   end
 end
 
@@ -48,6 +59,12 @@ describe AmberCLI::Commands::McpCommand do
       command.port.should eq(9999)
     end
 
+    it "collects every --allow-origin" do
+      parsed_command(["serve"]).list_of_allowed_origins.should be_empty
+      parsed_command(["--allow-origin=https://a.example", "--allow-origin", "http://b.example:81"])
+        .list_of_allowed_origins.should eq(["https://a.example", "http://b.example:81"])
+    end
+
     it "accepts --allow-remote" do
       parsed_command(["serve", "--allow-remote"]).allow_remote?.should be_true
     end
@@ -65,8 +82,18 @@ describe AmberCLI::Commands::McpCommand do
         ["0", "65536", "-1", "1.5", ""].each do |port|
           error = expect_raises(RecordedMcpExit) { parsed_command(["--port=#{port}"]) }
           error.message.should eq("Invalid port '#{port}'. Expected an integer between 1 and 65535.")
+          error.error?.should be_true
         end
-        expect_raises(RecordedMcpExit, "--port requires a value.") { parsed_command(["--port"]) }
+        ["--port", "--host", "--allow-origin"].each do |option|
+          error = expect_raises(RecordedMcpExit, "#{option} requires a value.") { parsed_command([option]) }
+          error.error?.should be_true
+        end
+      end
+
+      it "rejects an origin that is no web origin" do
+        error = expect_raises(RecordedMcpExit) { parsed_command(["--allow-origin=mcp.example.com"]) }
+        error.message.should eq(%(Invalid origin "mcp.example.com". Expected http://HOST[:PORT] or https://HOST[:PORT].))
+        error.error?.should be_true
       end
     end
   end
@@ -124,9 +151,27 @@ describe AmberCLI::Commands::McpCommand do
         command = RecordingMcpCommand.new("mcp")
         expect_raises(RecordedMcpExit, "Unknown mcp subcommand 'start'. Available: serve") { command.parse_and_execute(["start"]) }
         command.server.should be_nil
+        extra = RecordingMcpCommand.new("mcp")
+        error = expect_raises(RecordedMcpExit, "Unexpected argument 'extra'. Usage: amber mcp serve [options]") { extra.parse_and_execute(["serve", "extra"]) }
+        error.error?.should be_true
+        extra.server.should be_nil
         remote = RecordingMcpCommand.new("mcp")
         expect_raises(RecordedMcpExit, /Refusing to bind 10.0.0.5/) { remote.parse_and_execute(["serve", "--host=10.0.0.5"]) }
         remote.server.should be_nil
+      end
+    end
+  end
+
+  describe "#listen" do
+    it "explains an address it cannot have" do
+      taken = TCPServer.new("127.0.0.1", 0)
+      begin
+        command = ListeningMcpCommand.new("mcp")
+        error = expect_raises(RecordedMcpExit) { command.parse_and_execute(["serve", "--port=#{taken.local_address.port}"]) }
+        error.message.to_s.should start_with("Could not listen on 127.0.0.1:#{taken.local_address.port}: ")
+        error.error?.should be_true
+      ensure
+        taken.close
       end
     end
   end

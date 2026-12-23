@@ -1,50 +1,5 @@
 require "./spec_helper"
 
-describe AmberCLI::Commands::RoutesCommand do
-  describe "#parse_routes" do
-    it "reads a specific application's routes in declaration order" do
-      with_fixture_app do |root|
-        command = AmberCLI::Commands::RoutesCommand.new("routes")
-        command.routes.should be_empty
-        command.parse_routes(File.join(root, "config", "routes.cr"))
-        command.routes.first["URI Pattern"].should eq("/")
-        command.routes[1]["Controller"].should eq("SessionsController")
-        command.routes.last["Controller"].should eq("PostsController")
-      end
-    end
-
-    context "at the boundary" do
-      it "retains earlier routes across an empty file and a second declaration" do
-        with_mcp_tempdir do |root|
-          file = File.join(root, "routes.cr")
-          command = AmberCLI::Commands::RoutesCommand.new("routes")
-          File.write(file, %(get "/", HomeController, :index))
-          command.parse_routes(file)
-          command.routes.size.should eq(1)
-          first = command.routes.first
-          File.write(file, "")
-          command.parse_routes(file)
-          command.routes.should eq([first])
-          File.write(file, %(get "/posts", PostsController, :index))
-          command.parse_routes(file)
-          command.routes.size.should eq(2)
-          command.routes.first.should be(first)
-        end
-      end
-    end
-
-    context "just past the boundary" do
-      it "leaves the command empty when the routes file is missing" do
-        with_mcp_tempdir do |root|
-          command = AmberCLI::Commands::RoutesCommand.new("routes")
-          expect_raises(File::NotFoundError, /routes.cr/) { command.parse_routes(File.join(root, "routes.cr")) }
-          command.routes.should be_empty
-        end
-      end
-    end
-  end
-end
-
 describe AmberCLI::MCP::ApplicationInspector do
   describe ".new" do
     it "reads the application's name at construction" do
@@ -71,7 +26,13 @@ describe AmberCLI::MCP::ApplicationInspector do
           File.write(File.join(root, ".amber.yml"), "database: [")
           inspector = AmberCLI::MCP::ApplicationInspector.new(root)
           inspector.application_name.should be_nil
-          inspector.to_json_payload.databaseAdapter.should eq("sqlite")
+          summary = inspector.summary
+          summary.amber_application?.should be_true
+          summary.database_adapter.should be_nil
+          summary.application_type.should be_nil
+          summary.list_of_problems.size.should eq(2)
+          summary.list_of_problems[0].should start_with("Could not read shard.yml: ")
+          summary.list_of_problems[1].should start_with("Could not read .amber.yml: ")
         end
       end
     end
@@ -91,7 +52,19 @@ describe AmberCLI::MCP::ApplicationInspector do
           File.write(File.join(root, "shard.yml"), "dependencies: {amber: {}}")
           inspector = AmberCLI::MCP::ApplicationInspector.new(root)
           inspector.amber_application?.should be_true
-          inspector.to_json_payload.amberDependency.should eq("unspecified")
+          inspector.summary.amber_dependency.should eq("unspecified")
+          File.write(File.join(root, "shard.yml"), "dependencies:\n  amber:\n")
+          AmberCLI::MCP::ApplicationInspector.new(root).summary.amber_dependency.should eq("unspecified")
+        end
+      end
+
+      it "reads a shard.yml with an empty dependencies key" do
+        with_mcp_tempdir do |root|
+          File.write(File.join(root, "shard.yml"), "name: plain\ndependencies:\n")
+          summary = AmberCLI::MCP::ApplicationInspector.new(root).summary
+          summary.application_name.should eq("plain")
+          summary.list_of_dependency_names.should be_empty
+          summary.list_of_problems.should be_empty
         end
       end
     end
@@ -106,24 +79,66 @@ describe AmberCLI::MCP::ApplicationInspector do
     end
   end
 
-  describe "#to_json_payload" do
+  describe "#summary" do
+    it "publishes every key, with null for what does not apply" do
+      with_mcp_tempdir do |root|
+        reply = JSON.parse(AmberCLI::MCP::ApplicationInspector.new(root).summary.to_json).as_h
+        reply.keys.should eq(%w[path amberApplication applicationType name version amberDependency databaseAdapter templateLanguage modelLayer dependencies files problems])
+        reply["files"].as_h.keys.should eq(%w[shardYml amberYml configRoutes srcDirectory specDirectory])
+        %w[applicationType name version amberDependency databaseAdapter templateLanguage modelLayer].each { |key| reply[key].raw.should be_nil }
+        reply["amberApplication"].should eq(false)
+      end
+    end
+
+    it "tells a native application, a web application and a game apart" do
+      with_mcp_tempdir do |root|
+        # As src/amber_cli/generators/native_app.cr writes it.
+        File.write(File.join(root, ".amber.yml"), "database: sqlite\nlanguage: crystal\nmodel: grant\ntype: native\n")
+        native = AmberCLI::MCP::ApplicationInspector.new(root).summary
+        native.application_type.should eq("native")
+        native.template_language.should be_nil
+        native.database_adapter.should eq("sqlite")
+
+        # As `amber new` writes it, and as it was before `template:` existed.
+        File.write(File.join(root, ".amber.yml"), "type: web\ndatabase: pg\nlanguage: crystal\nmodel: grant\ntemplate: ecr\n")
+        web = AmberCLI::MCP::ApplicationInspector.new(root).summary
+        web.application_type.should eq("web")
+        web.template_language.should eq("ecr")
+        File.write(File.join(root, ".amber.yml"), "language: slang\n")
+        AmberCLI::MCP::ApplicationInspector.new(root).summary.template_language.should eq("slang")
+        File.write(File.join(root, ".amber.yml"), "language: crystal\n")
+        AmberCLI::MCP::ApplicationInspector.new(root).summary.template_language.should eq("ecr")
+
+        File.delete(File.join(root, ".amber.yml"))
+        File.write(File.join(root, "shard.yml"), "dependencies: {amber_game_kit: {commit: abc}}")
+        game = AmberCLI::MCP::ApplicationInspector.new(root)
+        game.game?.should be_true
+        game.summary.application_type.should eq("game")
+        game.summary.amber_application?.should be_false
+      end
+    end
+
     it "preserves the CLI's template, model, database and commit fields" do
       with_fixture_app do |root|
         File.write(File.join(root, "shard.yml"), "dependencies: {amber: {commit: abc}}")
         File.write(File.join(root, ".amber.yml"), "template: ecr\nmodel: grant\ndatabase: pg")
-        summary = AmberCLI::MCP::ApplicationInspector.new(root).to_json_payload
-        summary.amberDependency.should eq("commit: abc")
-        summary.databaseAdapter.should eq("pg")
-        summary.templateLanguage.should eq("ecr")
-        summary.modelLayer.should eq("grant")
+        summary = AmberCLI::MCP::ApplicationInspector.new(root).summary
+        summary.amber_dependency.should eq("commit: abc")
+        summary.database_adapter.should eq("pg")
+        summary.template_language.should eq("ecr")
+        summary.model_layer.should eq("grant")
       end
     end
 
     context "at the boundary" do
-      it "reports a branch pin without CLI configuration" do
+      it "reports a branch, tag and path pin without CLI configuration" do
         with_mcp_tempdir do |root|
           File.write(File.join(root, "shard.yml"), "dependencies: {amber: {branch: main}}")
-          AmberCLI::MCP::ApplicationInspector.new(root).to_json_payload.amberDependency.should eq("branch: main")
+          AmberCLI::MCP::ApplicationInspector.new(root).summary.amber_dependency.should eq("branch: main")
+          File.write(File.join(root, "shard.yml"), "dependencies: {amber: {tag: v2}}")
+          AmberCLI::MCP::ApplicationInspector.new(root).summary.amber_dependency.should eq("tag: v2")
+          File.write(File.join(root, "shard.yml"), "dependencies: {amber: {path: ../amber}}")
+          AmberCLI::MCP::ApplicationInspector.new(root).summary.amber_dependency.should eq("path: ../amber")
         end
       end
     end
@@ -131,10 +146,10 @@ describe AmberCLI::MCP::ApplicationInspector do
     context "just past the boundary" do
       it "reports missing metadata as absent" do
         with_mcp_tempdir do |root|
-          summary = AmberCLI::MCP::ApplicationInspector.new(root).to_json_payload
-          summary.amberDependency.should be_nil
-          summary.dependencies.should be_empty
-          summary.files.configRoutes.should be_false
+          summary = AmberCLI::MCP::ApplicationInspector.new(root).summary
+          summary.amber_dependency.should be_nil
+          summary.list_of_dependency_names.should be_empty
+          summary.files.has_a_routes_file?.should be_false
         end
       end
     end

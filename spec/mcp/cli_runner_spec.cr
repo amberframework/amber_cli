@@ -1,5 +1,45 @@
 require "./spec_helper"
 
+# On Windows a child has no process group, so there the runner ends the child
+# alone; the specs below it are the ones every platform shares.
+describe AmberCLI::MCP::CliRunner do
+  {% if flag?(:win32) %}
+    it "reads both streams and the exit status of a child" do
+      result = AmberCLI::MCP::CliRunner.new("cmd.exe").run(["/c", "echo out& echo err>&2& exit 3"], chdir: Dir.tempdir)
+      result.stdout.strip.should eq("out")
+      result.stderr.strip.should eq("err")
+      result.exit_code.should eq(3)
+    end
+
+    it "ends a late child itself" do
+      started = Time.instant
+      runner = AmberCLI::MCP::CliRunner.new("ping.exe", timeout: 1.second)
+      result = runner.run(["-n", "30", "127.0.0.1"], chdir: Dir.tempdir)
+      result.timed_out?.should be_true
+      result.exit_code.should eq(-1)
+      (Time.instant - started).should be < 10.seconds
+    end
+
+    it "ends a running child on close" do
+      runner = AmberCLI::MCP::CliRunner.new("ping.exe")
+      results = Channel(AmberCLI::MCP::CliRunner::Outcome).new(1)
+      spawn { results.send(runner.run(["-n", "30", "127.0.0.1"], chdir: Dir.tempdir)) }
+      sleep 1.second
+      runner.close
+      results.receive.success?.should be_false
+    end
+  {% end %}
+
+  it "distinguishes a missing child from a timeout" do
+    result = AmberCLI::MCP::CliRunner.new("/nonexistent/amber").run(["new"], chdir: Dir.tempdir)
+    result.timed_out?.should be_false
+    result.success?.should be_false
+    result.stderr.should start_with("Could not run /nonexistent/amber: ")
+  end
+end
+
+{% skip_file unless flag?(:unix) %}
+
 # Stands in for `amber new`: leads its own group as the real CLI does, starts a
 # program that inherits its pipes, prints that program's pid and waits for it.
 private GROUP_LEADER = <<-RUBY
@@ -10,13 +50,50 @@ private GROUP_LEADER = <<-RUBY
   Process.wait(pid)
   RUBY
 
+# As GROUP_LEADER, but ends at once and leaves its program running, in its own
+# group or, with "detached" as the argument, in another one.
+private LEAVING_LEADER = <<-RUBY
+  Process.setpgrp if ENV.delete("AMBER_MCP_LEAD_GROUP")
+  pid = Process.spawn("sleep", "30", pgroup: ARGV.first == "detached" ? true : nil)
+  $stdout.puts(pid)
+  $stdout.flush
+  exit!(Integer(ENV.fetch("LEAVING_STATUS", "0")))
+  RUBY
+
 private def wait_until_gone(pid : Int64) : Bool
-  deadline = Time.instant + 2.seconds
-  while Process.exists?(pid)
-    return false if Time.instant >= deadline
-    sleep 10.milliseconds
+  eventually(2.seconds) { !Process.exists?(pid) }
+end
+
+# Cannot learn how its child ended, as when the operating system refuses the wait.
+private class BlindCliRunner < AmberCLI::MCP::CliRunner
+  protected def wait_for(process : Process) : Process::Status
+    process.wait
+    raise RuntimeError.new("no status")
   end
-  true
+end
+
+# Loses its child's output after the first read.
+private class DeafCliRunner < AmberCLI::MCP::CliRunner
+  private class LosingStream < IO
+    @reads : UInt8 = 0_u8
+
+    def initialize(@source : IO) : Nil
+    end
+
+    def read(slice : Bytes) : Int32
+      raise IO::Error.new("device gone") if @reads == 1
+      @reads += 1
+      @source.read(slice)
+    end
+
+    def write(slice : Bytes) : Nil
+      raise IO::Error.new("read only")
+    end
+  end
+
+  protected def capture(stream : IO) : AmberCLI::MCP::StreamCapture
+    super(LosingStream.new(stream))
+  end
 end
 
 describe AmberCLI::MCP::CliRunner do
@@ -30,16 +107,21 @@ describe AmberCLI::MCP::CliRunner do
         result.combined_output.should eq("out\nerr")
         result.exit_code.should eq(3)
         result.timed_out?.should be_false
+        result.output_complete?.should be_true
+
+        where = runner.run(["-c", "pwd -P; exec 1>&-; cat"], chdir: dir)
+        where.stdout.chomp.should eq(File.realpath(dir))
       end
     end
 
     context "at the boundary" do
-      it "keeps all output of a child that fills both pipes and exits at once" do
+      it "keeps all output of a child that fills both pipes to the limit and exits at once" do
         script = "$stdout.write('o' * 1_000_000); $stderr.write('e' * 1_000_000)"
-        result = AmberCLI::MCP::CliRunner.new("ruby").run(["-e", script], chdir: Dir.tempdir)
+        result = AmberCLI::MCP::CliRunner.new("ruby", retention_limit: 1_000_000_u32).run(["-e", script], chdir: Dir.tempdir)
         result.stdout.bytesize.should eq(1_000_000)
         result.stderr.bytesize.should eq(1_000_000)
         result.success?.should be_true
+        result.output_complete?.should be_true
       end
 
       it "counts exit zero with no output as success" do
@@ -61,13 +143,53 @@ describe AmberCLI::MCP::CliRunner do
         (Time.instant - started).should be < 10.seconds
       end
 
-      it "answers when a program the child left behind still holds the pipes" do
-        started = Time.instant
-        result = AmberCLI::MCP::CliRunner.new("/bin/sh").run(["-c", "sleep 8 & printf started"], chdir: Dir.tempdir)
+      it "says how much output it left out, and keeps the end" do
+        script = "$stdout.write('x' + 'o' * 65_535 + 'z')"
+        result = AmberCLI::MCP::CliRunner.new("ruby").run(["-e", script], chdir: Dir.tempdir)
         result.success?.should be_true
-        result.timed_out?.should be_false
-        result.stdout.should eq("started")
-        (Time.instant - started).should be < 6.seconds
+        result.stdout.should eq("#{"o" * 65_535}z")
+        result.output_complete?.should be_false
+        result.combined_output.should end_with("z\n[the first 1 bytes of stdout are left out]")
+      end
+
+      it "ends what a finished command left in its group, after success and after failure" do
+        {"0" => 0, "3" => 3}.each do |status, exit_code|
+          script = "ENV['LEAVING_STATUS'] = '#{status}'\n#{LEAVING_LEADER}"
+          started = Time.instant
+          result = AmberCLI::MCP::CliRunner.new("ruby").run(["-e", script], chdir: Dir.tempdir)
+          result.exit_code.should eq(exit_code)
+          result.output_complete?.should be_true
+          wait_until_gone(result.stdout.to_i64).should be_true
+          (Time.instant - started).should be < 10.seconds
+        end
+      end
+
+      it "answers, and says so, when a program outside the group keeps the output open" do
+        result = AmberCLI::MCP::CliRunner.new("ruby").run(["-e", LEAVING_LEADER, "detached"], chdir: Dir.tempdir)
+        program = result.stdout.to_i64
+        begin
+          result.success?.should be_true
+          result.output_complete?.should be_false
+          result.combined_output.should contain("[stdout may be incomplete: a program that left the command's process group still held it open]")
+          Process.exists?(program).should be_true
+        ensure
+          Process.signal(Signal::KILL, program)
+        end
+      end
+
+      it "answers when it cannot learn how the command ended" do
+        result = BlindCliRunner.new("/bin/sh").run(["-c", "printf said"], chdir: Dir.tempdir)
+        result.success?.should be_false
+        result.exit_code.should eq(-1)
+        result.combined_output.should eq("said\n[could not learn how the command ended: no status]")
+      end
+
+      it "marks the output of a successful command whose stream failed" do
+        result = DeafCliRunner.new("/bin/sh").run(["-c", "printf said"], chdir: Dir.tempdir)
+        result.success?.should be_true
+        result.stdout.should eq("said")
+        result.output_complete?.should be_false
+        result.combined_output.should eq("said\n[stdout may be incomplete: device gone]")
       end
 
       it "reports a child ended by a signal as 128 plus the signal" do
@@ -87,17 +209,22 @@ describe AmberCLI::MCP::CliRunner do
         result.exit_code.should eq(-1)
         runner.run(["-c", "exit 0"], chdir: Dir.tempdir).success?.should be_true
       end
-
-      it "distinguishes a missing child from a timeout" do
-        result = AmberCLI::MCP::CliRunner.new("/nonexistent/amber").run(["new"], chdir: Dir.tempdir)
-        result.timed_out?.should be_false
-        result.success?.should be_false
-        result.stderr.should start_with("Could not run /nonexistent/amber: ")
-      end
     end
   end
 
   describe "#close" do
+    it "starts nothing afterward, and is harmless when called again" do
+      with_mcp_tempdir do |dir|
+        runner = AmberCLI::MCP::CliRunner.new("/bin/sh")
+        runner.run(["-c", "printf done"], chdir: dir).stdout.should eq("done")
+        2.times { runner.close }
+        refused = runner.run(["-c", "touch started"], chdir: dir)
+        refused.exit_code.should eq(-1)
+        refused.stderr.should eq("Could not run /bin/sh: the server is shutting down")
+        Dir.empty?(dir).should be_true
+      end
+    end
+
     it "ends a running child and what it started" do
       runner = AmberCLI::MCP::CliRunner.new("ruby")
       results = Channel(AmberCLI::MCP::CliRunner::Outcome).new(1)
@@ -115,26 +242,6 @@ describe AmberCLI::MCP::CliRunner do
         result.exit_code.should eq(137)
         result.timed_out?.should be_false
         wait_until_gone(result.stdout.to_i64).should be_true
-      end
-    end
-
-    context "at the boundary" do
-      it "does nothing when no child runs" do
-        runner = AmberCLI::MCP::CliRunner.new("/bin/sh")
-        runner.close
-        runner.run(["-c", "exit 0"], chdir: Dir.tempdir).success?.should be_true
-      end
-    end
-
-    context "just past the boundary" do
-      it "leaves a finished child's result alone and still reports later failures" do
-        runner = AmberCLI::MCP::CliRunner.new("/bin/sh")
-        finished = runner.run(["-c", "printf done"], chdir: Dir.tempdir)
-        runner.close
-        finished.stdout.should eq("done")
-        failed = runner.run(["-c", "exit 3"], chdir: Dir.tempdir)
-        failed.success?.should be_false
-        failed.exit_code.should eq(3)
       end
     end
   end

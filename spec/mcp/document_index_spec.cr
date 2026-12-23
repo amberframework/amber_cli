@@ -62,20 +62,20 @@ describe AmberCLI::MCP::DocumentIndex do
     end
 
     context "at the boundary" do
-      it "returns exactly the first match and supports the largest limit and line number" do
-        all = AmberCLI::MCP::DocumentIndex.search("amber", UInt32::MAX)
-        AmberCLI::MCP::DocumentIndex.search("amber", 1_u32).should eq(all.first(1))
+      it "returns exactly the first match and carries the largest limit and line number" do
+        all = AmberCLI::MCP::DocumentIndex.search("amber", UInt8::MAX)
+        all.size.should eq(255)
+        AmberCLI::MCP::DocumentIndex.search("amber", 1_u8).should eq(all.first(1))
         line = AmberCLI::MCP::DocumentIndex::Match.new("doc", UInt32::MAX, "", "")
         line.line_number.should eq(UInt32::MAX)
-        AmberCLI::MCP::ToolArguments.from_json(%({"limit":4294967295})).limit.should eq(UInt32::MAX)
+        AmberCLI::MCP::DocumentIndex::MAXIMUM_MATCH_LIMIT.should be_a(UInt8)
       end
     end
 
     context "just past the boundary" do
       it "returns no matches for zero or blank input and rejects overflow" do
-        AmberCLI::MCP::DocumentIndex.search("amber", 0_u32).should be_empty
+        AmberCLI::MCP::DocumentIndex.search("amber", 0_u8).should be_empty
         AmberCLI::MCP::DocumentIndex.search(" ").should be_empty
-        expect_raises(JSON::ParseException) { AmberCLI::MCP::ToolArguments.from_json(%({"limit":4294967296})) }
         expect_raises(JSON::ParseException) do
           AmberCLI::MCP::DocumentIndex::Match.from_json(%({"document":"doc","lineNumber":4294967296,"line":"","context":""}))
         end
