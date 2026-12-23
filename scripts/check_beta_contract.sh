@@ -3,15 +3,15 @@ set -euo pipefail
 
 shard_version="$(awk '/^version:/ { print $2; exit }' shard.yml)"
 cli_version="$(sed -n 's/.*VERSION = "\([^"]*\)".*/\1/p' src/amber_cli.cr | head -1)"
-test "$shard_version" = "2.0.28"
+test "$shard_version" = "2.0.30"
 test "$cli_version" = "$shard_version"
 
 grep -F 'github: amberframework/amber' src/amber_cli/commands/new_command.cr
 grep -Fx 'crystal: ">= 1.22.0, < 2.0"' src/amber_cli/templates/app/shard.yml.ecr
 grep -F 'commit: #{AmberRelease::COMMIT} # v#{AmberRelease::VERSION}' src/amber_cli/commands/new_command.cr
-grep -F 'COMMIT  = "b37647a91a07579e1511824c72e21ab250b0aded"' src/amber_cli/amber_release.cr
-grep -F 'TREE    = "e1a48a0464eb74f767c5a117be82409ceaa243ef"' src/amber_cli/amber_release.cr
-grep -F 'CHECKSUM = "sha256-v2:2e68a54f6ea1c5f19c04f82d2cf22ba333ac4a92435cc73cfbf3d9a6930fd3b7"' src/amber_cli/amber_release.cr
+grep -F 'COMMIT  = "f8f542f406798c284e12acdf111b27d18887844a"' src/amber_cli/amber_release.cr
+grep -F 'TREE    = "ff7426cf73dc62d4cdcfd9b5b685b7a12c4c540b"' src/amber_cli/amber_release.cr
+grep -F 'CHECKSUM = "sha256-v2:5b5e3a25033e103788ab0fdb2f27704d4221248e705c904597b8d2cd1936c27e"' src/amber_cli/amber_release.cr
 grep -F 'template: ecr' src/amber_cli/commands/new_command.cr
 grep -F 'model: grant' src/amber_cli/commands/new_command.cr
 grep -F 'database: #{database}' src/amber_cli/commands/new_command.cr
@@ -19,11 +19,11 @@ grep -F 'github: crimson-knight/grant' src/amber_cli/commands/new_command.cr
 grep -F 'github: amberframework/asset_pipeline' src/amber_cli/commands/new_command.cr
 grep -F 'commit: #{GrantRelease::COMMIT} # v#{GrantRelease::VERSION}' src/amber_cli/commands/new_command.cr
 grep -F 'commit: #{AssetPipelineRelease::COMMIT} # v#{AssetPipelineRelease::VERSION}' src/amber_cli/commands/new_command.cr
-grep -F 'COMMIT   = "e21c0f83aceda9734ce3b99479f42d94ca881454"' src/amber_cli/pinned_releases.cr
-grep -F 'CHECKSUM = "sha256-v2:d23e6fb1514ab3637ca0230b2cf652b2388fddc91b179e8620c6e74b2760637d"' src/amber_cli/pinned_releases.cr
+grep -F 'COMMIT   = "db6cea351c9b2a7df5821911f035f8bbea3f7ffa"' src/amber_cli/pinned_releases.cr
+grep -F 'CHECKSUM = "sha256-v2:1519e2d2032eeb665ae65b8b1dcedf964d8f7fa3f4ce9415dc369981df06b328"' src/amber_cli/pinned_releases.cr
 grep -F 'COMMIT   = "40e1f534c3dbc9eb98d4afc86b6e839d5513b8ea"' src/amber_cli/pinned_releases.cr
 grep -F 'CHECKSUM = "sha256-v2:981f05dec2fc76ac4c7b7d5270c34d13d2cfbe13d19319c2ed7dbadc5913f16f"' src/amber_cli/pinned_releases.cr
-grep -F 'commit: e21c0f83aceda9734ce3b99479f42d94ca881454 # v0.32.1' src/amber_cli/templates/app/shard.yml.ecr
+grep -F 'commit: db6cea351c9b2a7df5821911f035f8bbea3f7ffa # v0.32.2' src/amber_cli/templates/app/shard.yml.ecr
 grep -F 'github: amberframework/asset_pipeline' src/amber_cli/templates/app/shard.yml.ecr
 grep -F 'commit: 40e1f534c3dbc9eb98d4afc86b6e839d5513b8ea # v0.44.2' src/amber_cli/templates/app/shard.yml.ecr
 grep -F 'github: amberframework/amber' src/amber_cli/generators/native_app.cr
@@ -73,7 +73,7 @@ if grep -R -F 'AMBER_CANDIDATE_FRAMEWORK' .github/workflows; then
 fi
 grep -F '[string]$FrameworkRepository = "amberframework/amber"' scripts/smoke_generated_web.ps1
 grep -F '"    github: $FrameworkRepository"' scripts/smoke_generated_web.ps1
-test -s src/amber_cli/templates/app/config/database.cr.ecr
+grep -Fx 'require "grant/adapter/sqlite/grant_engine"' src/amber_cli/templates/app/config/database.cr.ecr
 test -s src/amber_cli/templates/app/config/assets.cr.ecr
 grep -F 'Your new idea' src/amber_cli/commands/new_command.cr
 grep -F -- '--amber-accent: #e96918' src/amber_cli/commands/new_command.cr
@@ -91,25 +91,24 @@ grep -F 'favicon_tag("images/favicon.svg")' src/amber_cli/templates/app/src/view
 grep -F 'image_tag("images/amber-crystal.svg"' src/amber_cli/templates/app/src/views/home/index.ecr.ecr
 grep -F '/public/assets/' src/amber_cli/templates/app/.gitignore.ecr
 # Homebrew 7 loads formulae from non-official taps only after they are trusted,
-# and the install uses reviewed tap commits, so each install guide taps both
-# taps, trusts the three formulae, fetches and pins both taps, then installs, in
-# that order, with the pin and install steps chained by && so a failed fetch or
-# checkout stops the install.
+# so each install guide taps both taps, trusts the three formulae, then installs,
+# in that order. The formulae pin each release and its checksums.
 # require_ordered_lines comes from scripts/ordered_lines.sh; run its boundary
 # cases first so a broken matcher cannot pass the docs.
 "$(dirname "$0")/ordered_lines_test.sh"
 . "$(dirname "$0")/ordered_lines.sh"
-for doc in README.md docs/guides/ai-assistants.md; do
+for doc in README.md docs/ONBOARDING.md docs/guides/ai-assistants.md; do
   require_ordered_lines "$doc" \
     'brew tap crimson-knight/agent-crystal' \
     'brew tap amberframework/amber_cli' \
     'brew trust --formula crimson-knight/agent-crystal/agent-crystal amberframework/amber_cli/minecart amberframework/amber_cli/amber_cli' \
-    'git -C "$(brew --repo crimson-knight/agent-crystal)" fetch origin &&' \
-    'git -C "$(brew --repo crimson-knight/agent-crystal)" checkout --detach bdd8c299845d12081905f70615ce25641568e656 &&' \
-    'git -C "$(brew --repo amberframework/amber_cli)" fetch origin &&' \
-    'git -C "$(brew --repo amberframework/amber_cli)" checkout --detach 4ce433bb47c855afa7a660e4e5f48b9ff5b4bc4e &&' \
-    'HOMEBREW_NO_AUTO_UPDATE=1 brew install amberframework/amber_cli/amber_cli'
+    'brew install amberframework/amber_cli/amber_cli'
 done
+
+"$(dirname "$0")/installed_versions_test.sh"
+# fixed_tap_revisions.rb keeps fixed tap commits out of the guides.
+ruby "$(dirname "$0")/fixed_tap_revisions_test.rb"
+ruby "$(dirname "$0")/fixed_tap_revisions.rb" README.md docs/ONBOARDING.md docs/guides/*.md
 
 files=(
   README.md

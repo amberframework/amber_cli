@@ -17,8 +17,8 @@
   <a href="https://amberframework.github.io/amber_cli/"><img src="https://img.shields.io/badge/docs-available-brightgreen.svg" alt="Documentation"></a>
 </p>
 
-Amber CLI is the standalone command-line companion for Amber V2. CLI `2.0.28`
-creates the supported Amber `2.0.0-beta.23` ECR web application and includes
+Amber CLI is the standalone command-line companion for Amber V2. CLI `2.0.30`
+creates the supported Amber `2.0.0-beta.24` ECR web application and includes
 development, generator, database, and LSP tooling. New web and native apps
 require Crystal 1.22 or later in the 1.x series. Its agent tooling also
 works in plain Crystal apps and shards; see
@@ -31,6 +31,9 @@ checksums differ from those written on macOS and Linux. See
 [Generator support](docs/GENERATOR_SUPPORT.md) before relying
 on authentication, API-resource, or native output.
 
+**Upgrading an existing SQLite app?** If Grant's own engine wrote the file,
+[check your databases before restarting](docs/releases/2.0.29.md).
+
 **New to Amber V2? Start with the [onboarding guide](docs/ONBOARDING.md).** It goes from a bare machine to an app with verified dependencies and the rules active.
 
 ## Install
@@ -41,43 +44,48 @@ Minecart, and the native libraries used by the default web app.
 ### Homebrew on macOS or Linux
 
 Tap the compiler and Amber taps, trust the three formulae the install loads,
-pin both taps to their reviewed commits, then install:
+then install the released packages:
 
 ```bash
 brew tap crimson-knight/agent-crystal
 brew tap amberframework/amber_cli
 brew trust --formula crimson-knight/agent-crystal/agent-crystal amberframework/amber_cli/minecart amberframework/amber_cli/amber_cli
-git -C "$(brew --repo crimson-knight/agent-crystal)" fetch origin &&
-  git -C "$(brew --repo crimson-knight/agent-crystal)" checkout --detach bdd8c299845d12081905f70615ce25641568e656 &&
-  git -C "$(brew --repo amberframework/amber_cli)" fetch origin &&
-  git -C "$(brew --repo amberframework/amber_cli)" checkout --detach 4ce433bb47c855afa7a660e4e5f48b9ff5b4bc4e &&
-  HOMEBREW_NO_AUTO_UPDATE=1 brew install amberframework/amber_cli/amber_cli
+brew install amberframework/amber_cli/amber_cli
 amber --version
 minecart --version
 ```
 
 The trust line lets Homebrew load the compiler and Minecart formulae that
-`amber_cli` depends on. The two checkouts pin each tap to the reviewed formula
-commit that the [onboarding guide](docs/ONBOARDING.md) also uses, and
-`HOMEBREW_NO_AUTO_UPDATE=1` keeps Homebrew from moving them before the install.
-The `&&` chain stops before the install if a fetch or checkout fails. The
-reviewed tap commit can trail the newest CLI release; the onboarding guide
-lists the versions it installs.
+`amber_cli` depends on. Each formula names one exact release and the SHA-256 of
+its source archive and of each prebuilt package, and Homebrew stops when a
+download doesn't match.
 
-The single install command brings `amber`, `amber-lsp`, Minecart, Crystal, and
-SQLite/OpenSSL/PostgreSQL/MySQL client libraries. The tap commit fixes formula
-content and source-archive SHA-256 values. Homebrew-core dependency versions
-are selected by the installed core catalog, not pinned by this tap.
+To update later, run `brew update`, then
+`brew upgrade amberframework/amber_cli/amber_cli`. If an earlier version of this
+page had you check out a fixed commit of the taps, return both to their released
+state first:
+
+```bash
+git -C "$(brew --repo crimson-knight/agent-crystal)" checkout main
+git -C "$(brew --repo amberframework/amber_cli)" checkout main
+brew update
+brew upgrade amberframework/amber_cli/amber_cli
+```
+
+The single install command brings `amber`, `amber-lsp`, Minecart, the Crystal
+compiler with its libraries, and the PostgreSQL client library. Homebrew-core
+dependency versions are selected by the installed core catalog, not pinned by
+this tap.
 
 ### Direct release archive
 
-The CLI `2.0.28` release has `darwin-arm64`, `linux-x86_64`, and
+The CLI `2.0.30` release has `darwin-arm64`, `linux-x86_64`, and
 `linux-arm64` binary archives. A direct archive does not install Minecart or
 the native dependencies, so Homebrew is the beginner path. Windows x86-64 has
 no release archive.
 
 ```bash
-version=v2.0.28
+version=v2.0.30
 platform=darwin-arm64
 asset="amber_cli-${platform}.tar.gz"
 
@@ -122,14 +130,14 @@ or a file under `app/assets/` changes. Open `http://127.0.0.1:3000`.
 
 The web template is deliberately small:
 
-- Amber from `amberframework/amber`, pinned to `2.0.0-beta.23` by commit
-  (`b37647a91a07579e1511824c72e21ab250b0aded`), with its checksum (`sha256-v2:2e68a54f6ea1c5f19c04f82d2cf22ba333ac4a92435cc73cfbf3d9a6930fd3b7`) checked in `shard.lock`
+- Amber from `amberframework/amber`, pinned to `2.0.0-beta.24` by commit
+  (`f8f542f406798c284e12acdf111b27d18887844a`), with its checksum (`sha256-v2:5b5e3a25033e103788ab0fdb2f27704d4221248e705c904597b8d2cd1936c27e`) checked in `shard.lock`
 - ECR views (Slang and Kilt are not supported in Amber V2)
 - typed development, test, and production YAML
 - branded homepage, controller spec, and fingerprinted CSS, JavaScript, SVG,
   font, image, and general static-file support
 - a browser-native import map with a local JavaScript module entry point
-- Grant `v0.32.1` and asset_pipeline `v0.44.2`, pinned by commit and checked
+- Grant `v0.32.2` and asset_pipeline `v0.44.2`, pinned by commit and checked
   in `shard.lock` the same way, so the built app links no PCRE2; built with
   `-Dwithout_zlib -Dwithout_openssl`, it also links no libz and no OpenSSL
 - `src/<app>.cr` applies `logging.severity` from the environment file to
@@ -280,8 +288,10 @@ Run `amber --help` or `amber COMMAND --help` for command syntax. The detailed
 
 ## Update and troubleshoot
 
+Update as shown under [Homebrew on macOS or Linux](#homebrew-on-macos-or-linux), then
+check which `amber` runs:
+
 ```bash
-HOMEBREW_NO_AUTO_UPDATE=1 brew upgrade amberframework/amber_cli/amber_cli
 type -a amber
 amber --version
 ```

@@ -37,8 +37,8 @@ shards:
 
   grant:
     git: https://github.com/crimson-knight/grant.git
-    version: 0.32.1+git.commit.e21c0f83aceda9734ce3b99479f42d94ca881454
-    checksum: git-tree:23fc712bdb1478e0829fc71794cad1623d6362e4
+    version: 0.32.2+git.commit.db6cea351c9b2a7df5821911f035f8bbea3f7ffa
+    checksum: git-tree:f3b2d70233d5386b7469e88ddcacaf674846ef30
 
   mcprotocol:
     git: https://github.com/crimson-knight/mcprotocol.git

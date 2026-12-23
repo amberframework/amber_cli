@@ -10,7 +10,7 @@ require "grant/adapter/mysql"
 
 Grant::Connections << Grant::Adapter::Mysql.new(
 <% else -%>
-require "grant/adapter/sqlite"
+require "grant/adapter/sqlite/grant_engine"
 
 Grant::Connections << Grant::Adapter::Sqlite.new(
 <% end -%>

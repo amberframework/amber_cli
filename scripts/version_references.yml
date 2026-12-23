@@ -18,13 +18,12 @@ references:
   - {path: docs/RELEASE_CHECKLIST.md, text: "Tag `v{version}`, publish"}
 
 # Files searched for the current version, or its series such as 1.4.x, typed
-# anywhere else. docs/ONBOARDING.md is left out and updated by hand: its version
-# has to match the Homebrew tap commit it pins, which can trail shard.yml.
+# anywhere else.
 scan:
   - README.md
   - RELEASE_SETUP.md
   - .github/ISSUE_TEMPLATE/*.md
-  - docs/[^O]*.md
+  - docs/*.md
   - docs/adr/*.md
   - docs/guides/*.md
   - src/amber_cli.cr
@@ -35,4 +34,6 @@ history_words: [since, before, until, added in, changed in, fixed in, new in]
 
 # Sentences, as {path, text}, whose numbers stay as written: another
 # project's version, or a past release.
-allowed_text: []
+allowed_text:
+  # The SQLite repair instructions belong to this release across future bumps.
+  - {path: README.md, text: '[check your databases before restarting](docs/releases/2.0.29.md)'}
