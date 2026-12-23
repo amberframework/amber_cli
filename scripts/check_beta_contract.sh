@@ -106,10 +106,9 @@ for doc in README.md docs/ONBOARDING.md docs/guides/ai-assistants.md; do
 done
 
 "$(dirname "$0")/installed_versions_test.sh"
-# require_released_taps keeps fixed tap commits out of the guides.
-"$(dirname "$0")/tap_folder_commands_test.sh"
-. "$(dirname "$0")/tap_folder_commands.sh"
-require_released_taps README.md docs/ONBOARDING.md docs/guides/*.md
+# fixed_tap_revisions.rb keeps fixed tap commits out of the guides.
+ruby "$(dirname "$0")/fixed_tap_revisions_test.rb"
+ruby "$(dirname "$0")/fixed_tap_revisions.rb" README.md docs/ONBOARDING.md docs/guides/*.md
 
 files=(
   README.md

@@ -6,7 +6,7 @@ cd my_game
 /usr/bin/ruby tooling/first_run.rb
 ```
 
-The generator writes a whole game on the [Amber Game Kit](https://github.com/amberframework/amber_game_kit) release v0.1.4 (commit `f7cd5ad71704b80fdeb1710dc3247d9177ca1695`): one room, a walking player per window or phone, a lamp anyone can turn on and off, the Invite panel with a room code and QR code, saves on each player's device, keyboard, gamepad, tilt and a thumb stick, an Amber V2 relay, a performance budget, playtest steps and a soak bot.
+The generator writes a whole game on the [Amber Game Kit](https://github.com/amberframework/amber_game_kit) release v0.1.4 (commit `f7cd5ad71704b80fdeb1710dc3247d9177ca1695`): one room, a walking player per window or phone, a lamp anyone can switch, the Invite panel with a room code and QR code, saves on each player's device, keyboard, gamepad, tilt and a thumb stick, an Amber V2 relay, a performance budget, playtest steps and a soak bot.
 It is the kit's `sample_game/` with every `sample_game`, `SampleGame`, `sampleGame` and `sample-game` renamed to your game's name.
 
 ## What you get
