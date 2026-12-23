@@ -1,8 +1,9 @@
 module AmberLSP
   class CheckFileForDiagnostics
-    def initialize(@file_path : String, @output : IO = STDOUT, _error : IO = STDERR)
+    def initialize(@file_path : String, @output : IO = STDOUT, @error_output : IO = STDERR)
     end
 
+    # Prints the diagnostics or the reason for declining on stdout, and a failure on stderr.
     def perform : Int32
       file_path = File.expand_path(@file_path)
       analysis = AnalyzeFileWithCoverage.new(file_path).perform
@@ -14,7 +15,7 @@ module AmberLSP
       if analysis.is_a?(Coverage::Declined)
         @output.puts "amber-lsp: declined #{analysis.reason}"
       elsif analysis.is_a?(Coverage::Failed)
-        @output.puts "amber-lsp: failed #{analysis.error}"
+        @error_output.puts "amber-lsp: failed #{analysis.error}"
       end
 
       2

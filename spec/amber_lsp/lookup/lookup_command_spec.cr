@@ -43,6 +43,34 @@ describe AmberLSP::Lookup::ExtractLookupQueryAtPosition do
 end
 
 describe AmberLSP::Lookup::RunLookupCommand do
+  describe "#perform" do
+    it "answers one query" do
+      with_lookup_cli_project do |project|
+        result = run_lookup_cli(["CLIProject::User#id", "--root", project], lookup_cli_cache_root)
+        result[0].should eq(0)
+        result[1].should contain("amber-lsp lookup: found (")
+      end
+    end
+
+    context "at the boundary" do
+      it "prints usage before it reads the query" do
+        result = run_lookup_cli(["", "--help"], lookup_cli_cache_root)
+        result.should eq({0, "#{AmberLSP::Lookup::RunLookupCommand::USAGE}\n", ""})
+      end
+    end
+
+    context "just past the boundary" do
+      it "refuses a missing and an empty query before it builds an index" do
+        [[] of String, [""]].each do |list_of_arguments|
+          status, output, error_output = run_lookup_cli(list_of_arguments, lookup_cli_cache_root)
+          status.should eq(2)
+          output.should be_empty
+          error_output.should eq("amber-lsp lookup failed: lookup requires a query or --at FILE:LINE:COL\n")
+        end
+      end
+    end
+  end
+
   it "uses exit codes for found, candidates, and unknown index answers" do
     with_lookup_cli_project do |project|
       cache_root = lookup_cli_cache_root

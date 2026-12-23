@@ -2,6 +2,15 @@ require "./spec_helper"
 require "../../src/amber_lsp/rules/controllers/naming_rule"
 require "../../src/amber_lsp/check_file_for_diagnostics"
 
+private def check_project_file(manifest : String, & : String, IO::Memory, IO::Memory ->) : Nil
+  with_tempdir do |project|
+    File.write(File.join(project, "shard.yml"), manifest)
+    file_path = File.join(project, "main.cr")
+    File.write(file_path, "puts \"hello\"\n")
+    yield file_path, IO::Memory.new, IO::Memory.new
+  end
+end
+
 describe AmberLSP::CheckFileForDiagnostics do
   before_each do
     AmberLSP::Rules::RuleRegistry.clear
@@ -36,14 +45,34 @@ describe AmberLSP::CheckFileForDiagnostics do
     end
   end
 
-  it "reports a missing file as a check error" do
-    with_tempdir do |project|
-      output = IO::Memory.new
-      errors = IO::Memory.new
-      status = AmberLSP::CheckFileForDiagnostics.new(File.join(project, "missing.cr"), output, errors).perform
-      status.should eq(2)
-      output.to_s.should start_with("amber-lsp: failed ")
-      errors.to_s.should be_empty
+  describe "#perform" do
+    it "prints the covered status of a readable file on stdout" do
+      check_project_file("name: check_file_spec\ndependencies:\n  amber:\n    version: 2.0.0\n") do |file_path, output, errors|
+        AmberLSP::CheckFileForDiagnostics.new(file_path, output, errors).perform.should eq(0)
+        output.to_s.should eq("amber-lsp: covered no diagnostics\n")
+        errors.to_s.should be_empty
+      end
+    end
+
+    context "at the boundary" do
+      it "prints on stdout that it declines a project it does not cover" do
+        check_project_file("name: check_file_spec\n") do |file_path, output, errors|
+          AmberLSP::CheckFileForDiagnostics.new(file_path, output, errors).perform.should eq(2)
+          output.to_s.should eq("amber-lsp: declined project is not an Amber V2 stack project\n")
+          errors.to_s.should be_empty
+        end
+      end
+    end
+
+    context "just past the boundary" do
+      it "reports a missing file as a failure on stderr" do
+        check_project_file("name: check_file_spec\n") do |file_path, output, errors|
+          status = AmberLSP::CheckFileForDiagnostics.new("#{file_path}.missing.cr", output, errors).perform
+          status.should eq(2)
+          output.to_s.should be_empty
+          errors.to_s.should start_with("amber-lsp: failed ")
+        end
+      end
     end
   end
 
@@ -98,8 +127,8 @@ describe AmberLSP::CheckFileForDiagnostics do
       status = AmberLSP::CheckFileForDiagnostics.new(file_path, output, errors).perform
 
       status.should eq(2)
-      output.to_s.should start_with("amber-lsp: failed shard.yml")
-      errors.to_s.should be_empty
+      output.to_s.should be_empty
+      errors.to_s.should start_with("amber-lsp: failed shard.yml")
     end
   end
 
