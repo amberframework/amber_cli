@@ -70,6 +70,7 @@ describe AmberCLI::MCP::Server do
     end
 
     it "serves each handshake revision to the end, with a modern call in between" do
+      no_arguments = {} of String => String
       with_mcp_server do |client|
         [{"2025-06-18", "2025-06-18"}, {"2025-11-25", "2025-11-25"}, {"2025-03-26", "2025-11-25"}].each do |proposal, version|
           handshake = client.post("/mcp", headers: legacy_headers(nil), body: handshake_body(proposal))
@@ -82,7 +83,7 @@ describe AmberCLI::MCP::Server do
             body: {jsonrpc: "2.0", id: "modern", method: "tools/list", params: {_meta: modern_meta}}.to_json)
           parse_body(modern)["result"]["resultType"].should eq("complete")
 
-          reply = parse_body(client.post("/mcp", headers: legacy_headers(version), body: legacy_call_body("amber_version", {} of String => String, Int64::MIN)))
+          reply = parse_body(client.post("/mcp", headers: legacy_headers(version), body: legacy_call_body("amber_version", no_arguments, Int64::MIN)))
           reply["id"].as_i64.should eq(Int64::MIN)
           reply["result"]["resultType"]?.should be_nil
           reply["result"]["structuredContent"]["cliVersion"].should eq(AmberCLI::VERSION)
@@ -105,7 +106,7 @@ describe AmberCLI::MCP::Server do
 
     it "answers an unknown tool with -32602 under the request's ID" do
       with_mcp_server do |client|
-        response = client.post("/mcp", headers: legacy_headers, body: legacy_call_body("absent", {} of String => String, 42_i64))
+        response = client.post("/mcp", headers: legacy_headers, body: legacy_call_body("absent", {verbose: true}, 42_i64))
         response.status_code.should eq(400)
         reply = parse_body(response)
         reply["id"].should eq(42)
