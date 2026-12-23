@@ -76,6 +76,7 @@ module AmberLSP::LibraryLint
     end
 
     private def add_path_argument(path_argument : String) : Nil
+      raise InvalidArguments.new("PATH must not be empty") if path_argument.empty?
       if path_argument.starts_with?('-')
         raise InvalidArguments.new("Unknown option `#{path_argument}`")
       end
@@ -89,6 +90,13 @@ module AmberLSP::LibraryLint
         raise InvalidArguments.new("--all and --since cannot be combined")
       end
       if !@all && @since_reference.empty?
+        # Report a missing literal path without walking directories or expanding globs.
+        @list_of_paths.each do |path|
+          next if path.matches?(ResolveLibraryLintPaths::GLOB_CHARACTER)
+          next if File.exists?(File.expand_path(path, @root_path))
+
+          raise InvalidArguments.new("Path does not exist: #{path}")
+        end
         raise InvalidArguments.new("Provide --since REF or --all")
       end
     end

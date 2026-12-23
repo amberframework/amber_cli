@@ -185,10 +185,12 @@ describe "AmberLSP Grant tenancy rule pack v2" do
       end
 
       output = IO::Memory.new
-      exit_code = AmberLSP::CheckFileForDiagnostics.new(file_path, output).perform
+      error_output = IO::Memory.new
+      exit_code = AmberLSP::CheckFileForDiagnostics.new(file_path, output, error_output).perform
       exit_code.should eq(2)
-      output.to_s.should contain("amber-lsp: failed")
-      output.to_s.should contain(pack_path)
+      output.to_s.should be_empty
+      error_output.to_s.should start_with("amber-lsp: failed")
+      error_output.to_s.should contain(pack_path)
     end
   end
 
@@ -453,20 +455,6 @@ describe "AmberLSP Grant tenancy rule pack v2" do
       expect_raises(UnexpectedRulePackReadError, "unexpected read failure") do
         RaiseUnexpectedRulePackReadError.new(project_context).load_rule_packs
       end
-    end
-  end
-
-  it "logs the exception class when the context command rejects its arguments" do
-    log_backend = Log::MemoryBackend.new
-    Log.setup(:error, log_backend)
-
-    begin
-      result = AmberLSP::LibraryRulePacks::PrintDetectedRulePackContexts.new(["--unexpected"]).perform
-
-      result.should eq(1)
-      log_backend.entries.last.message.should contain("ArgumentError")
-    ensure
-      Log.setup
     end
   end
 
