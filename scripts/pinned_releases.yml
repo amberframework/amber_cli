@@ -19,7 +19,7 @@ releases:
   repo: crimson-knight/grant
   pin: commit
   crystal_module: GrantRelease
-  tag: v0.32.2
+  tag: v0.32.4
 - name: asset_pipeline
   repo: amberframework/asset_pipeline
   pin: commit

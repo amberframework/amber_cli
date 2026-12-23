@@ -49,7 +49,7 @@ if (-not $manifest.Contains("commit: f8f542f406798c284e12acdf111b27d18887844a # 
 if (-not $manifest.Contains("github: crimson-knight/grant")) {
   throw "Generated shard.yml does not include Grant"
 }
-if (-not $manifest.Contains("commit: db6cea351c9b2a7df5821911f035f8bbea3f7ffa # v0.32.2")) {
+if (-not $manifest.Contains("commit: 1fddc9ec90276841046c1018e082a76b46e933fc # v0.32.4")) {
   throw "Generated shard.yml does not pin the supported Grant release"
 }
 if ($manifest.Contains("crystal-sqlite3")) {

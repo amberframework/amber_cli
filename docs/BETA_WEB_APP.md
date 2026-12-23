@@ -1,6 +1,6 @@
 # Amber V2 Beta Web App
 
-This guide is the consumer smoke test for Amber CLI `2.0.30` and Amber
+This guide is the consumer smoke test for Amber CLI `2.0.31` and Amber
 `2.0.0-beta.24`. It is expected to pass on Apple Silicon macOS, x86_64 Linux,
 and ARM64 Linux. Windows x86-64 runs the complete generated-app smoke in CI. A
 `shard.lock` written on Windows records different `sha256-v2:` values from one
@@ -14,7 +14,7 @@ minecart --version
 amber --version
 ```
 
-Crystal must be at least 1.22 and earlier than 2.0. Amber CLI must be 2.0.30 or
+Crystal must be at least 1.22 and earlier than 2.0. Amber CLI must be 2.0.31 or
 newer.
 
 ## 2. Generate the web app
@@ -40,7 +40,7 @@ The dependency must be `amberframework/amber` at commit
 `f8f542f406798c284e12acdf111b27d18887844a` (`v2.0.0-beta.24`); the
 template must be `ecr`, the database must be `sqlite`, and the model layer must
 be `grant`. `shard.lock` must record Grant
-`0.32.2+git.commit.db6cea351c9b2a7df5821911f035f8bbea3f7ffa`.
+`0.32.4+git.commit.1fddc9ec90276841046c1018e082a76b46e933fc`.
 `shard.yml` must pin Grant and Asset Pipeline by commit. SQLite uses Grant's
 own engine. Only MySQL needs a separate driver shard.
 
