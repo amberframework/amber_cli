@@ -63,9 +63,9 @@ describe AmberCLI::MCP::DocumentIndex do
 
     context "at the boundary" do
       it "returns exactly the first match and carries the largest limit and line number" do
-        all = AmberCLI::MCP::DocumentIndex.search("amber", UInt8::MAX)
+        all = AmberCLI::MCP::DocumentIndex.search("a", UInt8::MAX)
         all.size.should eq(255)
-        AmberCLI::MCP::DocumentIndex.search("amber", 1_u8).should eq(all.first(1))
+        AmberCLI::MCP::DocumentIndex.search("a", 1_u8).should eq(all.first(1))
         line = AmberCLI::MCP::DocumentIndex::Match.new("doc", UInt32::MAX, "", "")
         line.line_number.should eq(UInt32::MAX)
         AmberCLI::MCP::DocumentIndex::MAXIMUM_MATCH_LIMIT.should be_a(UInt8)

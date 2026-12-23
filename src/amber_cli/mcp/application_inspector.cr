@@ -115,18 +115,17 @@ module AmberCLI::MCP
     # The files that are there but could not be read, each with the reason.
     getter list_of_problems = [] of String
     @manifest : Manifest?
-    @config : Configuration
+    # Nil when `.amber.yml` is there but cannot be read, so no default passes
+    # for its content.
+    @config : Configuration?
 
     # Reads optional YAML once so missing or invalid configuration stays local to the call.
     def initialize(path : String) : Nil
       @path = File.expand_path(path)
       @routes_path = File.join(@path, "config", "routes.cr")
       @config_path = File.join(@path, ".amber.yml")
-      @config = Configuration.new
       @manifest = read(Manifest, "shard.yml")
-      if config = read(Configuration, ".amber.yml")
-        @config = config
-      end
+      @config = File.file?(@config_path) ? read(Configuration, ".amber.yml") : Configuration.new
     end
 
     # Reports whether the root exists.
@@ -152,26 +151,27 @@ module AmberCLI::MCP
 
     # Collects the project facts.
     def summary : Summary
-      is_an_application = amber_application?
-      Summary.new(@path, is_an_application, application_type, application_name, @manifest.try(&.version),
-        amber_dependency, is_an_application ? @config.database : nil, template_language,
-        is_an_application ? @config.model : nil, list_of_dependency_names, Files.new(@path), list_of_problems)
+      config = @config if amber_application?
+      Summary.new(@path, amber_application?, application_type, application_name, @manifest.try(&.version),
+        amber_dependency, config.try(&.database), template_language, config.try(&.model),
+        list_of_dependency_names, Files.new(@path), list_of_problems)
     end
 
     private def application_type : String?
-      return @config.application_type if amber_application?
+      return @config.try(&.application_type) if amber_application?
       "game" if game?
     end
 
     # A web application without an entry uses ECR, as the generators do. A native
     # application has no templates; its `language:` is the programming language.
     private def template_language : String?
-      return unless application_type == "web"
+      config = @config
+      return unless config && application_type == "web"
 
-      template = @config.template
+      template = config.template
       return template if template
 
-      language = @config.language
+      language = config.language
       language && LEGACY_TEMPLATE_LANGUAGES.includes?(language) ? language : "ecr"
     end
 

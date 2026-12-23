@@ -132,12 +132,26 @@ claude mcp add --transport http amber http://127.0.0.1:5757/mcp       # in anoth
 
 Six tools only read. `create_new_app` and `generate_component` write files and
 carry a destructive hint, so your agent can ask you first. Every project path is
-absolute; the server never guesses a project from its own directory.
+absolute; the server never guesses a project from its own directory. The writing
+tools refuse a path with `..` in it and follow symbolic links like any other
+program. They can write wherever you can.
 
-The server has no authentication, and any program on this machine can call it.
-It listens on a loopback address and answers 403 to a browser page from another
-origin. Another address needs `--allow-remote`: put an authenticating proxy in
-front of it. `amber mcp --help` lists the options.
+The server has no authentication: every program that can reach the port can use
+all eight tools as you.
+
+- It listens on 127.0.0.1. Another address needs `--allow-remote`; put an
+  authenticating proxy in front of it.
+- A web page may call it only from the server's own address, on the same port.
+  Any other `Origin` header gets a 403, on every path. Approve one more origin,
+  such as your proxy's, with `--allow-origin https://mcp.example.com`; the option
+  can be repeated.
+
+The two writing tools run `amber` as a command of their own, with the
+environment of the server. A command is ended after 10 minutes, and when you stop
+the server. On macOS and Linux the programs it started end with it, except one
+that moved to another process group; on Windows only the command itself is ended.
+
+`amber mcp --help` lists the options.
 
 ## For library authors
 

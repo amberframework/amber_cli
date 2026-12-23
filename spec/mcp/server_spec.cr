@@ -69,6 +69,51 @@ describe AmberCLI::MCP::Server do
       end
     end
 
+    it "serves each handshake revision to the end, with a modern call in between" do
+      with_mcp_server do |client|
+        [{"2025-06-18", "2025-06-18"}, {"2025-11-25", "2025-11-25"}, {"2025-03-26", "2025-11-25"}].each do |proposal, version|
+          handshake = client.post("/mcp", headers: legacy_headers(nil), body: handshake_body(proposal))
+          handshake.status_code.should eq(200)
+          parse_body(handshake)["result"]["protocolVersion"].should eq(version)
+          client.post("/mcp", headers: legacy_headers(version), body: {jsonrpc: "2.0", method: "notifications/initialized"}.to_json)
+            .status_code.should eq(202)
+
+          modern = client.post("/mcp", headers: modern_headers("tools/list"),
+            body: {jsonrpc: "2.0", id: "modern", method: "tools/list", params: {_meta: modern_meta}}.to_json)
+          parse_body(modern)["result"]["resultType"].should eq("complete")
+
+          reply = parse_body(client.post("/mcp", headers: legacy_headers(version), body: legacy_call_body("amber_version", {} of String => String, Int64::MIN)))
+          reply["id"].as_i64.should eq(Int64::MIN)
+          reply["result"]["resultType"]?.should be_nil
+          reply["result"]["structuredContent"]["cliVersion"].should eq(AmberCLI::VERSION)
+        end
+      end
+    end
+
+    it "answers a tool's failure as a result with isError, under the request's ID" do
+      with_mcp_server do |client|
+        response = client.post("/mcp", headers: legacy_headers, body: legacy_call_body("search_docs", {query: "amber", limit: -1}, 41_i64))
+        response.status_code.should eq(200)
+        reply = parse_body(response)
+        reply["id"].should eq(41)
+        reply["error"]?.should be_nil
+        reply["result"]["isError"].should eq(true)
+        reply["result"]["structuredContent"]?.should be_nil
+        reply["result"]["content"].should eq([{"text" => "`limit` must be an integer from 1 to 25.", "type" => "text"}])
+      end
+    end
+
+    it "answers an unknown tool with -32602 under the request's ID" do
+      with_mcp_server do |client|
+        response = client.post("/mcp", headers: legacy_headers, body: legacy_call_body("absent", {} of String => String, 42_i64))
+        response.status_code.should eq(400)
+        reply = parse_body(response)
+        reply["id"].should eq(42)
+        reply["error"]["code"].should eq(-32602)
+        reply["error"]["message"].should eq(%(Invalid params: unknown tool "absent"))
+      end
+    end
+
     it "does not mint a session id" do
       with_mcp_server do |client|
         response = client.post(
