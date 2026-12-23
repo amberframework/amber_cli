@@ -72,9 +72,10 @@ brew update
 brew upgrade amberframework/amber_cli/amber_cli
 ```
 
-The single install command brings `amber`, `amber-lsp`, Minecart, Crystal, and
-SQLite/OpenSSL/PostgreSQL/MySQL client libraries. Homebrew-core dependency
-versions are selected by the installed core catalog, not pinned by this tap.
+The single install command brings `amber`, `amber-lsp`, Minecart, the Crystal
+compiler with its libraries, and the PostgreSQL client library. Homebrew-core
+dependency versions are selected by the installed core catalog, not pinned by
+this tap.
 
 ### Direct release archive
 
@@ -287,8 +288,10 @@ Run `amber --help` or `amber COMMAND --help` for command syntax. The detailed
 
 ## Update and troubleshoot
 
+Update as shown under [Homebrew on macOS or Linux](#homebrew-on-macos-or-linux), then
+check which `amber` runs:
+
 ```bash
-HOMEBREW_NO_AUTO_UPDATE=1 brew upgrade amberframework/amber_cli/amber_cli
 type -a amber
 amber --version
 ```

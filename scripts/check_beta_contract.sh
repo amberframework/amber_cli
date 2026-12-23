@@ -105,6 +105,7 @@ for doc in README.md docs/ONBOARDING.md docs/guides/ai-assistants.md; do
     'brew install amberframework/amber_cli/amber_cli'
 done
 
+"$(dirname "$0")/installed_versions_test.sh"
 # require_released_taps keeps fixed tap commits out of the guides.
 "$(dirname "$0")/tap_folder_commands_test.sh"
 . "$(dirname "$0")/tap_folder_commands.sh"

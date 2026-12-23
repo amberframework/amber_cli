@@ -24,13 +24,15 @@ refuses() {
 }
 
 accepts ''
-accepts 'brew install amberframework/amber_cli/amber_cli' 'git init'
+accepts 'brew install amberframework/amber_cli/amber_cli' 'git init' 'switching keeps your data' 'checkouts'
 accepts "$compiler" "$cli"
 
 full=4ce433bb47c855afa7a660e4e5f48b9ff5b4bc4e
 for line in "${cli/%main/--detach $full}" "${cli/%main/4ce433bb}" "${cli/%main/v2.0.27}" "${cli/%main/main~1}" \
   "${cli/%checkout main/fetch origin}" "  $cli" "$cli && true" "/usr/bin/$cli" "${cli/amberframework/someone}" \
   'tap_path="$(brew --repo amberframework/amber_cli)"' 'cd "$(brew --repository amberframework/amber_cli)"' \
+  'From the amberframework/amber_cli tap directory, run `git checkout 4ce433bb`.' 'git switch v2.0.27' 'git reset --hard 4ce433bb' \
+  '  --repo amberframework/amber_cli' '  checkout 4ce433bb' 'Checkout 4ce433bb first.' \
   'cd /opt/homebrew/Library/Taps/amberframework' "git -C \"\$tap\" checkout --detach $full"; do
   refuses "2:$line" "$compiler" "$line" "$cli"
 done

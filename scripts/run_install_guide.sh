@@ -10,6 +10,8 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+scripts/installed_versions_test.sh
+. scripts/installed_versions.sh
 
 # The fenced bash block that follows a heading, without the fences.
 block_after() {
@@ -42,15 +44,7 @@ bash -euo pipefail -c "$install_block"
 echo "== Installed versions are the ones the taps release"
 failures=0
 for formula in crimson-knight/agent-crystal/agent-crystal amberframework/amber_cli/minecart amberframework/amber_cli/amber_cli; do
-  name="${formula##*/}"
-  released="$(brew info --json=v2 "$formula" | jq -r '.formulae[0].versions.stable')"
-  installed="$(brew list --versions "$name")"
-  if [[ "$installed" =~ ^"$name $released"(_[0-9]+)?$ ]]; then
-    echo "ok: $installed"
-  else
-    echo "MISMATCH: installed '$installed', the tap releases $name $released" >&2
-    failures=$((failures + 1))
-  fi
+  require_released_version "$formula" || failures=$((failures + 1))
 done
 
 echo "== ONBOARDING checks"

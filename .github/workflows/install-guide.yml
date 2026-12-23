@@ -10,6 +10,8 @@ on:
       - docs/ONBOARDING.md
       - docs/guides/ai-assistants.md
       - scripts/run_install_guide.sh
+      - scripts/installed_versions.sh
+      - scripts/installed_versions_test.sh
       - .github/workflows/install-guide.yml
   workflow_dispatch:
 

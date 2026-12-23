@@ -59,7 +59,7 @@ Homebrew formula pins Amber and Minecart source archives and checksums.
 1. Publish framework, CLI, and website guides with the same command names,
    versions, platform matrix, and preview labels.
 2. Check that no onboarding page uses a hyphenated tap or formula name, a
-   tap without trust and a commit pin, a personal Amber fork, a moving `v2-dev` dependency, or
+   tap without trusted formulae, a fixed tap commit, a personal Amber fork, a moving `v2-dev` dependency, or
    Slang for a new V2 app.
 3. Verify all release/download links and commands from a clean shell.
 

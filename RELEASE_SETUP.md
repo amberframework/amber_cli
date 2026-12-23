@@ -69,8 +69,9 @@ ruby scripts/version_references.rb write
 
 It updates `AmberCLI::VERSION`, the beta contract check, the README and the
 guides listed in [`scripts/version_references.yml`](scripts/version_references.yml).
-CI runs `ruby scripts/version_references.rb check` on every pull request. Update
-`docs/ONBOARDING.md` by hand; the script leaves it out.
+CI runs `ruby scripts/version_references.rb check` on every pull request. It also
+finds the version typed by hand in a guide; `docs/ONBOARDING.md` names none, because
+it installs whatever the tap releases.
 
 To move the releases `amber new` pins (Amber, Grant, asset_pipeline,
 crystal-mysql, and the Beryl and Mica Amber brings in), change only their
