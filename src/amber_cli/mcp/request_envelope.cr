@@ -27,8 +27,8 @@ module AmberCLI::MCP
       getter params : String?
     end
 
-    # The part of `params` that belongs to the protocol, not to a method.
-    private struct ProtocolParams
+    # :nodoc: The part of `params` that belongs to the protocol, not to a method.
+    struct ProtocolParams
       include JSON::Serializable
 
       struct Metadata

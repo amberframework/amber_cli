@@ -6,17 +6,8 @@ describe AmberCLI::MCP::Server do
       with_mcp_server do |client|
         initialize_response = client.post(
           "/mcp",
-          headers: legacy_headers,
-          body: {
-            jsonrpc: "2.0",
-            id:      1,
-            method:  "initialize",
-            params:  {
-              protocolVersion: "2025-11-25",
-              capabilities:    {} of String => String,
-              clientInfo:      {name: "claude-desktop-spec", version: "1.0.0"},
-            },
-          }.to_json
+          headers: legacy_headers(nil),
+          body: handshake_body("2025-11-25")
         )
 
         initialize_response.status_code.should eq(200)
@@ -82,13 +73,8 @@ describe AmberCLI::MCP::Server do
       with_mcp_server do |client|
         response = client.post(
           "/mcp",
-          headers: legacy_headers,
-          body: {
-            jsonrpc: "2.0",
-            id:      1,
-            method:  "initialize",
-            params:  {protocolVersion: "2025-11-25", capabilities: {} of String => String},
-          }.to_json
+          headers: legacy_headers(nil),
+          body: handshake_body("2025-11-25")
         )
 
         response.headers["Mcp-Session-Id"]?.should be_nil
@@ -164,7 +150,7 @@ describe AmberCLI::MCP::Server do
 
     it "rejects a request whose Mcp-Method header disagrees with the body" do
       with_mcp_server do |client|
-        headers = modern_headers("tools/list")
+        headers = modern_headers("tools/list", "amber_version")
         response = client.post(
           "/mcp",
           headers: headers,
@@ -177,7 +163,9 @@ describe AmberCLI::MCP::Server do
         )
 
         response.status_code.should eq(400)
-        parse_body(response)["error"]["code"].as_i.should eq(-32020)
+        error = parse_body(response)["error"]
+        error["code"].should eq(-32020)
+        error["message"].should eq(%(Header mismatch: Mcp-Method header value "tools/list" does not match body value "tools/call"))
       end
     end
 
@@ -304,13 +292,8 @@ describe AmberCLI::MCP::Server do
       with_mcp_server do |client|
         response = client.post(
           "/mcp",
-          headers: legacy_headers,
-          body: {
-            jsonrpc: "2.0",
-            id:      12,
-            method:  "initialize",
-            params:  {protocolVersion: "2026-07-28", capabilities: {} of String => String},
-          }.to_json
+          headers: legacy_headers(nil),
+          body: handshake_body("2026-07-28")
         )
 
         response.status_code.should eq(200)
@@ -349,11 +332,13 @@ describe AmberCLI::MCP::Server do
       end
     end
 
-    it "accepts a loopback origin in any letter case" do
+    it "answers a plain 404 on any other path" do
       with_mcp_server do |client|
-        response = client.post("/mcp", headers: HTTP::Headers{"Origin" => "http://LOCALHOST:3000"},
-          body: {jsonrpc: "2.0", id: 1, method: "ping"}.to_json)
-        response.status_code.should eq(200)
+        [client.get("/"), client.post("/mcp/", body: "{}"), client.get("/mcp2"), client.post("/healthz", body: "")].each do |response|
+          response.status_code.should eq(404)
+          response.headers["Content-Type"].should eq("text/plain")
+          response.body.should eq("Not found. The MCP endpoint is POST /mcp.")
+        end
       end
     end
 
@@ -382,36 +367,26 @@ describe AmberCLI::MCP::Server do
       end
     end
 
-    it "wraps the response in SSE when the client asks only for an event stream" do
+    it "answers one JSON object whatever Accept prefers" do
       with_mcp_server do |client|
-        headers = modern_headers("tools/list")
-        headers["Accept"] = "text/event-stream"
-
-        response = client.post(
-          "/mcp",
-          headers: headers,
-          body: {jsonrpc: "2.0", id: 13, method: "tools/list", params: {_meta: modern_meta}}.to_json
-        )
-
-        response.status_code.should eq(200)
-        response.headers["Content-Type"].should eq("text/event-stream")
-        response.headers["X-Accel-Buffering"].should eq("no")
-        response.body.should start_with("event: message\ndata: ")
-
-        payload = JSON.parse(response.body.lines[1].lchop("data: "))
-        payload["result"]["tools"].as_a.size.should eq(8)
-      end
-    end
-
-    it "returns JSON when the client accepts both, as conforming clients do" do
-      with_mcp_server do |client|
-        response = client.post(
-          "/mcp",
-          headers: modern_headers("tools/list"),
-          body: {jsonrpc: "2.0", id: 14, method: "tools/list", params: {_meta: modern_meta}}.to_json
-        )
-
-        response.headers["Content-Type"].should eq("application/json")
+        [
+          nil,
+          "",
+          "application/json, text/event-stream",
+          "text/event-stream",
+          "application/json;q=0, text/event-stream, */*;q=0.1",
+          "*/*;q=0.1, text/event-stream, application/json;q=0",
+        ].each do |accept|
+          headers = legacy_headers
+          headers.delete("Accept")
+          headers["Accept"] = accept if accept
+          [{"ping", 200}, {"resources/list", 404}].each do |method, status|
+            response = client.post("/mcp", headers: headers, body: {jsonrpc: "2.0", id: 13, method: method}.to_json)
+            response.status_code.should eq(status)
+            response.headers["Content-Type"].should eq("application/json")
+            parse_body(response)["id"].should eq(13)
+          end
+        end
       end
     end
 
@@ -431,33 +406,33 @@ describe AmberCLI::MCP::Server do
       end
     end
 
-    it "rejects a cross-origin browser request" do
-      with_mcp_server do |client|
+    it "applies the origin policy before the method and the path" do
+      with_mcp_server do |client, port|
+        foreign = HTTP::Headers{"Origin" => "https://pages.example.com"}
+        [client.get("/mcp", foreign), client.options("/mcp", foreign), client.post("/mcp", foreign, body: "{}"),
+         client.get("/healthz", foreign), client.get("/elsewhere", foreign)].each do |response|
+          response.status_code.should eq(403)
+          response.body.should eq(%({"jsonrpc":"2.0","error":{"code":-32600,"message":"Origin not allowed"}}))
+        end
+
+        own = HTTP::Headers{"Origin" => "http://LOCALHOST:#{port}"}
+        client.get("/mcp", own).status_code.should eq(405)
+        client.get("/healthz", own).status_code.should eq(200)
         headers = legacy_headers
-        headers["Origin"] = "https://evil.example.com"
-
-        response = client.post(
-          "/mcp",
-          headers: headers,
-          body: {jsonrpc: "2.0", id: 16, method: "tools/list", params: {} of String => String}.to_json
-        )
-
-        response.status_code.should eq(403)
+        headers["Origin"] = "http://127.0.0.1:#{port}"
+        client.post("/mcp", headers: headers, body: {jsonrpc: "2.0", id: 1, method: "ping"}.to_json).status_code.should eq(200)
       end
     end
 
-    it "accepts a localhost origin" do
-      with_mcp_server do |client, port|
+    it "answers an origin the operator approved, such as a proxy's" do
+      policy = AmberCLI::MCP::OriginPolicy.new(["https://mcp.example.com"])
+      with_mcp_server(AmberCLI::MCP::Server.new(port: 0_u16, origin_policy: policy)) do |client|
         headers = legacy_headers
-        headers["Origin"] = "http://localhost:#{port}"
-
-        response = client.post(
-          "/mcp",
-          headers: headers,
-          body: {jsonrpc: "2.0", id: 17, method: "tools/list", params: {} of String => String}.to_json
-        )
-
-        response.status_code.should eq(200)
+        headers["Origin"] = "https://mcp.example.com"
+        client.post("/mcp", headers: headers, body: {jsonrpc: "2.0", id: 1, method: "ping"}.to_json).status_code.should eq(200)
+        client.get("/mcp", headers).status_code.should eq(405)
+        headers["Origin"] = "https://mcp.example.com:8443"
+        client.get("/mcp", headers).status_code.should eq(403)
       end
     end
 
@@ -488,7 +463,7 @@ end
 private class ClosingTool < AmberCLI::MCP::BaseTool
   getter? closed : Bool = false
 
-  def name : String
+  def tool_name : String
     "closing"
   end
 
@@ -500,12 +475,38 @@ private class ClosingTool < AmberCLI::MCP::BaseTool
     "Records its own close."
   end
 
-  def input_schema : MCProtocol::ToolInputSchema
-    schema({} of String => Property, [] of String)
+  protected def perform(arguments : AmberCLI::MCP::ToolArguments) : AmberCLI::MCP::ToolOutcome
+    AmberCLI::MCP::ToolOutcome.new("")
   end
 
-  def call(arguments : AmberCLI::MCP::ToolArguments) : AmberCLI::MCP::ToolOutcome
-    AmberCLI::MCP::ToolOutcome.new("")
+  def close : Nil
+    @closed = true
+  end
+end
+
+# Works until the server closes it, and counts how often it was started.
+private class WaitingTool < AmberCLI::MCP::BaseTool
+  getter starts : UInt8 = 0_u8
+  @closed : Bool = false
+
+  def tool_name : String
+    "waiting"
+  end
+
+  def title : String
+    "Waiting"
+  end
+
+  def description : String
+    "Works until it is closed."
+  end
+
+  protected def perform(arguments : AmberCLI::MCP::ToolArguments) : AmberCLI::MCP::ToolOutcome
+    @starts += 1
+    until @closed
+      sleep 10.milliseconds
+    end
+    AmberCLI::MCP::ToolOutcome.new("ended")
   end
 
   def close : Nil
@@ -542,25 +543,8 @@ describe AmberCLI::MCP::Server do
         limit.should eq(4_194_304_u32)
         body = ping_body(limit)
         with_mcp_server do |client|
-          client.post("/mcp", body: body).status_code.should eq(200)
-          client.post("/mcp", body: IO::Sized.new(IO::Memory.new(body), body.bytesize)).status_code.should eq(200)
-        end
-      end
-
-      it "uses JSON for a missing Accept or wildcard and SSE only for an accepted stream" do
-        with_mcp_server do |client|
-          [nil, "text/event-stream, */*", "text/event-stream;q=0", "text/event-stream-extra", "application/json"].each do |accept|
-            headers = HTTP::Headers.new
-            headers["Accept"] = accept if accept
-            response = client.post("/mcp", headers: headers, body: ping_body(64_u32))
-            response.headers["Content-Type"].should eq("application/json")
-            parse_body(response)["id"].should eq(1)
-          end
-          headers = HTTP::Headers{"Accept" => "TEXT/EVENT-STREAM, application/json;q=0"}
-          response = client.post("/mcp", headers: headers, body: ping_body(64_u32))
-          response.headers["Content-Type"].should eq("text/event-stream")
-          response.headers["Cache-Control"].should eq("no-cache")
-          response.body.should end_with("\n\n")
+          client.post("/mcp", headers: legacy_headers, body: body).status_code.should eq(200)
+          client.post("/mcp", headers: legacy_headers, body: IO::Sized.new(IO::Memory.new(body), body.bytesize)).status_code.should eq(200)
         end
       end
     end
@@ -579,14 +563,14 @@ describe AmberCLI::MCP::Server do
         end
       end
 
-      it "rejects the first excess byte and a missing body with null IDs" do
+      it "rejects the first excess byte and a missing body without an ID" do
         body = ping_body(AmberCLI::MCP::Server::MAX_BODY_BYTES + 1_u32)
         [IO::Sized.new(IO::Memory.new(body), body.bytesize), ""].each do |payload|
           with_mcp_server do |client|
             response = client.post("/mcp", body: payload)
             response.status_code.should eq(400)
             reply = parse_body(response)
-            reply["id"].raw.should be_nil
+            reply["id"]?.should be_nil
             reply["error"]["code"].should eq(-32600)
             detail = payload == "" ? "empty request body" : "request body exceeds 4194304 bytes"
             reply["error"]["message"].should eq("Invalid Request: #{detail}")
@@ -594,16 +578,33 @@ describe AmberCLI::MCP::Server do
         end
       end
 
-      it "refuses foreign or malformed origins before parsing the body" do
-        ["https://localhost.example", "http://127.0.0.1.example", "null", "https://user@localhost", "file://localhost", "http://localhost/path"].each do |origin|
-          with_mcp_server do |client|
-            response = client.post("/mcp", headers: HTTP::Headers{"Origin" => origin}, body: "{}")
-            response.status_code.should eq(403)
+      it "answers 408 to an upload that stops and serves the next request" do
+        with_mcp_server(AmberCLI::MCP::Server.new(port: 0_u16, body_deadline: 1.second)) do |client, port|
+          TCPSocket.open("127.0.0.1", port) do |socket|
+            socket.read_timeout = 10.seconds
+            socket << "POST /mcp HTTP/1.1\r\nHost: localhost\r\nContent-Length: 100\r\n\r\n{"
+            socket.flush
+            response = HTTP::Client::Response.from_io(socket)
+            response.status_code.should eq(408)
+            response.headers["Connection"].should eq("close")
             reply = parse_body(response)
-            reply["id"].raw.should be_nil
-            reply["error"]["code"].should eq(-32600)
-            reply["error"]["message"].should eq("Origin not allowed")
+            reply["id"]?.should be_nil
+            reply["error"]["message"].should eq("Invalid Request: the request body did not arrive within 1 seconds")
+            socket.gets_to_end.should be_empty
           end
+          client.post("/mcp", headers: legacy_headers, body: ping_body(64_u32)).status_code.should eq(200)
+        end
+      end
+
+      it "ends a connection that stays silent" do
+        with_mcp_server(AmberCLI::MCP::Server.new(port: 0_u16, connection_timeout: 500.milliseconds)) do |client, port|
+          TCPSocket.open("127.0.0.1", port) do |socket|
+            socket.read_timeout = 10.seconds
+            socket << "POST /mcp HTT"
+            socket.flush
+            socket.gets_to_end.should be_empty
+          end
+          client.get("/healthz").body.should eq("ok")
         end
       end
     end
@@ -653,6 +654,59 @@ describe AmberCLI::MCP::Server do
     end
   end
 
+  describe "#close" do
+    it "is harmless when called again" do
+      server = AmberCLI::MCP::Server.new(port: 0_u16)
+      server.bind
+      3.times { server.close }
+      server.closed?.should be_true
+    end
+
+    it "lets the admitted call answer, ends its work and starts no other" do
+      tool = WaitingTool.new
+      registry = AmberCLI::MCP::ToolRegistry.new
+      registry.register(tool)
+      server = AmberCLI::MCP::Server.new(port: 0_u16, dispatcher: AmberCLI::MCP::Dispatcher.new(registry))
+      port = server.bind.port
+      stopped = Channel(Nil).new(1)
+      spawn(name: "MCP stopping server") do
+        server.listen
+        stopped.send(nil)
+      end
+
+      admitted = Channel(Int32).new(1)
+      no_arguments = {} of String => String
+      spawn(name: "MCP admitted call") do
+        response = HTTP::Client.post("http://127.0.0.1:#{port}/mcp", headers: legacy_headers, body: legacy_call_body("waiting", no_arguments))
+        admitted.send(response.status_code)
+      end
+      eventually { tool.starts == 1 }.should be_true
+
+      # This request is accepted before the stop and finishes arriving after it.
+      TCPSocket.open("127.0.0.1", port) do |late|
+        late.read_timeout = 10.seconds
+        body = legacy_call_body("waiting", no_arguments, 2_i64)
+        late << "POST /mcp HTTP/1.1\r\nHost: localhost\r\nMCP-Protocol-Version: 2025-11-25\r\nContent-Length: #{body.bytesize}\r\n\r\n"
+        late << body[0, 10]
+        late.flush
+        sleep 100.milliseconds
+        2.times { server.close }
+        late << body[10..]
+        late.flush
+        response = HTTP::Client::Response.from_io(late)
+        response.status_code.should eq(503)
+        reply = parse_body(response)
+        reply["id"].should eq(2)
+        reply["error"]["code"].should eq(-32603)
+        reply["error"]["message"].should eq("Internal error: the server is shutting down")
+      end
+
+      stopped.receive
+      admitted.receive.should eq(200)
+      tool.starts.should eq(1)
+    end
+  end
+
   describe ".loopback?" do
     it "recognizes localhost" do
       AmberCLI::MCP::Server.loopback?("localhost").should be_true
@@ -661,6 +715,7 @@ describe AmberCLI::MCP::Server do
     context "at the boundary" do
       it "includes the last IPv4 loopback address" do
         AmberCLI::MCP::Server.loopback?("127.255.255.255").should be_true
+        AmberCLI::MCP::Server.loopback?("LOCALHOST").should be_true
       end
     end
 

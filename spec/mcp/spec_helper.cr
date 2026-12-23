@@ -62,8 +62,7 @@ end
 
 # Boots the MCP server on an ephemeral port, yields a client bound to it, and
 # shuts it down afterwards.
-def with_mcp_server(allow_remote : Bool = false, & : HTTP::Client, UInt16 ->) : Nil
-  server = AmberCLI::MCP::Server.new(host: "127.0.0.1", port: 0_u16, allow_remote: allow_remote)
+def with_mcp_server(server : AmberCLI::MCP::Server = AmberCLI::MCP::Server.new(port: 0_u16), & : HTTP::Client, UInt16 ->) : Nil
   address = server.bind
   spawn(name: "MCP test server") { server.listen }
   # Yield to the scheduler so the accept loop is running before the first request.
@@ -96,12 +95,44 @@ def modern_meta(version : String = "2026-07-28") : MCProtocol::RequestMetaObject
     MCProtocol::Implementation.new("amber-spec", "1.0.0"))
 end
 
-# Headers a 2025-11-25 (Claude Desktop era) client sends after the handshake.
-def legacy_headers : HTTP::Headers
-  HTTP::Headers{
+# Headers a client of a handshake revision sends after the handshake. The
+# handshake itself has no version header: `legacy_headers(nil)`.
+def legacy_headers(version : String? = "2025-11-25") : HTTP::Headers
+  headers = HTTP::Headers{
     "Content-Type" => "application/json",
     "Accept"       => "application/json, text/event-stream",
   }
+  headers["MCP-Protocol-Version"] = version if version
+  headers
+end
+
+# A complete `initialize` request that proposes *version*.
+def handshake_body(version : String, id : Int64 | String = 1_i64) : String
+  {
+    jsonrpc: "2.0",
+    id:      id,
+    method:  "initialize",
+    params:  {
+      protocolVersion: version,
+      capabilities:    {} of String => String,
+      clientInfo:      {name: "amber-spec", version: "1.0.0"},
+    },
+  }.to_json
+end
+
+# A `tools/call` request in a handshake revision.
+def legacy_call_body(tool_name : String, tool_arguments, id : Int64 = 1_i64) : String
+  {jsonrpc: "2.0", id: id, method: "tools/call", params: {name: tool_name, arguments: tool_arguments}}.to_json
+end
+
+# Waits until the block answers true, for at most *patience*.
+def eventually(patience : Time::Span = 5.seconds, & : -> Bool) : Bool
+  deadline = Time.instant + patience
+  until yield
+    return false if Time.instant >= deadline
+    sleep 10.milliseconds
+  end
+  true
 end
 
 def parse_body(response : HTTP::Client::Response) : JSON::Any
