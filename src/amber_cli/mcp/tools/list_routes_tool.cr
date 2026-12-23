@@ -61,7 +61,7 @@ module AmberCLI::MCP::Tools
       payload = routes.map do |route|
         ToolOutcome::Route.new(route["Verb"], route["URI Pattern"], route["Controller"], route["Action"], route["Pipeline"], route["Scope"])
       end
-      ToolOutcome.data("#{payload.size} route(s) in #{inspector.path}", payload)
+      ToolOutcome.data("#{payload.size} route(s) in #{inspector.path}", ToolOutcome::RouteTable.new(payload))
     rescue ex : File::Error
       ToolOutcome.failure("Could not read routes: #{ex.message}")
     end

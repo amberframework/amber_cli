@@ -95,5 +95,9 @@ module AmberCLI
   end
 end
 
+# `amber mcp serve` started this process and may have to end it with everything it
+# starts. The variable goes first, so programs started from here stay in the group.
+AmberCLI::MCP::CliRunner.lead_group if ENV.delete(AmberCLI::MCP::CliRunner::LEAD_GROUP_VARIABLE)
+
 # Run the CLI if this is the main file
 AmberCLI.run if PROGRAM_NAME.includes?("amber")

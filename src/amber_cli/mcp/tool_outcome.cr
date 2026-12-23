@@ -21,6 +21,16 @@ module AmberCLI::MCP
       include JSON::Serializable
     end
 
+    # Structured content is an object in every revision before 2026-07-28, so a
+    # list travels under a key.
+    record RouteTable, routes : Array(Route) do
+      include JSON::Serializable
+    end
+
+    record Library, documents : Array(DocumentIndex::Entry) do
+      include JSON::Serializable
+    end
+
     record Document, id : String, content : String do
       include JSON::Serializable
     end
@@ -45,7 +55,7 @@ module AmberCLI::MCP
       end
     end
 
-    alias Payload = Version | Catalog | Array(Route) | Document | Search | Array(DocumentIndex::Entry) |
+    alias Payload = Version | Catalog | RouteTable | Document | Search | Library |
                     ApplicationInspector::Summary | CommandResult
 
     getter text : String

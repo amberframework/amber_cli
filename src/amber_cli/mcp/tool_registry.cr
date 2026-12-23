@@ -56,6 +56,11 @@ module AmberCLI::MCP
       @tools.keys.to_a
     end
 
+    # Closes every tool, ending the commands that still run.
+    def close : Nil
+      @tools.each_value(&.close)
+    end
+
     # Returns tool definitions in registration order for `tools/list`.
     def definitions : Array(::MCProtocol::Tool)
       @tools.values.map(&.definition)

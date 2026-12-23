@@ -63,9 +63,12 @@ module AmberCLI::MCP
       address
     end
 
-    # Serves until `close`. Blocks the calling fiber.
+    # Serves until `close`, then ends the commands that still run. Blocks the
+    # calling fiber.
     def listen : Nil
       @server.listen
+    ensure
+      @dispatcher.registry.close
     end
 
     # Stops accepting requests.
@@ -90,9 +93,9 @@ module AmberCLI::MCP
         respond_health(context)
       when {"POST", ENDPOINT_PATH}
         handle_endpoint(context)
-      when {"GET", ENDPOINT_PATH}, {"DELETE", ENDPOINT_PATH}
+      when {_, ENDPOINT_PATH}
         # 2025-03-26..2025-11-25 used GET for a standalone SSE stream and DELETE
-        # to end a session. Neither mechanism exists in this revision.
+        # to end a session. This server offers neither, nor any other method.
         respond_method_not_allowed(context)
       else
         respond_not_found(context)
@@ -225,7 +228,7 @@ module AmberCLI::MCP
       host = uri.host
       return false unless host
 
-      Server.loopback?(host)
+      Server.loopback?(host.downcase)
     rescue URI::Error
       false
     end

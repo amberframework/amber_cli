@@ -50,7 +50,7 @@ module AmberCLI::MCP::Tools
 
     private def catalog_outcome : ToolOutcome
       catalog = DocumentIndex.catalog
-      ToolOutcome.data("#{catalog.size} documents available", catalog)
+      ToolOutcome.data("#{catalog.size} documents available", ToolOutcome::Library.new(catalog))
     end
   end
 end

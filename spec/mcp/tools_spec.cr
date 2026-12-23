@@ -80,7 +80,7 @@ describe AmberCLI::MCP::Tools::ProjectInfoTool do
         outcome = AmberCLI::MCP::Tools::ProjectInfoTool.new.call(arguments({"path" => "some/relative/path"}))
 
         outcome.error?.should be_true
-        outcome.text.should contain("must be absolute")
+        outcome.text.should eq(%(`path` must be absolute, got "some/relative/path".))
       end
 
       it "fails a missing directory" do
@@ -101,7 +101,7 @@ describe AmberCLI::MCP::Tools::ListRoutesTool do
         outcome = AmberCLI::MCP::Tools::ListRoutesTool.new.call(arguments({"path" => app}))
 
         outcome.error?.should be_false
-        routes = structured_of(outcome).as_a
+        routes = structured_of(outcome)["routes"].as_a
         routes.size.should be > 0
 
         home = routes.find! { |route| route["uri_pattern"].as_s == "/" }
@@ -123,7 +123,7 @@ describe AmberCLI::MCP::Tools::ListRoutesTool do
             arguments({"path" => app, "filter" => "posts"})
           )
 
-          routes = structured_of(outcome).as_a
+          routes = structured_of(outcome)["routes"].as_a
           routes.should_not be_empty
           routes.all? { |route| route["controller"].as_s == "PostsController" }.should be_true
         end
@@ -215,6 +215,7 @@ describe AmberCLI::MCP::Tools::SearchDocsTool do
       it "rejects a blank query" do
         outcome = AmberCLI::MCP::Tools::SearchDocsTool.new.call(arguments({"query" => "  "}))
         outcome.error?.should be_true
+        outcome.text.should eq("`query` must not be blank.")
       end
     end
   end
@@ -226,7 +227,7 @@ describe AmberCLI::MCP::Tools::ReadDocTool do
       outcome = AmberCLI::MCP::Tools::ReadDocTool.new.call(AmberCLI::MCP::ToolArguments.new)
 
       outcome.error?.should be_false
-      structured_of(outcome).as_a.map(&.["id"].as_s).should contain("README.md")
+      structured_of(outcome)["documents"].as_a.map(&.["id"].as_s).should contain("README.md")
     end
 
     context "at the boundary" do
@@ -244,7 +245,7 @@ describe AmberCLI::MCP::Tools::ReadDocTool do
         outcome = AmberCLI::MCP::Tools::ReadDocTool.new.call(arguments({"id" => "docs/nope.md"}))
 
         outcome.error?.should be_true
-        outcome.text.should contain("Unknown document")
+        outcome.text.should eq(%(Unknown document "docs/nope.md". Available: #{AmberCLI::MCP::DocumentIndex.ids.join(", ")}))
         outcome.structured.should be_nil
       end
     end
@@ -330,7 +331,7 @@ describe AmberCLI::MCP::Tools::CreateNewAppTool do
         outcome = AmberCLI::MCP::Tools::CreateNewAppTool.new(runner).call(arguments({"path" => "my_app"}))
 
         outcome.error?.should be_true
-        outcome.text.should contain("must be absolute")
+        outcome.text.should eq(%(`path` must be absolute, got "my_app".))
         runner.invocations.should be_empty
       end
 
@@ -341,7 +342,7 @@ describe AmberCLI::MCP::Tools::CreateNewAppTool do
         )
 
         outcome.error?.should be_true
-        outcome.text.should contain("Parent directory does not exist")
+        outcome.text.should eq("Parent directory does not exist: /nonexistent/parent")
         runner.invocations.should be_empty
       end
 
@@ -368,8 +369,7 @@ describe AmberCLI::MCP::Tools::CreateNewAppTool do
           )
 
           outcome.error?.should be_true
-          outcome.text.should contain("exit code 1")
-          outcome.text.should contain("boom")
+          outcome.text.should eq("amber new my_app --assume-yes --skip-agent-setup --no-deps failed with exit code 1:\nboom")
         end
       end
     end
@@ -394,6 +394,21 @@ describe AmberCLI::MCP::Tools::GenerateComponentTool do
           invocation = runner.invocations.first
           invocation[:args].should eq(["generate", "model", "User", "name:string"])
           invocation[:chdir].should eq(File.expand_path(app))
+        end
+      end
+
+      it "passes each option list_generators advertises for the type" do
+        with_fixture_app do |app|
+          runner = RecordingCliRunner.new
+          tool = AmberCLI::MCP::Tools::GenerateComponentTool.new(runner)
+          {
+            "job"     => ["--queue=mailers", "--max-retries=5"],
+            "mailer"  => ["--actions=welcome,notify"],
+            "channel" => ["--topics=a,b"],
+          }.each do |kind, options|
+            tool.call(arguments({"path" => app, "type" => kind, "name" => "Post", "fields" => options})).error?.should be_false
+            runner.invocations.last[:args].should eq(["generate", kind, "Post"] + options)
+          end
         end
       end
 
@@ -424,6 +439,16 @@ describe AmberCLI::MCP::Tools::GenerateComponentTool do
           end
           result = tool.call(arguments({"path" => app, "type" => "controller", "name" => "Post", "fields" => ["../edit"]}))
           result.text.should eq(%(Invalid field or action: "../edit".))
+          {
+            "model"      => "--help",
+            "controller" => "-h",
+            "mailer"     => "--queue=mailers",
+            "job"        => "--queue",
+            "channel"    => "--topicsX=a",
+          }.each do |kind, field|
+            result = tool.call(arguments({"path" => app, "type" => kind, "name" => "Post", "fields" => [field]}))
+            result.text.should eq("Invalid field or action: #{field.inspect}.")
+          end
           runner.invocations.should be_empty
         end
       end
@@ -436,7 +461,7 @@ describe AmberCLI::MCP::Tools::GenerateComponentTool do
           )
 
           outcome.error?.should be_true
-          outcome.text.should contain("does not look like an Amber application")
+          outcome.text.should eq("#{dir} does not look like an Amber application (no .amber.yml and no amber dependency in shard.yml). Refusing to generate into it.")
           runner.invocations.should be_empty
         end
       end
@@ -449,7 +474,7 @@ describe AmberCLI::MCP::Tools::GenerateComponentTool do
           )
 
           outcome.error?.should be_true
-          outcome.text.should contain("Unknown generator")
+          outcome.text.should eq(%(Unknown generator "widget". Available: #{AmberCLI::Commands::GenerateCommand::VALID_TYPES.join(", ")}))
           runner.invocations.should be_empty
         end
       end
@@ -462,6 +487,7 @@ describe AmberCLI::MCP::Tools::GenerateComponentTool do
           )
 
           outcome.error?.should be_true
+          outcome.text.should eq(%(`name` must be a single non-blank token, got "User Profile".))
           runner.invocations.should be_empty
         end
       end
@@ -542,9 +568,11 @@ describe AmberCLI::MCP::ToolOutcome do
     end
 
     context "at the boundary" do
-      it "keeps an empty catalog as an array" do
-        outcome = AmberCLI::MCP::ToolOutcome.data("Empty", [] of AmberCLI::MCP::DocumentIndex::Entry)
-        outcome.structured.to_json.should eq("[]")
+      it "keeps an empty list as an array inside an object" do
+        library = AmberCLI::MCP::ToolOutcome::Library.new([] of AmberCLI::MCP::DocumentIndex::Entry)
+        AmberCLI::MCP::ToolOutcome.data("Empty", library).structured.to_json.should eq(%({"documents":[]}))
+        routes = AmberCLI::MCP::ToolOutcome::RouteTable.new([] of AmberCLI::MCP::ToolOutcome::Route)
+        AmberCLI::MCP::ToolOutcome.data("Empty", routes).structured.to_json.should eq(%({"routes":[]}))
       end
     end
 

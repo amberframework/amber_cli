@@ -4,6 +4,7 @@ require "../base_tool"
 require "../cli_runner"
 require "../application_inspector"
 require "../../commands/generate"
+require "./list_generators_tool"
 
 module AmberCLI::MCP::Tools
   # Runs an Amber generator inside an existing application. **Writes to the filesystem.**
@@ -39,6 +40,11 @@ module AmberCLI::MCP::Tools
     # Identifies this tool as a filesystem writer.
     def mutating? : Bool
       true
+    end
+
+    # Ends a command that is still running.
+    def close : Nil
+      @runner.close
     end
 
     # Declares the supported arguments.
@@ -80,7 +86,7 @@ module AmberCLI::MCP::Tools
         return ToolOutcome.failure("`name` must be a component identifier, got #{component_name.inspect}.")
       end
       arguments.fields.each do |field|
-        if field.matches?(/[\\\/\x00]/) || field == ".."
+        if field.matches?(/[\\\/\x00]/) || field == ".." || (field.starts_with?('-') && !option_of?(generator_type, field))
           return ToolOutcome.failure("Invalid field or action: #{field.inspect}.")
         end
       end
@@ -97,6 +103,17 @@ module AmberCLI::MCP::Tools
       end
 
       run(inspector.path, generator_type, component_name, arguments.fields)
+    end
+
+    # Accepts only the options `list_generators` advertises for this generator, so
+    # no other command-line flag can travel as a field.
+    private def option_of?(generator_type : String, field : String) : Bool
+      list_of_options = ListGeneratorsTool::GENERATOR_OPTIONS[generator_type]?
+      return false unless list_of_options
+
+      list_of_options.any? do |option|
+        option.starts_with?("--") && field.starts_with?("#{option.partition('=').first}=")
+      end
     end
 
     private def run(app_path : String, generator_type : String, component_name : String, fields : Array(String)) : ToolOutcome

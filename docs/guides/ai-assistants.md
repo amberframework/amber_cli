@@ -119,6 +119,26 @@ library type skips the project layer, unless the project declares or reopens
 that type or one it inherits from. The answer then leaves the project out of
 `layers`.
 
+## Serve Amber's tools over MCP
+
+`amber mcp serve` runs a [Model Context Protocol](https://modelcontextprotocol.io)
+server, so an agent can inspect Amber apps, read the bundled guides, create an
+app and generate components:
+
+```bash
+amber mcp serve                                                       # http://127.0.0.1:5757/mcp
+claude mcp add --transport http amber http://127.0.0.1:5757/mcp       # in another terminal
+```
+
+Six tools only read. `create_new_app` and `generate_component` write files and
+carry a destructive hint, so your agent can ask you first. Every project path is
+absolute; the server never guesses a project from its own directory.
+
+The server has no authentication, and any program on this machine can call it.
+It listens on a loopback address and answers 403 to a browser page from another
+origin. Another address needs `--allow-remote`: put an authenticating proxy in
+front of it. `amber mcp --help` lists the options.
+
 ## For library authors
 
 A shard can ship notes and compiler-error hints for its own API in

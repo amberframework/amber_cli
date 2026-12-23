@@ -15,10 +15,10 @@ targets:
     main: src/amber_lsp.cr
 
 dependencies:
-  # Existing entries in shard.lock use git tree hashes, which Minecart
+  # shard.lock records each git dependency by its git tree hash, which Minecart
   # verifies on every platform. Minecart 2025.11.25.9 on Windows computes a
   # different sha256-v2 for some checkouts (asset_pipeline, db, beryl), so the
-  # CLI keeps those hashes. The new mcprotocol pin uses sha256-v2.
+  # CLI's own lock keeps tree hashes until Minecart fixes that.
 
   # Stable static-asset compiler used by the CLI and generated applications.
   asset_pipeline:

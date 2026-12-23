@@ -25,6 +25,10 @@ module AmberCLI::MCP
     # Returns the label displayed to a human.
     abstract def title : String
 
+    # Releases what the tool still holds when the server shuts down.
+    def close : Nil
+    end
+
     # Publishes standard hints as well as the original Amber metadata.
     def definition : ::MCProtocol::Tool
       hints = ::MCProtocol::ToolAnnotations.new(readOnlyHint: !mutating?, destructiveHint: mutating?,

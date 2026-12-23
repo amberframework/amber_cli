@@ -43,7 +43,7 @@ shards:
   mcprotocol:
     git: https://github.com/crimson-knight/mcprotocol.git
     version: 2.0.0+git.commit.dbf34cdbc7c6e47f2c936320564099310ec61783
-    checksum: sha256-v2:5f6092e1d485982ecebc7b9c2942c4f89cd2aee30c34f1242b1563d3f0980ae5
+    checksum: git-tree:232dc466328dd3bad68860dc3190b1c1e64b7426
 
   mica:
     git: https://github.com/amberframework/mica.git

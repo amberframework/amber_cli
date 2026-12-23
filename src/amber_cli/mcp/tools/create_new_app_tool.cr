@@ -42,6 +42,11 @@ module AmberCLI::MCP::Tools
       true
     end
 
+    # Ends a command that is still running.
+    def close : Nil
+      @runner.close
+    end
+
     # Declares the supported arguments.
     def input_schema : ::MCProtocol::ToolInputSchema
       schema({

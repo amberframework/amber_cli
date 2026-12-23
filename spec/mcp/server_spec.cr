@@ -338,6 +338,42 @@ describe AmberCLI::MCP::Server do
       end
     end
 
+    it "refuses every other method on the MCP endpoint" do
+      ["PUT", "PATCH", "OPTIONS", "HEAD"].each do |method|
+        with_mcp_server do |client|
+          response = client.exec(method, "/mcp")
+          response.status_code.should eq(405)
+          response.headers["Allow"].should eq("POST")
+          response.body.should eq(method == "HEAD" ? "" : "Only POST is supported on /mcp.")
+        end
+      end
+    end
+
+    it "accepts a loopback origin in any letter case" do
+      with_mcp_server do |client|
+        response = client.post("/mcp", headers: HTTP::Headers{"Origin" => "http://LOCALHOST:3000"},
+          body: {jsonrpc: "2.0", id: 1, method: "ping"}.to_json)
+        response.status_code.should eq(200)
+      end
+    end
+
+    it "returns structured content as an object from the tools that list things" do
+      with_fixture_app do |app|
+        with_mcp_server do |client|
+          {
+            {"list_routes", {"path" => app}, "routes"},
+            {"read_doc", {} of String => String, "documents"},
+          }.each do |tool, tool_arguments, key|
+            response = client.post("/mcp", headers: legacy_headers, body: {
+              jsonrpc: "2.0", id: 1, method: "tools/call", params: {name: tool, arguments: tool_arguments},
+            }.to_json)
+            response.status_code.should eq(200)
+            parse_body(response)["result"]["structuredContent"][key].as_a.should_not be_empty
+          end
+        end
+      end
+    end
+
     it "serves the health check" do
       with_mcp_server do |client|
         response = client.get("/healthz")
@@ -448,6 +484,35 @@ describe AmberCLI::MCP::Server do
   end
 end
 
+# Records whether the server closed it.
+private class ClosingTool < AmberCLI::MCP::BaseTool
+  getter? closed : Bool = false
+
+  def name : String
+    "closing"
+  end
+
+  def title : String
+    "Closing"
+  end
+
+  def description : String
+    "Records its own close."
+  end
+
+  def input_schema : MCProtocol::ToolInputSchema
+    schema({} of String => Property, [] of String)
+  end
+
+  def call(arguments : AmberCLI::MCP::ToolArguments) : AmberCLI::MCP::ToolOutcome
+    AmberCLI::MCP::ToolOutcome.new("")
+  end
+
+  def close : Nil
+    @closed = true
+  end
+end
+
 private def ping_body(size : UInt32) : String
   %({"jsonrpc":"2.0","id":1,"method":"ping"}).ljust(size.to_i32)
 end
@@ -540,6 +605,50 @@ describe AmberCLI::MCP::Server do
             reply["error"]["message"].should eq("Origin not allowed")
           end
         end
+      end
+    end
+  end
+
+  describe "#listen" do
+    it "serves until close, then closes the tools" do
+      tool = ClosingTool.new
+      registry = AmberCLI::MCP::ToolRegistry.new
+      registry.register(tool)
+      server = AmberCLI::MCP::Server.new(port: 0_u16, dispatcher: AmberCLI::MCP::Dispatcher.new(registry))
+      address = server.bind
+      stopped = Channel(Nil).new(1)
+      spawn(name: "MCP listening server") do
+        server.listen
+        stopped.send(nil)
+      end
+      HTTP::Client.get("http://127.0.0.1:#{address.port}/healthz").body.should eq("ok")
+      tool.closed?.should be_false
+      server.close
+      stopped.receive
+      tool.closed?.should be_true
+    end
+
+    context "at the boundary" do
+      it "stops cleanly with no tools registered" do
+        server = AmberCLI::MCP::Server.new(port: 0_u16, dispatcher: AmberCLI::MCP::Dispatcher.new(AmberCLI::MCP::ToolRegistry.new))
+        server.bind
+        stopped = Channel(Nil).new(1)
+        spawn(name: "MCP empty server") do
+          server.listen
+          stopped.send(nil)
+        end
+        Fiber.yield
+        server.close
+        stopped.receive.should be_nil
+      end
+    end
+
+    context "just past the boundary" do
+      it "refuses to serve again after close" do
+        server = AmberCLI::MCP::Server.new(port: 0_u16)
+        server.bind
+        server.close
+        expect_raises(Exception, "Can't re-start closed server") { server.listen }
       end
     end
   end
