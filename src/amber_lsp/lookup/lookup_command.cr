@@ -167,7 +167,7 @@ module AmberLSP::Lookup
         index += 1
       end
 
-      raise ArgumentError.new("lookup requires a query or --at FILE:LINE:COL") if !query && !at_location
+      raise ArgumentError.new("lookup requires a query or --at FILE:LINE:COL") if (query.nil? || query.empty?) && !at_location
       raise ArgumentError.new("Use either a query or --at, not both") if query && at_location
 
       LookupCLIOptions.new(query, at_location, File.expand_path(root_path), json, verify)

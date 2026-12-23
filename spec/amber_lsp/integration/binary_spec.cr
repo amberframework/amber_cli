@@ -71,19 +71,24 @@ describe "amber-lsp binary" do
   [false, true].each do |keep_stdin_open|
     context "with #{keep_stdin_open ? "open" : "empty"} stdin" do
       {
-        %w[lint]                                   => "unknown command 'lint' (use 'amber-lsp check' to lint)",
-        %w[lint --profile library /does/not/exist] => "unknown command 'lint' (use 'amber-lsp check' to lint)",
-        %w[bogus]                                  => "unknown command 'bogus'",
-        %w[bogus --version]                        => "unknown command 'bogus'",
-        %w[--nonsense]                             => "unknown option '--nonsense'",
-        %w[-x]                                     => "unknown option '-x'",
-        %w[-z]                                     => "unknown option '-z'",
-        %w[--stdio extra]                          => "unexpected argument 'extra' after '--stdio'",
-        %w[--stdio --version]                      => "unexpected argument '--version' after '--stdio'",
-        %w[--version --bad]                        => "unexpected argument '--bad' after '--version'",
-        %w[-h --bad]                               => "unexpected argument '--bad' after '-h'",
-        %w[help --bad]                             => "unexpected argument '--bad' after 'help'",
-        %w[--help --bad]                           => "unexpected argument '--bad' after '--help'",
+        %w[lint]                                    => "unknown command 'lint' (use 'amber-lsp check' to lint)",
+        %w[lint --profile library /does/not/exist]  => "unknown command 'lint' (use 'amber-lsp check' to lint)",
+        %w[bogus]                                   => "unknown command 'bogus'",
+        %w[bogus --version]                         => "unknown command 'bogus'",
+        %w[--nonsense]                              => "unknown option '--nonsense'",
+        %w[-x]                                      => "unknown option '-x'",
+        %w[-z]                                      => "unknown option '-z'",
+        %w[--stdio extra]                           => "unexpected argument 'extra' after '--stdio'",
+        %w[--stdio --stdio]                         => "repeated argument '--stdio'",
+        %w[--stdio --clientProcessId=1 --stdio]     => "repeated argument '--stdio'",
+        %w[--clientProcessId=1 --clientProcessId=2] => "repeated argument '--clientProcessId=2'",
+        %w[--check src/amber_lsp/version.cr extra]  => "unexpected argument 'extra' after 'src/amber_lsp/version.cr'",
+        %w[--check --version]                       => "unexpected argument '--version' after '--check'",
+        %w[--stdio --version]                       => "unexpected argument '--version' after '--stdio'",
+        %w[--version --bad]                         => "unexpected argument '--bad' after '--version'",
+        %w[-h --bad]                                => "unexpected argument '--bad' after '-h'",
+        %w[help --bad]                              => "unexpected argument '--bad' after 'help'",
+        %w[--help --bad]                            => "unexpected argument '--bad' after '--help'",
       }.each do |list_of_arguments, message|
         it "rejects #{list_of_arguments.join(' ')}" do
           status, output, error_output = run_binary(list_of_arguments, keep_stdin_open)
@@ -118,6 +123,13 @@ describe "amber-lsp binary" do
         status.success?.should be_true
         output.should eq("amber-lsp: covered no diagnostics\n")
         error_output.should be_empty
+      end
+
+      it "keeps stdout empty when context refuses a later --version" do
+        status, output, error_output = run_binary(%w[context --version], keep_stdin_open)
+        status.exit_code.should eq(1)
+        output.should be_empty
+        error_output.should eq(%(amber-lsp context failed: ArgumentError: unexpected argument "--version"\n))
       end
 
       it "requires a path after --check" do
@@ -428,6 +440,15 @@ describe "amber-lsp binary" do
       codes = diag_notifications[0]["params"]["diagnostics"].as_a.map { |d| d["code"].as_s }
       codes.should contain("amber/job-perform")
       codes.should contain("amber/job-serializable")
+    end
+  end
+
+  it "ends by itself with exit 0 when stdin is already empty" do
+    [([] of String), ["--stdio"], ["--clientProcessId=1"], ["--stdio", "--clientProcessId=1"]].each do |list_of_arguments|
+      status, output, error_output = run_binary(list_of_arguments, keep_stdin_open: false)
+      status.exit_code.should eq(0)
+      output.should be_empty
+      error_output.should be_empty
     end
   end
 

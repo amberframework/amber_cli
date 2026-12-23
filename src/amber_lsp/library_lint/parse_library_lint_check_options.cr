@@ -76,6 +76,7 @@ module AmberLSP::LibraryLint
     end
 
     private def add_path_argument(path_argument : String) : Nil
+      raise InvalidArguments.new("PATH must not be empty") if path_argument.empty?
       if path_argument.starts_with?('-')
         raise InvalidArguments.new("Unknown option `#{path_argument}`")
       end

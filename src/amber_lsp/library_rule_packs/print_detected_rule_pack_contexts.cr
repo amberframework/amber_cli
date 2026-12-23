@@ -1,14 +1,13 @@
-require "log"
 require "yaml"
 
 module AmberLSP::LibraryRulePacks
   class PrintDetectedRulePackContexts
-    Log   = ::Log.for(self)
     USAGE = "Usage: amber-lsp context [--root DIR]\nPrints the library rule packs that apply to this project and the mode each one detected."
 
-    def initialize(@list_of_arguments : Array(String), @output : IO = STDOUT)
+    def initialize(@list_of_arguments : Array(String), @output : IO = STDOUT, @error_output : IO = STDERR)
     end
 
+    # Prints the detected contexts. A failure goes to stderr with exit status 1.
     def perform : Int32
       if @list_of_arguments.includes?("--help") || @list_of_arguments.includes?("-h")
         @output.puts(USAGE)
@@ -33,9 +32,7 @@ module AmberLSP::LibraryRulePacks
       end
       0
     rescue ex : ArgumentError | YAML::ParseException | IO::Error
-      Log.error(exception: ex) do
-        "amber-lsp context failed: #{ex.class}: #{ex.message}"
-      end
+      @error_output.puts("amber-lsp context failed: #{ex.class}: #{ex.message}")
       1
     end
 
