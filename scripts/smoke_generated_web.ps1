@@ -43,11 +43,14 @@ $amberConfig = [System.IO.File]::ReadAllText($amberConfigPath)
 if (-not $manifest.Contains("github: amberframework/amber")) {
   throw "Generated shard.yml does not include Amber"
 }
-if (-not $manifest.Contains("commit: b37647a91a07579e1511824c72e21ab250b0aded # v2.0.0-beta.23")) {
+if (-not $manifest.Contains("commit: f8f542f406798c284e12acdf111b27d18887844a # v2.0.0-beta.24")) {
   throw "Generated shard.yml does not pin the supported Amber beta"
 }
 if (-not $manifest.Contains("github: crimson-knight/grant")) {
   throw "Generated shard.yml does not include Grant"
+}
+if (-not $manifest.Contains("commit: db6cea351c9b2a7df5821911f035f8bbea3f7ffa # v0.32.2")) {
+  throw "Generated shard.yml does not pin the supported Grant release"
 }
 if ($manifest.Contains("crystal-sqlite3")) {
   throw "Generated shard.yml lists a SQLite driver; Grant owns it"
@@ -74,7 +77,7 @@ if (-not $amberConfig.Contains("database: sqlite") -or -not $amberConfig.Contain
 
 if ($FrameworkCommit) {
   $releasedRepository = "    github: amberframework/amber"
-  $releasedFramework = "    commit: b37647a91a07579e1511824c72e21ab250b0aded # v2.0.0-beta.23"
+  $releasedFramework = "    commit: f8f542f406798c284e12acdf111b27d18887844a # v2.0.0-beta.24"
   if (-not $manifest.Contains($releasedRepository)) {
     throw "Generated shard.yml does not contain the expected Amber repository"
   }
@@ -118,7 +121,7 @@ try {
     $expectedAmberCommit = $FrameworkCommit
     $expectedAmberGit = "https://github.com/$FrameworkRepository.git"
   } else {
-    $expectedAmberCommit = "b37647a91a07579e1511824c72e21ab250b0aded"
+    $expectedAmberCommit = "f8f542f406798c284e12acdf111b27d18887844a"
     $expectedAmberGit = "https://github.com/amberframework/amber.git"
   }
   if ($amberEntry -notmatch "(?m)^    git: $([regex]::Escape($expectedAmberGit))\r?$") {

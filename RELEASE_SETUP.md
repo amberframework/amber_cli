@@ -24,10 +24,10 @@ A successful release means all of the following have been reviewed and run:
    - launch the built app and request `/` plus its manifest-rendered
      fingerprinted CSS, JavaScript, image, and favicon URLs
 
-The assistant runs `brew trust --tap amberframework/amber_cli`, fetches the
-tap, checks out the reviewed full commit, and disables Homebrew auto-update
-for the single `brew install` command. Trust covers the tap; the commit fixes
-the formula content. Homebrew-core dependencies still follow the local core
+The install guides use the released packages: they tap both taps, trust the three
+formulae and run `brew install`. The formula fixes the release and the SHA-256 of
+each download, so merging the tap's pull request is what gives users the new
+version. Homebrew-core dependencies still follow the local core
 catalog rather than exact versions pinned by this tap.
 
 If any one of those steps is red, the release is not ready to announce.
@@ -69,8 +69,9 @@ ruby scripts/version_references.rb write
 
 It updates `AmberCLI::VERSION`, the beta contract check, the README and the
 guides listed in [`scripts/version_references.yml`](scripts/version_references.yml).
-CI runs `ruby scripts/version_references.rb check` on every pull request. Update
-`docs/ONBOARDING.md` by hand; the script leaves it out.
+CI runs `ruby scripts/version_references.rb check` on every pull request. It also
+finds the version typed by hand in a guide; `docs/ONBOARDING.md` names none, because
+it installs whatever the tap releases.
 
 To move the releases `amber new` pins (Amber, Grant, asset_pipeline,
 crystal-mysql, and the Beryl and Mica Amber brings in), change only their
@@ -253,7 +254,7 @@ If the release build fails before the tap update:
 
 ## Current Packaging Direction
 
-The Homebrew tap is the one-install beginner path after trust and tap pinning.
+The Homebrew tap is the one-install beginner path after the formulae are trusted.
 Windows x86-64 passes the generated-app CI gate but has no release archive.
 
 The tap builds both Minecart and Amber CLI from hash-checked source archives.

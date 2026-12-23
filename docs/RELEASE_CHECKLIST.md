@@ -5,18 +5,18 @@ Homebrew formula pins Amber and Minecart source archives and checksums.
 
 ## 1. Framework prerequisite
 
-1. Confirm the published `v2.0.0-beta.23` prerelease has its source archive and
+1. Confirm the published `v2.0.0-beta.24` prerelease has its source archive and
    checksum and matches the generated app's exact framework pin.
 2. Check the framework's migration and support-matrix links.
 
 ## 2. CLI release
 
-1. Confirm `shard.yml` and `AmberCLI::VERSION` both say `2.0.28`, committed on
+1. Confirm `shard.yml` and `AmberCLI::VERSION` both say `2.0.30`, committed on
    `release/X.Y.Z` or merged to `main`: that commit is the release commit.
 2. Generate a web app and verify it pins the framework prerelease.
-3. Verify the generated app pins the reviewed Asset Pipeline release exactly,
-   has a Minecart SHA-256 checksum for every dependency, and has assistant
-   files.
+3. Verify the generated app pins Grant `0.32.2` and Asset Pipeline `0.44.2`
+   by commit, has a Minecart SHA-256 checksum for every dependency, and has
+   assistant files. Confirm SQLite uses Grant's own engine without `crystal-sqlite3`.
 4. On macOS, x86-64 Linux, and ARM64 Linux, run `minecart install --frozen`; run
    `amber assets build` and `amber assets check`; run app specs; build and start
    the app; then follow the manifest-rendered CSS, JavaScript, SVG, and favicon
@@ -41,7 +41,7 @@ Homebrew formula pins Amber and Minecart source archives and checksums.
 9. Confirm the CI job "Generated game build, 3-minute playtest, budget
    (hosted)" is green in that run on the release commit: `amber new my_game --type game`
    builds, runs its specs, and plays 3 minutes headless within the kit budget.
-10. Tag `v2.0.28`, publish the release, and wait for the binary and source
+10. Tag `v2.0.30`, publish the release, and wait for the binary and source
     archives and checksum files to upload. Tag only the commit whose macOS run
     passed in step 8. Compare the published source archive hash with the
     reviewed Homebrew formula before pushing the tap.
@@ -50,9 +50,8 @@ Homebrew formula pins Amber and Minecart source archives and checksums.
 
 1. Update the underscore tap, `amberframework/homebrew-amber_cli`.
 2. Verify both source archive checksums in the formula.
-3. Run `brew trust --tap amberframework/amber_cli`, pin the reviewed tap commit,
-   then run `HOMEBREW_NO_AUTO_UPDATE=1 brew install
-   amberframework/amber_cli/amber_cli` on macOS and Linux.
+3. Once the tap's pull request is merged, run the README's install block on macOS
+   and Linux. The Install guide workflow does this on Linux when dispatched.
 4. Repeat the complete generated-web-app smoke test from the installed formula.
 
 ## 4. Documentation
@@ -60,7 +59,7 @@ Homebrew formula pins Amber and Minecart source archives and checksums.
 1. Publish framework, CLI, and website guides with the same command names,
    versions, platform matrix, and preview labels.
 2. Check that no onboarding page uses a hyphenated tap or formula name, a
-   tap without trust and a commit pin, a personal Amber fork, a moving `v2-dev` dependency, or
+   tap without trusted formulae, a fixed tap commit, a personal Amber fork, a moving `v2-dev` dependency, or
    Slang for a new V2 app.
 3. Verify all release/download links and commands from a clean shell.
 

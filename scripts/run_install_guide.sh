@@ -10,6 +10,8 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+scripts/installed_versions_test.sh
+. scripts/installed_versions.sh
 
 # The fenced bash block that follows a heading, without the fences.
 block_after() {
@@ -39,8 +41,13 @@ echo "== README install block"
 printf '%s\n' "$install_block"
 bash -euo pipefail -c "$install_block"
 
-echo "== ONBOARDING checks"
+echo "== Installed versions are the ones the taps release"
 failures=0
+for formula in crimson-knight/agent-crystal/agent-crystal amberframework/amber_cli/minecart amberframework/amber_cli/amber_cli; do
+  require_released_version "$formula" || failures=$((failures + 1))
+done
+
+echo "== ONBOARDING checks"
 while IFS= read -r line; do
   [ -n "$line" ] || continue
   command="${line%%#*}"
