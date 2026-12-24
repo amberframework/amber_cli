@@ -187,7 +187,7 @@ always moves `mica`, which Amber depends on; add `beryl` to it if `shard.yml` li
 dependencies:
   amber:
     github: amberframework/amber
-    commit: f8f542f406798c284e12acdf111b27d18887844a # v2.0.0-beta.24
+    commit: 2ed73c3edef6b22f0e4c5fabeaa21948f5f79c48 # v2.0.0-beta.25
   grant:
     github: crimson-knight/grant
     commit: 1fddc9ec90276841046c1018e082a76b46e933fc # v0.32.4
@@ -198,7 +198,7 @@ dependencies:
 
 ```bash
 minecart update amber grant asset_pipeline mica
-grep -A3 '^  amber:' shard.lock   # checksum: sha256-v2:5b5e3a25033e103788ab0fdb2f27704d4221248e705c904597b8d2cd1936c27e
+grep -A3 '^  amber:' shard.lock   # checksum: sha256-v2:219cd0291af16be935179c02df212d33385abf215cb52f8fc3f20e228e543a54
 amber setup:agent
 ```
 
@@ -212,4 +212,4 @@ notice about them. Since 2025.11.25.9, Minecart stops on a folder in `lib/` that
 `shard.lock` does not pin, and names it. Remove that folder and install again.
 
 Then read the release notes of each release you pass, such as
-[Amber 2.0.0-beta.24](https://github.com/amberframework/amber/releases/tag/v2.0.0-beta.24).
+[Amber 2.0.0-beta.25](https://github.com/amberframework/amber/releases/tag/v2.0.0-beta.25).

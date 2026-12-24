@@ -14,7 +14,7 @@ releases:
   repo: amberframework/amber
   pin: commit
   crystal_module: AmberRelease
-  tag: v2.0.0-beta.24
+  tag: v2.0.0-beta.25
 - name: grant
   repo: crimson-knight/grant
   pin: commit
