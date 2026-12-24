@@ -87,6 +87,6 @@ class ReleaseCompilerTest < Minitest::Test
         assert_equal provided == override ? override : expected, selected
       end
     end
-    assert_equal "4ce433bb47c855afa7a660e4e5f48b9ff5b4bc4e", vision.fetch("env").fetch("AMBER_CLI_TAP_COMMIT")
+    assert_equal "868f83400d8ffdc9750fbd5ef4c5191454538885", vision.fetch("env").fetch("AMBER_CLI_TAP_COMMIT")
   end
 end
