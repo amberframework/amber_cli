@@ -1,4 +1,5 @@
 require "../mcp/spec_helper"
+require "../support/deep_routes_files"
 require "json"
 
 # What the pinned Amber draws for each form, written by
@@ -112,6 +113,35 @@ describe AmberCLI::Routes::ReadWrittenRoutes do
     end
 
     context "at the boundary" do
+      it "names nothing that only configures the application" do
+        read(<<-CRYSTAL).list_of_unread_lines.should be_empty
+          PORT = port_from(ENV)
+          class Shop
+            include JSON::Serializable
+            getter shelf : String
+          end
+          Amber::Server.configure do |app|
+            app.port = PORT
+            app.session.merge!(secure)
+            settings.name = shop_name
+            settings.session[:key] = "shop"
+            settings.logging.filter.concat(LIST_OF_FILTERS)
+            Amber.settings.port = PORT
+            Amber.settings.logging.filter.concat(LIST_OF_FILTERS)
+            handler.plug(Amber::Pipe::Error.new)
+            router
+            limit = limit_of(app)
+            limit += extra_limit
+            first, last = both_limits
+            count : Int32 = count_of(app)
+            pipeline :web, :api do
+              plug Amber::Pipe::Error.new
+              shop_pipes
+            end
+          end
+          CRYSTAL
+      end
+
       it "says what it could not tell apart when arguments are passed on" do
         reading = read("routes :web do\n  get *ARGUMENTS\n  resources \"/pets\", PetController, **OPTIONS\n  resources *ARGUMENTS\nend")
         reading.list_of_routes.map { |route| {route.verb, route.note} }.should eq(
@@ -137,6 +167,32 @@ describe AmberCLI::Routes::ReadWrittenRoutes do
           "line 2: `draw_shop` was not read; any routes it draws are missing",
           "line 3: `draw_all` was not read; any routes it draws are missing",
         ])
+      end
+
+      it "names a call beside the routes blocks that may draw routes of its own, by its line" do
+        reading = read(<<-CRYSTAL)
+          install_shop
+          Amber::Server.configure do |app|
+            admin_routes
+            Shop.draw_all(self)
+            router.add(SHOP_ROUTE)
+            {% if flag?(:shop) %}
+              shop_routes
+            {% end %}
+            other_routes if Amber.env.development?
+            routes :web do
+              get "/", HomeController, :index
+            end
+          end
+          CRYSTAL
+        reading.list_of_routes.map(&.uri_pattern).should eq(["/"])
+        reading.list_of_unread_lines.should eq({1 => "install_shop", 3 => "admin_routes", 4 => "draw_all", 5 => "add", 7 => "shop_routes", 9 => "other_routes"}.map do |line_number, name|
+          "line #{line_number}: `#{name}` was not read; any routes it draws are missing"
+        end)
+      end
+
+      it "names the line of macro code it cannot read" do
+        read("\n{% if flag?(:shop) %}\n  get(\n{% end %}").list_of_unread_lines.should eq(["line 2: macro code was not read; any routes it draws are missing"])
       end
 
       it "names a required file and a macro, and reads past a pipeline and a method" do
@@ -185,6 +241,12 @@ describe AmberCLI::Routes::ReadWrittenRoutes do
         read("#{"(" * deepest}1#{")" * deepest}").list_of_routes.should be_empty
       end
 
+      LIST_OF_DEEP_ROUTES_FILES.each do |shape_name, (link_count, source)|
+        it "reads #{shape_name} that is as deep as the limit" do
+          read("\n#{source.call(link_count)}").list_of_routes.should_not be_empty
+        end
+      end
+
       it "counts no bracket of a comment line" do
         read("# (((\n" * 100).list_of_routes.should be_empty
       end
@@ -196,6 +258,20 @@ describe AmberCLI::Routes::ReadWrittenRoutes do
         expect_raises(AmberCLI::Routes::UnreadableRoutesFileError, "line 2: more than #{too_deep - 1} brackets are open") do
           read("\n#{"(" * too_deep}1#{")" * too_deep}")
         end
+      end
+
+      LIST_OF_DEEP_ROUTES_FILES.each do |shape_name, (link_count, source)|
+        it "refuses #{shape_name} one link longer, and one of any length" do
+          too_deep = /^line \d+: nested more than #{AmberCLI::Routes::ReadWrittenRoutes::MAXIMUM_TREE_DEPTH} levels deep$/
+          expect_raises(AmberCLI::Routes::UnreadableRoutesFileError, too_deep) { read("\n#{source.call(link_count + 1)}") }
+          expect_raises(AmberCLI::Routes::UnreadableRoutesFileError, /^line \d+: /) { read("\n#{source.call(20_000_u16)}") }
+        end
+      end
+
+      it "names the line a chain past the limit stands on, in macro code too" do
+        chain = "get \"/a\", A#{".b" * 200}, :b"
+        expect_raises(AmberCLI::Routes::UnreadableRoutesFileError, /^line 3: nested/) { read("# routes\n\n#{chain}") }
+        expect_raises(AmberCLI::Routes::UnreadableRoutesFileError, /^line 4: nested/) { read("\n{% if flag?(:a) %}\n\n#{chain}\n{% end %}") }
       end
 
       it "names the line of a file that is not Crystal" do

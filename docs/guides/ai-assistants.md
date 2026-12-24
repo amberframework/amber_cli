@@ -138,6 +138,29 @@ absolute; the server never guesses a project from its own directory. The writing
 tools refuse a path with `..` in it and follow symbolic links like any other
 program. They can write wherever you can.
 
+`generate_component` answers with the files it wrote, and with the command that
+compiles your application, because it does not compile anything itself:
+
+```bash
+crystal build --no-codegen src/my_shop.cr
+```
+
+It refuses a name or a field that is known to give source that does not compile,
+such as a scaffold called `schema`. Those names come from
+`scripts/probe_reserved_words.rb`, which ran each generator with 5,302
+candidates in a new web application and compiled the result: every identifier in
+the generators and in what they write, every method and constant of the generated
+classes, every file and class of a new application of each type, Crystal's
+keywords, the single letters and 1,100 ordinary words. Candidates were tried as
+the name of a component, as a controller or mailer action, and as a `string` or
+`reference` field. The probe knows nothing about your own classes, so run the
+command after each call.
+
+A generator that would skip its main file and write the files around it is
+refused too: a controller, scaffold, api, mailer or auth whose file exists, and a
+scaffold or api whose existing model or schema lacks what its controller reads.
+The answer names the file, and nothing is written.
+
 The server has no authentication: every program that can reach the port can use
 all eight tools as you.
 

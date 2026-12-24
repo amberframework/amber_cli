@@ -1,4 +1,5 @@
 require "../mcp/spec_helper"
+require "../support/deep_routes_files"
 
 {% skip_file unless flag?(:unix) %}
 
@@ -187,7 +188,7 @@ describe "amber mcp serve" do
     end
   end
 
-  it "generates what every published example says, and reports a repeat as skipped" do
+  it "generates what every published example says, and reports or refuses a repeat" do
     with_mcp_tempdir do |dir|
       with_built_server(dir) do |_, client|
         app = File.join(dir, "my_shop")
@@ -214,8 +215,87 @@ describe "amber mcp serve" do
         repeated = call_tool(client, "generate_component", {path: app, type: "job", name: "JobSample"})
         repeated["structuredContent"]["createdFiles"].as_a.should be_empty
         repeated["structuredContent"]["skippedFiles"].should eq(["src/jobs/job_sample.cr", "spec/jobs/job_sample_spec.cr"])
-        repeated["content"][0]["text"].as_s.should start_with("job JobSample in #{app}: 0 file(s) created, 0 updated, 2 skipped because they exist")
+        repeated["content"][0]["text"].as_s.should start_with("job JobSample in #{app}: 0 file(s) created, 0 updated, 2 skipped because they exist.\n")
         File.read(job_path).should eq("# mine\n")
+
+        list_of_files = Dir.glob(File.join(app, "**", "*"))
+        {
+          "controller" => "src/controllers/controller_sample_controller.cr",
+          "scaffold"   => "src/controllers/scaffold_sample_controller.cr",
+          "api"        => "src/controllers/api/api_sample_controller.cr",
+          "mailer"     => "src/mailers/mailer_sample_mailer.cr",
+          "auth"       => "src/models/auth_sample.cr",
+        }.each do |generator_type, path|
+          refused = call_tool(client, "generate_component", {path: app, type: generator_type, name: "#{generator_type}_sample"})
+          refused["isError"].should be_true
+          refused["content"][0]["text"].as_s.should start_with("#{path} exists. ")
+        end
+        Dir.glob(File.join(app, "**", "*")).should eq(list_of_files)
+      end
+    end
+  end
+
+  it "refuses a scaffold for the controllers a new application already has" do
+    with_mcp_tempdir do |dir|
+      with_built_server(dir) do |_, client|
+        app = File.join(dir, "my_shop")
+        call_tool(client, "create_new_app", {path: app})["isError"]?.should be_nil
+        ["application", "home"].each do |name|
+          refused = call_tool(client, "generate_component", {path: app, type: "scaffold", name: name, fields: ["title:string"]})
+          refused["isError"].should be_true
+          refused["content"][0]["text"].as_s.should start_with("src/controllers/#{name}_controller.cr exists. ")
+        end
+      end
+    end
+  end
+
+  it "writes every file of a component whose name has 200 letters" do
+    with_mcp_tempdir do |dir|
+      with_built_server(dir) do |_, client|
+        app = File.join(dir, "my_shop")
+        call_tool(client, "create_new_app", {path: app})["isError"]?.should be_nil
+        AmberCLI::Commands::GenerateCommand::VALID_TYPES.each_with_index do |generator_type, index|
+          result = call_tool(client, "generate_component", {path: app, type: generator_type, name: "a#{index}" + "b" * 198})
+          result["isError"]?.should be_nil
+          result["structuredContent"]["createdFiles"].as_a.should_not be_empty
+        end
+      end
+    end
+  end
+
+  it "leaves no line of a new application's routes file unread" do
+    with_mcp_tempdir do |dir|
+      with_built_server(dir) do |_, client|
+        web = File.join(dir, "my_shop")
+        call_tool(client, "create_new_app", {path: web})["isError"]?.should be_nil
+        call_tool(client, "generate_component", {path: web, type: "api", name: "Pet", fields: ["title:string"]})["isError"]?.should be_nil
+        game = File.join(dir, "my_game")
+        call_tool(client, "create_new_app", {path: game, type: "game"})["isError"]?.should be_nil
+        {web, File.join(game, "relay")}.each do |app|
+          listed = call_tool(client, "list_routes", {path: app})["structuredContent"]
+          listed["routes"].as_a.should_not be_empty
+          listed["unread_lines"].as_a.should be_empty
+          errors = IO::Memory.new
+          Process.run(BuiltCli.path, ["routes"], chdir: app, error: errors).success?.should be_true
+          errors.to_s.should be_empty
+        end
+
+        native = File.join(dir, "my_desk")
+        call_tool(client, "create_new_app", {path: native, type: "native"})["isError"]?.should be_nil
+        call_tool(client, "list_routes", {path: native})["content"][0]["text"].as_s.should start_with("No routes file at ")
+      end
+    end
+  end
+
+  it "goes on serving after a routes file that is nested too deeply" do
+    with_mcp_tempdir do |dir|
+      Dir.mkdir(File.join(dir, "config"))
+      with_built_server(dir) do |_, client|
+        LIST_OF_DEEP_ROUTES_FILES.each_value do |(_, source)|
+          File.write(File.join(dir, "config", "routes.cr"), source.call(20_000_u16))
+          call_tool(client, "list_routes", {path: dir})["content"][0]["text"].as_s.should start_with("Could not read routes: line ")
+        end
+        client.get("/healthz").body.should eq("ok")
       end
     end
   end
@@ -295,6 +375,14 @@ describe "amber routes" do
   end
 
   context "at the boundary" do
+    LIST_OF_DEEP_ROUTES_FILES.each do |shape_name, (link_count, source)|
+      it "lists the route of #{shape_name} that is as deep as the limit" do
+        exit_code, output, _ = run_amber_routes(source.call(link_count))
+        exit_code.should eq(0)
+        JSON.parse(output).as_a.size.should eq(1)
+      end
+    end
+
     it "says nothing on standard error about a file it read in full" do
       exit_code, _, errors = run_amber_routes("routes :web do\n  get \"/\", HomeController, :index\nend")
       {exit_code, errors}.should eq({0, ""})
@@ -302,6 +390,23 @@ describe "amber routes" do
   end
 
   context "just past the boundary" do
+    LIST_OF_DEEP_ROUTES_FILES.each do |shape_name, (link_count, source)|
+      it "ends with 1 and the line for #{shape_name} one link longer, and one of any length" do
+        [link_count + 1, 20_000_u16].each do |longer_count|
+          exit_code, output, _ = run_amber_routes(source.call(longer_count))
+          exit_code.should eq(1)
+          output.should contain("Could not read config/routes.cr, line ")
+        end
+      end
+    end
+
+    it "names on standard error a call beside the routes blocks" do
+      source = "Amber::Server.configure do\n  admin_routes\n  routes :web do\n    get \"/\", HomeController, :index\n  end\nend"
+      exit_code, output, errors = run_amber_routes(source)
+      {exit_code, JSON.parse(output).as_a.size}.should eq({0, 1})
+      errors.should contain("config/routes.cr, line 2: `admin_routes` was not read; any routes it draws are missing")
+    end
+
     it "ends with 1 and the line of a file that is not Crystal" do
       exit_code, output, _ = run_amber_routes("routes :web do\n  get \"/\", HomeController, :index")
       exit_code.should eq(1)

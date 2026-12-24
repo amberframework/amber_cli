@@ -5,6 +5,7 @@ require "../cli_runner"
 require "../application_inspector"
 require "../../commands/generate"
 require "../generator_guide"
+require "../find_file_in_the_way"
 
 module AmberCLI::MCP::Tools
   # Runs an Amber generator inside an existing application. **Writes to the filesystem.**
@@ -26,6 +27,9 @@ module AmberCLI::MCP::Tools
     SKIPPED_LINE = "Skipped (exists): "
 
     ROUTES_FILE = "config/routes.cr"
+
+    # What the compiler reads: Crystal source and the views it embeds.
+    SOURCE_FILE = /\.e?cr\z/
 
     getter runner : AmberCLI::MCP::CliRunner
 
@@ -52,11 +56,16 @@ module AmberCLI::MCP::Tools
         MUTATING: runs an Amber generator inside an existing application. It writes
         new source files, never replaces one that is there, and reports which files
         it created, updated and skipped. scaffold, api and auth also add routes to
-        config/routes.cr. Repeating a model, scaffold, migration, api or auth call
-        adds another migration file. Requires an absolute `path` to an Amber
-        application root, a generator `type` and a component `name`. What `fields`
-        means depends on the type: call `list_generators` for the format and an
-        example of each.
+        config/routes.cr. The files are written, not compiled: the answer has the
+        command that checks them. Names and fields known to give source that does not
+        compile are refused; they were found by trying thousands of names in a new
+        web application, so your own classes can still clash. Refused as well, with
+        the name of the file: a controller, scaffold, api, mailer or auth whose main
+        file exists, and a scaffold or api whose existing model or schema lacks what
+        its controller reads. Repeating a model or migration call adds another
+        migration file. Requires an absolute `path` to an Amber application root, a
+        generator `type` and a component `name`. What `fields` means depends on the
+        type: call `list_generators` for the format and an example of each.
         TEXT
     end
 
@@ -101,9 +110,14 @@ module AmberCLI::MCP::Tools
         return ToolOutcome.failure(problem)
       end
 
-      @one_at_a_time.synchronize { run(path, input) }
+      @one_at_a_time.synchronize do
+        problem = FindFileInTheWay.new(path, guide, input.component_name, input.list_of_fields).perform
+        problem ? ToolOutcome.failure(problem) : run(path, input)
+      end
     rescue ex : ToolArguments::InvalidArgumentError
       ToolOutcome.failure(ex.message.to_s)
+    rescue ex : File::Error
+      ToolOutcome.failure("Nothing was written: #{ex.message}")
     end
 
     private def problem_with_application(path : String) : String?
@@ -128,9 +142,21 @@ module AmberCLI::MCP::Tools
       list_of_skipped_files = files_in(outcome, SKIPPED_LINE)
 
       summary = "#{input.generator_type} #{input.component_name} in #{path}: #{list_of_created_files.size} file(s) created, " \
-                "#{list_of_updated_files.size} updated, #{list_of_skipped_files.size} skipped because they exist"
+                "#{list_of_updated_files.size} updated, #{list_of_skipped_files.size} skipped because they exist."
+      if list_of_created_files.any?(&.ends_with?(SOURCE_FILE))
+        main_file = main_file_of(path)
+        check_command = "crystal build --no-codegen #{Process.quote(main_file)}" if main_file
+        summary += " The files are written but not compiled. Check them in #{path} with: #{check_command || "crystal build --no-codegen MAIN_FILE"}"
+      end
       ToolOutcome.data(summary, ToolOutcome::CommandResult.new(path, input.component_name, command, outcome.combined_output,
-        outcome.output_complete?, list_of_created_files, list_of_updated_files, list_of_skipped_files))
+        outcome.output_complete?, list_of_created_files, list_of_updated_files, list_of_skipped_files, check_command))
+    end
+
+    # The file that requires the rest of the application at *path*, under the name
+    # `amber new` gives it.
+    private def main_file_of(path : String) : String?
+      main_file = "src/#{AmberCLI::MCP::ApplicationInspector.new(path).application_name}.cr"
+      main_file if File.file?(File.join(path, main_file))
     end
 
     # The generator adds routes without a line about it.

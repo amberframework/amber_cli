@@ -1,4 +1,5 @@
 require "./spec_helper"
+require "../support/deep_routes_files"
 
 # Records the arguments it was asked to run instead of launching a process, so a
 # mutating tool's validation can be specced without touching the filesystem.
@@ -139,6 +140,15 @@ describe AmberCLI::MCP::Tools::ProjectInfoTool do
   end
 end
 
+# What `list_routes` answers for an application whose routes file is *source*.
+private def routes_listed_in(source : String) : AmberCLI::MCP::ToolOutcome
+  with_fixture_app do |app|
+    File.write(File.join(app, "config", "routes.cr"), source)
+    return AmberCLI::MCP::Tools::ListRoutesTool.new.call(arguments({"path" => app}))
+  end
+  fail "the routes were not listed"
+end
+
 describe AmberCLI::MCP::Tools::ListRoutesTool do
   describe "#call" do
     it "lists verb routes and expands resources for the app at the given path" do
@@ -192,6 +202,28 @@ describe AmberCLI::MCP::Tools::ListRoutesTool do
       end
     end
 
+    it "names a call beside the routes blocks, and no setting and no pipeline there" do
+      structured = structured_of(routes_listed_in(<<-CRYSTAL))
+        Amber::Server.configure do |app|
+          app.port = 80
+          settings.name = "shop"
+          pipeline :web do
+            plug Amber::Pipe::Logger.new
+          end
+          admin_routes
+          routes :web do
+            get "/", HomeController, :index
+            shop_routes
+          end
+        end
+        CRYSTAL
+      structured["unread_lines"].should eq([
+        "line 7: `admin_routes` was not read; any routes it draws are missing",
+        "line 10: `shop_routes` was not read; any routes it draws are missing",
+      ])
+      structured["routes"].as_a.size.should eq(1)
+    end
+
     it "fails with the line when the routes file is not Crystal" do
       with_fixture_app do |app|
         File.write(File.join(app, "config", "routes.cr"), "routes :web do\n  get \"/\", (HomeController, :index\nend")
@@ -202,6 +234,12 @@ describe AmberCLI::MCP::Tools::ListRoutesTool do
     end
 
     context "at the boundary" do
+      LIST_OF_DEEP_ROUTES_FILES.each do |shape_name, (link_count, source)|
+        it "lists the route of #{shape_name} that is as deep as the limit" do
+          structured_of(routes_listed_in(source.call(link_count)))["routes"].as_a.size.should eq(1)
+        end
+      end
+
       it "filters by substring" do
         with_fixture_app do |app|
           outcome = AmberCLI::MCP::Tools::ListRoutesTool.new.call(
@@ -228,6 +266,16 @@ describe AmberCLI::MCP::Tools::ListRoutesTool do
     end
 
     context "just past the boundary" do
+      LIST_OF_DEEP_ROUTES_FILES.each do |shape_name, (link_count, source)|
+        it "fails for #{shape_name} one link longer, and one of any length" do
+          [link_count + 1, 4_000_u16].each do |longer_count|
+            outcome = routes_listed_in(source.call(longer_count))
+            outcome.error?.should be_true
+            outcome.text.should match(/\ACould not read routes: line \d+: .*(deep|nesting)/)
+          end
+        end
+      end
+
       it "fails a missing, null or relative path" do
         tool = AmberCLI::MCP::Tools::ListRoutesTool.new
         tool.call(AmberCLI::MCP::ToolArguments.new).text.should eq("`path` is required and must be a string.")
@@ -598,12 +646,30 @@ describe AmberCLI::MCP::Tools::GenerateComponentTool do
           runner = RecordingCliRunner.new(AmberCLI::MCP::CliRunner::Outcome.new(0, said, ""))
           runner.before_answer = -> { File.write(File.join(app, "config", "routes.cr"), "changed") }
           outcome = AmberCLI::MCP::Tools::GenerateComponentTool.new(runner).call(arguments({"path" => app, "type" => "scaffold", "name" => "Pet"}))
-          outcome.text.should start_with("scaffold Pet in #{app}: 1 file(s) created, 2 updated, 1 skipped because they exist\n")
+          outcome.text.should start_with("scaffold Pet in #{app}: 1 file(s) created, 2 updated, 1 skipped because they exist. " \
+                                         "The files are written but not compiled. Check them in #{app} with: crystal build --no-codegen MAIN_FILE\n")
           structured = structured_of(outcome)
           structured["createdFiles"].should eq(["src/models/pet.cr"])
           structured["updatedFiles"].should eq(["src/app.cr", "config/routes.cr"])
           structured["skippedFiles"].should eq(["spec/support/csrf_helpers.cr"])
           structured["outputComplete"].should eq(true)
+          structured["checkCommand"]?.should be_nil
+        end
+      end
+
+      it "gives the command that compiles the application, quoted, and none after a migration" do
+        {
+          {"fixture_app", "src/models/pet.cr"}        => "crystal build --no-codegen src/fixture_app.cr",
+          {"it's", "src/views/pet/index.ecr"}         => "crystal build --no-codegen 'src/it'\"'\"'s.cr'",
+          {"fixture_app", "db/migrations/1_pets.sql"} => nil,
+        }.each do |(app_name, created_file), check_command|
+          with_fixture_app(app_name) do |app|
+            File.write(File.join(app, "src", "#{app_name}.cr"), "")
+            runner = RecordingCliRunner.new(AmberCLI::MCP::CliRunner::Outcome.new(0, "Created: #{created_file}\n", ""))
+            outcome = AmberCLI::MCP::Tools::GenerateComponentTool.new(runner).call(arguments({"path" => app, "type" => "model", "name" => "Pet"}))
+            structured_of(outcome)["checkCommand"]?.try(&.as_s).should eq(check_command)
+            outcome.text.includes?("not compiled").should eq(!check_command.nil?)
+          end
         end
       end
 
@@ -679,6 +745,18 @@ describe AmberCLI::MCP::Tools::GenerateComponentTool do
             result.error?.should be_true
             result.text.should contain(field.inspect)
           end
+          runner.invocations.should be_empty
+        end
+      end
+
+      it "refuses a generator whose main file is there, by the name of the file" do
+        with_fixture_app do |app|
+          Dir.mkdir_p(File.join(app, "src", "controllers"))
+          File.write(File.join(app, "src", "controllers", "pet_controller.cr"), "")
+          runner = RecordingCliRunner.new
+          outcome = AmberCLI::MCP::Tools::GenerateComponentTool.new(runner).call(arguments({"path" => app, "type" => "scaffold", "name" => "Pet"}))
+          outcome.error?.should be_true
+          outcome.text.should start_with("src/controllers/pet_controller.cr exists. ")
           runner.invocations.should be_empty
         end
       end

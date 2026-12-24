@@ -97,7 +97,7 @@ describe AmberCLI::MCP::GrantModelNames do
     it "finalize becomes the method Crystal calls when it frees a record" do
       GrantModelNamesPlain.new.responds_to?(:finalize).should be_false
       GrantModelNamesTakenFinalizer.new.responds_to?(:finalize).should be_true
-      refusal_of("finalize:string").should eq(%("finalize:string" cannot be a column: Crystal keeps the word finalize for itself.))
+      refusal_of("finalize:string").should eq(%("finalize:string" cannot be a column: Crystal calls the method finalize by itself.))
     end
 
     it "one field takes the place of what another defines: title_was no longer tells the old title" do

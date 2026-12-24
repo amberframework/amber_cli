@@ -146,12 +146,16 @@ module AmberCLI::MCP
       getter list_of_updated_files : Array(String)?
       @[JSON::Field(key: "skippedFiles")]
       getter list_of_skipped_files : Array(String)?
+      @[JSON::Field(key: "checkCommand")]
+      getter check_command : String?
 
-      # Records the command, its output and, for a generator, what it did to each file.
+      # Records the command, its output and, for a generator, what it did to each
+      # file and the command that compiles the application with it.
       def initialize(@path : String, @target_name : String, @command : String, @output : String,
                      @output_complete : Bool, @list_of_created_files : Array(String)? = nil,
                      @list_of_updated_files : Array(String)? = nil,
-                     @list_of_skipped_files : Array(String)? = nil) : Nil
+                     @list_of_skipped_files : Array(String)? = nil,
+                     @check_command : String? = nil) : Nil
       end
     end
 

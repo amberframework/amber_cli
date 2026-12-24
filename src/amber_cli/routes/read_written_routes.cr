@@ -1,8 +1,10 @@
 require "compiler/crystal/syntax"
+require "./find_nesting_past_limit"
 require "./written_route"
 
 module AmberCLI::Routes
-  # Raised when the routes file is not Crystal, so no line of it can be read.
+  # Raised when the routes file is not Crystal, or is nested too deeply, so no
+  # line of it can be read.
   class UnreadableRoutesFileError < Exception
   end
 
@@ -13,7 +15,8 @@ module AmberCLI::Routes
   #
   # What only the running application can know is never guessed. A route with
   # such a part is listed with a note, and a line that may draw routes of its
-  # own is named in `#list_of_unread_lines`.
+  # own is named in `#list_of_unread_lines`: a call that is neither the routing
+  # DSL nor configuration, a macro, and a file that is required.
   #
   # ```
   # reading = AmberCLI::Routes::ReadWrittenRoutes.new(File.read("config/routes.cr"))
@@ -56,6 +59,38 @@ module AmberCLI::Routes
     # each level, and not every Crystal release stops before the stack is used up.
     MAXIMUM_BRACKET_DEPTH = 100_u8
 
+    # The deepest syntax tree that is read, in levels: a call in a chain, an
+    # operator, a bracket and an `elsif` are one each, a block is two or three.
+    # Without the limit, a debug build runs out of stack at about 3,800 levels
+    # and a release build at 16,000, on the main fiber as on that of a request.
+    MAXIMUM_TREE_DEPTH = 120_u8
+
+    # What a routes file calls inside `Amber::Server.configure` that draws no
+    # route: the readers of `Amber::Server`, whose methods and macros the block
+    # sees. `routes` and `pipeline`, its two macros, are read by `#visit`.
+    LIST_OF_SERVER_READERS = %w[settings router handler instance pubsub_adapter all_routes]
+
+    # Crystal's parser with an end to how deeply it calls itself: a block in a
+    # block, a call in a call. crystal-alpha's own parser stops at the same depth;
+    # that of a stock Crystal runs out of stack below 1,000 blocks.
+    private class BoundedParser < Crystal::Parser
+      MAXIMUM_CALL_DEPTH = 128_u8
+
+      @call_depth = 0_u8
+
+      # Parses one expression, and every expression inside it by calling itself.
+      def parse_op_assign(allow_ops = true, allow_suffix = true)
+        raise "syntax nesting too deep (exceeds #{MAXIMUM_CALL_DEPTH})" if @call_depth == MAXIMUM_CALL_DEPTH
+
+        @call_depth += 1
+        begin
+          super
+        ensure
+          @call_depth -= 1
+        end
+      end
+    end
+
     getter list_of_routes = [] of WrittenRoute
     # One sentence for each line that may draw routes and was not read.
     getter list_of_unread_lines = [] of String
@@ -63,6 +98,11 @@ module AmberCLI::Routes
     @scope = ""
     @pipeline_name = ""
     @is_inside_routes = false
+    # Whether the call read now stands in the body of a class or in an
+    # assignment, where it sets something up.
+    @is_inside_a_setup = false
+    # The name `configure do |app|` gives the settings.
+    @settings_name : String? = nil
     @list_of_notes = [] of String
     # Added to the line numbers of source taken out of macro code.
     @line_offset = 0_u32
@@ -72,7 +112,7 @@ module AmberCLI::Routes
     end
 
     # Reads every declaration. Raises `UnreadableRoutesFileError` for a text
-    # that is not Crystal.
+    # that is not Crystal or is nested too deeply.
     def perform : Nil
       parse(@source).accept(self)
     rescue ex : Crystal::SyntaxException
@@ -81,9 +121,13 @@ module AmberCLI::Routes
 
     private def parse(source : String) : Crystal::ASTNode
       if line_number = line_nested_too_deeply(source)
-        raise UnreadableRoutesFileError.new("line #{line_number}: more than #{MAXIMUM_BRACKET_DEPTH} brackets are open")
+        raise UnreadableRoutesFileError.new("line #{@line_offset + line_number}: more than #{MAXIMUM_BRACKET_DEPTH} brackets are open")
       end
-      Crystal::Parser.new(source).parse
+      node = BoundedParser.new(source).parse
+      if line_number = FindNestingPastLimit.new(node, MAXIMUM_TREE_DEPTH).perform
+        raise UnreadableRoutesFileError.new("line #{@line_offset + line_number}: nested more than #{MAXIMUM_TREE_DEPTH} levels deep")
+      end
+      node
     end
 
     # Counts the brackets of every line that is not a comment, in strings too: a
@@ -115,6 +159,15 @@ module AmberCLI::Routes
 
     # A method of a class in the file draws nothing where it is written.
     def visit(node : Crystal::Def) : Bool
+      false
+    end
+
+    # Looks for routes blocks inside: the other calls there set a type or a
+    # value up.
+    def visit(node : Crystal::ClassDef | Crystal::ModuleDef | Crystal::Assign | Crystal::OpAssign | Crystal::MultiAssign | Crystal::TypeDeclaration) : Bool
+      was_inside_a_setup, @is_inside_a_setup = @is_inside_a_setup, true
+      node.accept_children(self)
+      @is_inside_a_setup = was_inside_a_setup
       false
     end
 
@@ -174,7 +227,7 @@ module AmberCLI::Routes
       false
     end
 
-    # Reads a call of the routing DSL, and names any other call inside a routes block.
+    # Reads a call of the routing DSL, and names any other call that may draw routes.
     def visit(node : Crystal::Call) : Bool
       if node.obj
         node.name == "draw" && node.block ? read_routes_block(node, "valve", "namespace") : read_unknown_call(node)
@@ -249,15 +302,31 @@ module AmberCLI::Routes
     # A call that Amber's DSL does not have. Without a block it may be a macro or
     # a method of the application that draws routes.
     private def read_unknown_call(call : Crystal::Call) : Nil
-      leave_unread(call, "`#{call.name}`") if @is_inside_routes && call.block.nil?
+      leave_unread(call, "`#{call.name}`") if call.block.nil? && (@is_inside_routes || !(@is_inside_a_setup || configures?(call)))
       read_unknown_block(call)
+    end
+
+    # Whether *call*, outside a routes block, reads or changes a setting or a
+    # pipeline: `settings.port = 80`, `app.session.merge!(...)`, `handler.plug(...)`.
+    private def configures?(call : Crystal::Call) : Bool
+      receiver = call.obj
+      return LIST_OF_SERVER_READERS.includes?(call.name) if receiver.nil? || receiver.is_a?(Crystal::Path)
+      return true if call.name.ends_with?('=')
+
+      while receiver.is_a?(Crystal::Call)
+        return true if receiver.name.in?("settings", "handler")
+        receiver = receiver.obj
+      end
+      receiver.is_a?(Crystal::Var) && receiver.name == @settings_name
     end
 
     # `Amber::Server.configure` runs its block once, and any other call may run
     # its block often or never.
     private def read_unknown_block(call : Crystal::Call) : Nil
-      note = INSIDE_A_BLOCK unless call.name == "configure"
-      with_note(note) { read_block(call) }
+      return with_note(INSIDE_A_BLOCK) { read_block(call) } unless call.name == "configure"
+
+      call.block.try(&.args.first?).try { |argument| @settings_name = argument.name }
+      read_block(call)
     end
 
     private def read_verb(call : Crystal::Call) : Nil
@@ -424,10 +493,10 @@ module AmberCLI::Routes
       source = list_of_parts.join { |part| part.is_a?(Crystal::MacroLiteral) ? part.value : part.to_s }
       outer_line_offset = @line_offset
       begin
-        expressions = parse(source)
         @line_offset = line_of(node) - 1
-        expressions.accept(self)
+        parse(source).accept(self)
       rescue Crystal::SyntaxException
+        @line_offset = outer_line_offset
         leave_unread(node, "macro code")
       ensure
         @line_offset = outer_line_offset

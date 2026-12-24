@@ -15,9 +15,10 @@ end
 private LIST_OF_WORD_PLACES = {
   "a column of a model"       => {AmberCLI::MCP::ReservedWords::LIST_FOR_MODEL_COLUMN, ->(word : String) { problem("model", "Thing", ["#{word}:string"]) }},
   "a column of a scaffold"    => {AmberCLI::MCP::ReservedWords::LIST_FOR_SCAFFOLD_COLUMN, ->(word : String) { problem("scaffold", "Thing", ["#{word}:string:required"]) }},
-  "a column of an API"        => {AmberCLI::MCP::ReservedWords::LIST_FOR_SCAFFOLD_COLUMN, ->(word : String) { problem("api", "Thing", ["#{word}:string:required"]) }},
+  "a column of an API"        => {AmberCLI::MCP::ReservedWords::LIST_FOR_API_COLUMN, ->(word : String) { problem("api", "Thing", ["#{word}:string:required"]) }},
   "a reference of a model"    => {AmberCLI::MCP::ReservedWords::LIST_FOR_MODEL_REFERENCE, ->(word : String) { problem("model", "Thing", ["#{word}:reference"]) }},
   "a reference of a scaffold" => {AmberCLI::MCP::ReservedWords::LIST_FOR_SCAFFOLD_REFERENCE, ->(word : String) { problem("scaffold", "Thing", ["#{word}:reference"]) }},
+  "a reference of an API"     => {AmberCLI::MCP::ReservedWords::LIST_FOR_API_REFERENCE, ->(word : String) { problem("api", "Thing", ["#{word}:reference"]) }},
   "a field of a schema"       => {AmberCLI::MCP::ReservedWords::LIST_FOR_SCHEMA_FIELD, ->(word : String) { problem("schema", "Thing", ["#{word}:string:required"]) }},
   "an action of a controller" => {AmberCLI::MCP::ReservedWords::LIST_FOR_ACTION, ->(word : String) { problem("controller", "Things", [word]) }},
   "an action of a mailer"     => {AmberCLI::MCP::ReservedWords::LIST_FOR_MAILER_ACTION, ->(word : String) { problem("mailer", "Things", ["--actions=#{word}"]) }},
@@ -26,22 +27,39 @@ private LIST_OF_WORD_PLACES = {
   "the name of an API"        => {AmberCLI::MCP::ReservedWords::LIST_FOR_API_NAME, ->(word : String) { problem("api", word) }},
   "the name of a user model"  => {AmberCLI::MCP::ReservedWords::LIST_FOR_AUTH_NAME, ->(word : String) { problem("auth", word) }},
   "the name of a job"         => {AmberCLI::MCP::ReservedWords::LIST_FOR_JOB_NAME, ->(word : String) { problem("job", word) }},
+  "the name of a mailer"      => {AmberCLI::MCP::ReservedWords::LIST_FOR_MAILER_NAME, ->(word : String) { problem("mailer", word) }},
+  "the name of a schema"      => {AmberCLI::MCP::ReservedWords::LIST_FOR_SCHEMA_NAME, ->(word : String) { problem("schema", word) }},
+  "the name of a channel"     => {AmberCLI::MCP::ReservedWords::LIST_FOR_CHANNEL_NAME, ->(word : String) { problem("channel", word) }},
+  "the name of a controller"  => {AmberCLI::MCP::ReservedWords::LIST_FOR_CONTROLLER_NAME, ->(word : String) { problem("controller", word) }},
 }
+
+# The Amber commit and the names scripts/probe_reserved_words.rb tried in every place.
+private LIST_OF_PROBED_WORDS = File.read(File.join(__DIR__, "..", "fixtures", "probed_names.txt")).split
+private PROBED_AMBER_COMMIT  = LIST_OF_PROBED_WORDS.first
+private PROBED_NAMES         = LIST_OF_PROBED_WORDS.skip(1).to_set
 
 describe AmberCLI::MCP::GeneratorGuide do
   it "holds names read from the Amber that `amber new` pins (after a new Amber: scripts/probe_amber_names.rb)" do
     AmberCLI::MCP::AmberNames::AMBER_COMMIT.should eq(AmberCLI::AmberRelease::COMMIT)
   end
 
-  describe "words Crystal keeps for itself" do
-    it "were probed for every keyword of the parser (after a new Crystal: scripts/probe_reserved_words.rb)" do
-      keywords = Crystal::Keyword.values.map(&.to_s.chomp('?').chomp("_question")).to_set
-      (keywords - AmberCLI::MCP::ReservedWords::LIST_OF_PROBED_WORDS).should be_empty
-      keywords.should contain("as")
+  describe "the names that do not compile (after a new Amber or Crystal, or a new template: scripts/probe_reserved_words.rb)" do
+    it "were looked for in the Amber that `amber new` pins" do
+      PROBED_AMBER_COMMIT.should eq(AmberCLI::AmberRelease::COMMIT)
     end
 
-    it "were probed as the name of a class together with every method of a controller" do
-      (AmberCLI::MCP::AmberNames::LIST_OF_CONTROLLER_METHODS - AmberCLI::MCP::ReservedWords::LIST_OF_OTHER_PROBED_NAMES).should be_empty
+    it "were looked for among every keyword, method of a controller, letter and name in a generator" do
+      keywords = Crystal::Keyword.values.map(&.to_s.chomp('?').chomp("_question")).to_set
+      list_of_identifiers = File.read(File.join(__DIR__, "../../src/amber_cli/commands/generate.cr")).scan(/\b[a-z][a-z0-9_]*\b/).map(&.[0]).to_set
+      {keywords, AmberCLI::MCP::AmberNames::LIST_OF_CONTROLLER_METHODS, ('a'..'z').map(&.to_s).to_set, list_of_identifiers}.each do |names|
+        (names.to_set - PROBED_NAMES).should be_empty
+      end
+    end
+
+    it "were looked for among at least a thousand ordinary words" do
+      ordinary_words = File.read(File.join(__DIR__, "../../scripts/ordinary_words.txt")).split.to_set
+      ordinary_words.size.should be >= 1_000
+      (ordinary_words - PROBED_NAMES).should be_empty
     end
 
     LIST_OF_WORD_PLACES.each do |place, (list_of_words, problem_of)|
@@ -50,8 +68,21 @@ describe AmberCLI::MCP::GeneratorGuide do
       end
     end
 
+    it "include what the templates themselves use, with the generator that cannot take it" do
+      {
+        "scaffold" => ["schema", "build", "errors", "page_number", "record_id", "page_cache"],
+        "api"      => ["schema"],
+      }.each do |generator_type, list_of_names|
+        list_of_names.each do |name|
+          problem(generator_type, name, ["title:string"]).should eq("`name` #{name.inspect} cannot be used: the #{generator_type} generator writes no source for it that compiles.")
+        end
+      end
+      problem("controller", "things", ["index", "render"]).should eq(%("render" cannot name an action: the controller generator writes no source for it that compiles.))
+      problem("controller", "things", ["index", "show"]).should be_nil
+    end
+
     it "stay free in a migration, which holds no Crystal" do
-      AmberCLI::MCP::ReservedWords::LIST_OF_PROBED_WORDS.select { |word| problem("migration", "AddThings", ["#{word}:string"]) }.should be_empty
+      (PROBED_NAMES - AmberCLI::MCP::GeneratorGuide::LIST_OF_GIVEN_COLUMNS).select { |word| problem("migration", "AddThings", ["#{word}:string"]) }.should be_empty
     end
   end
 
@@ -141,6 +172,10 @@ describe AmberCLI::MCP::GeneratorGuide do
         problem("schema", "Post", ["id:int64"]).should be_nil
       end
 
+      it "accepts a name of 200 letters" do
+        AmberCLI::Commands::GenerateCommand::VALID_TYPES.each { |generator_type| problem(generator_type, "a" * 200).should be_nil }
+      end
+
       it "accepts 100 fields, 100 actions and 100 actions of a mailer" do
         list_of_actions = (1..100).map { |number| "action#{number}" }
         problem("model", "Post", list_of_actions.map { |action| "#{action}:string" }).should be_nil
@@ -169,6 +204,10 @@ describe AmberCLI::MCP::GeneratorGuide do
     end
 
     context "just past the boundary" do
+      it "refuses a name of 201 letters" do
+        ["a" * 201, "A" * 201, "a" * 900_000].each { |component_name| problem("migration", component_name).should eq("`name` must have at most 200 letters.") }
+      end
+
       it "refuses the 101st action of a mailer" do
         ["a" + ",a" * 100, "a" + ",a" * 400_000].each do |value|
           problem("mailer", "Post", ["--actions=#{value}"]).should eq("--actions must have at most 100 entries.")
@@ -225,9 +264,9 @@ describe AmberCLI::MCP::GeneratorGuide do
 
       it "refuses a name that Crystal calls by itself" do
         ["model", "scaffold", "api", "schema"].each do |generator_type|
-          problem(generator_type, "Post", ["finalize:string"]).should eq(%("finalize:string" cannot be a column: Crystal keeps the word finalize for itself.))
+          problem(generator_type, "Post", ["finalize:string"]).should eq(%("finalize:string" cannot be a column: Crystal calls the method finalize by itself.))
         end
-        problem("controller", "Posts", ["finalize"]).should eq(%("finalize" cannot name an action: Crystal keeps the word for itself.))
+        problem("controller", "Posts", ["finalize"]).should eq(%("finalize" cannot name an action: Crystal calls the method finalize by itself.))
       end
 
       it "refuses a name that is no Crystal identifier" do
@@ -258,8 +297,8 @@ describe AmberCLI::MCP::GeneratorGuide do
           [""]                                     => %("" is not a usable field. #{expected}),
           ["Title:string"]                         => %("Title:string" is not a usable field. #{expected}),
           ["show details:string"]                  => %("show details:string" is not a usable field. #{expected}),
-          ["class:string"]                         => %("class:string" cannot be a column: Crystal keeps the word class for itself.),
-          ["as:string"]                            => %("as:string" cannot be a column: Crystal keeps the word as for itself.),
+          ["class:string"]                         => %("class:string" cannot be a column: every Grant model already defines class.),
+          ["as:string"]                            => %("as:string" cannot be a column: the model generator writes no source for it that compiles.),
           ["title:string:optional"]                => %("title:string:optional" is not a usable field. #{expected}),
           ["title:string:required:unique"]         => %("title:string:required:unique" is not a usable field. #{expected}),
           ["--help"]                               => %("--help" is not a usable field. #{expected}),
@@ -283,7 +322,7 @@ describe AmberCLI::MCP::GeneratorGuide do
           problem("controller", "Posts", [action]).should eq("#{action.inspect} cannot name an action. #{expected}")
         end
         ["as", "initialize"].each do |action|
-          problem("controller", "Posts", [action]).should eq("#{action.inspect} cannot name an action: Crystal keeps the word for itself.")
+          problem("controller", "Posts", [action]).should eq("#{action.inspect} cannot name an action: the controller generator writes no source for it that compiles.")
         end
         ["session", "request", "redirect_back"].each do |action|
           problem("controller", "Posts", [action]).should eq("#{action.inspect} cannot name an action: every Amber controller already defines #{action}.")

@@ -24,6 +24,10 @@ module AmberCLI::MCP
     # The most entries `fields`, or the `--actions` of a mailer, may have.
     MAXIMUM_ENTRY_COUNT = 100_u8
 
+    # The longest name of a component, in letters. The longest file name made from
+    # one, that of a migration, then still fits the 255 bytes a file system takes.
+    MAXIMUM_NAME_LENGTH = 200_u8
+
     COLUMNS_FORMAT = "name:type or name:type:required, with a type from fieldTypes. decimal takes {precision,scale}, " \
                      "money takes {precision,scale}, {CURRENCY} or {precision,scale,CURRENCY}. name:reference makes a name_id column."
     ACTIONS_FORMAT        = "Action names, one per entry. Without any, the controller gets index."
@@ -111,15 +115,38 @@ module AmberCLI::MCP
       problem_with_name(component_name) || problem_with_fields(list_of_fields)
     end
 
+    # The lines the model of `amber generate` has for *list_of_fields*, each up to
+    # the last option that decides whether the other files compile.
+    def list_of_model_lines(list_of_fields : Array(String)) : Array(String)
+      list_of_fields.map do |field|
+        next "belongs_to :#{association_name_of(field)}" if reference?(field)
+
+        amount_field = amount_field_of(field)
+        crystal_type = Commands::GenerateCommand::FIELD_TYPE_MAP[type_name_of(field)]
+        "column #{written_name_of(field)} : #{crystal_type}#{"?" unless required?(field)}#{amount_field.try(&.column_options)}"
+      end
+    end
+
+    # The lines the schema of `amber generate` has for *list_of_fields*, without
+    # the options after the type.
+    def list_of_schema_lines(list_of_fields : Array(String)) : Array(String)
+      list_of_fields.flat_map do |field|
+        list_of_column_names = columns_of(field)
+        crystal_type = Commands::GenerateCommand::SCHEMA_TYPE_MAP[type_name_of(field)][:type]
+        # The second column of a money field holds its currency.
+        ["field :#{list_of_column_names.first}, #{crystal_type}"] + list_of_column_names.skip(1).map { |column_name| "field :#{column_name}, String" }
+      end
+    end
+
     private def problem_with_name(component_name : String) : String?
       unless component_name.matches?(COMPONENT_NAME)
         return "`name` must be letters and digits, with single underscores between words, starting with a letter; " \
                "got #{component_name.inspect}."
       end
-      return unless LIST_OF_TYPES_THAT_NAME_A_CLASS.includes?(generator_type)
+      return "`name` must have at most #{MAXIMUM_NAME_LENGTH} letters." if component_name.size > MAXIMUM_NAME_LENGTH
 
       class_name = component_name.camelcase
-      if AmberNames::LIST_OF_TOP_LEVEL_CONSTANTS.includes?(class_name)
+      if LIST_OF_TYPES_THAT_NAME_A_CLASS.includes?(generator_type) && AmberNames::LIST_OF_TOP_LEVEL_CONSTANTS.includes?(class_name)
         return "`name` #{component_name.inspect} would define #{class_name}, which is already a Crystal or Amber type."
       end
       if list_of_unusable_names.includes?(component_name.underscore)
@@ -127,16 +154,21 @@ module AmberCLI::MCP
       end
     end
 
-    # The names whose class or variable does not compile. `End` gives a variable
-    # `end`, and the variable `params` hides the method of the controller. For `y`
-    # the generator itself fails.
+    # The names whose source does not compile. `End` gives a variable `end`, and
+    # `schema` one that hides the parameters of the request. A migration holds no
+    # Crystal.
     private def list_of_unusable_names : Set(String)
       case generator_type
-      when "model"    then ReservedWords::LIST_FOR_MODEL_NAME
-      when "scaffold" then ReservedWords::LIST_FOR_SCAFFOLD_NAME
-      when "api"      then ReservedWords::LIST_FOR_API_NAME
-      when "auth"     then ReservedWords::LIST_FOR_AUTH_NAME
-      else                 ReservedWords::LIST_FOR_JOB_NAME
+      when "model"      then ReservedWords::LIST_FOR_MODEL_NAME
+      when "scaffold"   then ReservedWords::LIST_FOR_SCAFFOLD_NAME
+      when "api"        then ReservedWords::LIST_FOR_API_NAME
+      when "auth"       then ReservedWords::LIST_FOR_AUTH_NAME
+      when "job"        then ReservedWords::LIST_FOR_JOB_NAME
+      when "mailer"     then ReservedWords::LIST_FOR_MAILER_NAME
+      when "schema"     then ReservedWords::LIST_FOR_SCHEMA_NAME
+      when "channel"    then ReservedWords::LIST_FOR_CHANNEL_NAME
+      when "controller" then ReservedWords::LIST_FOR_CONTROLLER_NAME
+      else                   Set(String).new
       end
     end
 
@@ -170,13 +202,22 @@ module AmberCLI::MCP
     # An action of a controller is a method of that name. An action of a mailer
     # is a method `name_html_body`, which takes the place of nothing.
     private def problem_with_action_method(action : String) : String?
+      return "#{action.inspect} #{not_compiling("cannot name an action")}" if list_of_unusable_actions.includes?(action)
       return unless fields_kind.actions?
 
-      if ReservedWords::LIST_FOR_ACTION.includes?(action) || action == NAME_CRYSTAL_CALLS
-        "#{action.inspect} cannot name an action: Crystal keeps the word for itself."
+      if action == NAME_CRYSTAL_CALLS
+        "#{action.inspect} cannot name an action: Crystal calls the method #{action} by itself."
       elsif AmberNames::LIST_OF_CONTROLLER_METHODS.includes?(action)
         "#{action.inspect} cannot name an action: every Amber controller already defines #{action}."
       end
+    end
+
+    private def list_of_unusable_actions : Set(String)
+      fields_kind.actions? ? ReservedWords::LIST_FOR_ACTION : ReservedWords::LIST_FOR_MAILER_ACTION
+    end
+
+    private def not_compiling(problem : String) : String
+      "#{problem}: the #{generator_type} generator writes no source for it that compiles."
     end
 
     private def problem_with_options(list_of_options : Array(String), *option_names : String) : String?
@@ -230,9 +271,11 @@ module AmberCLI::MCP
 
     private def problem_with_reserved_word(field : String) : String?
       field_name = written_name_of(field)
-      return unless list_of_reserved_words(field).includes?(field_name) || writes_accessors? && field_name == NAME_CRYSTAL_CALLS
-
-      "#{field.inspect} cannot be a column: Crystal keeps the word #{field_name} for itself."
+      if writes_accessors? && field_name == NAME_CRYSTAL_CALLS
+        "#{field.inspect} cannot be a column: Crystal calls the method #{field_name} by itself."
+      elsif list_of_reserved_words(field).includes?(field_name)
+        "#{field.inspect} #{not_compiling("cannot be a column")}"
+      end
     end
 
     # The words that do not compile where this generator writes the name of
@@ -241,8 +284,10 @@ module AmberCLI::MCP
       case generator_type
       when "model"
         reference?(field) ? ReservedWords::LIST_FOR_MODEL_REFERENCE : ReservedWords::LIST_FOR_MODEL_COLUMN
-      when "scaffold", "api"
+      when "scaffold"
         reference?(field) ? ReservedWords::LIST_FOR_SCAFFOLD_REFERENCE : ReservedWords::LIST_FOR_SCAFFOLD_COLUMN
+      when "api"
+        reference?(field) ? ReservedWords::LIST_FOR_API_REFERENCE : ReservedWords::LIST_FOR_API_COLUMN
       when "schema"
         ReservedWords::LIST_FOR_SCHEMA_FIELD
       else
@@ -257,6 +302,21 @@ module AmberCLI::MCP
     # Whether *field* has the type `reference`.
     private def reference?(field : String) : Bool
       field.split(':', limit: 3)[1]? == "reference"
+    end
+
+    private def required?(field : String) : Bool
+      field.ends_with?(":required")
+    end
+
+    # The type of a usable *field*, without what stands in braces.
+    private def type_name_of(field : String) : String
+      field.split(':')[1].partition('{').first
+    end
+
+    private def amount_field_of(field : String) : Generators::ExactAmountField?
+      field_name, type_text = field.split(':')
+      field_type, brace, options_text = type_text.partition('{')
+      exact_amount_field(field, field_name, field_type, brace, options_text) if Generators::ExactAmountField.kind?(field_type)
     end
 
     # `belongs_to :file` points at the class File, which is no model. Inside a
