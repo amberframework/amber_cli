@@ -11,10 +11,10 @@ describe "AmberCLI pinned releases" do
     it "pins Grant to the same release in every database configuration" do
       %w[sqlite pg mysql].each do |database|
         grant = AmberCLI.list_of_pinned_releases_for(database).find! { |release| release.shard_name == "grant" }
-        grant.version.should eq("0.32.2")
-        grant.commit.should eq("db6cea351c9b2a7df5821911f035f8bbea3f7ffa")
-        grant.tree.should eq("f3b2d70233d5386b7469e88ddcacaf674846ef30")
-        grant.checksum.should eq("sha256-v2:1519e2d2032eeb665ae65b8b1dcedf964d8f7fa3f4ce9415dc369981df06b328")
+        grant.version.should eq("0.32.4")
+        grant.commit.should eq("1fddc9ec90276841046c1018e082a76b46e933fc")
+        grant.tree.should eq("fe404a8069cff283b3ef762334540fa3d978c654")
+        grant.checksum.should eq("sha256-v2:a7fc22955eb4e8995c86645d8058f112fc40fd1ddef96eaec9490744ee775672")
       end
     end
 

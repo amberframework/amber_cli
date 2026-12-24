@@ -7,10 +7,10 @@ amber:
   tree: ff7426cf73dc62d4cdcfd9b5b685b7a12c4c540b
   checksum: sha256-v2:5b5e3a25033e103788ab0fdb2f27704d4221248e705c904597b8d2cd1936c27e
 grant:
-  version: 0.32.2
-  commit: db6cea351c9b2a7df5821911f035f8bbea3f7ffa
-  tree: f3b2d70233d5386b7469e88ddcacaf674846ef30
-  checksum: sha256-v2:1519e2d2032eeb665ae65b8b1dcedf964d8f7fa3f4ce9415dc369981df06b328
+  version: 0.32.4
+  commit: 1fddc9ec90276841046c1018e082a76b46e933fc
+  tree: fe404a8069cff283b3ef762334540fa3d978c654
+  checksum: sha256-v2:a7fc22955eb4e8995c86645d8058f112fc40fd1ddef96eaec9490744ee775672
 asset_pipeline:
   version: 0.44.2
   commit: 40e1f534c3dbc9eb98d4afc86b6e839d5513b8ea

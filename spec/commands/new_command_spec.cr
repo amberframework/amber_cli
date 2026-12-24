@@ -110,7 +110,7 @@ describe AmberCLI::Commands::NewCommand do
         .should eq("Minecart did not lock every dependency with exactly one checksum")
     end
 
-    grant_problem = "Minecart locked Grant at a revision other than v0.32.2 " \
+    grant_problem = "Minecart locked Grant at a revision other than v0.32.4 " \
                     "(commit #{AmberCLI::GrantRelease::COMMIT}, checksum #{AmberCLI::GrantRelease::CHECKSUM})"
 
     it "rejects a Grant commit off by one hex digit or a missing version line" do
