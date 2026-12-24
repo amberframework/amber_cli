@@ -46,7 +46,7 @@ grep -F 'AMBER_ENV=test crystal spec' "$script_dir/../src/amber_cli/templates/ap
 ! grep -F 'crystal-alpha' "$script_dir/../src/amber_cli/templates/app/.amber.yml.ecr"
 
 grep -F "github: amberframework/amber" "$app_path/shard.yml"
-grep -F "commit: f8f542f406798c284e12acdf111b27d18887844a # v2.0.0-beta.24" "$app_path/shard.yml"
+grep -F "commit: 2ed73c3edef6b22f0e4c5fabeaa21948f5f79c48 # v2.0.0-beta.25" "$app_path/shard.yml"
 grep -F "github: crimson-knight/grant" "$app_path/shard.yml"
 grep -F "github: amberframework/asset_pipeline" "$app_path/shard.yml"
 grep -F "commit: 40e1f534c3dbc9eb98d4afc86b6e839d5513b8ea # v0.44.2" "$app_path/shard.yml"
@@ -72,7 +72,7 @@ fi
 
 if [[ -n "$framework_commit" ]]; then
   sed -i.bak -E "s#    github: amberframework/amber#    github: ${framework_repository}#" "$app_path/shard.yml"
-  sed -i.bak -E "s/    commit: f8f542f406798c284e12acdf111b27d18887844a( # [^#]+)?$/    commit: ${framework_commit}/" "$app_path/shard.yml"
+  sed -i.bak -E "s/    commit: 2ed73c3edef6b22f0e4c5fabeaa21948f5f79c48( # [^#]+)?$/    commit: ${framework_commit}/" "$app_path/shard.yml"
   rm -f "$app_path/shard.yml.bak"
 fi
 
@@ -108,14 +108,14 @@ if [[ -n "$framework_commit" ]]; then
   expected_amber_commit="$framework_commit"
   expected_amber_git="https://github.com/${framework_repository}.git"
 else
-  expected_amber_commit="f8f542f406798c284e12acdf111b27d18887844a"
+  expected_amber_commit="2ed73c3edef6b22f0e4c5fabeaa21948f5f79c48"
   expected_amber_git="https://github.com/amberframework/amber.git"
 fi
 grep -qxF "    git: ${expected_amber_git}" <<<"$amber_entry"
 grep -qE "^    version: [^ ]+\+git\.commit\.${expected_amber_commit}$" <<<"$amber_entry"
 if [[ -z "$framework_commit" ]]; then
-  grep -qxF "    version: 2.0.0-beta.24+git.commit.f8f542f406798c284e12acdf111b27d18887844a" <<<"$amber_entry"
-  grep -qxF "    checksum: sha256-v2:5b5e3a25033e103788ab0fdb2f27704d4221248e705c904597b8d2cd1936c27e" <<<"$amber_entry"
+  grep -qxF "    version: 2.0.0-beta.25+git.commit.2ed73c3edef6b22f0e4c5fabeaa21948f5f79c48" <<<"$amber_entry"
+  grep -qxF "    checksum: sha256-v2:219cd0291af16be935179c02df212d33385abf215cb52f8fc3f20e228e543a54" <<<"$amber_entry"
 fi
 "$cli_path" assets build
 "$cli_path" assets check

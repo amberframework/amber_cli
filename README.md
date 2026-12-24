@@ -17,8 +17,8 @@
   <a href="https://amberframework.github.io/amber_cli/"><img src="https://img.shields.io/badge/docs-available-brightgreen.svg" alt="Documentation"></a>
 </p>
 
-Amber CLI is the standalone command-line companion for Amber V2. CLI `2.0.31`
-creates the supported Amber `2.0.0-beta.24` ECR web application and includes
+Amber CLI is the standalone command-line companion for Amber V2. CLI `2.0.32`
+creates the supported Amber `2.0.0-beta.25` ECR web application and includes
 development, generator, database, and LSP tooling. New web and native apps
 require Crystal 1.22 or later in the 1.x series. Its agent tooling also
 works in plain Crystal apps and shards; see
@@ -79,13 +79,13 @@ this tap.
 
 ### Direct release archive
 
-The CLI `2.0.31` release has `darwin-arm64`, `linux-x86_64`, and
+The CLI `2.0.32` release has `darwin-arm64`, `linux-x86_64`, and
 `linux-arm64` binary archives. A direct archive does not install Minecart or
 the native dependencies, so Homebrew is the beginner path. Windows x86-64 has
 no release archive.
 
 ```bash
-version=v2.0.31
+version=v2.0.32
 platform=darwin-arm64
 asset="amber_cli-${platform}.tar.gz"
 
@@ -130,8 +130,8 @@ or a file under `app/assets/` changes. Open `http://127.0.0.1:3000`.
 
 The web template is deliberately small:
 
-- Amber from `amberframework/amber`, pinned to `2.0.0-beta.24` by commit
-  (`f8f542f406798c284e12acdf111b27d18887844a`), with its checksum (`sha256-v2:5b5e3a25033e103788ab0fdb2f27704d4221248e705c904597b8d2cd1936c27e`) checked in `shard.lock`
+- Amber from `amberframework/amber`, pinned to `2.0.0-beta.25` by commit
+  (`2ed73c3edef6b22f0e4c5fabeaa21948f5f79c48`), with its checksum (`sha256-v2:219cd0291af16be935179c02df212d33385abf215cb52f8fc3f20e228e543a54`) checked in `shard.lock`
 - ECR views (Slang and Kilt are not supported in Amber V2)
 - typed development, test, and production YAML
 - branded homepage, controller spec, and fingerprinted CSS, JavaScript, SVG,

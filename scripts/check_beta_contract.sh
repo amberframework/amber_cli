@@ -3,15 +3,15 @@ set -euo pipefail
 
 shard_version="$(awk '/^version:/ { print $2; exit }' shard.yml)"
 cli_version="$(sed -n 's/.*VERSION = "\([^"]*\)".*/\1/p' src/amber_cli.cr | head -1)"
-test "$shard_version" = "2.0.31"
+test "$shard_version" = "2.0.32"
 test "$cli_version" = "$shard_version"
 
 grep -F 'github: amberframework/amber' src/amber_cli/commands/new_command.cr
 grep -Fx 'crystal: ">= 1.22.0, < 2.0"' src/amber_cli/templates/app/shard.yml.ecr
 grep -F 'commit: #{AmberRelease::COMMIT} # v#{AmberRelease::VERSION}' src/amber_cli/commands/new_command.cr
-grep -F 'COMMIT  = "f8f542f406798c284e12acdf111b27d18887844a"' src/amber_cli/amber_release.cr
-grep -F 'TREE    = "ff7426cf73dc62d4cdcfd9b5b685b7a12c4c540b"' src/amber_cli/amber_release.cr
-grep -F 'CHECKSUM = "sha256-v2:5b5e3a25033e103788ab0fdb2f27704d4221248e705c904597b8d2cd1936c27e"' src/amber_cli/amber_release.cr
+grep -F 'COMMIT  = "2ed73c3edef6b22f0e4c5fabeaa21948f5f79c48"' src/amber_cli/amber_release.cr
+grep -F 'TREE    = "c5e5d98c59c0d4075a103a41ff029c3f8e754e6f"' src/amber_cli/amber_release.cr
+grep -F 'CHECKSUM = "sha256-v2:219cd0291af16be935179c02df212d33385abf215cb52f8fc3f20e228e543a54"' src/amber_cli/amber_release.cr
 grep -F 'template: ecr' src/amber_cli/commands/new_command.cr
 grep -F 'model: grant' src/amber_cli/commands/new_command.cr
 grep -F 'database: #{database}' src/amber_cli/commands/new_command.cr
