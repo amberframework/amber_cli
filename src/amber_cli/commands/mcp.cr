@@ -173,6 +173,31 @@ module AmberCLI::Commands
         exit!("Could not listen on #{@host}:#{@port}: #{ex.message}", error: true)
       end
 
+      # Before the first message: whoever reads that the server runs may stop it.
+      Process.on_terminate do
+        is_first_signal = !server.closed?
+        # Before the message: when the signal came because the terminal closed,
+        # writing to it may wait forever.
+        server.close
+        begin
+          info "Shutting down." if is_first_signal
+        rescue IO::Error
+          # The terminal is gone, so nobody can read the message.
+        end
+      end
+
+      begin
+        announce(server, address)
+      rescue ex : IO::Error
+        # The terminal closed while it was written to: the same end as its signal.
+        raise ex unless ex.os_error == Errno::EIO
+        server.close
+      end
+
+      server.listen unless server.closed?
+    end
+
+    private def announce(server : AmberCLI::MCP::Server, address : Socket::IPAddress) : Nil
       unless AmberCLI::MCP::Server.loopback?(@host)
         warning "Serving on #{address} with no authentication. Remote exposure is unsupported:"
         warning "there is no OAuth in this release, and every reachable client can write files."
@@ -184,16 +209,6 @@ module AmberCLI::Commands
       info "Press Ctrl-C to stop."
       # A program that started this server reads the address through a pipe.
       STDOUT.flush
-
-      Process.on_terminate do
-        is_first_signal = !server.closed?
-        # Before the message: when the signal came because the terminal closed,
-        # writing to it may wait forever.
-        server.close
-        info "Shutting down." if is_first_signal
-      end
-
-      server.listen
     end
   end
 end

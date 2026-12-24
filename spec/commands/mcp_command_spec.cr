@@ -26,6 +26,55 @@ private class ListeningMcpCommand < AmberCLI::Commands::McpCommand
   end
 end
 
+{% if flag?(:unix) %}
+  # Closes its terminal right after the last startup message: the signal arrives,
+  # and nothing can be printed any more.
+  private class ClosedTerminalMcpCommand < AmberCLI::Commands::McpCommand
+    getter list_of_handled_signals : Array(Signal) = [] of Signal
+
+    protected def info(message : String) : Nil
+      if message.starts_with?("Amber MCP server listening")
+        @list_of_handled_signals = [Signal::HUP, Signal::INT, Signal::TERM].select(&.trap_handler?)
+      elsif message.includes?("Ctrl-C")
+        raise "nothing handles the signal yet" unless Signal::HUP.trap_handler?
+        Process.signal(Signal::HUP, Process.pid)
+        # Lets the handler run before the command goes on to serve.
+        sleep 200.milliseconds
+      elsif message == "Shutting down."
+        raise IO::Error.from_os_error("write", Errno::EIO)
+      end
+    end
+  end
+
+  # Fails to print its last startup message with *print_error*.
+  private class UnprintableMcpCommand < AmberCLI::Commands::McpCommand
+    property print_error : Errno = Errno::EIO
+
+    protected def info(message : String) : Nil
+      raise IO::Error.from_os_error("write", @print_error) if message.includes?("Ctrl-C")
+    end
+  end
+
+  # Runs the block without termination handlers and restores the earlier ones.
+  private def without_termination_handlers(& : Array(Signal) ->) : Nil
+    signals = [Signal::HUP, Signal::INT, Signal::TERM]
+    earlier_handlers = signals.map(&.trap_handler?)
+    signals.each(&.reset)
+    begin
+      yield signals
+    ensure
+      signals.zip(earlier_handlers) { |signal, handler| handler ? signal.trap(&handler) : signal.reset }
+    end
+  end
+
+  private def unused_port_argument : String
+    probe = TCPServer.new("127.0.0.1", 0)
+    "--port=#{probe.local_address.port}"
+  ensure
+    probe.try(&.close)
+  end
+{% end %}
+
 private def parsed_command(args : Array(String)) : AmberCLI::Commands::McpCommand
   command = RecordingMcpCommand.new("mcp")
   command.option_parser.unknown_args do |unknown_args, _|
@@ -161,6 +210,33 @@ describe AmberCLI::Commands::McpCommand do
       end
     end
   end
+
+  {% if flag?(:unix) %}
+    describe "a terminal that closes while the server starts" do
+      it "ends the command in order once the first message is out" do
+        without_termination_handlers do |signals|
+          command = ClosedTerminalMcpCommand.new("mcp")
+          command.parse_and_execute(["serve", unused_port_argument])
+          command.list_of_handled_signals.should eq(signals)
+        end
+      end
+
+      it "ends the command in order when a message can no longer be written" do
+        without_termination_handlers do
+          UnprintableMcpCommand.new("mcp").parse_and_execute(["serve", unused_port_argument]).should be_nil
+        end
+      end
+
+      it "reports any other failure to write" do
+        without_termination_handlers do
+          command = UnprintableMcpCommand.new("mcp")
+          command.print_error = Errno::ENOSPC
+          error = expect_raises(IO::Error) { command.parse_and_execute(["serve", unused_port_argument]) }
+          error.os_error.should eq(Errno::ENOSPC)
+        end
+      end
+    end
+  {% end %}
 
   describe "a port that is taken" do
     it "explains an address it cannot have" do
