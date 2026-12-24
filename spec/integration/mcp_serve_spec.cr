@@ -89,6 +89,19 @@ private def call_tool(client : HTTP::Client, tool_name : String, tool_arguments)
   parse_body(response)["result"]
 end
 
+# Runs `amber routes --json` in an application whose routes file is *source* and
+# returns the exit code, the output and what stood on standard error.
+private def run_amber_routes(source : String) : {Int32, String, String}
+  with_mcp_tempdir do |dir|
+    Dir.mkdir(File.join(dir, "config"))
+    File.write(File.join(dir, "config", "routes.cr"), source)
+    output = IO::Memory.new
+    errors = IO::Memory.new
+    status = Process.run(BuiltCli.path, ["routes", "--json"], chdir: dir, output: output, error: errors)
+    return {status.exit_code, output.to_s, errors.to_s}
+  end
+end
+
 describe "amber mcp serve" do
   {% for signal in %w[INT TERM HUP] %}
     it "ends with everything a running command started on SIG{{signal.id}}" do
@@ -267,6 +280,32 @@ describe "amber mcp serve" do
       output = IO::Memory.new
       Process.run(BuiltCli.path, command_arguments, output: output, error: output).exit_code.should eq(1)
       output.to_s.should start_with(message)
+    end
+  end
+end
+
+describe "amber routes" do
+  it "names on standard error what it could not read, and keeps the JSON clean" do
+    routes = "routes :web do\n  get \"/\", HomeController, :index\n  resources \"/pets\", PetController, only: ACTIONS\n  draw_shop\nend"
+    exit_code, output, errors = run_amber_routes(routes)
+    exit_code.should eq(0)
+    JSON.parse(output).as_a.size.should eq(9)
+    errors.should contain("config/routes.cr, line 3: filter not read (get /pets)")
+    errors.should contain("config/routes.cr, line 4: `draw_shop` was not read; any routes it draws are missing")
+  end
+
+  context "at the boundary" do
+    it "says nothing on standard error about a file it read in full" do
+      exit_code, _, errors = run_amber_routes("routes :web do\n  get \"/\", HomeController, :index\nend")
+      {exit_code, errors}.should eq({0, ""})
+    end
+  end
+
+  context "just past the boundary" do
+    it "ends with 1 and the line of a file that is not Crystal" do
+      exit_code, output, _ = run_amber_routes("routes :web do\n  get \"/\", HomeController, :index")
+      exit_code.should eq(1)
+      output.should contain("Could not read config/routes.cr, line 2:")
     end
   end
 end

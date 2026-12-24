@@ -11,6 +11,17 @@ private def routes_from(source : String) : Array(Tuple(String, String, String))
   fail "the routes were not read"
 end
 
+# Runs the command in an application whose routes file is *source*.
+private def executed_with(source : String) : AmberCLI::Commands::RoutesCommand
+  command = AmberCLI::Commands::RoutesCommand.new("routes")
+  with_mcp_tempdir do |dir|
+    Dir.mkdir(File.join(dir, "config"))
+    File.write(File.join(dir, "config", "routes.cr"), source)
+    Dir.cd(dir) { command.execute }
+  end
+  command
+end
+
 describe AmberCLI::Commands::RoutesCommand do
   describe "#parse_routes" do
     it "draws the seven actions of an unfiltered resource, update twice" do
@@ -156,7 +167,7 @@ describe AmberCLI::Commands::RoutesCommand do
     end
   end
 
-  describe "without a path" do
+  describe "#execute" do
     it "reads config/routes.cr of the working directory without a path" do
       with_fixture_app do |app|
         Dir.cd(app) do
@@ -165,6 +176,22 @@ describe AmberCLI::Commands::RoutesCommand do
           command.routes.first["Controller"].should eq("HomeController")
           command.routes.size.should eq(10)
         end
+      end
+    end
+
+    context "at the boundary" do
+      it "lists nothing for an empty file" do
+        executed_with("").routes.should be_empty
+      end
+    end
+
+    # How the program ends, and what it prints where, is in
+    # spec/integration/mcp_serve_spec.cr.
+    context "just past the boundary" do
+      it "lists nothing for a file whose routes it cannot read, and keeps the line" do
+        command = executed_with("routes :web do\n  draw_shop\nend")
+        command.routes.should be_empty
+        command.list_of_unread_lines.should eq(["line 2: `draw_shop` was not read; any routes it draws are missing"])
       end
     end
   end

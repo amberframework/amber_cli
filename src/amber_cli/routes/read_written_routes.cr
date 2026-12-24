@@ -108,29 +108,28 @@ module AmberCLI::Routes
       nil
     end
 
-    # :nodoc:
+    # Looks for routes inside every other part of the file.
     def visit(node : Crystal::ASTNode) : Bool
       true
     end
 
-    # :nodoc:
     # A method of a class in the file draws nothing where it is written.
     def visit(node : Crystal::Def) : Bool
       false
     end
 
-    # :nodoc:
+    # Names a macro of the file: what a call of it draws was not read.
     def visit(node : Crystal::Macro) : Bool
       leave_unread(node, "the macro #{node.name}")
     end
 
-    # :nodoc:
+    # Names a file of the application that is required here; a shard draws nothing.
     def visit(node : Crystal::Require) : Bool
       leave_unread(node, node.to_s) if node.string.starts_with?('.')
       false
     end
 
-    # :nodoc:
+    # Reads both branches and notes the condition with every route.
     def visit(node : Crystal::If | Crystal::Unless) : Bool
       with_note(INSIDE_A_CONDITION) do
         node.then.accept(self)
@@ -139,7 +138,7 @@ module AmberCLI::Routes
       false
     end
 
-    # :nodoc:
+    # Reads every branch and notes the condition with every route.
     def visit(node : Crystal::Case) : Bool
       with_note(INSIDE_A_CONDITION) do
         node.whens.each(&.body.accept(self))
@@ -148,19 +147,19 @@ module AmberCLI::Routes
       false
     end
 
-    # :nodoc:
+    # Reads `condition && get(...)` as a route inside a condition.
     def visit(node : Crystal::And | Crystal::Or) : Bool
       with_note(INSIDE_A_CONDITION) { node.right.accept(self) }
       false
     end
 
-    # :nodoc:
+    # Reads the body once and notes the loop with every route.
     def visit(node : Crystal::While | Crystal::Until) : Bool
       with_note(INSIDE_A_LOOP) { node.body.accept(self) }
       false
     end
 
-    # :nodoc:
+    # Reads both branches of `{% if %}` and notes the condition with every route.
     def visit(node : Crystal::MacroIf) : Bool
       with_note(INSIDE_A_CONDITION) do
         read_macro_code(node, node.then)
@@ -169,13 +168,13 @@ module AmberCLI::Routes
       false
     end
 
-    # :nodoc:
+    # Reads the body of `{% for %}` once and notes the loop with every route.
     def visit(node : Crystal::MacroFor) : Bool
       with_note(INSIDE_A_LOOP) { read_macro_code(node, node.body) }
       false
     end
 
-    # :nodoc:
+    # Reads a call of the routing DSL, and names any other call inside a routes block.
     def visit(node : Crystal::Call) : Bool
       if node.obj
         node.name == "draw" && node.block ? read_routes_block(node, "valve", "namespace") : read_unknown_call(node)
