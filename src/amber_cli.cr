@@ -44,7 +44,7 @@ end
 Log.builder.bind "*", :info, backend
 
 module AmberCLI
-  VERSION = "2.0.30"
+  VERSION = "2.0.31"
 
   def self.run(args = ARGV)
     if args.empty?

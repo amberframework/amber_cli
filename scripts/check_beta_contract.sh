@@ -3,7 +3,7 @@ set -euo pipefail
 
 shard_version="$(awk '/^version:/ { print $2; exit }' shard.yml)"
 cli_version="$(sed -n 's/.*VERSION = "\([^"]*\)".*/\1/p' src/amber_cli.cr | head -1)"
-test "$shard_version" = "2.0.30"
+test "$shard_version" = "2.0.31"
 test "$cli_version" = "$shard_version"
 
 grep -F 'github: amberframework/amber' src/amber_cli/commands/new_command.cr
@@ -19,11 +19,11 @@ grep -F 'github: crimson-knight/grant' src/amber_cli/commands/new_command.cr
 grep -F 'github: amberframework/asset_pipeline' src/amber_cli/commands/new_command.cr
 grep -F 'commit: #{GrantRelease::COMMIT} # v#{GrantRelease::VERSION}' src/amber_cli/commands/new_command.cr
 grep -F 'commit: #{AssetPipelineRelease::COMMIT} # v#{AssetPipelineRelease::VERSION}' src/amber_cli/commands/new_command.cr
-grep -F 'COMMIT   = "db6cea351c9b2a7df5821911f035f8bbea3f7ffa"' src/amber_cli/pinned_releases.cr
-grep -F 'CHECKSUM = "sha256-v2:1519e2d2032eeb665ae65b8b1dcedf964d8f7fa3f4ce9415dc369981df06b328"' src/amber_cli/pinned_releases.cr
+grep -F 'COMMIT   = "1fddc9ec90276841046c1018e082a76b46e933fc"' src/amber_cli/pinned_releases.cr
+grep -F 'CHECKSUM = "sha256-v2:a7fc22955eb4e8995c86645d8058f112fc40fd1ddef96eaec9490744ee775672"' src/amber_cli/pinned_releases.cr
 grep -F 'COMMIT   = "40e1f534c3dbc9eb98d4afc86b6e839d5513b8ea"' src/amber_cli/pinned_releases.cr
 grep -F 'CHECKSUM = "sha256-v2:981f05dec2fc76ac4c7b7d5270c34d13d2cfbe13d19319c2ed7dbadc5913f16f"' src/amber_cli/pinned_releases.cr
-grep -F 'commit: db6cea351c9b2a7df5821911f035f8bbea3f7ffa # v0.32.2' src/amber_cli/templates/app/shard.yml.ecr
+grep -F 'commit: 1fddc9ec90276841046c1018e082a76b46e933fc # v0.32.4' src/amber_cli/templates/app/shard.yml.ecr
 grep -F 'github: amberframework/asset_pipeline' src/amber_cli/templates/app/shard.yml.ecr
 grep -F 'commit: 40e1f534c3dbc9eb98d4afc86b6e839d5513b8ea # v0.44.2' src/amber_cli/templates/app/shard.yml.ecr
 grep -F 'github: amberframework/amber' src/amber_cli/generators/native_app.cr
