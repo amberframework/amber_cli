@@ -71,6 +71,8 @@ module AmberCLI::MCP
       @[JSON::Field(key: "pipeline")]
       getter pipeline_name : String
       getter scope : String
+      # Which part of the declaration was not read; left out when all of it was.
+      getter note : String?
 
       # Reads one row of the `amber routes` table.
       def initialize(row : Hash(String, String)) : Nil
@@ -80,6 +82,7 @@ module AmberCLI::MCP
         @action_name = row["Action"]
         @pipeline_name = row["Pipeline"]
         @scope = row["Scope"]
+        @note = row["Note"]?
       end
     end
 
@@ -88,9 +91,12 @@ module AmberCLI::MCP
       include JSON::Serializable
       @[JSON::Field(key: "routes")]
       getter list_of_routes : Array(Route)
+      # One sentence for each line that may draw routes and was not read.
+      @[JSON::Field(key: "unread_lines")]
+      getter list_of_unread_lines : Array(String)
 
       # Keeps the routes in the order they were read.
-      def initialize(@list_of_routes : Array(Route)) : Nil
+      def initialize(@list_of_routes : Array(Route), @list_of_unread_lines : Array(String)) : Nil
       end
     end
 

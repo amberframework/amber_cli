@@ -16,12 +16,12 @@ describe AmberCLI::Commands::RoutesCommand do
     it "draws the seven actions of an unfiltered resource, update twice" do
       routes_from(%(resources "/pets", PetController)).should eq([
         {"get", "/pets", "index"},
-        {"get", "/pets/:id", "show"},
         {"get", "/pets/new", "new"},
-        {"get", "/pets/:id/edit", "edit"},
         {"post", "/pets", "create"},
-        {"patch", "/pets/:id", "update"},
+        {"get", "/pets/:id", "show"},
+        {"get", "/pets/:id/edit", "edit"},
         {"put", "/pets/:id", "update"},
+        {"patch", "/pets/:id", "update"},
         {"delete", "/pets/:id", "destroy"},
       ])
     end
@@ -29,10 +29,10 @@ describe AmberCLI::Commands::RoutesCommand do
     it "leaves out what except: names, as the scaffold writes it" do
       routes_from(%(resources "/pets", PetController, except: [:index, :show])).should eq([
         {"get", "/pets/new", "new"},
-        {"get", "/pets/:id/edit", "edit"},
         {"post", "/pets", "create"},
-        {"patch", "/pets/:id", "update"},
+        {"get", "/pets/:id/edit", "edit"},
         {"put", "/pets/:id", "update"},
+        {"patch", "/pets/:id", "update"},
         {"delete", "/pets/:id", "destroy"},
       ])
     end
@@ -40,7 +40,7 @@ describe AmberCLI::Commands::RoutesCommand do
     it "keeps only what only: names, also after another argument" do
       expected = [{"get", "/pets", "index"}, {"get", "/pets/:id", "show"}]
       routes_from(%(resources "/pets", PetController, only: [:index, :show])).should eq(expected)
-      routes_from(%(resources "/pets", PetController, constraints: {"id" => :numeric}, only: [:show, :index])).should eq(expected)
+      routes_from(%(resources "/pets", PetController, constraints: {"id" => :numeric}, only: [:index, :show])).should eq(expected)
     end
 
     it "puts the scope of the block in front of every pattern" do
@@ -71,12 +71,9 @@ describe AmberCLI::Commands::RoutesCommand do
       %(get "/a#b", PetController, :index)                                               => [{"get", "/a#b", "index"}],
       %(resources "pets", PetController, only: [:index, :create])                        => [{"get", "/pets", "index"}, {"post", "/pets", "create"}],
       %(resources "pets", PetController, only: %i[index create])                         => [{"get", "/pets", "index"}, {"post", "/pets", "create"}],
-      %(resources "pets", PetController, only: %w[index create])                         => [{"get", "/pets", "index"}, {"post", "/pets", "create"}],
       %(resources "pets", PetController, except: %i[index show new edit update destroy]) => [{"post", "/pets", "create"}],
-      %(resources "pets", PetController, except: %w[index show new edit update destroy]) => [{"post", "/pets", "create"}],
       %(resources("pets", PetController, only: [:index]))                                => [{"get", "/pets", "index"}],
       %(resources("pets", PetController, only: %i[index]))                               => [{"get", "/pets", "index"}],
-      %(resources( "pets", PetController, only: %w(index) ))                             => [{"get", "/pets", "index"}],
     }.each do |declaration, expected|
       it "reads #{declaration}, also before a comment" do
         routes_from(declaration).should eq(expected)
@@ -101,7 +98,7 @@ describe AmberCLI::Commands::RoutesCommand do
     context "at the boundary" do
       it "reads past a quote that is a character or escaped" do
         routes_from(%q(get "/a", PetController, :index, {"id" => '"'} # only: [:show])).should eq([{"get", "/a", "index"}])
-        routes_from(%q(resources "/a", PetController, {"id" => "\"#"}, only: [:index] # only: [:show])).should eq([{"get", "/a", "index"}])
+        routes_from(%q(resources "/a", PetController, constraints: {"id" => "\"#"}, only: [:index] # only: [:show])).should eq([{"get", "/a", "index"}])
       end
 
       it "reads a line of 200,000 letters at once" do
@@ -109,8 +106,20 @@ describe AmberCLI::Commands::RoutesCommand do
       end
 
       it "draws nothing for an empty only: and everything for an empty except:" do
-        routes_from(%(resources "/pets", PetController, only: [])).should be_empty
-        routes_from(%(resources "/pets", PetController, except: [])).size.should eq(8)
+        routes_from(%(resources "/pets", PetController, only: [] of Symbol)).should be_empty
+        routes_from(%(resources "/pets", PetController, except: [] of Symbol)).size.should eq(8)
+      end
+
+      it "notes the line of a declaration that was not read in full, and gives a clean one no note" do
+        command = AmberCLI::Commands::RoutesCommand.new("routes")
+        with_mcp_tempdir do |root|
+          file = File.join(root, "routes.cr")
+          File.write(file, %(get "/", HomeController, :index\nresources "/pets", PetController, only: LIST_OF_ACTIONS))
+          command.parse_routes(file)
+        end
+        command.routes.size.should eq(9)
+        command.routes.first.has_key?("Note").should be_false
+        command.routes[1..].map(&.["Note"]).uniq!.should eq(["line 2: filter not read"])
       end
 
       it "retains earlier routes across an empty file and a second declaration" do

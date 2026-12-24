@@ -28,13 +28,13 @@ module AmberCLI::MCP::Tools
       <<-TEXT
         List the routes written out in an Amber application's config/routes.cr, with
         the HTTP verb, URI pattern, controller, action, pipeline and scope of each.
-        Reads the file line by line without running it: `get`, `post`, `put`,
-        `patch`, `delete` and `websocket` lines, and `resources` lines with `only:`
-        or `except:`, each on one line, with or without parentheses. The prefix of a
-        `namespace`, `api_version` or `resources ... do` block is not added, and
-        routes made by a macro or a loop are missing; `amber routes --check` audits
-        the table the application really draws. Read-only. Requires an absolute
-        `path` to the application root.
+        Reads the file without running it, in every form of Amber's routing
+        macros, with the prefixes of the blocks around a route. A route with a
+        `note` has a part that only the running application knows: a `resources`
+        line noted "filter not read" is listed with all its routes, and may draw
+        fewer. `unread_lines` names each line that may draw routes missing here.
+        `amber routes --check` audits the table the application really draws.
+        Read-only. Requires an absolute `path` to the application root.
         TEXT
     end
 
@@ -61,7 +61,9 @@ module AmberCLI::MCP::Tools
         )
       end
 
-      list_of_routes = read_routes(inspector.routes_path)
+      command = AmberCLI::Commands::RoutesCommand.new("routes")
+      command.parse_routes(inspector.routes_path)
+      list_of_routes = command.routes.map { |row| ToolOutcome::Route.new(row) }
       if filter = input.filter
         needle = filter.downcase
         list_of_routes = list_of_routes.select do |route|
@@ -69,19 +71,13 @@ module AmberCLI::MCP::Tools
         end
       end
 
-      ToolOutcome.data("#{list_of_routes.size} route(s) written out in #{inspector.routes_path}", ToolOutcome::RouteTable.new(list_of_routes))
+      ToolOutcome.data("#{list_of_routes.size} route(s) written out in #{inspector.routes_path}", ToolOutcome::RouteTable.new(list_of_routes, command.list_of_unread_lines))
+    rescue ex : AmberCLI::Routes::UnreadableRoutesFileError
+      ToolOutcome.failure("Could not read routes: #{ex.message}")
     rescue ex : IO::Error
       ToolOutcome.failure("Could not read routes: #{ex.message}")
     rescue ex : ToolArguments::InvalidArgumentError
       ToolOutcome.failure(ex.message.to_s)
-    end
-
-    # Reuses `RoutesCommand`'s parser rather than duplicating its regexes, driving
-    # it with an explicit file path so nothing depends on the working directory.
-    private def read_routes(routes_file : String) : Array(ToolOutcome::Route)
-      command = AmberCLI::Commands::RoutesCommand.new("routes")
-      command.parse_routes(routes_file)
-      command.routes.map { |row| ToolOutcome::Route.new(row) }
     end
   end
 end

@@ -174,7 +174,30 @@ describe AmberCLI::MCP::Tools::ListRoutesTool do
           end
           CRYSTAL
         routes = structured_of(AmberCLI::MCP::Tools::ListRoutesTool.new.call(arguments({"path" => app})))["routes"].as_a
-        routes.map(&.["action"].as_s).should eq(%w[index show new edit create update update destroy])
+        routes.map(&.["action"].as_s).should eq(%w[index show new create edit update update destroy])
+      end
+    end
+
+    it "notes a filter it did not read, and names a line that may draw more routes" do
+      with_fixture_app do |app|
+        File.write(File.join(app, "config", "routes.cr"), <<-CRYSTAL)
+          routes :web do
+            resources "/pets", PetController, only: LIST_OF_ACTIONS
+            draw_shop
+          end
+          CRYSTAL
+        structured = structured_of(AmberCLI::MCP::Tools::ListRoutesTool.new.call(arguments({"path" => app, "filter" => "pets"})))
+        structured["routes"].as_a.map(&.["note"].as_s).should eq(["line 2: filter not read"] * 8)
+        structured["unread_lines"].should eq(["line 3: `draw_shop` was not read; any routes it draws are missing"])
+      end
+    end
+
+    it "fails with the line when the routes file is not Crystal" do
+      with_fixture_app do |app|
+        File.write(File.join(app, "config", "routes.cr"), "routes :web do\n  get \"/\", (HomeController, :index\nend")
+        outcome = AmberCLI::MCP::Tools::ListRoutesTool.new.call(arguments({"path" => app}))
+        outcome.error?.should be_true
+        outcome.text.should start_with("Could not read routes: line 2: ")
       end
     end
 
@@ -812,8 +835,8 @@ describe AmberCLI::MCP::ToolOutcome do
       it "keeps an empty list as an array inside an object" do
         library = AmberCLI::MCP::ToolOutcome::Library.new([] of AmberCLI::MCP::DocumentIndex::Entry)
         AmberCLI::MCP::ToolOutcome.data("Empty", library).structured.to_json.should eq(%({"documents":[]}))
-        routes = AmberCLI::MCP::ToolOutcome::RouteTable.new([] of AmberCLI::MCP::ToolOutcome::Route)
-        AmberCLI::MCP::ToolOutcome.data("Empty", routes).structured.to_json.should eq(%({"routes":[]}))
+        routes = AmberCLI::MCP::ToolOutcome::RouteTable.new([] of AmberCLI::MCP::ToolOutcome::Route, [] of String)
+        AmberCLI::MCP::ToolOutcome.data("Empty", routes).structured.to_json.should eq(%({"routes":[],"unread_lines":[]}))
       end
     end
 

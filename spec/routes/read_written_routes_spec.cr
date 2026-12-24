@@ -1,0 +1,178 @@
+require "../mcp/spec_helper"
+require "json"
+
+# What the pinned Amber draws for each form, written by
+# scripts/probe_written_routes.rb from a compiled application.
+private struct DrawnForms
+  include JSON::Serializable
+  getter amber_commit : String
+  getter forms : Array(DrawnForm)
+end
+
+private struct DrawnForm
+  include JSON::Serializable
+  getter group : String
+  getter source : String?
+  getter routes : Array(Tuple(String, String, String, String, String, String, Bool))?
+  getter compiler_error : String?
+end
+
+private DRAWN_FORMS = DrawnForms.from_json(File.read(File.join(__DIR__, "../fixtures/written_routes.json")))
+
+# The forms with a part that only the running application knows, and the note
+# each gets. Every other form is read exactly.
+private NOTE_BY_FORM = {
+  %(get "/pets", PetController, "index")                                                                           => "action not read",
+  %(get :pets, PetController, :index)                                                                              => "path not read",
+  %(get PETS, PetController, :index)                                                                               => "path not read",
+  %q(get "/pets/#{PETS}", PetController, :index)                                                                   => "path not read",
+  %(get "/pets/" + "all", PetController, :index)                                                                   => "path not read",
+  %(websocket PETS, ChatSocket)                                                                                    => "path not read",
+  %q(%w[a b].each do |part|) + "\n" + %q(  get "/#{part}", PetController, :index) + "\nend"                        => "inside a block that was not read, path not read",
+  "{% for part in %w[a b] %}\n  get \"/{{part.id}}\", PetController, :index\n{% end %}"                            => "inside a loop",
+  "{% if true %}\n  get \"/a\", PetController, :index\n{% else %}\n  get \"/b\", PetController, :index\n{% end %}" => "inside a condition",
+  "if PETS.empty?\n  get \"/a\", PetController, :index\nelse\n  get \"/b\", PetController, :index\nend"            => "inside a condition",
+  %(get "/a", PetController, :index if PETS.empty?)                                                                => "inside a condition",
+  "namespace(PETS) do\n  get \"/a\", PetController, :index\nend"                                                   => "scope not read",
+  "routes :api, PETS do\n  get \"/pets\", PetController, :index\nend"                                              => "scope not read",
+}
+
+private def read(source : String) : AmberCLI::Routes::ReadWrittenRoutes
+  AmberCLI::Routes::ReadWrittenRoutes.new(source).tap(&.perform)
+end
+
+# The probe draws each form inside `routes :web do`, except whole pipelines.
+private def written(form : DrawnForm, source : String) : String
+  form.group == "pipeline" ? source : "routes :web do\n#{source}\nend"
+end
+
+describe AmberCLI::Routes::ReadWrittenRoutes do
+  it "is compared with the Amber that new applications get" do
+    # On a new Amber: ruby scripts/probe_written_routes.rb APPLICATION
+    DRAWN_FORMS.amber_commit.should eq(AmberCLI::AmberRelease::COMMIT)
+    DRAWN_FORMS.forms.size.should eq(195)
+    DRAWN_FORMS.forms.compact_map(&.source).to_set.superset_of?(NOTE_BY_FORM.keys.to_set).should be_true
+  end
+
+  DRAWN_FORMS.forms.each do |form|
+    next unless source = form.source
+
+    if list_of_drawn_routes = form.routes
+      it "reads as Amber draws it: #{source.inspect}" do
+        list_of_routes = read(written(form, source)).list_of_routes
+        if note = NOTE_BY_FORM[source]?
+          list_of_routes.should_not be_empty
+          list_of_routes.map(&.note).uniq!.should eq([note])
+        else
+          list_of_routes.map(&.note).compact.should be_empty
+          list_of_routes.map { |route| {route.verb, route.uri_pattern, route.controller_name, route.action_name} }.should eq(
+            list_of_drawn_routes.map { |route| {route[0], route[1].squeeze('/'), route[2], route[3]} })
+          list_of_routes.each_with_index do |route, index|
+            next if route.verb == "websocket" # Amber keeps neither for a socket.
+            {route.pipeline_name, route.scope}.should eq({list_of_drawn_routes[index][4], list_of_drawn_routes[index][5]})
+          end
+        end
+        list_of_drawn_routes.all?(&.[6]).should be_true
+      end
+    elsif form.group == "filter"
+      it "guesses nothing for a filter Amber refuses: #{source.inspect}" do
+        begin
+          list_of_routes = read(written(form, source)).list_of_routes
+        rescue AmberCLI::Routes::UnreadableRoutesFileError
+          next
+        end
+        next if source.includes?("Regex") || source.includes?("/\\d+/") # A constraint is refused, not the filter.
+        list_of_routes.map(&.action_name).should eq(%w[index new create show edit update update destroy])
+        list_of_routes.map(&.note).uniq!.should eq(["filter not read"])
+      end
+    end
+  end
+
+  it "names a call inside a routes block that may draw routes of its own, by its line" do
+    reading = read("routes :web do\n  draw_shop\n  Shop.draw_all(self)\n  get \"/\", HomeController, :index\nend")
+    reading.list_of_routes.map(&.uri_pattern).should eq(["/"])
+    reading.list_of_unread_lines.should eq([
+      "line 2: `draw_shop` was not read; any routes it draws are missing",
+      "line 3: `draw_all` was not read; any routes it draws are missing",
+    ])
+  end
+
+  it "names a required file and a macro, and reads past a pipeline and a method" do
+    reading = read(<<-CRYSTAL)
+      require "amber"
+      require "./shop_routes"
+      macro shop
+        get "/shop", ShopController, :index
+      end
+      def helper
+        get "/helper"
+      end
+      Amber::Server.configure do
+        pipeline :web do
+          plug Amber::Pipe::Logger.new
+        end
+        routes :web do
+          get "/", HomeController, :index
+        end
+      end
+      CRYSTAL
+    reading.list_of_routes.map { |route| {route.uri_pattern, route.note, route.line_number} }.should eq([{"/", nil, 14}])
+    reading.list_of_unread_lines.should eq([
+      %(line 2: require "./shop_routes" was not read; any routes it draws are missing),
+      "line 3: the macro shop was not read; any routes it draws are missing",
+    ])
+  end
+
+  it "gives a route inside macro code the line it stands on in the file" do
+    reading = read("routes :web do\n  get \"/\", HomeController, :index\n  {% if flag?(:shop) %}\n    get \"/shop\", ShopController, :index\n  {% end %}\nend")
+    reading.list_of_routes.map { |route| {route.uri_pattern, route.line_number} }.should eq([{"/", 2}, {"/shop", 4}])
+  end
+
+  it "keeps the scope and pipeline of a block to that block" do
+    reading = read(<<-CRYSTAL)
+      routes :api, "/api" do
+        namespace "/v1" do
+          get "/a", AController, :show
+        end
+        get "/b", BController, :show
+      end
+      routes :web do
+        get "/c", CController, :show
+      end
+      CRYSTAL
+    reading.list_of_routes.map { |route| {route.uri_pattern, route.pipeline_name, route.scope} }.should eq([
+      {"/api/v1/a", "api", "/api/v1"}, {"/api/b", "api", "/api"}, {"/c", "web", ""},
+    ])
+  end
+
+  it "says what it could not tell apart when arguments are passed on" do
+    reading = read("routes :web do\n  get *ARGUMENTS\n  resources \"/pets\", PetController, **OPTIONS\n  resources *ARGUMENTS\nend")
+    reading.list_of_routes.map { |route| {route.verb, route.note} }.should eq(
+      [{"get", "arguments not read"}] +
+      %w[get get post get get put patch delete].map { |verb| {verb, "filter not read"} } +
+      [{"resources", "arguments not read"}])
+  end
+
+  describe "at the boundary" do
+    it "reads an empty file, and only a comment, as no routes" do
+      read("").list_of_routes.should be_empty
+      read("# get \"/\", HomeController, :index").list_of_routes.should be_empty
+    end
+
+    it "reads the deepest nesting it accepts, and refuses one bracket more" do
+      deepest = AmberCLI::Routes::ReadWrittenRoutes::MAXIMUM_BRACKET_DEPTH
+      read("#{"(" * deepest}1#{")" * deepest}").list_of_routes.should be_empty
+      expect_raises(AmberCLI::Routes::UnreadableRoutesFileError, "line 2: more than #{deepest} brackets are open") do
+        read("\n#{"(" * (deepest.to_u32 + 1)}1#{")" * (deepest.to_u32 + 1)}")
+      end
+    end
+
+    it "counts no bracket of a comment line" do
+      read("# (((\n" * 100).list_of_routes.should be_empty
+    end
+
+    it "names the line of a file that is not Crystal" do
+      expect_raises(AmberCLI::Routes::UnreadableRoutesFileError, /^line 2: /) { read("\nroutes :web do") }
+    end
+  end
+end
