@@ -11,35 +11,48 @@ private def guide_for(generator_type : String) : AmberCLI::MCP::GeneratorGuide
   AmberCLI::MCP::GeneratorGuide.for?(generator_type) || fail("no guide for #{generator_type}")
 end
 
-# A model as the generators write one, to ask Grant itself which names it takes.
-class GeneratorGuideProbeModel < Grant::Base
-  table probes
-  column id : Int64, primary: true
-  column probe_column : String?
-
-  # The names the class, or what it inherits, defines. With *only_from_grant*,
-  # what Crystal and its shards add to every object is left out.
-  def probe_names(only_from_grant : Bool) : Set(String)
-    found_names = Set(String).new
-    {% for variable in @type.instance_vars %}
-      found_names << {{ variable.name.stringify }}
-    {% end %}
-    {% for owner in [@type] + @type.ancestors %}
-      {% for definition in owner.methods %}
-        found_names << {{ definition.name.stringify }} if !only_from_grant || {{ owner == @type || owner.name.starts_with?("Grant::") }}
-      {% end %}
-    {% end %}
-    found_names.select! { |defined_name| defined_name.matches?(/\A[a-z][a-z0-9_]*\z/) && !defined_name.includes?("probe") }
-    found_names
-  end
-end
+# The generated lists, by the call each of them is about.
+private LIST_OF_WORD_PLACES = {
+  "a column of a model"       => {AmberCLI::MCP::ReservedWords::LIST_FOR_MODEL_COLUMN, ->(word : String) { problem("model", "Thing", ["#{word}:string"]) }},
+  "a column of a scaffold"    => {AmberCLI::MCP::ReservedWords::LIST_FOR_SCAFFOLD_COLUMN, ->(word : String) { problem("scaffold", "Thing", ["#{word}:string:required"]) }},
+  "a column of an API"        => {AmberCLI::MCP::ReservedWords::LIST_FOR_SCAFFOLD_COLUMN, ->(word : String) { problem("api", "Thing", ["#{word}:string:required"]) }},
+  "a reference of a model"    => {AmberCLI::MCP::ReservedWords::LIST_FOR_MODEL_REFERENCE, ->(word : String) { problem("model", "Thing", ["#{word}:reference"]) }},
+  "a reference of a scaffold" => {AmberCLI::MCP::ReservedWords::LIST_FOR_SCAFFOLD_REFERENCE, ->(word : String) { problem("scaffold", "Thing", ["#{word}:reference"]) }},
+  "a field of a schema"       => {AmberCLI::MCP::ReservedWords::LIST_FOR_SCHEMA_FIELD, ->(word : String) { problem("schema", "Thing", ["#{word}:string:required"]) }},
+  "an action of a controller" => {AmberCLI::MCP::ReservedWords::LIST_FOR_ACTION, ->(word : String) { problem("controller", "Things", [word]) }},
+  "an action of a mailer"     => {AmberCLI::MCP::ReservedWords::LIST_FOR_MAILER_ACTION, ->(word : String) { problem("mailer", "Things", ["--actions=#{word}"]) }},
+  "the name of a model"       => {AmberCLI::MCP::ReservedWords::LIST_FOR_MODEL_NAME, ->(word : String) { problem("model", word) }},
+  "the name of a scaffold"    => {AmberCLI::MCP::ReservedWords::LIST_FOR_SCAFFOLD_NAME, ->(word : String) { problem("scaffold", word) }},
+  "the name of an API"        => {AmberCLI::MCP::ReservedWords::LIST_FOR_API_NAME, ->(word : String) { problem("api", word) }},
+  "the name of a user model"  => {AmberCLI::MCP::ReservedWords::LIST_FOR_AUTH_NAME, ->(word : String) { problem("auth", word) }},
+  "the name of a job"         => {AmberCLI::MCP::ReservedWords::LIST_FOR_JOB_NAME, ->(word : String) { problem("job", word) }},
+}
 
 describe AmberCLI::MCP::GeneratorGuide do
-  it "knows every name the pinned Grant defines in a model" do
-    list_of_names = AmberCLI::MCP::GeneratorGuide::LIST_OF_GRANT_MODEL_NAMES
-    model = GeneratorGuideProbeModel.allocate
-    (model.probe_names(only_from_grant: true) - list_of_names).should be_empty
-    (list_of_names - model.probe_names(only_from_grant: false)).should be_empty
+  it "holds names read from the Amber that `amber new` pins (after a new Amber: scripts/probe_amber_names.rb)" do
+    AmberCLI::MCP::AmberNames::AMBER_COMMIT.should eq(AmberCLI::AmberRelease::COMMIT)
+  end
+
+  describe "words Crystal keeps for itself" do
+    it "were probed for every keyword of the parser (after a new Crystal: scripts/probe_reserved_words.rb)" do
+      keywords = Crystal::Keyword.values.map(&.to_s.chomp('?').chomp("_question")).to_set
+      (keywords - AmberCLI::MCP::ReservedWords::LIST_OF_PROBED_WORDS).should be_empty
+      keywords.should contain("as")
+    end
+
+    it "were probed as the name of a class together with every method of a controller" do
+      (AmberCLI::MCP::AmberNames::LIST_OF_CONTROLLER_METHODS - AmberCLI::MCP::ReservedWords::LIST_OF_OTHER_PROBED_NAMES).should be_empty
+    end
+
+    LIST_OF_WORD_PLACES.each do |place, (list_of_words, problem_of)|
+      it "are refused as #{place} when the application would not compile" do
+        list_of_words.select { |word| problem_of.call(word).nil? }.should be_empty
+      end
+    end
+
+    it "stay free in a migration, which holds no Crystal" do
+      AmberCLI::MCP::ReservedWords::LIST_OF_PROBED_WORDS.select { |word| problem("migration", "AddThings", ["#{word}:string"]) }.should be_empty
+    end
   end
 
   it "describes every generator the command has, in its order" do
@@ -118,7 +131,7 @@ describe AmberCLI::MCP::GeneratorGuide do
 
     context "at the boundary" do
       it "accepts the shortest name, every field type and both exact-amount extremes" do
-        problem("model", "a").should be_nil
+        problem("model", "b").should be_nil
         columns = AmberCLI::Commands::GenerateCommand::FIELD_TYPE_MAP.keys.map_with_index { |type, index| "column_#{index}:#{type}" }
         problem("scaffold", "Post", columns).should be_nil
         problem("model", "Post", ["a:decimal{1,0}", "b:decimal{38,38}", "c:money{USD}", "d:money{18,2,USD}", "e:money"]).should be_nil
@@ -136,8 +149,22 @@ describe AmberCLI::MCP::GeneratorGuide do
       end
 
       it "accepts a Grant name where no model is written, and names close to one" do
-        ["migration", "schema"].each { |generator_type| problem(generator_type, "Post", ["errors:string"]).should be_nil }
+        problem("migration", "Post", ["errors:string"]).should be_nil
+        problem("schema", "Post", ["save:string", "persisted:bool", "error:string"]).should be_nil
         problem("model", "Post", ["error:string", "error_count:int32", "name:string", "status:string", "position:int32"]).should be_nil
+      end
+
+      it "accepts a name whose Grant method answers another call, with an argument or a block" do
+        ["transaction:string", "transaction:reference", "increment:int32", "toggle:bool", "persisted:reference", "valid:reference"].each do |field|
+          ["model", "scaffold", "api"].each { |generator_type| problem(generator_type, "Post", ["title:string", field]).should be_nil }
+        end
+      end
+
+      it "accepts names that only another place reserves" do
+        problem("controller", "Posts", ["errors", "save", "end"]).should be_nil
+        problem("mailer", "Post", ["--actions=session,class"]).should be_nil
+        problem("job", "End").should be_nil
+        problem("schema", "Post", ["class:reference"]).should be_nil
       end
     end
 
@@ -150,22 +177,57 @@ describe AmberCLI::MCP::GeneratorGuide do
 
       it "refuses a column that every Grant model already defines" do
         {
-          "errors:string"             => "errors",
-          "new_record:bool"           => "new_record",
-          "save:bool"                 => "save",
-          "attributes:text"           => "attributes",
-          "before_save:string"        => "before_save",
-          "validate:bool:required"    => "validate",
-          "hash:string"               => "hash",
-          "errors:reference"          => "errors",
-          "saved_change_to:reference" => "saved_change_to_id",
-          "transaction:decimal{8,2}"  => "transaction",
-        }.each do |field, taken_name|
+          "errors:string"             => "has @errors",
+          "new_record:bool"           => "has @new_record",
+          "save:bool"                 => "defines save",
+          "attributes:text"           => "defines attributes",
+          "before_save:string"        => "defines before_save",
+          "validate:bool:required"    => "defines validate",
+          "hash:string"               => "defines hash",
+          "persisted:bool"            => "defines persisted?",
+          "valid:bool"                => "defines valid?",
+          "lock:bool"                 => "defines lock!",
+          "saved_changes:money"       => "defines saved_changes",
+          "errors:reference"          => "defines errors",
+          "errors_id:reference"       => "defines errors",
+          "saved_change_to:reference" => "defines saved_change_to_id",
+        }.each do |field, what_is_taken|
           ["model", "scaffold", "api"].each do |generator_type|
             problem(generator_type, "Post", ["title:string", field]).should eq(
-              "#{field.inspect} cannot be a column: every Grant model already defines #{taken_name}.")
+              "#{field.inspect} cannot be a column: every Grant model already #{what_is_taken}.")
           end
         end
+      end
+
+      it "refuses two columns that define the same method" do
+        expected = %("title_was:string" cannot stand beside "title:string": both define title_was.)
+        ["model", "scaffold", "api"].each { |generator_type| problem(generator_type, "Post", ["title:string", "title_was:string"]).should eq(expected) }
+        problem("migration", "Post", ["title:string", "title_was:string"]).should be_nil
+        problem("schema", "Post", ["title:string", "title_was:string"]).should be_nil
+      end
+
+      it "refuses a field that every schema already defines" do
+        problem("schema", "Post", ["errors:string"]).should eq(%("errors:string" cannot be a field: every Amber schema already defines errors.))
+        ["scaffold", "api"].each do |generator_type|
+          problem(generator_type, "Post", ["parse:string"]).should eq(%("parse:string" cannot be a field: every Amber schema already defines parse.))
+        end
+        problem("model", "Post", ["parse:string"]).should be_nil
+      end
+
+      it "refuses a reference to a class that is no model" do
+        {"file" => "File", "type" => "Type"}.each do |name, class_name|
+          problem("model", "Post", ["#{name}:reference"]).should eq(
+            %("#{name}:reference" cannot be a reference: #{class_name} is already a type of Crystal, Amber or Grant, not a model.))
+        end
+        problem("schema", "Post", ["file:reference"]).should be_nil
+        problem("model", "Post", ["file:string"]).should be_nil
+      end
+
+      it "refuses a name that Crystal calls by itself" do
+        ["model", "scaffold", "api", "schema"].each do |generator_type|
+          problem(generator_type, "Post", ["finalize:string"]).should eq(%("finalize:string" cannot be a column: Crystal keeps the word finalize for itself.))
+        end
+        problem("controller", "Posts", ["finalize"]).should eq(%("finalize" cannot name an action: Crystal keeps the word for itself.))
       end
 
       it "refuses a name that is no Crystal identifier" do
@@ -178,7 +240,13 @@ describe AmberCLI::MCP::GeneratorGuide do
       it "refuses a class or variable that Crystal already has, where the generator would define it" do
         problem("model", "string").should eq(%(`name` "string" would define String, which is already a Crystal or Amber type.))
         problem("job", "Process").should eq(%(`name` "Process" would define Process, which is already a Crystal or Amber type.))
-        problem("scaffold", "End").should eq(%(`name` "End" would name a variable end, which is a word Crystal reserves.))
+        {"scaffold" => ["End", "end", "Flash", "params"], "api" => ["End", "Params"], "auth" => ["End"], "model" => ["End", "T", "a", "Y"]}.each do |generator_type, list_of_names|
+          list_of_names.each do |component_name|
+            problem(generator_type, component_name).should eq(
+              "`name` #{component_name.inspect} cannot be used: the #{generator_type} generator writes no source for it that compiles.")
+          end
+        end
+        problem("model", "Flash").should be_nil
         problem("mailer", "String").should be_nil
       end
 
@@ -190,7 +258,8 @@ describe AmberCLI::MCP::GeneratorGuide do
           [""]                                     => %("" is not a usable field. #{expected}),
           ["Title:string"]                         => %("Title:string" is not a usable field. #{expected}),
           ["show details:string"]                  => %("show details:string" is not a usable field. #{expected}),
-          ["class:string"]                         => %("class:string" is not a usable field. #{expected}),
+          ["class:string"]                         => %("class:string" cannot be a column: Crystal keeps the word class for itself.),
+          ["as:string"]                            => %("as:string" cannot be a column: Crystal keeps the word as for itself.),
           ["title:string:optional"]                => %("title:string:optional" is not a usable field. #{expected}),
           ["title:string:required:unique"]         => %("title:string:required:unique" is not a usable field. #{expected}),
           ["--help"]                               => %("--help" is not a usable field. #{expected}),
@@ -210,8 +279,14 @@ describe AmberCLI::MCP::GeneratorGuide do
 
       it "refuses an action no controller method can have" do
         expected = "Expected: Action names, one per entry. Without any, the controller gets index."
-        ["show details", "../edit", "Show", "", "show:string", "--help", "self", "initialize"].each do |action|
+        ["show details", "../edit", "Show", "", "show:string", "--help"].each do |action|
           problem("controller", "Posts", [action]).should eq("#{action.inspect} cannot name an action. #{expected}")
+        end
+        ["as", "initialize"].each do |action|
+          problem("controller", "Posts", [action]).should eq("#{action.inspect} cannot name an action: Crystal keeps the word for itself.")
+        end
+        ["session", "request", "redirect_back"].each do |action|
+          problem("controller", "Posts", [action]).should eq("#{action.inspect} cannot name an action: every Amber controller already defines #{action}.")
         end
         problem("controller", "Posts", ["show", "show"]).should eq("The action show is given twice.")
       end

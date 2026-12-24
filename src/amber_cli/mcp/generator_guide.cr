@@ -1,6 +1,8 @@
 require "../commands/generate"
 require "../generators/exact_amount_field"
-require "../generators/game_app"
+require "./amber_names"
+require "./grant_model_names"
+require "./reserved_words"
 
 module AmberCLI::MCP
   # Says what each generator makes and which `fields` it takes, and checks a call
@@ -45,6 +47,9 @@ module AmberCLI::MCP
       new("auth", "A user model with a password digest, its migration, login and registration controllers with views, specs, and the routes in config/routes.cr.", FieldsKind::Nothing),
     ]
 
+    # Generators that write a schema with a method for each field.
+    LIST_OF_TYPES_THAT_WRITE_A_SCHEMA = %w[scaffold schema api]
+
     # Generators whose class carries the bare component name, without a suffix
     # such as `Controller`.
     LIST_OF_TYPES_THAT_NAME_A_CLASS = %w[model scaffold job api auth]
@@ -53,72 +58,12 @@ module AmberCLI::MCP
     LIST_OF_TYPES_THAT_CREATE_A_TABLE = %w[model scaffold migration api]
     LIST_OF_GIVEN_COLUMNS             = %w[id created_at updated_at]
 
-    # Words the Crystal parser takes for itself, so no variable, argument or
-    # column can have one as its name (`Parser#invalid_internal_name?`).
-    LIST_OF_RESERVED_WORDS = %w[
-      abstract alias alignof asm begin break case class def end enum extend false fun if in include
-      instance_alignof instance_sizeof lib macro module next nil offsetof out pointerof private protected
-      require return select self sizeof struct true typeof unless until while with yield
-    ]
+    # Crystal calls this method when it frees an object, so a field or an action
+    # of that name would run at any moment.
+    NAME_CRYSTAL_CALLS = "finalize"
 
-    # Generators that write a Grant model.
+    # Generators that write a Grant model with a column for each field.
     LIST_OF_TYPES_THAT_WRITE_A_MODEL = %w[model scaffold api]
-
-    # What every Grant model already defines, from `Grant::Base` down to `Object`:
-    # its instance variables and its methods. A column with one of these names
-    # stops the application from compiling or takes the method's place. The spec
-    # compares this list with the Grant that shard.lock pins.
-    LIST_OF_GRANT_MODEL_NAMES = Set{
-      "after_commit", "after_create", "after_create_commit", "after_destroy", "after_destroy_commit",
-      "after_find", "after_initialize", "after_rollback", "after_save", "after_save_commit", "after_touch",
-      "after_update", "after_update_commit", "after_validation", "aggregation_changes", "aggregation_was",
-      "assign_attributes", "assign_mass_assignment_column", "assigned_attributes", "association",
-      "attribute_before_last_save", "attribute_before_type_cast", "attribute_change_to_be_saved",
-      "attribute_in_database", "attribute_names", "attribute_previously_was", "attribute_was", "attributes",
-      "attributes_before_type_cast", "attributes_in_database", "baseline_dirty_value", "before_create",
-      "before_destroy", "before_save", "before_update", "before_validation", "cache_key",
-      "cache_key_with_version", "cache_version", "capture_before_type_cast",
-      "capture_column_values_for_transaction", "capture_mutation_baselines", "capture_original_attributes",
-      "changed", "changed_attribute_names_to_save", "changed_attributes", "changes", "changes_applied",
-      "changes_to_save", "ciphertext_for", "class", "clear_assigned_attributes", "clear_attribute_changes",
-      "clear_before_type_cast", "clear_changes_information", "clear_commit_callbacks", "clear_dirty_state",
-      "clear_dirty_tracking_for", "clear_encryption_cache", "clear_loaded_associations",
-      "clear_nullable_attribute", "clone", "colorize", "content_values", "crystal_type_id",
-      "current_attribute_change", "custom_attribute_names", "decrement", "decrypt", "delete", "destroy",
-      "destroyed", "destroyed_by_association", "dirty_originals", "dirty_pending", "dirty_tracking_hashes",
-      "dirty_tracking_suspended", "discard_before_type_cast", "dispatch_commit_callbacks",
-      "dispatch_rollback_callbacks", "dup", "encrypt", "encrypted_attribute_cache",
-      "encrypted_attribute_named", "enlist_transaction_record", "ensure_dirty_tracking_initialized",
-      "errors", "establish_initial_dirty_baseline", "exec_recursive", "exec_recursive_clone",
-      "extra_attribute", "extra_attributes", "forced_change_names", "forced_changes", "from_rs",
-      "get_loaded_association", "hash", "id", "id_before_last_save", "id_before_type_cast", "id_change",
-      "id_change_to_be_saved", "id_in_database", "id_previously_was", "id_was", "increment", "initialize",
-      "inspect", "inspect_attribute_value", "itself", "last_save_failed_validation",
-      "last_save_statement_error", "loaded_associations", "mark_destroyed", "mark_for_destruction",
-      "mark_readonly", "nested_attributes_data", "new_record", "object_id", "on_to_json", "on_to_yaml",
-      "on_unknown_json_attribute", "on_unknown_yaml_attribute", "original_attributes",
-      "prepare_serialized_attribute", "pretty_inspect", "pretty_print", "previous_changes",
-      "primary_key_value", "primary_key_values", "process_single_nested_attributes",
-      "queue_commit_callback", "read_aggregation", "read_attribute", "read_column_value", "readonly",
-      "refresh_dirty", "refresh_mutations", "reload", "reload_association", "reload_with_lock",
-      "replace_with_locked_row", "reset_association", "reset_destruction", "reset_dirty_state",
-      "resolve_commit_action", "resolved_attribute_name", "restore_attributes",
-      "restore_column_values_for_transaction", "restore_destroyed_state", "rewrite_encrypted_columns",
-      "run_callbacks", "run_commit_callbacks", "run_rollback_callbacks", "save", "save_failure_error",
-      "saved_change_to_attribute", "saved_change_to_id", "saved_changes", "set_attributes",
-      "set_loaded_association", "set_timestamps", "settle_commit_contribution", "settle_deferred_commit",
-      "settle_deferred_rollback", "settle_rollback_contribution", "signed_id", "signed_id_key", "slice",
-      "snapshot_dirty_value", "store_extra_attribute", "strict_loading", "strict_loading_mode",
-      "sync_mutated_serialization", "sync_mutated_value", "tap", "to_h", "to_json", "to_key", "to_param",
-      "to_pretty_json", "to_s", "to_yaml", "toggle", "touch", "track_aggregation_change", "transaction",
-      "try", "unconvertible_inputs", "unsafe_as", "update", "update_attribute", "update_column",
-      "update_columns", "validate", "validation_context", "validation_contexts", "values_at",
-      "virtual_attribute_names", "with_lock", "write_aggregation", "write_attribute",
-    }
-
-    # Names an action cannot have: two the parser refuses after `def`, and two
-    # that would replace how the controller itself is made and unmade.
-    LIST_OF_RESERVED_ACTIONS = %w[as self initialize finalize]
 
     COMPONENT_NAME = /\A[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)*\z/
     IDENTIFIER     = /\A[a-z][a-z0-9_]*\z/
@@ -174,17 +119,25 @@ module AmberCLI::MCP
       return unless LIST_OF_TYPES_THAT_NAME_A_CLASS.includes?(generator_type)
 
       class_name = component_name.camelcase
-      if taken_class_name?(class_name)
+      if AmberNames::LIST_OF_TOP_LEVEL_CONSTANTS.includes?(class_name)
         return "`name` #{component_name.inspect} would define #{class_name}, which is already a Crystal or Amber type."
       end
-      if LIST_OF_RESERVED_WORDS.includes?(component_name.underscore)
-        "`name` #{component_name.inspect} would name a variable #{component_name.underscore}, which is a word Crystal reserves."
+      if list_of_unusable_names.includes?(component_name.underscore)
+        "`name` #{component_name.inspect} cannot be used: the #{generator_type} generator writes no source for it that compiles."
       end
     end
 
-    private def taken_class_name?(class_name : String) : Bool
-      Generators::GameApp::LIST_OF_STANDARD_LIBRARY_TOP_LEVEL_CONSTANTS.includes?(class_name) ||
-        Generators::GameApp::LIST_OF_GAME_TOP_LEVEL_CONSTANTS.includes?(class_name) || class_name == "Grant"
+    # The names whose class or variable does not compile. `End` gives a variable
+    # `end`, and the variable `params` hides the method of the controller. For `y`
+    # the generator itself fails.
+    private def list_of_unusable_names : Set(String)
+      case generator_type
+      when "model"    then ReservedWords::LIST_FOR_MODEL_NAME
+      when "scaffold" then ReservedWords::LIST_FOR_SCAFFOLD_NAME
+      when "api"      then ReservedWords::LIST_FOR_API_NAME
+      when "auth"     then ReservedWords::LIST_FOR_AUTH_NAME
+      else                 ReservedWords::LIST_FOR_JOB_NAME
+      end
     end
 
     private def problem_with_fields(list_of_fields : Array(String)) : String?
@@ -205,12 +158,25 @@ module AmberCLI::MCP
     private def problem_with_actions(list_of_actions : Array(String)) : String?
       found_actions = Set(String).new(list_of_actions.size)
       list_of_actions.each do |action|
-        if !action.matches?(IDENTIFIER) || LIST_OF_RESERVED_ACTIONS.includes?(action)
-          return "#{action.inspect} cannot name an action. #{expected}"
+        return "#{action.inspect} cannot name an action. #{expected}" unless action.matches?(IDENTIFIER)
+        if problem = problem_with_action_method(action)
+          return problem
         end
         return "The action #{action} is given twice." unless found_actions.add?(action)
       end
       nil
+    end
+
+    # An action of a controller is a method of that name. An action of a mailer
+    # is a method `name_html_body`, which takes the place of nothing.
+    private def problem_with_action_method(action : String) : String?
+      return unless fields_kind.actions?
+
+      if ReservedWords::LIST_FOR_ACTION.includes?(action) || action == NAME_CRYSTAL_CALLS
+        "#{action.inspect} cannot name an action: Crystal keeps the word for itself."
+      elsif AmberNames::LIST_OF_CONTROLLER_METHODS.includes?(action)
+        "#{action.inspect} cannot name an action: every Amber controller already defines #{action}."
+      end
     end
 
     private def problem_with_options(list_of_options : Array(String), *option_names : String) : String?
@@ -253,23 +219,114 @@ module AmberCLI::MCP
           end
           return "#{field.inspect} defines the column #{column_name} a second time." unless found_column_names.add?(column_name)
         end
-        if taken_name = taken_model_name(field, list_of_column_names)
-          return "#{field.inspect} cannot be a column: every Grant model already defines #{taken_name}."
+        if problem = problem_with_referenced_class(field) || problem_with_reserved_word(field) || problem_with_defined_names(field, list_of_column_names)
+          return problem
         end
       end
-      nil
+      problem_between_columns(list_of_fields)
     rescue ex : UnusableFieldError
       ex.message
     end
 
-    # The name in *field*, or the column it makes, that a Grant model has already.
-    # A reference makes both `author` and `author_id`.
-    private def taken_model_name(field : String, list_of_column_names : Array(String)) : String?
+    private def problem_with_reserved_word(field : String) : String?
+      field_name = written_name_of(field)
+      return unless list_of_reserved_words(field).includes?(field_name) || writes_accessors? && field_name == NAME_CRYSTAL_CALLS
+
+      "#{field.inspect} cannot be a column: Crystal keeps the word #{field_name} for itself."
+    end
+
+    # The words that do not compile where this generator writes the name of
+    # *field*. A migration holds no Crystal.
+    private def list_of_reserved_words(field : String) : Set(String)
+      case generator_type
+      when "model"
+        reference?(field) ? ReservedWords::LIST_FOR_MODEL_REFERENCE : ReservedWords::LIST_FOR_MODEL_COLUMN
+      when "scaffold", "api"
+        reference?(field) ? ReservedWords::LIST_FOR_SCAFFOLD_REFERENCE : ReservedWords::LIST_FOR_SCAFFOLD_COLUMN
+      when "schema"
+        ReservedWords::LIST_FOR_SCHEMA_FIELD
+      else
+        Set(String).new
+      end
+    end
+
+    private def writes_accessors? : Bool
+      LIST_OF_TYPES_THAT_WRITE_A_MODEL.includes?(generator_type) || LIST_OF_TYPES_THAT_WRITE_A_SCHEMA.includes?(generator_type)
+    end
+
+    # Whether *field* has the type `reference`.
+    private def reference?(field : String) : Bool
+      field.split(':', limit: 3)[1]? == "reference"
+    end
+
+    # `belongs_to :file` points at the class File, which is no model. Inside a
+    # model a type of Grant comes first: `belongs_to :type` finds the one there.
+    private def problem_with_referenced_class(field : String) : String?
+      return unless LIST_OF_TYPES_THAT_WRITE_A_MODEL.includes?(generator_type) && reference?(field)
+
+      class_name = association_name_of(field).camelcase
+      if AmberNames::LIST_OF_TOP_LEVEL_CONSTANTS.includes?(class_name) || GrantModelNames::LIST_OF_CONSTANTS.includes?(class_name)
+        "#{field.inspect} cannot be a reference: #{class_name} is already a type of Crystal, Amber or Grant, not a model."
+      end
+    end
+
+    # The name that stands in the Crystal source for *field*: a model names the
+    # reference, a schema its column.
+    private def written_name_of(field : String) : String
+      return field.partition(':').first unless reference?(field)
+
+      association_name = association_name_of(field)
+      LIST_OF_TYPES_THAT_WRITE_A_MODEL.includes?(generator_type) ? association_name : "#{association_name}_id"
+    end
+
+    private def association_name_of(field : String) : String
+      field.partition(':').first.chomp("_id")
+    end
+
+    private def problem_with_defined_names(field : String, list_of_column_names : Array(String)) : String?
+      if LIST_OF_TYPES_THAT_WRITE_A_MODEL.includes?(generator_type)
+        if variable_name = list_of_column_names.find { |column_name| GrantModelNames::LIST_OF_VARIABLES.includes?(column_name) }
+          return "#{field.inspect} cannot be a column: every Grant model already has @#{variable_name}."
+        end
+        if method_name = methods_of(field, list_of_column_names).find { |name| GrantModelNames::LIST_OF_METHODS.includes?(name) }
+          return "#{field.inspect} cannot be a column: every Grant model already defines #{method_name}."
+        end
+      end
+      return unless LIST_OF_TYPES_THAT_WRITE_A_SCHEMA.includes?(generator_type)
+
+      if method_name = list_of_column_names.find { |column_name| AmberNames::LIST_OF_SCHEMA_METHODS.includes?(column_name) }
+        "#{field.inspect} cannot be a field: every Amber schema already defines #{method_name}."
+      end
+    end
+
+    # A column can also take the place of what another one defines: `title`
+    # defines `title_was`.
+    private def problem_between_columns(list_of_fields : Array(String)) : String?
       return unless LIST_OF_TYPES_THAT_WRITE_A_MODEL.includes?(generator_type)
 
-      field_name = field.partition(':').first
-      return field_name if LIST_OF_GRANT_MODEL_NAMES.includes?(field_name)
-      list_of_column_names.find { |column_name| LIST_OF_GRANT_MODEL_NAMES.includes?(column_name) }
+      field_by_method_name = {} of String => String
+      list_of_fields.each do |field|
+        methods_of(field, columns_of(field)).each do |method_name|
+          if other_field = field_by_method_name[method_name]?
+            return "#{field.inspect} cannot stand beside #{other_field.inspect}: both define #{method_name}."
+          end
+          field_by_method_name[method_name] = field
+        end
+      end
+      nil
+    end
+
+    # The methods a model gets from *field*, as Grant's `column` and
+    # `belongs_to` define them.
+    private def methods_of(field : String, list_of_column_names : Array(String)) : Array(String)
+      list_of_method_names = list_of_column_names.flat_map do |column_name|
+        GrantModelNames::LIST_OF_COLUMN_ACCESSORS.map(&.sub("*", column_name))
+      end
+      if reference?(field)
+        association_name = association_name_of(field)
+        list_of_method_names.concat(GrantModelNames::LIST_OF_REFERENCE_ACCESSORS.map(&.sub("*", association_name)))
+      end
+      list_of_method_names
     end
 
     private class UnusableFieldError < Exception
@@ -279,7 +336,7 @@ module AmberCLI::MCP
     # would misread it.
     private def columns_of(field : String) : Array(String)
       field_name, type_text, requirement, *rest = field.split(':') + ["", ""]
-      is_well_formed = field_name.matches?(IDENTIFIER) && !LIST_OF_RESERVED_WORDS.includes?(field_name) &&
+      is_well_formed = field_name.matches?(IDENTIFIER) &&
                        (field.count(':') == 1 || (field.count(':') == 2 && requirement == "required"))
       raise UnusableFieldError.new("#{field.inspect} is not a usable field. #{expected}") unless is_well_formed
 

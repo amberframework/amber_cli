@@ -171,6 +171,8 @@ module AmberCLI::MCP
     # request without one.
     private def call_tool(tool : BaseTool, arguments : ToolArguments) : ToolOutcome
       tool.call(arguments)
+      # amber-lsp: library/swallowed-rescue is accepted here, because the failure
+      # is logged with its cause and handed to the caller as the tool's result.
     rescue ex : Exception
       Log.warn(exception: ex) { "#{tool.tool_name} failed" }
       ToolOutcome.failure("#{tool.tool_name} failed: #{ex.message || ex.class.name}")
