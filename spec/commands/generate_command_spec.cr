@@ -25,6 +25,14 @@ describe AmberCLI::Commands::GenerateCommand do
       end
     end
 
+    it "gives the channel hooks that return Nil, as Amber declares them" do
+      SpecHelper.within_temp_directory do
+        AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["channel", "Chat"])
+        list_of_hooks = File.read_lines("src/channels/chat_channel.cr").select(/def handle_(joined|message)/)
+        list_of_hooks.should eq ["  def handle_joined(client_socket, message) : Nil", "  def handle_message(client_socket, msg) : Nil"]
+      end
+    end
+
     context "just past the boundary when a channel already exists" do
       it "adds the guide only to the missing socket" do
         SpecHelper.within_temp_directory do
