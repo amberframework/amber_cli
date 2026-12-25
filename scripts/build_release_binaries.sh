@@ -14,13 +14,13 @@
 #     and clear any inherited LD_RUN_PATH so release binaries use system libc.
 #
 # Requires crystal-alpha (agent-crystal COMPILER_VERSION, default
-# 1.22.3-incremental-11) and minecart (MINECART, default `minecart` on PATH).
+# 1.22.3-incremental-12) and minecart (MINECART, default `minecart` on PATH).
 #
 # usage: build_release_binaries.sh OUTPUT_DIR
 set -euo pipefail
 
 output_dir="${1:?usage: build_release_binaries.sh OUTPUT_DIR}"
-compiler_version="${COMPILER_VERSION:-1.22.3-incremental-11}"
+compiler_version="${COMPILER_VERSION:-1.22.3-incremental-12}"
 minecart="${MINECART:-minecart}"
 mkdir -p "$output_dir"
 

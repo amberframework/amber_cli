@@ -7,8 +7,8 @@ require "tmpdir"
 require "yaml"
 
 class ReleaseCompilerTest < Minitest::Test
-  VERSION = "1.22.3-incremental-11"
-  TAP = "bdd8c299845d12081905f70615ce25641568e656"
+  VERSION = "1.22.3-incremental-12"
+  TAP = "0ee95ef41587aa76b9912eb625b87dd20ade8ced"
   ROOT = File.expand_path("..", __dir__)
 
   def setup
@@ -87,6 +87,6 @@ class ReleaseCompilerTest < Minitest::Test
         assert_equal provided == override ? override : expected, selected
       end
     end
-    assert_equal "868f83400d8ffdc9750fbd5ef4c5191454538885", vision.fetch("env").fetch("AMBER_CLI_TAP_COMMIT")
+    assert_equal "bdfcf233d2e07f142eddb5debed7824a34d9bed3", vision.fetch("env").fetch("AMBER_CLI_TAP_COMMIT")
   end
 end
