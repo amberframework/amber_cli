@@ -654,7 +654,7 @@ class #{class_name}Channel < Amber::WebSockets::Channel
   # Called when a client subscribes to this channel.
   # Use this for authorization or sending initial state. To refuse the join:
   #   raise Amber::WebSockets::JoinRefused.new
-  def handle_joined(client_socket, message)
+  def handle_joined(client_socket, message) : Nil
   end
 
   # Called when a client unsubscribes from this channel.
@@ -663,7 +663,7 @@ class #{class_name}Channel < Amber::WebSockets::Channel
 
   # Called when a client sends a message to this channel.
   # Implement your message handling logic here.
-  def handle_message(client_socket, msg)
+  def handle_message(client_socket, msg) : Nil
     # Rebroadcast to all subscribers:
     rebroadcast!(msg)
   end
