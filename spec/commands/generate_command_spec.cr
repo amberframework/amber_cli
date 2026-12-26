@@ -559,6 +559,24 @@ describe AmberCLI::Commands::GenerateCommand do
       end
     end
 
+    it "updates an email field to a different valid email address and keeps Updated for string and text" do
+      {
+        {"email", "updated@example.com"},
+        {"string", "Updated"},
+        {"text", "Updated"},
+      }.each do |field_type, expected_value|
+        SpecHelper.within_temp_directory do
+          File.write(".amber.yml", "template: ecr\ndatabase: sqlite\nmodel: grant\n")
+
+          AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["api", "Contact", "address:#{field_type}:required"])
+
+          spec = File.read("spec/controllers/api_contact_controller_spec.cr")
+          spec.should contain(%(put_json("/api/contacts/\#{saved.id}", {address: #{expected_value.inspect}})))
+          spec.should contain(%(response.json(ContactApiRecord).address.should eq(#{expected_value.inspect})))
+        end
+      end
+    end
+
     it "generates valid model and scaffold files when given no fields" do
       SpecHelper.within_temp_directory do
         File.write(".amber.yml", "template: ecr\ndatabase: sqlite\nmodel: grant\n")

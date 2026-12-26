@@ -1517,12 +1517,18 @@ struct #{class_name}ApiRecord
 RECORD
     end
 
+    # Returns the updated value for a text-like field in generated API specs.
+    private def updated_text_value(field_type : String) : String
+      field_type == "email" ? "updated@example.com" : "Updated"
+    end
+
     private def api_spec_template
       sample_json = fields.map { |field_name, field_type| json_sample_pairs(field_name, field_type) }.join(", ")
       changed_field = fields.find { |_, type| %w[string text email].includes?(type) }
+      updated_value = changed_field ? updated_text_value(changed_field[1]) : nil
       updated_json = fields.map do |field_name, field_type|
-        if changed_field && changed_field[0] == field_name
-          "#{field_name}: \"Updated\""
+        if changed_field && changed_field[0] == field_name && updated_value
+          "#{field_name}: #{updated_value.inspect}"
         else
           json_sample_pairs(field_name, field_type)
         end
@@ -1531,8 +1537,8 @@ RECORD
       post_body = sample_json.empty? ? "{} of String => String" : "{#{sample_json}}"
       put_body = updated_json.empty? ? "{} of String => String" : "{#{updated_json}}"
 
-      update_check = if changed_field
-                       "      response.json(#{class_name}ApiRecord).#{changed_field[0]}.should eq(\"Updated\")"
+      update_check = if changed_field && updated_value
+                       "      response.json(#{class_name}ApiRecord).#{changed_field[0]}.should eq(#{updated_value.inspect})"
                      else
                        "      response.json(#{class_name}ApiRecord).id.should eq(saved.id)"
                      end
