@@ -298,6 +298,14 @@ describe AmberCLI::Commands::GenerateCommand do
         index_view.should_not contain("Aies")
       end
     end
+
+    it "names Bies in the scaffold view heading for by" do
+      SpecHelper.within_temp_directory do
+        File.write(".amber.yml", "template: ecr\ndatabase: sqlite\nmodel: grant\n")
+        AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["scaffold", "by", "first_name:string"])
+        File.read("src/views/by/index.ecr").should contain("<h1>Bies</h1>")
+      end
+    end
   end
 
   describe "#validate_arguments" do

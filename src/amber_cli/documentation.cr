@@ -1,8 +1,9 @@
 # Amber CLI Documentation
 #
 # This module contains comprehensive documentation for the Amber CLI tool.
-# It is designed to be processed by Crystal's `crystal-alpha docs` command (or `crystal docs` with Crystal 1.22.3 or later) to generate
-# HTML documentation that can be hosted on GitHub Pages.
+# It is designed to be processed by the `crystal-alpha docs` command, or by
+# `crystal docs` with Crystal 1.22.3 or later, to generate HTML documentation
+# that can be hosted on GitHub Pages.
 #
 # Usage:
 #   crystal-alpha docs  # or crystal docs with Crystal 1.22.3 or later
