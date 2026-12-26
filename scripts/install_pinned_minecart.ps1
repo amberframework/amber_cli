@@ -1,7 +1,7 @@
 $ErrorActionPreference = "Stop"
 
-$minecartCommit = "74a421d7e115ec63a926d23cb344987232514f9e"
-$minecartTree = "00df75469b1436582b8e221e2dfca4c416117dea"
+$minecartCommit = "ec4ec4d4434a92308f99de11ac907fc8a21e7a79"
+$minecartTree = "dd6c0d1cfdfe1c1b78dd515a3117088b31416f2e"
 $installRoot = Join-Path $env:RUNNER_TEMP "amber-pinned-minecart"
 
 New-Item -ItemType Directory -Force $installRoot | Out-Null
@@ -24,7 +24,7 @@ try {
   & crystal build src/shards.cr -o bin/minecart.exe
   if ($LASTEXITCODE -ne 0) { throw "Minecart build failed" }
   $minecartVersion = (& ./bin/minecart.exe --version).Trim()
-  if ($minecartVersion -notlike "Minecart 2025.11.25.14*") {
+  if ($minecartVersion -notlike "Minecart 2025.11.25.9*") {
     throw "Built Minecart version did not match the pin: $minecartVersion"
   }
 } finally {
