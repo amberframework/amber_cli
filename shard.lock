@@ -40,6 +40,11 @@ shards:
     version: 0.32.5+git.commit.5e6e3dbd77194c699ac4da30b0fc57a4cb7dba4b
     checksum: git-tree:c2ec349f37a0cdb6bf83f4f5a3aabeb335c5a532
 
+  mcprotocol:
+    git: https://github.com/crimson-knight/mcprotocol.git
+    version: 2.0.0+git.commit.dbf34cdbc7c6e47f2c936320564099310ec61783
+    checksum: git-tree:232dc466328dd3bad68860dc3190b1c1e64b7426
+
   mica:
     git: https://github.com/amberframework/mica.git
     version: 0.10.6

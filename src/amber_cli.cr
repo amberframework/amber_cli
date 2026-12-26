@@ -30,6 +30,7 @@ require "./amber_cli/commands/generate"
 require "./amber_cli/commands/setup_lsp_command"
 require "./amber_cli/commands/setup_agent_command"
 require "./amber_cli/commands/check_amber_agent_setup_command"
+require "./amber_cli/commands/mcp"
 
 backend = Log::IOBackend.new
 backend.formatter = Log::Formatter.new do |entry, io|
@@ -84,6 +85,7 @@ module AmberCLI
         setup:lsp (lsp) Set up Amber LSP for Claude Code integration
         setup:agent (agent) Set up Claude Code and Codex feedback hooks
         doctor          Check Amber agent setup and trust
+        mcp             Run an MCP server exposing Amber tools to agents
 
       Options:
         --version, -v   Show version number
@@ -92,6 +94,10 @@ module AmberCLI
       HELP
   end
 end
+
+# `amber mcp serve` started this process and may have to end it with everything it
+# starts. The variable goes first, so programs started from here stay in the group.
+AmberCLI::MCP::CliRunner.lead_group if ENV.delete(AmberCLI::MCP::CliRunner::LEAD_GROUP_VARIABLE)
 
 # Run the CLI if this is the main file
 AmberCLI.run if PROGRAM_NAME.includes?("amber")

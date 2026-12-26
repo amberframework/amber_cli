@@ -1,0 +1,441 @@
+require "compiler/crystal/syntax"
+require "./written_route"
+
+module AmberCLI::Routes
+  # Raised when the routes file is not Crystal, so no line of it can be read.
+  class UnreadableRoutesFileError < Exception
+  end
+
+  # Reads the routes written out in a routes file without running it. Crystal's
+  # own parser reads the file, and each declaration is then taken as the macros
+  # of Amber's routing DSL take it: `spec/fixtures/written_routes.json` holds
+  # what the pinned Amber draws for each form, and the spec compares the two.
+  #
+  # What only the running application can know is never guessed. A route with
+  # such a part is listed with a note, and a line that may draw routes of its
+  # own is named in `#list_of_unread_lines`.
+  #
+  # ```
+  # reading = AmberCLI::Routes::ReadWrittenRoutes.new(File.read("config/routes.cr"))
+  # reading.perform
+  # reading.list_of_routes.map(&.uri_pattern) # => ["/pets", "/pets/:id"]
+  # ```
+  class ReadWrittenRoutes < Crystal::Visitor
+    FILTER_NOT_READ    = "filter not read"
+    PATH_NOT_READ      = "path not read"
+    SCOPE_NOT_READ     = "scope not read"
+    PIPELINE_NOT_READ  = "pipeline not read"
+    ACTION_NOT_READ    = "action not read"
+    ARGUMENTS_NOT_READ = "arguments not read"
+    INSIDE_A_CONDITION = "inside a condition"
+    INSIDE_A_LOOP      = "inside a loop"
+    INSIDE_A_BLOCK     = "inside a block that was not read"
+
+    LIST_OF_VERBS = %w[get post put patch delete options head trace connect]
+
+    # In the order Amber draws them.
+    LIST_OF_ACTIONS = %w[index new create show edit update destroy]
+
+    # What `resources` draws for each action, as `define_action` does.
+    VERBS_AND_PATH_BY_ACTION = {
+      "index"   => { {"get"}, "" },
+      "new"     => { {"get"}, "/new" },
+      "create"  => { {"post"}, "" },
+      "show"    => { {"get"}, "/:id" },
+      "edit"    => { {"get"}, "/:id/edit" },
+      "update"  => { {"put", "patch"}, "/:id" },
+      "destroy" => { {"delete"}, "/:id" },
+    }
+
+    VERB_PARAMETERS        = %w[resource controller action constraints route_name file line]
+    ROUTE_PARAMETERS       = %w[verb resource controller action constraints route_name file line companion]
+    RESOURCES_PARAMETERS   = %w[resource controller only except constraints file line]
+    API_VERSION_PARAMETERS = %w[version strategy prefix header media_type]
+
+    # The deepest nesting of brackets that is read. The parser calls itself for
+    # each level, and not every Crystal release stops before the stack is used up.
+    MAXIMUM_BRACKET_DEPTH = 100_u8
+
+    getter list_of_routes = [] of WrittenRoute
+    # One sentence for each line that may draw routes and was not read.
+    getter list_of_unread_lines = [] of String
+
+    @scope = ""
+    @pipeline_name = ""
+    @is_inside_routes = false
+    @list_of_notes = [] of String
+    # Added to the line numbers of source taken out of macro code.
+    @line_offset = 0_u32
+
+    # Takes the text of a routes file.
+    def initialize(@source : String) : Nil
+    end
+
+    # Reads every declaration. Raises `UnreadableRoutesFileError` for a text
+    # that is not Crystal.
+    def perform : Nil
+      parse(@source).accept(self)
+    rescue ex : Crystal::SyntaxException
+      raise UnreadableRoutesFileError.new("line #{ex.line_number}: #{ex.message.to_s.lines.first?}")
+    end
+
+    private def parse(source : String) : Crystal::ASTNode
+      if line_number = line_nested_too_deeply(source)
+        raise UnreadableRoutesFileError.new("line #{line_number}: more than #{MAXIMUM_BRACKET_DEPTH} brackets are open")
+      end
+      Crystal::Parser.new(source).parse
+    end
+
+    # Counts the brackets of every line that is not a comment, in strings too: a
+    # routes file comes nowhere near the limit either way.
+    private def line_nested_too_deeply(source : String) : UInt32?
+      depth = 0_u8
+      line_number = 0_u32
+      source.each_line do |line|
+        line_number += 1
+        next if line.lstrip.starts_with?('#')
+
+        line.each_char do |char|
+          case char
+          when '(', '[', '{'
+            return line_number if depth == MAXIMUM_BRACKET_DEPTH
+            depth += 1
+          when ')', ']', '}'
+            depth -= 1 if depth > 0
+          end
+        end
+      end
+      nil
+    end
+
+    # Looks for routes inside every other part of the file.
+    def visit(node : Crystal::ASTNode) : Bool
+      true
+    end
+
+    # A method of a class in the file draws nothing where it is written.
+    def visit(node : Crystal::Def) : Bool
+      false
+    end
+
+    # Names a macro of the file: what a call of it draws was not read.
+    def visit(node : Crystal::Macro) : Bool
+      leave_unread(node, "the macro #{node.name}")
+    end
+
+    # Names a file of the application that is required here; a shard draws nothing.
+    def visit(node : Crystal::Require) : Bool
+      leave_unread(node, node.to_s) if node.string.starts_with?('.')
+      false
+    end
+
+    # Reads both branches and notes the condition with every route.
+    def visit(node : Crystal::If | Crystal::Unless) : Bool
+      with_note(INSIDE_A_CONDITION) do
+        node.then.accept(self)
+        node.else.accept(self)
+      end
+      false
+    end
+
+    # Reads every branch and notes the condition with every route.
+    def visit(node : Crystal::Case) : Bool
+      with_note(INSIDE_A_CONDITION) do
+        node.whens.each(&.body.accept(self))
+        node.else.try(&.accept(self))
+      end
+      false
+    end
+
+    # Reads `condition && get(...)` as a route inside a condition.
+    def visit(node : Crystal::And | Crystal::Or) : Bool
+      with_note(INSIDE_A_CONDITION) { node.right.accept(self) }
+      false
+    end
+
+    # Reads the body once and notes the loop with every route.
+    def visit(node : Crystal::While | Crystal::Until) : Bool
+      with_note(INSIDE_A_LOOP) { node.body.accept(self) }
+      false
+    end
+
+    # Reads both branches of `{% if %}` and notes the condition with every route.
+    def visit(node : Crystal::MacroIf) : Bool
+      with_note(INSIDE_A_CONDITION) do
+        read_macro_code(node, node.then)
+        read_macro_code(node, node.else)
+      end
+      false
+    end
+
+    # Reads the body of `{% for %}` once and notes the loop with every route.
+    def visit(node : Crystal::MacroFor) : Bool
+      with_note(INSIDE_A_LOOP) { read_macro_code(node, node.body) }
+      false
+    end
+
+    # Reads a call of the routing DSL, and names any other call inside a routes block.
+    def visit(node : Crystal::Call) : Bool
+      if node.obj
+        node.name == "draw" && node.block ? read_routes_block(node, "valve", "namespace") : read_unknown_call(node)
+        return false
+      end
+
+      case node.name
+      when "routes"      then read_routes_block(node, "valve", "scope")
+      when "resources"   then read_resources(node)
+      when "websocket"   then read_websocket(node)
+      when "namespace"   then read_namespace(node)
+      when "api_version" then read_api_version(node)
+      when "constraint"  then read_block(node)
+      when "route"       then read_route(node)
+      when "pipeline"    then nil
+      when .in?(LIST_OF_VERBS)
+        read_verb(node)
+      else
+        read_unknown_call(node)
+      end
+      false
+    end
+
+    # `routes :api, "/api" do` and `router.draw :api, "/api" do`.
+    private def read_routes_block(call : Crystal::Call, valve_name : String, scope_name : String) : Nil
+      arguments = arguments_of(call, [valve_name, scope_name])
+      valve = arguments.try(&.[valve_name]?)
+      scope = arguments.try(&.[scope_name]?)
+      pipeline_name = valve.is_a?(Crystal::SymbolLiteral) ? valve.value : valve.to_s
+      outer_pipeline_name, @pipeline_name = @pipeline_name, pipeline_name
+      was_inside_routes, @is_inside_routes = @is_inside_routes, true
+      with_note(valve.is_a?(Crystal::SymbolLiteral) ? nil : PIPELINE_NOT_READ) do
+        read_scoped_block(call, scope ? string_of(scope) : "", scope)
+      end
+      @pipeline_name = outer_pipeline_name
+      @is_inside_routes = was_inside_routes
+    end
+
+    private def read_namespace(call : Crystal::Call) : Nil
+      scope = arguments_of(call, ["scoped_namespace"]).try(&.["scoped_namespace"]?)
+      read_scoped_block(call, scope && string_of(scope), scope)
+    end
+
+    private def read_api_version(call : Crystal::Call) : Nil
+      arguments = arguments_of(call, API_VERSION_PARAMETERS)
+      version = arguments.try(&.["version"]?)
+      strategy = arguments.try(&.["strategy"]?)
+      return read_scoped_block(call, nil, version) unless arguments && version
+      return read_block(call) if strategy.is_a?(Crystal::SymbolLiteral) && strategy.value.in?("header", "media_type")
+
+      prefix = arguments["prefix"]?
+      prefix_text = prefix ? id_of(prefix) : ""
+      version_text = id_of(version)
+      takes_the_url = strategy.nil? || strategy.is_a?(Crystal::SymbolLiteral) && strategy.value == "url"
+      scope = "#{prefix_text}/#{version_text}" if prefix_text && version_text && takes_the_url
+      read_scoped_block(call, scope, version)
+    end
+
+    # Reads the block of *call* with *scope* behind the scope around it. Without
+    # a *scope* the source of *scope_node* stands in for it, and a note says so.
+    private def read_scoped_block(call : Crystal::Call, scope : String?, scope_node : Crystal::ASTNode?) : Nil
+      outer_scope = @scope
+      @scope += scope || scope_node.to_s
+      with_note(scope ? nil : SCOPE_NOT_READ) { read_block(call) }
+      @scope = outer_scope
+    end
+
+    private def read_block(call : Crystal::Call) : Nil
+      call.block.try(&.body.accept(self))
+    end
+
+    # A call that Amber's DSL does not have. Without a block it may be a macro or
+    # a method of the application that draws routes.
+    private def read_unknown_call(call : Crystal::Call) : Nil
+      leave_unread(call, "`#{call.name}`") if @is_inside_routes && call.block.nil?
+      read_unknown_block(call)
+    end
+
+    # `Amber::Server.configure` runs its block once, and any other call may run
+    # its block often or never.
+    private def read_unknown_block(call : Crystal::Call) : Nil
+      note = INSIDE_A_BLOCK unless call.name == "configure"
+      with_note(note) { read_block(call) }
+    end
+
+    private def read_verb(call : Crystal::Call) : Nil
+      read_drawn_route(call, call.name, arguments_of(call, VERB_PARAMETERS))
+    end
+
+    private def read_route(call : Crystal::Call) : Nil
+      arguments = arguments_of(call, ROUTE_PARAMETERS)
+      verb = arguments.try(&.["verb"]?)
+      verb_text = verb && id_of(verb)
+      with_note(verb_text ? nil : ARGUMENTS_NOT_READ) do
+        read_drawn_route(call, (verb_text || verb.to_s).downcase, arguments)
+      end
+    end
+
+    private def read_drawn_route(call : Crystal::Call, verb : String, arguments : Hash(String, Crystal::ASTNode)?) : Nil
+      path = arguments.try(&.["resource"]?)
+      controller = arguments.try(&.["controller"]?)
+      action = arguments.try(&.["action"]?)
+      return list_unread_route(call, verb) unless path && controller && action
+
+      path_text = string_of(path)
+      with_note(path_text ? nil : PATH_NOT_READ) do
+        with_note(action.is_a?(Crystal::SymbolLiteral) ? nil : ACTION_NOT_READ) do
+          list_route(call, verb, "#{@scope}#{path_text || source_of(path)}", controller.to_s, id_of(action) || action.to_s)
+        end
+      end
+    end
+
+    private def read_websocket(call : Crystal::Call) : Nil
+      arguments = arguments_of(call, ["path", "app_socket"])
+      path = arguments.try(&.["path"]?)
+      socket = arguments.try(&.["app_socket"]?)
+      return list_unread_route(call, "websocket") unless path && socket
+
+      path_text = string_of(path)
+      separator = @scope.empty? ? "" : "/"
+      with_note(path_text ? nil : PATH_NOT_READ) do
+        list_route(call, "websocket", "#{@scope}#{separator}#{path_text || source_of(path)}", socket.to_s, "")
+      end
+    end
+
+    private def read_resources(call : Crystal::Call) : Nil
+      arguments = arguments_of(call, RESOURCES_PARAMETERS)
+      list_of_first_arguments = call.args.first(2).reject { |argument| argument.is_a?(Crystal::Splat | Crystal::DoubleSplat) }
+      path = arguments ? arguments["resource"]? : list_of_first_arguments[0]?
+      controller = arguments ? arguments["controller"]? : list_of_first_arguments[1]?
+      return list_unread_route(call, "resources") unless path && controller
+
+      path_text = id_of(path)
+      with_note(path_text ? nil : PATH_NOT_READ) do
+        path_text ||= source_of(path)
+        is_rooted = path.is_a?(Crystal::StringLiteral) && path_text.starts_with?('/')
+        read_scoped_block(call, is_rooted ? path_text : "/#{path_text}", path)
+
+        list_of_actions = arguments && actions_left_by(arguments["only"]?, arguments["except"]?)
+        with_note(list_of_actions ? nil : FILTER_NOT_READ) do
+          (list_of_actions || LIST_OF_ACTIONS).each do |action|
+            list_of_verbs, path_end = VERBS_AND_PATH_BY_ACTION[action]
+            list_of_verbs.each do |verb|
+              list_route(call, verb, "#{@scope}/#{path_text}#{path_end}", controller.to_s, action)
+            end
+          end
+        end
+      end
+    end
+
+    # The actions `resources` draws, or nil for a filter that cannot be read.
+    # As in Amber's macro, `only:` wins, `nil` and `false` are no filter, and an
+    # entry of `except:` that is no symbol leaves nothing out.
+    private def actions_left_by(only : Crystal::ASTNode?, except : Crystal::ASTNode?) : Array(String)?
+      if filters?(only)
+        list_of_entries = entries_of(only)
+        return unless list_of_entries
+
+        list_of_names = list_of_entries.compact_map { |entry| entry.value if entry.is_a?(Crystal::SymbolLiteral) }
+        return unless list_of_names.size == list_of_entries.size
+        return unless list_of_names.all?(&.in?(LIST_OF_ACTIONS))
+        return list_of_names
+      end
+      return LIST_OF_ACTIONS unless filters?(except)
+      return if except.is_a?(Crystal::HashLiteral)
+
+      entries_of(except).try do |list_of_entries|
+        LIST_OF_ACTIONS.reject do |action|
+          list_of_entries.any? { |entry| entry.is_a?(Crystal::SymbolLiteral) && entry.value == action }
+        end
+      end
+    end
+
+    private def filters?(filter : Crystal::ASTNode?) : Bool
+      return false if filter.nil? || filter.is_a?(Crystal::NilLiteral)
+      !(filter.is_a?(Crystal::BoolLiteral) && !filter.value)
+    end
+
+    private def entries_of(filter : Crystal::ASTNode?) : Array(Crystal::ASTNode)?
+      case filter
+      when Crystal::ArrayLiteral then filter.elements unless filter.name
+      when Crystal::TupleLiteral then filter.elements
+      when Crystal::HashLiteral  then filter.entries.map(&.key) unless filter.name
+      end
+    end
+
+    # The arguments of *call* by parameter name, or nil when some of them
+    # cannot be told apart before the program runs.
+    private def arguments_of(call : Crystal::Call, list_of_parameter_names : Array(String)) : Hash(String, Crystal::ASTNode)?
+      return if call.args.size > list_of_parameter_names.size
+      return if call.args.any? { |argument| argument.is_a?(Crystal::Splat | Crystal::DoubleSplat) }
+
+      arguments = {} of String => Crystal::ASTNode
+      call.args.each_with_index { |argument, index| arguments[list_of_parameter_names[index]] = argument }
+      call.named_args.try &.each do |named_argument|
+        return if arguments.has_key?(named_argument.name) || !list_of_parameter_names.includes?(named_argument.name)
+        arguments[named_argument.name] = named_argument.value
+      end
+      arguments
+    end
+
+    private def string_of(node : Crystal::ASTNode) : String?
+      node.value if node.is_a?(Crystal::StringLiteral)
+    end
+
+    # What `node.id` is in a macro, for the nodes that name something.
+    private def id_of(node : Crystal::ASTNode) : String?
+      case node
+      when Crystal::StringLiteral, Crystal::SymbolLiteral then node.value
+      when Crystal::NumberLiteral                         then node.value
+      when Crystal::Path                                  then node.to_s
+      end
+    end
+
+    # The source of *node*, without the quotes of a string.
+    private def source_of(node : Crystal::ASTNode) : String
+      node.is_a?(Crystal::StringInterpolation) ? node.to_s.lchop('"').rchop('"') : node.to_s
+    end
+
+    # Amber answers `//pets` at `/pets`.
+    private def list_route(call : Crystal::Call, verb : String, path : String, controller_name : String, action_name : String) : Nil
+      list_of_routes << WrittenRoute.new(verb, path.squeeze('/'), controller_name, action_name, @pipeline_name, @scope,
+        @list_of_notes.empty? ? nil : @list_of_notes.uniq.join(", "), line_of(call))
+    end
+
+    private def list_unread_route(call : Crystal::Call, verb : String) : Nil
+      with_note(ARGUMENTS_NOT_READ) do
+        list_route(call, verb, call.args.first?.try { |path| "#{@scope}#{string_of(path) || path}" } || "", "", "")
+      end
+      read_unknown_block(call)
+    end
+
+    private def leave_unread(node : Crystal::ASTNode, subject : String) : Bool
+      list_of_unread_lines << "line #{line_of(node)}: #{subject} was not read; any routes it draws are missing"
+      false
+    end
+
+    private def with_note(note : String?, & : ->) : Nil
+      @list_of_notes << note if note
+      yield
+      @list_of_notes.pop if note
+    end
+
+    # The text between two macro tags is read when it is Crystal as it stands.
+    private def read_macro_code(node : Crystal::ASTNode, body : Crystal::ASTNode) : Nil
+      list_of_parts = body.is_a?(Crystal::Expressions) ? body.expressions : [body]
+      source = list_of_parts.join { |part| part.is_a?(Crystal::MacroLiteral) ? part.value : part.to_s }
+      outer_line_offset = @line_offset
+      begin
+        expressions = parse(source)
+        @line_offset = line_of(node) - 1
+        expressions.accept(self)
+      rescue Crystal::SyntaxException
+        leave_unread(node, "macro code")
+      ensure
+        @line_offset = outer_line_offset
+      end
+    end
+
+    private def line_of(node : Crystal::ASTNode) : UInt32
+      @line_offset + (node.location.try(&.line_number) || 1).to_u32
+    end
+  end
+end

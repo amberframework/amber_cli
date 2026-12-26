@@ -281,6 +281,7 @@ flowchart LR
 | `amber setup:lsp` | Available | Register only the project-local Claude `amber-lsp` plugin |
 | `amber setup:agent` (`amber agent`) | Available | Set up Claude Code and Codex in any Crystal project |
 | `amber doctor` | Available | Check LSP readiness, hook trust, ignore rules, and API lookup status |
+| `amber mcp serve` | Available | Serve Amber's tools to agents over the Model Context Protocol on this machine (`--allow-origin` names the origin of a proxy that serves the page and the endpoint together); see the [agent tooling guide](docs/guides/ai-assistants.md#serve-ambers-tools-over-mcp) |
 
 Run `amber --help` or `amber COMMAND --help` for command syntax. The detailed
 [web-app walkthrough](docs/BETA_WEB_APP.md) and

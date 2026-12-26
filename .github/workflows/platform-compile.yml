@@ -88,6 +88,10 @@ jobs:
       - name: Build Amber CLI
         run: crystal build src/amber_cli.cr -Dwithout_openssl --no-debug -o amber.exe
 
+      - name: Run the MCP command runner's specs
+        # How the server ends a command differs on Windows: no process groups.
+        run: crystal spec spec/mcp/cli_runner_spec.cr spec/mcp/stream_capture_spec.cr
+
       - name: Compile generated Amber V2 web app
         shell: pwsh
         # Exercise the exact published framework emitted by the template.

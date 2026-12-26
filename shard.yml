@@ -55,6 +55,11 @@ dependencies:
     github: elorest/compiled_license
     version: 1.2.2
 
+  # MCP schema bindings for `amber mcp serve`.
+  mcprotocol:
+    github: crimson-knight/mcprotocol
+    commit: dbf34cdbc7c6e47f2c936320564099310ec61783 # v2.0.0
+
 development_dependencies:
   ameba:
     github: crystal-ameba/ameba

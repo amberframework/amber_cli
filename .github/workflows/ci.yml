@@ -156,7 +156,12 @@ jobs:
       run: crystal tool format --check src spec
 
     - name: Run code climate checks
-      run: ./bin/ameba src/amber_cli/native src/amber_lsp
+      # Built from the locked shard: a frozen Minecart install runs no postinstall
+      # script, so nothing else puts the binary there.
+      run: |
+        mkdir -p bin
+        crystal build lib/ameba/bin/ameba.cr -o bin/ameba
+        ./bin/ameba src/amber_cli/native src/amber_lsp src/amber_cli/mcp src/amber_cli/commands/mcp.cr
       continue-on-error: true
 
     - name: Compile CLI
@@ -241,7 +246,12 @@ jobs:
       run: crystal tool format --check src spec
 
     - name: Run code climate checks
-      run: ./bin/ameba src/amber_cli/native src/amber_lsp
+      # Built from the locked shard: a frozen Minecart install runs no postinstall
+      # script, so nothing else puts the binary there.
+      run: |
+        mkdir -p bin
+        crystal build lib/ameba/bin/ameba.cr -o bin/ameba
+        ./bin/ameba src/amber_cli/native src/amber_lsp src/amber_cli/mcp src/amber_cli/commands/mcp.cr
       continue-on-error: true
 
     - name: Compile CLI

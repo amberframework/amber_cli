@@ -280,6 +280,7 @@ module AmberCLI::Commands
     # Refuses, before anything is written, a web or native app name outside
     # `Generators::ApplicationName`'s rule (a game checks its own, stricter
     # rule) and a path with whitespace in it.
+    # collar: none, its examples are under "amber new application names" in new_command_spec.cr
     protected def refuse_an_unusable_name(full_path_name : String, project_name : String) : Nil
       unless app_type == "game"
         if problem = Generators::ApplicationName.problem_with(project_name)
@@ -287,10 +288,17 @@ module AmberCLI::Commands
         end
       end
 
-      if full_path_name =~ /\s+/
-        refuse("Path and project name can't contain a space. Replace spaces with underscores or dashes: " \
-               "#{full_path_name} should be #{full_path_name.gsub(/\s+/, "_")}")
+      if problem = self.class.problem_with_path(full_path_name)
+        refuse(problem)
       end
+    end
+
+    # Answers why no application can live at *full_path_name*, or nil when one can.
+    def self.problem_with_path(full_path_name : String) : String?
+      return unless full_path_name.matches?(/\s/)
+
+      "Path and project name can't contain a space. Replace spaces with underscores or dashes: " \
+      "#{full_path_name} should be #{full_path_name.gsub(/\s+/, "_")}"
     end
 
     # Prints why the command cannot go on and exits 1.
