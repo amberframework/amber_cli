@@ -159,6 +159,37 @@ describe AmberLSP::Rules::FSDD::MethodTypeSignatureRule do
         CRYSTAL
         rule.check("src/models/index.cr", content).should be_empty
       end
+
+      it "stays quiet on a multi-line signature whose first line ends in a comment containing a closing parenthesis" do
+        rule = AmberLSP::Rules::FSDD::MethodTypeSignatureRule.new
+        content = <<-CRYSTAL
+        def build_report(title : String, # see note)
+          count : Int32,
+        ) : String
+          title
+        end
+        CRYSTAL
+        rule.check("src/models/report.cr", content).should be_empty
+      end
+
+      it "scans past # inside quoted defaults before the closing parenthesis" do
+        rule = AmberLSP::Rules::FSDD::MethodTypeSignatureRule.new
+        typed_content = <<-CRYSTAL
+        def format_tag(prefix : String = "#)", marker : Char = '#') : String
+          prefix
+        end
+        CRYSTAL
+        rule.check("src/models/tag.cr", typed_content).should be_empty
+
+        missing_return_content = <<-CRYSTAL
+        def format_tag(prefix : String = "#)", marker : Char = '#')
+          prefix
+        end
+        CRYSTAL
+        diagnostics = rule.check("src/models/tag.cr", missing_return_content)
+        diagnostics.size.should eq(1)
+        diagnostics[0].message.should eq("Method 'format_tag' has incomplete type signature: missing return type")
+      end
     end
 
     context "just past the boundary: missing return type or untyped setter parameter" do
@@ -221,6 +252,7 @@ describe AmberLSP::Rules::FSDD::MethodTypeSignatureRule do
       result.should be_a(UInt32)
 
       probe.matching_closing_paren("  (a : Array(String))", 2_u32).should eq(20_u32)
+      probe.matching_closing_paren("(x : Int32, # see note)", 0_u32).should be_nil
       probe.matching_closing_paren(")", 0_u32).should be_nil
       probe.matching_closing_paren("()", 2_u32).should be_nil
     end

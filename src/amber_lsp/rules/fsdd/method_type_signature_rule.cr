@@ -125,6 +125,7 @@ module AmberLSP::Rules::FSDD
         end
 
         case char
+        when '#'  then return nil
         when '"'  then in_double_quote = true
         when '\'' then in_single_quote = true
         when '('  then depth += 1_u32
