@@ -20,8 +20,8 @@ module AmberLSP::Rules::Library::Support
 
     # Checks changed behavior methods against matching public caller specs.
     def perform : ListOfDiagnostics
-      list_of_method_definitions = index_all_source_methods
-      call_graph = ChangedMethodCallGraph.new(list_of_method_definitions)
+      list_of_method_definitions, type_inheritance_graph = index_all_source_methods
+      call_graph = ChangedMethodCallGraph.new(list_of_method_definitions, type_inheritance_graph)
       list_of_behavior_describes = ReadBehaviorDescribes.new(@root_path).perform
       list_of_diagnostics = [] of AmberLSP::Rules::Diagnostic
 
@@ -46,8 +46,11 @@ module AmberLSP::Rules::Library::Support
       list_of_diagnostics
     end
 
-    private def index_all_source_methods : ListOfMethodDefinitions
+    private def index_all_source_methods : Tuple(ListOfMethodDefinitions, TypeInheritanceGraph)
       list_of_method_definitions = [] of MethodDefinition
+      set_of_type_names = Set(String).new
+      list_of_superclass_references = [] of TypeAncestorReference
+      list_of_mixin_references = [] of TypeAncestorReference
       source_pattern = File.join(@root_path, "src", "**", "*.cr")
 
       Dir.glob(source_pattern).sort.each do |absolute_path|
@@ -56,16 +59,25 @@ module AmberLSP::Rules::Library::Support
         syntax_tree = ParseCrystalSource.new(source_code).perform
         next unless syntax_tree
 
-        method_definitions = IndexMethodsFromSource.new(
+        indexer = IndexMethodsFromSource.new(
           syntax_tree,
           relative_path,
           source_code,
           @changed_lines,
           base_method_code_for(relative_path),
-        ).perform
-        list_of_method_definitions.concat(method_definitions)
+        )
+        list_of_method_definitions.concat(indexer.perform)
+        set_of_type_names.concat(indexer.set_of_type_names)
+        list_of_superclass_references.concat(indexer.list_of_superclass_references)
+        list_of_mixin_references.concat(indexer.list_of_mixin_references)
       end
-      list_of_method_definitions
+
+      type_inheritance_graph = TypeInheritanceGraph.new(
+        set_of_type_names,
+        list_of_superclass_references,
+        list_of_mixin_references,
+      )
+      {list_of_method_definitions, type_inheritance_graph}
     end
 
     # Reads the code identities of *relative_path*'s methods at the merge base,
@@ -131,7 +143,7 @@ module AmberLSP::Rules::Library::Support
       return "Changed method #{method_definition.selector} has no public caller in this type; #{NO_PUBLIC_CALLER_MESSAGE}" if list_of_public_callers.empty?
 
       return if list_of_public_callers.any? do |caller_definition|
-                  any_describe_has_collar?(matching_describes(caller_definition, list_of_behavior_describes))
+                  any_describe_has_collar?(matching_describes_for_caller(method_definition, caller_definition, list_of_behavior_describes))
                 end
 
       list_of_caller_names = [] of String
@@ -139,7 +151,7 @@ module AmberLSP::Rules::Library::Support
       list_of_public_callers.each do |caller_definition|
         selector = caller_definition.selector
         list_of_caller_names << selector unless list_of_caller_names.includes?(selector)
-        list_of_matching_describes = matching_describes(caller_definition, list_of_behavior_describes)
+        list_of_matching_describes = matching_describes_for_caller(method_definition, caller_definition, list_of_behavior_describes)
         if list_of_matching_describes.empty?
           missing_parts = [
             "Add a matching describe for #{selector}",
@@ -172,13 +184,11 @@ module AmberLSP::Rules::Library::Support
 
         list_of_visited_definitions << current_method.definition_identity
         call_graph.callers_for(current_method).each do |caller_definition|
-          next unless caller_definition.owner_type_name == method_definition.owner_type_name
-
-          if caller_definition.public_caller?
+          if public_caller_for?(method_definition, caller_definition)
             unless list_of_public_callers.any? { |public_caller| public_caller.definition_identity == caller_definition.definition_identity }
               list_of_public_callers << caller_definition
             end
-          elsif caller_definition.has_public_type?
+          elsif caller_definition.has_public_type? || caller_definition.owner_type_name != method_definition.owner_type_name
             list_of_pending_methods << caller_definition
           end
         end
@@ -187,12 +197,31 @@ module AmberLSP::Rules::Library::Support
       list_of_public_callers
     end
 
+    private def public_caller_for?(
+      method_definition : MethodDefinition,
+      caller_definition : MethodDefinition,
+    ) : Bool
+      return caller_definition.public_caller? if caller_definition.owner_type_name == method_definition.owner_type_name
+
+      !method_definition.has_nodoc_type? &&
+        caller_definition.visibility.public? &&
+        !caller_definition.has_nodoc_method?
+    end
+
     private def matching_describes(
       method_definition : MethodDefinition,
       list_of_behavior_describes : ListOfBehaviorDescribes,
     ) : ListOfBehaviorDescribes
+      matching_describes_for_caller(method_definition, method_definition, list_of_behavior_describes)
+    end
+
+    private def matching_describes_for_caller(
+      method_definition : MethodDefinition,
+      caller_definition : MethodDefinition,
+      list_of_behavior_describes : ListOfBehaviorDescribes,
+    ) : ListOfBehaviorDescribes
       list_of_behavior_describes.select do |behavior_describe|
-        behavior_describe.selector == method_definition.selector &&
+        behavior_describe.selector == caller_definition.selector &&
           behavior_describe.covers_owner?(method_definition.owner_type_name)
       end
     end
