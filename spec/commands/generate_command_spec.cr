@@ -116,7 +116,7 @@ describe AmberCLI::Commands::GenerateCommand do
 
       migration = Dir.glob("db/migrations/*_create_pets.sql").first
       File.read(migration).should contain("-- +micrate Up")
-      File.read(migration).should contain("CREATE TABLE IF NOT EXISTS pets")
+      File.read(migration).should contain(%(CREATE TABLE IF NOT EXISTS "pets"))
       File.read(migration).should contain("-- +micrate Down")
 
       File.read("config/routes.cr").should contain(%(resources "/pets", PetController))
@@ -304,6 +304,111 @@ describe AmberCLI::Commands::GenerateCommand do
     end
   end
 
+  describe "quoted names in migrations" do
+    {
+      "pg" => <<-SQL,
+        -- +micrate Up
+        -- Create pets table
+        CREATE TABLE IF NOT EXISTS "pets" (
+          "id" BIGSERIAL PRIMARY KEY,
+          "order" VARCHAR(255),
+          "group" NUMERIC(18,4),
+          "group_currency" VARCHAR(3),
+          "owner_id" BIGINT NOT NULL,
+          "created_at" TIMESTAMP,
+          "updated_at" TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS "index_pets_on_owner_id" ON "pets" ("owner_id");
+
+        -- +micrate Down
+        DROP TABLE IF EXISTS "pets";
+
+        SQL
+      "mysql" => <<-SQL,
+        -- +micrate Up
+        -- Create pets table
+        CREATE TABLE IF NOT EXISTS `pets` (
+          `id` BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+          `order` VARCHAR(255),
+          `group` DECIMAL(18,4),
+          `group_currency` VARCHAR(3),
+          `owner_id` BIGINT NOT NULL,
+          `created_at` TIMESTAMP,
+          `updated_at` TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS `index_pets_on_owner_id` ON `pets` (`owner_id`);
+
+        -- +micrate Down
+        DROP TABLE IF EXISTS `pets`;
+
+        SQL
+      "sqlite" => <<-SQL,
+        -- +micrate Up
+        -- Create pets table
+        CREATE TABLE IF NOT EXISTS "pets" (
+          "id" INTEGER PRIMARY KEY AUTOINCREMENT,
+          "order" VARCHAR(255),
+          "group" INTEGER,
+          "group_currency" TEXT,
+          "owner_id" BIGINT NOT NULL,
+          "created_at" TIMESTAMP,
+          "updated_at" TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS "index_pets_on_owner_id" ON "pets" ("owner_id");
+
+        -- +micrate Down
+        DROP TABLE IF EXISTS "pets";
+
+        SQL
+    }.each do |database, expected_migration|
+      %w[model scaffold api migration].each do |generator_type|
+        it "quotes every table, column and index name for #{database} in the #{generator_type} generator" do
+          SpecHelper.within_temp_directory do
+            File.write(".amber.yml", "template: ecr\ndatabase: #{database}\nmodel: grant\n")
+
+            AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute([generator_type, "Pet", "order:string", "group:money", "owner:reference"])
+
+            File.read(Dir.glob("db/migrations/*.sql").first).should eq(expected_migration)
+          end
+        end
+      end
+    end
+
+    {
+      "pg"     => [%("users"), %("email" VARCHAR(255) NOT NULL), %("password_digest" VARCHAR(255) NOT NULL)],
+      "mysql"  => ["`users`", "`email` VARCHAR(255) NOT NULL", "`password_digest` VARCHAR(255) NOT NULL"],
+      "sqlite" => [%("users"), %("email" VARCHAR(255) NOT NULL), %("password_digest" VARCHAR(255) NOT NULL)],
+    }.each do |database, (table, email_column, password_column)|
+      it "quotes the names of the authentication migration for #{database}" do
+        SpecHelper.within_temp_directory do
+          File.write(".amber.yml", "template: ecr\ndatabase: #{database}\nmodel: grant\n")
+
+          AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["auth"])
+
+          migration = File.read(Dir.glob("db/migrations/*_create_users.sql").first)
+          migration.should contain("CREATE TABLE IF NOT EXISTS #{table} (\n")
+          migration.should contain("  #{email_column},\n  #{password_column},\n")
+          migration.should contain("DROP TABLE IF EXISTS #{table};\n")
+        end
+      end
+    end
+
+    {
+      "sqlite" => %(  "a""b`c" VARCHAR(255),\n),
+      "mysql"  => %(  `a"b``c` VARCHAR(255),\n),
+    }.each do |database, column_line|
+      it "doubles the quote character inside a name for #{database}" do
+        SpecHelper.within_temp_directory do
+          File.write(".amber.yml", "template: ecr\ndatabase: #{database}\nmodel: grant\n")
+
+          AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["migration", "Pet", %(a"b`c:string)])
+
+          File.read(Dir.glob("db/migrations/*_pet.sql").first).should contain(column_line)
+        end
+      end
+    end
+  end
+
   it "indexes the foreign key column of a reference field" do
     SpecHelper.within_temp_directory do
       File.write(".amber.yml", "template: ecr\ndatabase: sqlite\nmodel: grant\n")
@@ -311,7 +416,7 @@ describe AmberCLI::Commands::GenerateCommand do
       AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["scaffold", "Comment", "post:reference"])
 
       migration = File.read(Dir.glob("db/migrations/*_create_comments.sql").first)
-      migration.should contain("CREATE INDEX IF NOT EXISTS index_comments_on_post_id ON comments (post_id);")
+      migration.should contain(%(CREATE INDEX IF NOT EXISTS "index_comments_on_post_id" ON "comments" ("post_id");))
     end
   end
 
@@ -328,10 +433,10 @@ describe AmberCLI::Commands::GenerateCommand do
       model.should_not contain("column post_id")
 
       migration = File.read(Dir.glob("db/migrations/*_create_comments.sql").first)
-      migration.should contain("post_id BIGINT")
+      migration.should contain(%("post_id" BIGINT))
 
       # Grant requires the parent of a belongs_to, so the schema and column do too.
-      migration.should contain("post_id BIGINT NOT NULL")
+      migration.should contain(%("post_id" BIGINT NOT NULL))
       File.read("src/schemas/comment_schema.cr").should contain("field :post_id, Int64, required: true")
       File.read("src/controllers/comment_controller.cr").should contain("comment.post_id = schema.post_id")
       form = File.read("src/views/comment/_form.ecr")
@@ -476,8 +581,8 @@ describe AmberCLI::Commands::GenerateCommand do
       model.should contain("Crypto::Bcrypt::Password.create(value)")
 
       migration = File.read(Dir.glob("db/migrations/*_create_users.sql").first)
-      migration.should contain("email VARCHAR(255) NOT NULL")
-      migration.should contain("password_digest VARCHAR(255) NOT NULL")
+      migration.should contain(%("email" VARCHAR(255) NOT NULL))
+      migration.should contain(%("password_digest" VARCHAR(255) NOT NULL))
       migration.should_not contain("hashed_password")
 
       session_controller = File.read("src/controllers/session_controller.cr")
@@ -586,9 +691,9 @@ describe AmberCLI::Commands::GenerateCommand do
 
     it "writes each database's exact storage into the migration" do
       {
-        "pg"     => {"price NUMERIC(18,4)", "total NUMERIC(18,4)", "total_currency VARCHAR(3)", "wide NUMERIC(38,10)"},
-        "mysql"  => {"price DECIMAL(18,4)", "total DECIMAL(18,4)", "total_currency VARCHAR(3)", "wide DECIMAL(38,10)"},
-        "sqlite" => {"price INTEGER", "total INTEGER", "total_currency TEXT", "wide TEXT"},
+        "pg"     => [%("price" NUMERIC(18,4)), %("total" NUMERIC(18,4)), %("total_currency" VARCHAR(3)), %("wide" NUMERIC(38,10))],
+        "mysql"  => ["`price` DECIMAL(18,4)", "`total` DECIMAL(18,4)", "`total_currency` VARCHAR(3)", "`wide` DECIMAL(38,10)"],
+        "sqlite" => [%("price" INTEGER), %("total" INTEGER), %("total_currency" TEXT), %("wide" TEXT)],
       }.each do |database, expected_columns|
         SpecHelper.within_temp_directory do
           File.write(".amber.yml", "template: ecr\ndatabase: #{database}\nmodel: grant\n")
@@ -609,8 +714,8 @@ describe AmberCLI::Commands::GenerateCommand do
         AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["model", "Ledger", "small:decimal{18,2}", "large:decimal{19,2}"])
 
         migration = File.read(Dir.glob("db/migrations/*_create_ledgers.sql").first)
-        migration.should contain("  small INTEGER,")
-        migration.should contain("  large TEXT,")
+        migration.should contain(%(  "small" INTEGER,))
+        migration.should contain(%(  "large" TEXT,))
         File.read("src/models/ledger.cr").should contain("column large : Grant::Decimal128?, precision: 19, scale: 2")
       end
     end
@@ -626,7 +731,7 @@ describe AmberCLI::Commands::GenerateCommand do
         model.should contain(%(column fee : Grant::Money?, precision: 18, scale: 4, currency: "EUR"))
 
         migration = File.read(Dir.glob("db/migrations/*_create_orders.sql").first)
-        migration.should contain("  total NUMERIC(18,2) NOT NULL,")
+        migration.should contain(%(  "total" NUMERIC(18,2) NOT NULL,))
         migration.should_not contain("_currency")
 
         controller = File.read("src/controllers/order_controller.cr")
@@ -643,7 +748,7 @@ describe AmberCLI::Commands::GenerateCommand do
         AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["scaffold", "Order", "total:money:required"])
 
         migration = File.read(Dir.glob("db/migrations/*_create_orders.sql").first)
-        migration.should contain("  total DECIMAL(18,4) NOT NULL,\n  total_currency VARCHAR(3) NOT NULL,")
+        migration.should contain("  `total` DECIMAL(18,4) NOT NULL,\n  `total_currency` VARCHAR(3) NOT NULL,")
         schema = File.read("src/schemas/order_schema.cr")
         schema.should contain("field :total, String, required: true\n  field :total_currency, String, required: true")
       end

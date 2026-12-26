@@ -39,7 +39,12 @@ module GeneratedApplicationSpecs
 
   # Applies every migration to the application's test database.
   def self.migrate_test_database : Nil
-    AmberCLI::Database::RunDatabaseTask.new("migrate", "sqlite3:./db/generated_app_test.db", "test", output: IO::Memory.new).perform
+    run_database_task("migrate")
+  end
+
+  # Runs one `amber database` action on the application's test database.
+  def self.run_database_task(action : String) : Nil
+    AmberCLI::Database::RunDatabaseTask.new(action, "sqlite3:./db/generated_app_test.db", "test", output: IO::Memory.new).perform
   end
 
   # Compiles and runs the spec files named by *list_of_spec_paths*.
@@ -48,6 +53,34 @@ module GeneratedApplicationSpecs
     status = Process.run(crystal_executable, ["spec", "--no-color"] + list_of_spec_paths,
       env: {"AMBER_ENV" => "test"}, output: output, error: output)
     SuiteResult.new(status.success?, output.to_s)
+  end
+end
+
+# Saves a record through the model of a table with a column named `order` and
+# finds it again, by its id and by that column.
+private ORDER_COLUMN_SPEC = <<-CRYSTAL
+  require "../spec_helper"
+
+  describe Pet do
+    it "saves and finds a record by its order column" do
+      Pet.clear
+      Owner.clear
+      owner = Owner.new
+      owner.save.should be_true
+      pet = Pet.new
+      pet.order = "first"
+      pet.owner_id = owner.id
+      pet.save.should be_true
+
+      Pet.find!(pet.id).order.should eq("first")
+      Pet.where(order: "first").to_a.map(&.id).should eq([pet.id])
+    end
+  end
+  CRYSTAL
+
+private def list_of_table_and_index_names : Array(String)
+  DB.open("sqlite3:./db/generated_app_test.db") do |database|
+    database.query_all("SELECT name FROM sqlite_master WHERE tbl_name = 'pets' AND sql IS NOT NULL ORDER BY name", as: String)
   end
 end
 
@@ -61,6 +94,24 @@ describe "The specs of a generated application" do
       result = GeneratedApplicationSpecs.run_specs(["spec/controllers"])
       fail "the generated API specs did not pass:\n#{result.output}" unless result.has_passed
       result.output.should contain("13 examples, 0 failures, 0 errors, 0 pending")
+    end
+  end
+
+  it "compile and pass for a scaffold with a column named order" do
+    GeneratedApplicationSpecs.within_new_application do
+      GeneratedApplicationSpecs.generate(["model", "Owner", "first_name:string"])
+      GeneratedApplicationSpecs.generate(["scaffold", "Pet", "order:string", "owner:reference"])
+      File.write("spec/models/pet_order_spec.cr", ORDER_COLUMN_SPEC)
+
+      GeneratedApplicationSpecs.migrate_test_database
+      list_of_table_and_index_names.should eq(["index_pets_on_owner_id", "pets"])
+
+      result = GeneratedApplicationSpecs.run_specs(["spec/controllers/pet_controller_spec.cr", "spec/models"])
+      fail "the generated scaffold specs did not pass:\n#{result.output}" unless result.has_passed
+      result.output.should contain("14 examples, 0 failures, 0 errors, 0 pending")
+
+      GeneratedApplicationSpecs.run_database_task("rollback")
+      list_of_table_and_index_names.should eq([] of String)
     end
   end
 end

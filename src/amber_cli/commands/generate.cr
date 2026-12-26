@@ -1998,25 +1998,26 @@ SPEC
                    when "time", "timestamp"       then "TIMESTAMP"
                    else                                "VARCHAR(255)"
                    end
-        "  #{field_name} #{sql_type}#{nullability}"
+        "  #{quoted_identifier(field_name)} #{sql_type}#{nullability}"
       end.join(",\n")
 
       field_sql = column_definitions.empty? ? "" : "#{column_definitions},\n"
       foreign_key_indexes = fields.select { |_, field_type| field_type == "reference" }.join do |field_name, _|
-        "CREATE INDEX IF NOT EXISTS index_#{table_name}_on_#{field_name} ON #{table_name} (#{field_name});\n"
+        index_name = "index_#{table_name}_on_#{field_name}"
+        "CREATE INDEX IF NOT EXISTS #{quoted_identifier(index_name)} ON #{quoted_identifier(table_name)} (#{quoted_identifier(field_name)});\n"
       end
 
       <<-SQL
 -- +micrate Up
 -- Create #{table_name} table
-CREATE TABLE IF NOT EXISTS #{table_name} (
+CREATE TABLE IF NOT EXISTS #{quoted_identifier(table_name)} (
   #{primary_key_sql},
-#{field_sql}  created_at TIMESTAMP,
-  updated_at TIMESTAMP
+#{field_sql}  #{quoted_identifier("created_at")} TIMESTAMP,
+  #{quoted_identifier("updated_at")} TIMESTAMP
 );
 #{foreign_key_indexes}
 -- +micrate Down
-DROP TABLE IF EXISTS #{table_name};
+DROP TABLE IF EXISTS #{quoted_identifier(table_name)};
 SQL
     end
 
@@ -2320,15 +2321,22 @@ VIEW
       Amber::CLI.config.database
     end
 
+    # *identifier* (a table, column or index name) quoted for the application's
+    # database, so an SQL keyword such as `order` works as a name: backticks on
+    # MySQL, double quotes on PostgreSQL and SQLite. A quote character inside
+    # the name is doubled.
+    private def quoted_identifier(identifier : String) : String
+      quote = database_type == "mysql" ? "`" : "\""
+      "#{quote}#{identifier.gsub(quote, quote * 2)}#{quote}"
+    end
+
     private def primary_key_sql : String
-      case database_type
-      when "pg"
-        "id BIGSERIAL PRIMARY KEY"
-      when "mysql"
-        "id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY"
-      else
-        "id INTEGER PRIMARY KEY AUTOINCREMENT"
-      end
+      column_type = case database_type
+                    when "pg"    then "BIGSERIAL PRIMARY KEY"
+                    when "mysql" then "BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY"
+                    else              "INTEGER PRIMARY KEY AUTOINCREMENT"
+                    end
+      "#{quoted_identifier("id")} #{column_type}"
     end
 
     private def csrf_helpers_template
@@ -2642,9 +2650,9 @@ METHOD
     # The migration lines for an amount column and, for money without a fixed
     # currency, its companion currency column.
     private def exact_amount_column_sql(amount_field : AmberCLI::Generators::ExactAmountField, nullability : String) : String
-      column_sql = "  #{amount_field.field_name} #{amount_field.sql_type(database_type)}#{nullability}"
+      column_sql = "  #{quoted_identifier(amount_field.field_name)} #{amount_field.sql_type(database_type)}#{nullability}"
       if amount_field.has_a_currency_column?
-        column_sql += ",\n  #{amount_field.currency_column_name} #{amount_field.currency_sql_type(database_type)}#{nullability}"
+        column_sql += ",\n  #{quoted_identifier(amount_field.currency_column_name)} #{amount_field.currency_sql_type(database_type)}#{nullability}"
       end
       column_sql
     end
