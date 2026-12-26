@@ -87,6 +87,22 @@ class ReleaseCompilerTest < Minitest::Test
         assert_equal provided == override ? override : expected, selected
       end
     end
-    assert_equal "bdfcf233d2e07f142eddb5debed7824a34d9bed3", vision.fetch("env").fetch("AMBER_CLI_TAP_COMMIT")
+    assert_equal "edb60b93973f85491b714fe6fe8ea21cf71f3749", vision.fetch("env").fetch("AMBER_CLI_TAP_COMMIT")
+  end
+
+  def test_the_vision_gate_reads_the_released_archives
+    vision = YAML.load_file(File.join(ROOT, ".github/workflows/vision-gate.yml"))
+    inputs = (vision["on"] || vision[true]).fetch("workflow_dispatch").fetch("inputs")
+    env = vision.fetch("env")
+    assert_equal "v2.0.33", inputs.fetch("cli_tag").fetch("default")
+    assert_equal "${{ github.event.release.tag_name || inputs.cli_tag || 'v2.0.33' }}", env.fetch("CLI_TAG")
+    {
+      "sha256_darwin_arm64" => "32df793141842d5d179eb2e337a55add009f2bdfbbb3d0219a38b7383763e850",
+      "sha256_linux_arm64" => "c866cf7fe16c1974c03281b0b5f1b4484d994f742da56fcf2e34ad2e35bfe384",
+      "sha256_linux_x86_64" => "4bdaa7af446919467f7492ec2f4577feea3828996bee86f883cc7225eaa8fc84",
+    }.each do |name, sha256|
+      assert_equal sha256, inputs.fetch(name).fetch("default")
+      assert_equal "${{ inputs.#{name} || '#{sha256}' }}", env.fetch(name.upcase)
+    end
   end
 end
