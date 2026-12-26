@@ -10,12 +10,16 @@ jobs = YAML.safe_load(File.read(File.expand_path("../.github/workflows/ci.yml", 
 
 def check_steps(job, steps)
   commands = steps.map { |step| step["run"].to_s }
-  builds = commands.each_index.select { |i| commands[i].match?(%r{crystal build src/amber_lsp.cr --no-debug }) }
-  raise "#{job} needs one regular LSP build" unless builds.size == 1
+  ordinary = commands.flat_map(&:lines).select do |line|
+    line.include?("crystal build src/amber_lsp.cr ") && !line.include?("--release")
+  end
+  expected = "crystal build src/amber_lsp.cr --no-debug -o amber-lsp"
+  raise "#{job} needs one regular LSP build" unless ordinary.map(&:strip) == [expected]
 
   prepare = steps.index { |step| step["name"] == "Prepare the compiled LSP for integration specs" }
   tests = commands.index("crystal spec")
-  raise "LSP steps out of order" unless prepare && tests && builds.first < prepare && prepare < tests
+  build = commands.index { |cmd| cmd.strip == expected }
+  raise "LSP steps out of order" unless build && prepare && tests && build < prepare && prepare < tests
   if job == "test" && !commands.any? { |line| line.include?("crystal build src/amber_lsp.cr --release --no-debug -o amber_lsp") }
     raise "missing release LSP build"
   end

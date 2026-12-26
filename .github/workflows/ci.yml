@@ -31,6 +31,8 @@ jobs:
           persist-credentials: false
       - name: Test the macOS decision
         run: bash scripts/ci_macos_decision_test.sh
+      - name: Check LSP reuse in both test jobs
+        run: ruby scripts/ci_lsp_reuse_test.rb
       - name: Decide
         id: decide
         env:
@@ -163,10 +165,19 @@ jobs:
     - name: Compile LSP
       run: crystal build src/amber_lsp.cr --no-debug -o amber-lsp
 
-    - name: Build LSP binary for integration specs
+    - &prepare-integration-lsp
+      name: Prepare the compiled LSP for integration specs
       run: |
-        mkdir -p bin
-        crystal build src/amber_lsp.cr --no-debug -o bin/amber-lsp
+        if [[ ! -f amber-lsp || ! -x amber-lsp || ! -s amber-lsp ]]; then
+          echo "missing or unusable amber-lsp" >&2
+          exit 1
+        fi
+        if ! mkdir -p bin || [[ -d bin/amber-lsp ]] ||
+           ! install -m 0755 amber-lsp bin/amber-lsp ||
+           [[ ! -x bin/amber-lsp ]] || ! cmp -s amber-lsp bin/amber-lsp; then
+          echo "cannot prepare bin/amber-lsp" >&2
+          exit 1
+        fi
 
     - name: Run tests
       run: crystal spec
@@ -239,10 +250,7 @@ jobs:
     - name: Compile LSP
       run: crystal build src/amber_lsp.cr --no-debug -o amber-lsp
 
-    - name: Build LSP binary for integration specs
-      run: |
-        mkdir -p bin
-        crystal build src/amber_lsp.cr --no-debug -o bin/amber-lsp
+    - *prepare-integration-lsp
 
     - name: Run tests
       run: crystal spec
