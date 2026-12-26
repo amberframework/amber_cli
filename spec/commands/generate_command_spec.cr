@@ -649,6 +649,27 @@ describe AmberCLI::Commands::GenerateCommand do
     end
   end
 
+  it "updates a scaffold email field to updated@example.com while keeping Updated for string and text" do
+    {
+      {"email", "updated@example.com"},
+      {"string", "Updated"},
+      {"text", "Updated"},
+    }.each do |field_type, expected_value|
+      SpecHelper.within_temp_directory do
+        File.write(".amber.yml", "template: ecr\ndatabase: sqlite\nmodel: grant\n")
+
+        AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["scaffold", "Contact", "email:#{field_type}"])
+
+        spec = File.read("spec/controllers/contact_controller_spec.cr")
+        expected_form = %({"email" => #{expected_value.inspect}} of String => String)
+        spec.should contain(%(put("/contacts/\#{saved.id}", body: HTTP::Params.encode(#{expected_form}), headers: headers)))
+        spec.should contain(%(reloaded.email.should eq(#{expected_value.inspect})))
+        spec.should contain(%(get("/contacts/\#{saved.id}").body.should contain(#{expected_value.inspect})))
+        spec.should_not contain(%("Updated")) if field_type == "email"
+      end
+    end
+  end
+
   it "generates an authentication system with a working model, views, and routes" do
     SpecHelper.within_temp_directory do
       File.write(".amber.yml", "template: ecr\ndatabase: sqlite\nmodel: grant\n")

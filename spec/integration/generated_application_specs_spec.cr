@@ -138,4 +138,15 @@ describe "The specs of a generated application" do
       result.output.should contain("7 examples, 0 failures, 0 errors, 0 pending")
     end
   end
+
+  it "compile and pass for a scaffold with an email field" do
+    GeneratedApplicationSpecs.within_new_application do
+      GeneratedApplicationSpecs.generate(["scaffold", "Contact", "email:email"])
+      GeneratedApplicationSpecs.migrate_test_database
+
+      result = GeneratedApplicationSpecs.run_specs(["spec/controllers/contact_controller_spec.cr", "spec/models"])
+      fail "the email scaffold specs did not pass:\n#{result.output}" unless result.has_passed
+      result.output.should contain("11 examples, 0 failures, 0 errors, 0 pending")
+    end
+  end
 end
