@@ -33,7 +33,7 @@ jobs:
         with:
           crystal: latest
 
-      - name: Build pinned Minecart
+      - name: Install pinned Minecart
         run: scripts/install_pinned_minecart.sh
 
       - name: Install CLI dependencies
@@ -78,7 +78,7 @@ jobs:
         # checksums, which hash the committed bytes.
         run: git config --global core.autocrlf false
 
-      - name: Build pinned Minecart
+      - name: Install pinned Minecart
         shell: pwsh
         run: scripts/install_pinned_minecart.ps1
 
