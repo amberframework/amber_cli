@@ -11,7 +11,7 @@ watch:
     # commands will be joined with && (join them yourself if need || or ;)
     build_commands:
       - mkdir -p bin
-      - crystal build ./src/<%= @name %>.cr -o bin/<%= @name %>
+      - crystal-alpha build ./src/<%= @name %>.cr -o bin/<%= @name %>  # or crystal build with Crystal 1.22.3 or later
     run_commands:
       - bin/<%= @name %>
     include:
@@ -24,6 +24,6 @@ watch:
     #  - ./src/some_irrelevant_file.cr
   spec:
     run_commands:
-      - AMBER_ENV=test crystal spec
+      - AMBER_ENV=test crystal-alpha spec  # or crystal spec with Crystal 1.22.3 or later
     include:
       - ./spec/**/*.cr

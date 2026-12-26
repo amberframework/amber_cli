@@ -404,13 +404,13 @@ describe AmberCLI::Commands::NewCommand do
         readme.should contain("Grant `#{AmberCLI::GrantRelease::VERSION}`")
         readme.should contain("minecart install --frozen")
         readme.should_not contain("--skip-ai-docs")
-        readme.should contain("crystal spec")
+        readme.should contain("crystal-alpha spec  # or crystal spec with Crystal 1.22.3 or later")
         readme.should contain("sha256-v2:")
         readme.should_not contain("shards install")
 
         amber_config_template = File.read(File.expand_path("../../src/amber_cli/templates/app/.amber.yml.ecr", __DIR__))
-        amber_config_template.should contain("AMBER_ENV=test crystal spec")
-        amber_config_template.should_not contain("crystal-alpha")
+        amber_config_template.should contain("crystal-alpha build ./src/<%= @name %>.cr -o bin/<%= @name %>  # or crystal build with Crystal 1.22.3 or later")
+        amber_config_template.should contain("AMBER_ENV=test crystal-alpha spec  # or crystal spec with Crystal 1.22.3 or later")
 
         amber_config = YAML.parse(File.read(File.join(destination, ".amber.yml")))
         amber_config["database"].as_s.should eq("sqlite")
@@ -531,6 +531,54 @@ describe AmberCLI::Commands::NewCommand do
           text.should contain("AMBER_SERVER_SECRET_KEY_BASE")
           text.gsub("AMBER_SERVER_SECRET_KEY_BASE", "").should_not contain("SECRET_KEY_BASE")
         end
+      end
+    end
+
+    it "names crystal-alpha in the generated README, README template, and .amber.yml template" do
+      SpecHelper.within_temp_directory do |temp_dir|
+        destination = File.join(temp_dir, "homebrew_readme_app")
+        AmberCLI::Commands::NewCommand.new("new").parse_and_execute([destination, "--type=web", "--no-deps", "--skip-agent-setup"])
+
+        expected_spec_line = "crystal-alpha spec  # or crystal spec with Crystal 1.22.3 or later"
+        expected_build_line = "crystal-alpha build ./src/<%= @name %>.cr -o bin/<%= @name %>  # or crystal build with Crystal 1.22.3 or later"
+
+        readme = File.read(File.join(destination, "README.md"))
+        readme.should contain(expected_spec_line)
+        readme.lines.none? { |line| line.strip == "crystal spec" }.should be_true
+
+        list_of_bash_commands = [] of String
+        inside_bash_fence = false
+        readme.each_line do |line|
+          stripped = line.strip
+          if stripped == "```bash"
+            inside_bash_fence = true
+            next
+          elsif inside_bash_fence && stripped == "```"
+            inside_bash_fence = false
+            next
+          end
+          list_of_bash_commands << stripped if inside_bash_fence && !stripped.empty?
+        end
+        list_of_bash_commands.should_not be_empty
+        list_of_bash_commands.none? { |command| command.starts_with?("crystal ") || command.starts_with?("shards ") }.should be_true
+
+        readme_template = File.read(File.expand_path("../../src/amber_cli/templates/app/README.md.ecr", __DIR__))
+        readme_template.lines.count { |line| line.strip == expected_spec_line }.should eq(2)
+        readme_template.lines.none? { |line| line.strip == "crystal spec" }.should be_true
+
+        amber_config_template = File.read(File.expand_path("../../src/amber_cli/templates/app/.amber.yml.ecr", __DIR__))
+        amber_config_template.should contain(expected_build_line)
+        amber_config_template.should contain("AMBER_ENV=test #{expected_spec_line}")
+
+        rendered_amber_yml = amber_config_template.gsub("<%= @name %>", "homebrew_readme_app").gsub("<%= @database %>", "sqlite")
+        parsed_watch = YAML.parse(rendered_amber_yml)["watch"]
+        parsed_watch["run"]["build_commands"].as_a.map(&.as_s).should contain("crystal-alpha build ./src/homebrew_readme_app.cr -o bin/homebrew_readme_app")
+        parsed_watch["spec"]["run_commands"].as_a.map(&.as_s).should eq(["AMBER_ENV=test crystal-alpha spec"])
+
+        documentation = File.read(File.expand_path("../../src/amber_cli/documentation.cr", __DIR__))
+        documentation.should contain("# #{expected_spec_line}")
+        documentation.should contain(%(#       - "crystal-alpha build ./src/app.cr -o bin/app"  # or crystal build with Crystal 1.22.3 or later))
+        documentation.should_not contain(%(#       - "crystal build ./src/app.cr -o bin/app"))
       end
     end
 
