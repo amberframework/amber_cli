@@ -1,5 +1,6 @@
 require "./spec_helper"
 require "../../src/amber_lsp/run_command_line"
+require "../../src/amber_lsp/rules/fsdd/method_type_signature_rule"
 
 private def run_command_line(list_of_arguments : Array(String)) : Tuple(UInt8, String, String)
   input = IO::Memory.new("request")
@@ -12,6 +13,20 @@ end
 
 private def usage_error(message : String) : Tuple(UInt8, String, String)
   {2_u8, "", "amber-lsp: #{message}\n#{AmberLSP::USAGE}\n"}
+end
+
+# Runs the block with the signature rule as the only registered one. Other examples empty
+# the shared list of rules, so an example that expects a rule to run has to add it.
+private def with_only_the_signature_rule(& : -> Nil) : Nil
+  list_of_earlier_rules = AmberLSP::Rules::RuleRegistry.rules.dup
+  begin
+    AmberLSP::Rules::RuleRegistry.clear
+    AmberLSP::Rules::RuleRegistry.register(AmberLSP::Rules::FSDD::MethodTypeSignatureRule.new)
+    yield
+  ensure
+    AmberLSP::Rules::RuleRegistry.clear
+    list_of_earlier_rules.each { |rule| AmberLSP::Rules::RuleRegistry.register(rule) }
+  end
 end
 
 describe AmberLSP::RunCommandLine do
@@ -52,6 +67,82 @@ describe AmberLSP::RunCommandLine do
 
       it "checks a single file" do
         run_command_line(%w[--check src/amber_lsp/version.cr]).should eq({0_u8, "amber-lsp: covered no diagnostics\n", ""})
+      end
+
+      it "emits no signature diagnostics on typed generic getter and setter via --check" do
+        with_tempdir do |project|
+          Dir.mkdir_p(File.join(project, "src", "amber", "configuration"))
+          File.write(
+            File.join(project, "shard.yml"),
+            "name: amber_fixture\nversion: 0.1.0\ndependencies:\n  amber:\n    github: amberframework/amber\n",
+          )
+          file_path = File.join(project, "src", "amber", "configuration", "csrf_config.cr")
+          File.write(file_path, <<-CRYSTAL)
+            module Amber::Configuration
+              # Configures CSRF origin verification.
+              class CsrfConfig
+                @trusted_origins = [] of String
+
+                # Returns the list of trusted origins.
+                def trusted_origins : Array(String)
+                  @trusted_origins
+                end
+
+                # Sets the list of trusted origins.
+                def trusted_origins=(list_of_origins : Array(String)) : Array(String)
+                  @trusted_origins = list_of_origins
+                end
+              end
+            end
+            CRYSTAL
+
+          with_only_the_signature_rule do
+            run_command_line(["--check", file_path]).should eq({0_u8, "amber-lsp: covered no diagnostics\n", ""})
+          end
+        end
+      end
+
+      it "reports missing return type and untyped setter parameter via --check" do
+        with_tempdir do |project|
+          Dir.mkdir_p(File.join(project, "src", "amber", "configuration"))
+          File.write(
+            File.join(project, "shard.yml"),
+            "name: amber_fixture\nversion: 0.1.0\ndependencies:\n  amber:\n    github: amberframework/amber\n",
+          )
+          file_path = File.join(project, "src", "amber", "configuration", "csrf_config.cr")
+          File.write(file_path, <<-CRYSTAL)
+            module Amber::Configuration
+              # Configures CSRF origin verification.
+              class CsrfConfig
+                @trusted_origins = [] of String
+
+                # Returns the list of trusted origins.
+                def trusted_origins
+                  @trusted_origins
+                end
+
+                # Sets the list of trusted origins.
+                def trusted_origins=(list_of_origins) : Array(String)
+                  @trusted_origins = list_of_origins
+                end
+
+                # Replaces the list of trusted origins.
+                def fallback_origins=(list_of_origins : Array(String))
+                  @trusted_origins = list_of_origins
+                end
+              end
+            end
+            CRYSTAL
+
+          with_only_the_signature_rule do
+            status, output, error_output = run_command_line(["--check", file_path])
+            status.should eq(0_u8)
+            error_output.should be_empty
+            output.should contain("warning: fsdd/method-type-signature: Method 'trusted_origins' has incomplete type signature: missing return type")
+            output.should contain("warning: fsdd/method-type-signature: Method 'trusted_origins=' has incomplete type signature: untyped parameter(s)")
+            output.should contain("warning: fsdd/method-type-signature: Method 'fallback_origins=' has incomplete type signature: missing return type")
+          end
+        end
       end
 
       it "runs hint and context with no argument of their own" do

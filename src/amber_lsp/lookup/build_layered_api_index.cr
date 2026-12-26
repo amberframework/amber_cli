@@ -90,13 +90,13 @@ module AmberLSP::Lookup
       @root_path = File.expand_path(@root_path)
     end
 
-    # Every layer, with the project layer built when its sources changed.
+    # Returns every layer, building the project layer when its sources changed.
     def perform : Array(CachedAPIIndexLayer)
       list_of_layers_for(nil)
     end
 
-    # The layers that answer *query*. The project layer is left out when it
-    # would have to be built and the query does not need it.
+    # Returns the layers that answer *query*, leaving out the project layer when
+    # it would have to be built and the query does not need it.
     def perform_for(query : String) : Array(CachedAPIIndexLayer)
       list_of_layers_for(query)
     end
@@ -128,7 +128,9 @@ module AmberLSP::Lookup
       list_of_other_layers << standard_library_layer(cache, identity)
 
       project_layer = cache.load_layer("project", project_name, calculate_project_key.call)
-      return [project_layer] + list_of_other_layers if answers_for_current_sources?(project_layer)
+      if project_layer.freshness == "fresh" || (query.nil? && answers_for_current_sources?(project_layer))
+        return [project_layer] + list_of_other_layers
+      end
 
       if query
         list_of_indexes = list_of_other_layers.compact_map(&.layer)
@@ -492,7 +494,8 @@ module AmberLSP::Lookup
     end
 
     private def main_entry_failure(main_entrypoint : String, error : Exception) : APIIndexBuildError
-      APIIndexBuildError.new("Main docs entry #{main_entrypoint} failed: #{error.message}")
+      reason = error.message || "crystal-alpha docs failed for #{main_entrypoint}"
+      APIIndexBuildError.new("Main docs entry #{main_entrypoint} failed: #{reason}")
     end
 
     private def normalize_docs_layer(

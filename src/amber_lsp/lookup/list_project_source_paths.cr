@@ -1,5 +1,5 @@
 module AmberLSP::Lookup
-  # The Crystal files the project layer is built from and keyed by.
+  # Lists the Crystal files the project layer is built from and keyed by.
   class ListProjectSourcePaths
     # *root_path* is the project's root folder.
     def initialize(@root_path : String)

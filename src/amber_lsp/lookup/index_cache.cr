@@ -378,7 +378,7 @@ module AmberLSP::Lookup
     end
 
     private def failure_marker_path(layer_kind : String, layer_name : String, layer_key : String) : String
-      # Every project shares one standard library, and so its failures too.
+      # Projects share one standard library, so they share its failures too.
       owner = layer_kind == "stdlib" ? "stdlib" : Digest::SHA256.hexdigest(File.expand_path(@project_root_path))
       File.join(
         @cache_root,

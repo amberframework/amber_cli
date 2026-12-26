@@ -1,6 +1,13 @@
 require "../spec_helper"
 require "../../../src/amber_lsp/lookup/build_layered_api_index"
 require "../../../src/amber_lsp/lookup/lookup_command"
+require "../../../src/amber_lsp/rules/fsdd/story_grammar_rule"
+
+private class MainEntryFailureProbe < AmberLSP::Lookup::BuildLayeredAPIIndex
+  def message_for(main_entrypoint : String, error : Exception) : String
+    main_entry_failure(main_entrypoint, error).message.to_s
+  end
+end
 
 # A project, a standard library and a stand-in compiler that logs each `docs`
 # run. It reports every class the entry files declare and fails on a file that
@@ -448,6 +455,113 @@ describe AmberLSP::Lookup::BuildLayeredAPIIndex do
           fixture.project_runs.size.should eq(index + 1)
         end
       end
+    end
+
+    context "at the boundary: remembered project failure when a standard library type is queried" do
+      it "answers a standard library type as fresh without the project layer and with no docs run" do
+        with_index_build_fixture(docs_seconds: 0.0) do |fixture|
+          fixture.write_source("class BROKEN\nend\n")
+          layer_of(fixture.build, "project").freshness.should eq("unavailable")
+          fixture.project_runs.size.should eq(1)
+
+          exit_code, answer = fixture.look_up("StandardType")
+
+          exit_code.should eq(0)
+          answer["freshness"].should eq("fresh")
+          answer["layers"].as_a.map(&.["layer_kind"].as_s).should eq(["stdlib"])
+          fixture.project_runs.size.should eq(1)
+          fixture.standard_library_runs.size.should eq(1)
+        end
+      end
+
+      it "answers a standard library type as fresh even when an older project cache exists" do
+        with_index_build_fixture(docs_seconds: 0.0) do |fixture|
+          fixture.build
+          fixture.write_source("class BROKEN\nend\n")
+          layer_of(fixture.build, "project").freshness.should eq("stale")
+          fixture.project_runs.size.should eq(2)
+
+          exit_code, answer = fixture.look_up("StandardType")
+
+          exit_code.should eq(0)
+          answer["freshness"].should eq("fresh")
+          answer["layers"].as_a.map(&.["layer_kind"].as_s).should eq(["stdlib"])
+          fixture.project_runs.size.should eq(2)
+          fixture.standard_library_runs.size.should eq(1)
+        end
+      end
+    end
+
+    context "just past the boundary: remembered project failure when a project type is queried" do
+      it "still reports the remembered project failure for a project query with no new docs run" do
+        with_index_build_fixture(docs_seconds: 0.0) do |fixture|
+          fixture.write_source("class BROKEN\nend\n")
+          layer_of(fixture.build, "project").freshness.should eq("unavailable")
+          fixture.project_runs.size.should eq(1)
+
+          exit_code, answer = fixture.look_up("FirstType")
+
+          exit_code.should eq(4)
+          answer["freshness"].should_not eq("fresh")
+          answer["freshness"].should eq("unavailable")
+          answer["layers"].as_a.map(&.["layer_kind"].as_s).should eq(["project", "stdlib"])
+          project_layer = answer["layers"].as_a.find! { |layer| layer["layer_kind"].as_s == "project" }
+          project_layer["failure_reason"].as_s.should contain("is broken")
+          fixture.project_runs.size.should eq(1)
+        end
+      end
+
+      it "still reports the remembered stale failure for a project query when an older cache exists" do
+        with_index_build_fixture(docs_seconds: 0.0) do |fixture|
+          fixture.build
+          fixture.write_source("class BROKEN\nend\n")
+          layer_of(fixture.build, "project").freshness.should eq("stale")
+          fixture.project_runs.size.should eq(2)
+
+          exit_code, answer = fixture.look_up("FirstType")
+
+          exit_code.should eq(0)
+          answer["freshness"].should_not eq("fresh")
+          answer["freshness"].should eq("stale")
+          answer["layers"].as_a.map(&.["layer_kind"].as_s).should eq(["project", "stdlib"])
+          project_layer = answer["layers"].as_a.find! { |layer| layer["layer_kind"].as_s == "project" }
+          project_layer["failure_reason"].as_s.should contain("is broken")
+          fixture.project_runs.size.should eq(2)
+        end
+      end
+    end
+  end
+
+  describe "main entry failure fallback" do
+    it "falls back to the entry failure text when the error has no message" do
+      with_tempdir do |root|
+        probe = MainEntryFailureProbe.new(root, File.join(root, "cache"))
+        probe.message_for("src/app.cr", Exception.new(nil)).should eq(
+          "Main docs entry src/app.cr failed: crystal-alpha docs failed for src/app.cr"
+        )
+        probe.message_for("src/app.cr", Exception.new("syntax error")).should eq(
+          "Main docs entry src/app.cr failed: syntax error"
+        )
+      end
+    end
+  end
+
+  describe "lookup doc comments" do
+    it "produces no fsdd/story-grammar warnings on build_layered_api_index.cr, index_cache.cr, and list_project_source_paths.cr" do
+      rule = AmberLSP::Rules::FSDD::StoryGrammarRule.new
+      [
+        "src/amber_lsp/lookup/build_layered_api_index.cr",
+        "src/amber_lsp/lookup/index_cache.cr",
+        "src/amber_lsp/lookup/list_project_source_paths.cr",
+      ].each do |relative_path|
+        rule.check(relative_path, File.read(relative_path)).should be_empty
+      end
+    end
+
+    it "starts ListProjectSourcePaths's class doc comment with a verb" do
+      list_of_lines = File.read_lines("src/amber_lsp/lookup/list_project_source_paths.cr")
+      class_line_index = list_of_lines.index { |line| line.strip == "class ListProjectSourcePaths" } || raise "Expected class ListProjectSourcePaths"
+      list_of_lines[class_line_index - 1].strip.should start_with("# Lists ")
     end
   end
 end
