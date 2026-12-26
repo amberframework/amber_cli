@@ -112,5 +112,98 @@ describe AmberLSP::Rules::FSDD::MethodTypeSignatureRule do
       diagnostics = rule.check("src/models/user.cr", "")
       diagnostics.should be_empty
     end
+
+    context "at the boundary: typed accessors and generic types with parentheses" do
+      it "stays quiet on a no-parameter getter with a generic return type" do
+        rule = AmberLSP::Rules::FSDD::MethodTypeSignatureRule.new
+        content = <<-CRYSTAL
+        def trusted_origins : Array(String)
+          @trusted_origins
+        end
+        CRYSTAL
+        rule.check("src/amber/configuration/csrf_config.cr", content).should be_empty
+      end
+
+      it "stays quiet on a typed setter with generic parameter and generic return types" do
+        rule = AmberLSP::Rules::FSDD::MethodTypeSignatureRule.new
+        content = <<-CRYSTAL
+        def trusted_origins=(list_of_origins : Array(String)) : Array(String)
+          @trusted_origins = list_of_origins
+        end
+        CRYSTAL
+        rule.check("src/amber/configuration/csrf_config.cr", content).should be_empty
+      end
+
+      it "stays quiet on a typed class method with a generic return type" do
+        rule = AmberLSP::Rules::FSDD::MethodTypeSignatureRule.new
+        content = <<-CRYSTAL
+        def self.trusted_origins : Array(String)
+          [] of String
+        end
+        CRYSTAL
+        rule.check("src/amber/configuration/csrf_config.cr", content).should be_empty
+      end
+
+      it "stays quiet on nested generic parameters with commas and a generic return type" do
+        rule = AmberLSP::Rules::FSDD::MethodTypeSignatureRule.new
+        content = <<-CRYSTAL
+        def grouped_entries(entries : Hash(String, Array(Int32)), active : Bool) : Tuple(Int32, Array(String))
+          {entries.size, entries.keys}
+        end
+        CRYSTAL
+        rule.check("src/models/index.cr", content).should be_empty
+      end
+    end
+
+    context "just past the boundary: missing return type or untyped setter parameter" do
+      it "flags a getter missing its return type" do
+        rule = AmberLSP::Rules::FSDD::MethodTypeSignatureRule.new
+        content = <<-CRYSTAL
+        def trusted_origins
+          @trusted_origins
+        end
+        CRYSTAL
+        diagnostics = rule.check("src/amber/configuration/csrf_config.cr", content)
+        diagnostics.should_not be_empty
+        diagnostics.size.should eq(1)
+        diagnostics[0].message.should eq("Method 'trusted_origins' has incomplete type signature: missing return type")
+      end
+
+      it "flags a setter missing its return type" do
+        rule = AmberLSP::Rules::FSDD::MethodTypeSignatureRule.new
+        content = <<-CRYSTAL
+        def trusted_origins=(list_of_origins : Array(String))
+          @trusted_origins = list_of_origins
+        end
+        CRYSTAL
+        diagnostics = rule.check("src/amber/configuration/csrf_config.cr", content)
+        diagnostics.size.should eq(1)
+        diagnostics[0].message.should eq("Method 'trusted_origins=' has incomplete type signature: missing return type")
+      end
+
+      it "flags a setter missing its parameter type" do
+        rule = AmberLSP::Rules::FSDD::MethodTypeSignatureRule.new
+        content = <<-CRYSTAL
+        def trusted_origins=(list_of_origins) : Array(String)
+          @trusted_origins = list_of_origins
+        end
+        CRYSTAL
+        diagnostics = rule.check("src/amber/configuration/csrf_config.cr", content)
+        diagnostics.size.should eq(1)
+        diagnostics[0].message.should eq("Method 'trusted_origins=' has incomplete type signature: untyped parameter(s)")
+      end
+
+      it "flags a setter missing both parameter type and return type" do
+        rule = AmberLSP::Rules::FSDD::MethodTypeSignatureRule.new
+        content = <<-CRYSTAL
+        def trusted_origins=(list_of_origins)
+          @trusted_origins = list_of_origins
+        end
+        CRYSTAL
+        diagnostics = rule.check("src/amber/configuration/csrf_config.cr", content)
+        diagnostics.size.should eq(1)
+        diagnostics[0].message.should eq("Method 'trusted_origins=' has incomplete type signature: untyped parameter(s), missing return type")
+      end
+    end
   end
 end

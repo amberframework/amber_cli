@@ -2,35 +2,42 @@ module AmberLSP::Rules::FSDD
   # Crystal lifecycle methods that conventionally omit return type annotations.
   SKIP_METHODS = {"initialize", "finalize"}
 
+  # Checks that method definitions declare parameter types and an explicit return type.
   class MethodTypeSignatureRule < AmberLSP::Rules::BaseRule
+    DEF_PATTERN         = /^(\s*def\s+)((?:(?:self|[A-Z]\w*(?:::[A-Z]\w*)*)\.)?\w+[!?=]?)(.*)/
+    RETURN_TYPE_PATTERN = /\A\s*:\s*[^#\s]/
+
+    # Returns the rule's stable identifier.
     def id : String
       "fsdd/method-type-signature"
     end
 
+    # Describes the method type signature convention.
     def description : String
       "All method definitions must have fully typed signatures: typed parameters and an explicit return type (FSDD verbose + fully-typed standard)"
     end
 
+    # Returns the default diagnostic severity.
     def default_severity : AmberLSP::Rules::Severity
       Severity::Warning
     end
 
+    # Selects source files checked by this rule.
     def applies_to : Array(String)
       ["src/**"]
     end
 
+    # Applies to any Crystal file in the Amber stack.
     def requires_amber_project? : Bool
       false
     end
 
+    # Scans *content* for method definitions missing parameter or return types.
     def check(file_path : String, content : String) : Array(Diagnostic)
       diagnostics = [] of Diagnostic
 
-      # Group 1: leading whitespace + "def ", Group 2: method name, Group 3: rest of signature
-      def_pattern = /^(\s*def\s+)(\w+[!?]?)(.*)/
-
       content.each_line.with_index do |line, line_number|
-        match = def_pattern.match(line)
+        match = DEF_PATTERN.match(line)
         next unless match
 
         method_name = match[2]
@@ -41,25 +48,26 @@ module AmberLSP::Rules::FSDD
         has_untyped_params = false
         has_return_type = false
 
-        if rest.includes?("(")
+        if rest.lstrip.starts_with?('(')
           paren_start = rest.index('(')
-          paren_end = rest.rindex(')')
+          next unless paren_start
 
-          # Multi-line signatures (no closing ) on this line) are skipped — known limitation
-          next unless paren_start && paren_end && paren_end > paren_start
+          paren_end = closing_paren_index(rest, paren_start)
+          # Multi-line signatures (no matching closing ) on this line) are skipped — known limitation
+          next unless paren_end
 
           params_str = rest[paren_start + 1...paren_end]
           after_paren = rest[paren_end + 1..]
 
-          has_return_type = !!(/\s*:\s*\w/.match(after_paren))
+          has_return_type = RETURN_TYPE_PATTERN.matches?(after_paren)
           has_untyped_params = untyped_params?(params_str)
         else
           # A controller action has no parameters and Amber's router consumes its
           # result, so render, redirect and halt! can share one action.
           next if file_path.includes?("/controllers/") || file_path.starts_with?("controllers/")
 
-          # No parens: "def foo : ReturnType" or "def foo" (no params)
-          has_return_type = !!(/\s*:\s*\w/.match(rest))
+          # No parameter list: "def foo : ReturnType" or "def foo"
+          has_return_type = RETURN_TYPE_PATTERN.matches?(rest)
         end
 
         issues = [] of String
@@ -84,15 +92,156 @@ module AmberLSP::Rules::FSDD
       diagnostics
     end
 
+    private def closing_paren_index(text : String, open_index : Int32) : Int32?
+      depth = 0_u32
+      in_double_quote = false
+      in_single_quote = false
+      escaped = false
+
+      text.each_char_with_index do |char, index|
+        next if index < open_index
+
+        if escaped
+          escaped = false
+          next
+        end
+        if in_double_quote
+          if char == '\\'
+            escaped = true
+          elsif char == '"'
+            in_double_quote = false
+          end
+          next
+        end
+        if in_single_quote
+          if char == '\\'
+            escaped = true
+          elsif char == '\''
+            in_single_quote = false
+          end
+          next
+        end
+
+        case char
+        when '"'  then in_double_quote = true
+        when '\'' then in_single_quote = true
+        when '('  then depth += 1_u32
+        when ')'
+          depth -= 1_u32
+          return index if depth == 0_u32
+        end
+      end
+
+      nil
+    end
+
     private def untyped_params?(params_str : String) : Bool
       return false if params_str.strip.empty?
-      params_str.split(",").any? do |param|
-        param = param.strip
+
+      split_top_level_params(params_str).any? do |raw_param|
+        param = raw_param.strip
         next false if param.empty?
         # Splat/double-splat/block params are exempt (typed differently in Crystal)
         next false if param.starts_with?("*") || param.starts_with?("&")
-        !param.includes?(":")
+
+        !parameter_typed?(param)
       end
+    end
+
+    private def split_top_level_params(params_str : String) : Array(String)
+      list_of_params = [] of String
+      current = String::Builder.new
+      paren_depth = 0_u32
+      bracket_depth = 0_u32
+      brace_depth = 0_u32
+      in_double_quote = false
+      in_single_quote = false
+      escaped = false
+
+      params_str.each_char do |char|
+        if escaped
+          current << char
+          escaped = false
+          next
+        end
+        if in_double_quote
+          current << char
+          if char == '\\'
+            escaped = true
+          elsif char == '"'
+            in_double_quote = false
+          end
+          next
+        end
+        if in_single_quote
+          current << char
+          if char == '\\'
+            escaped = true
+          elsif char == '\''
+            in_single_quote = false
+          end
+          next
+        end
+
+        case char
+        when '"'  then in_double_quote = true
+        when '\'' then in_single_quote = true
+        when '('  then paren_depth += 1_u32
+        when ')'  then paren_depth -= 1_u32 if paren_depth > 0_u32
+        when '['  then bracket_depth += 1_u32
+        when ']'  then bracket_depth -= 1_u32 if bracket_depth > 0_u32
+        when '{'  then brace_depth += 1_u32
+        when '}'  then brace_depth -= 1_u32 if brace_depth > 0_u32
+        when ','
+          if paren_depth == 0_u32 && bracket_depth == 0_u32 && brace_depth == 0_u32
+            list_of_params << current.to_s
+            current = String::Builder.new
+            next
+          end
+        end
+        current << char
+      end
+
+      list_of_params << current.to_s
+      list_of_params
+    end
+
+    private def parameter_typed?(param : String) : Bool
+      in_double_quote = false
+      in_single_quote = false
+      escaped = false
+
+      param.each_char do |char|
+        if escaped
+          escaped = false
+          next
+        end
+        if in_double_quote
+          if char == '\\'
+            escaped = true
+          elsif char == '"'
+            in_double_quote = false
+          end
+          next
+        end
+        if in_single_quote
+          if char == '\\'
+            escaped = true
+          elsif char == '\''
+            in_single_quote = false
+          end
+          next
+        end
+
+        case char
+        when '"'  then in_double_quote = true
+        when '\'' then in_single_quote = true
+        when ':'  then return true
+        when '='  then return false
+        end
+      end
+
+      false
     end
   end
 end
