@@ -547,14 +547,21 @@ describe AmberLSP::Lookup::BuildLayeredAPIIndex do
   end
 
   describe "lookup doc comments" do
-    it "produces no fsdd/story-grammar warnings on build_layered_api_index.cr and index_cache.cr" do
+    it "produces no fsdd/story-grammar warnings on build_layered_api_index.cr, index_cache.cr, and list_project_source_paths.cr" do
       rule = AmberLSP::Rules::FSDD::StoryGrammarRule.new
       [
         "src/amber_lsp/lookup/build_layered_api_index.cr",
         "src/amber_lsp/lookup/index_cache.cr",
+        "src/amber_lsp/lookup/list_project_source_paths.cr",
       ].each do |relative_path|
         rule.check(relative_path, File.read(relative_path)).should be_empty
       end
+    end
+
+    it "starts ListProjectSourcePaths's class doc comment with a verb" do
+      list_of_lines = File.read_lines("src/amber_lsp/lookup/list_project_source_paths.cr")
+      class_line_index = list_of_lines.index { |line| line.strip == "class ListProjectSourcePaths" } || raise "Expected class ListProjectSourcePaths"
+      list_of_lines[class_line_index - 1].strip.should start_with("# Lists ")
     end
   end
 end
