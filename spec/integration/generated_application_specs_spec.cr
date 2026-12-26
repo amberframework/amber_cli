@@ -114,4 +114,28 @@ describe "The specs of a generated application" do
       list_of_table_and_index_names.should eq([] of String)
     end
   end
+
+  it "compile and pass for an API, scaffold, and model without fields" do
+    GeneratedApplicationSpecs.within_new_application do
+      GeneratedApplicationSpecs.generate(["api", "Ping"])
+      GeneratedApplicationSpecs.generate(["model", "Stamp"])
+      GeneratedApplicationSpecs.generate(["scaffold", "Marker"])
+      GeneratedApplicationSpecs.migrate_test_database
+
+      result = GeneratedApplicationSpecs.run_specs(["spec/controllers", "spec/models"])
+      fail "the no-field generated specs did not pass:\n#{result.output}" unless result.has_passed
+      result.output.should contain("19 examples, 0 failures, 0 errors, 0 pending")
+    end
+  end
+
+  it "compile and pass for an API with only an email field" do
+    GeneratedApplicationSpecs.within_new_application do
+      GeneratedApplicationSpecs.generate(["api", "Contact", "email:email:required"])
+      GeneratedApplicationSpecs.migrate_test_database
+
+      result = GeneratedApplicationSpecs.run_specs(["spec/controllers/api_contact_controller_spec.cr", "spec/models"])
+      fail "the email-only API specs did not pass:\n#{result.output}" unless result.has_passed
+      result.output.should contain("7 examples, 0 failures, 0 errors, 0 pending")
+    end
+  end
 end
