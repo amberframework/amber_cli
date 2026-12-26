@@ -27,20 +27,20 @@ module AmberCLI
     end
   end
 
-  # The Grant release that `amber new` pins (tag `v0.32.4`).
+  # The Grant release that `amber new` pins (tag `v0.32.5`).
   module GrantRelease
-    VERSION  = "0.32.4"
-    COMMIT   = "1fddc9ec90276841046c1018e082a76b46e933fc"
-    TREE     = "fe404a8069cff283b3ef762334540fa3d978c654"
-    CHECKSUM = "sha256-v2:a7fc22955eb4e8995c86645d8058f112fc40fd1ddef96eaec9490744ee775672"
+    VERSION  = "0.32.5"
+    COMMIT   = "5e6e3dbd77194c699ac4da30b0fc57a4cb7dba4b"
+    TREE     = "c2ec349f37a0cdb6bf83f4f5a3aabeb335c5a532"
+    CHECKSUM = "sha256-v2:785fdd77cc8b05ba3171326f577379a5acaa6c8caf0d41ed0c28faa84918239b"
   end
 
-  # The asset_pipeline release that `amber new` pins (tag `v0.44.2`).
+  # The asset_pipeline release that `amber new` pins (tag `v0.44.3`).
   module AssetPipelineRelease
-    VERSION  = "0.44.2"
-    COMMIT   = "40e1f534c3dbc9eb98d4afc86b6e839d5513b8ea"
-    TREE     = "85ac6ff2dca9e3bf757cc10542a6265603dc955e"
-    CHECKSUM = "sha256-v2:981f05dec2fc76ac4c7b7d5270c34d13d2cfbe13d19319c2ed7dbadc5913f16f"
+    VERSION  = "0.44.3"
+    COMMIT   = "8cf6749bfc6df133d0fcc646a37216141e97906d"
+    TREE     = "54a57793cb3724e0a3ce2973a28251ccdd824582"
+    CHECKSUM = "sha256-v2:b1a8a42f52a0c13ab4dc0b2818be37726a70c1273221f900a851e2c0b121ca0a"
   end
 
   # The crystal-mysql release `amber new -d mysql` pins (0.22.0, on Beryl

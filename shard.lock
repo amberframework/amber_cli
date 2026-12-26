@@ -7,8 +7,8 @@ shards:
 
   asset_pipeline:
     git: https://github.com/amberframework/asset_pipeline.git
-    version: 0.44.2+git.commit.40e1f534c3dbc9eb98d4afc86b6e839d5513b8ea
-    checksum: git-tree:85ac6ff2dca9e3bf757cc10542a6265603dc955e
+    version: 0.44.3+git.commit.8cf6749bfc6df133d0fcc646a37216141e97906d
+    checksum: git-tree:54a57793cb3724e0a3ce2973a28251ccdd824582
 
   backtracer:
     git: https://github.com/sija/backtracer.cr.git
@@ -37,8 +37,8 @@ shards:
 
   grant:
     git: https://github.com/crimson-knight/grant.git
-    version: 0.32.4+git.commit.1fddc9ec90276841046c1018e082a76b46e933fc
-    checksum: git-tree:fe404a8069cff283b3ef762334540fa3d978c654
+    version: 0.32.5+git.commit.5e6e3dbd77194c699ac4da30b0fc57a4cb7dba4b
+    checksum: git-tree:c2ec349f37a0cdb6bf83f4f5a3aabeb335c5a532
 
   mica:
     git: https://github.com/amberframework/mica.git
