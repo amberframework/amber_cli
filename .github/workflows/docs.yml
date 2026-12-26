@@ -38,7 +38,7 @@ jobs:
         with:
           crystal: latest
 
-      - name: Build pinned Minecart
+      - name: Install pinned Minecart
         run: scripts/install_pinned_minecart.sh
 
       - name: Install dependencies

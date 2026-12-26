@@ -95,16 +95,7 @@ jobs:
       if: matrix.target == 'darwin-arm64'
       run: brew install crystal openssl@3
     
-    - name: Cache shards
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: |
-          ~/.cache/shards
-        key: ${{ runner.os }}-shards-${{ hashFiles('shard.lock') }}
-        restore-keys: |
-          ${{ runner.os }}-shards-
-    
-    - name: Build pinned Minecart
+    - name: Install pinned Minecart
       run: scripts/install_pinned_minecart.sh
 
     - name: Install dependencies
@@ -215,16 +206,7 @@ jobs:
       if: matrix.target == 'darwin-arm64'
       run: brew install crystal openssl@3
     
-    - name: Cache shards
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: |
-          ~/.cache/shards
-        key: ${{ runner.os }}-shards-${{ hashFiles('shard.lock') }}
-        restore-keys: |
-          ${{ runner.os }}-shards-
-    
-    - name: Build pinned Minecart
+    - name: Install pinned Minecart
       run: scripts/install_pinned_minecart.sh
 
     - name: Install dependencies

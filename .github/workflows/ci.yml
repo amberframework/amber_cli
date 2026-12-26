@@ -101,6 +101,9 @@ jobs:
     - name: Test the pin check
       run: ruby scripts/pinned_releases_test.rb
 
+    - name: Test the Minecart install
+      run: ruby scripts/install_pinned_minecart_test.rb
+
   test:
     runs-on: ${{ matrix.os }}
     strategy:
@@ -134,16 +137,7 @@ jobs:
       if: runner.os == 'macOS'
       run: brew install crystal
 
-    - name: Cache shards
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: |
-          ~/.cache/shards
-        key: ${{ runner.os }}-shards-${{ hashFiles('shard.lock') }}
-        restore-keys: |
-          ${{ runner.os }}-shards-
-
-    - name: Build pinned Minecart
+    - name: Install pinned Minecart
       run: scripts/install_pinned_minecart.sh
 
     - name: Install dependencies
@@ -219,16 +213,7 @@ jobs:
       # build the standard library docs; the install-crystal macOS tarball has none.
       run: brew install crystal
 
-    - name: Cache shards
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: |
-          ~/.cache/shards
-        key: ${{ runner.os }}-shards-${{ hashFiles('shard.lock') }}
-        restore-keys: |
-          ${{ runner.os }}-shards-
-
-    - name: Build pinned Minecart
+    - name: Install pinned Minecart
       run: scripts/install_pinned_minecart.sh
 
     - name: Install dependencies
@@ -293,7 +278,7 @@ jobs:
         tar -xzf "$archive" -C "$RUNNER_TEMP"
         echo "$RUNNER_TEMP/crystal-$CRYSTAL_VERSION-1/bin" >> "$GITHUB_PATH"
 
-    - name: Build pinned Minecart
+    - name: Install pinned Minecart
       run: scripts/install_pinned_minecart.sh
 
     - name: Install dependencies
@@ -338,16 +323,7 @@ jobs:
       with:
         crystal: latest
 
-    - name: Restore tested shard cache
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: |
-          ~/.cache/shards
-        key: ${{ runner.os }}-shards-${{ hashFiles('shard.lock') }}
-        restore-keys: |
-          ${{ runner.os }}-shards-
-
-    - name: Build pinned Minecart
+    - name: Install pinned Minecart
       run: scripts/install_pinned_minecart.sh
 
     - name: Install dependencies
@@ -385,16 +361,7 @@ jobs:
       with:
         crystal: latest
 
-    - name: Restore tested shard cache
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: |
-          ~/.cache/shards
-        key: ${{ runner.os }}-shards-${{ hashFiles('shard.lock') }}
-        restore-keys: |
-          ${{ runner.os }}-shards-
-
-    - name: Build pinned Minecart
+    - name: Install pinned Minecart
       run: scripts/install_pinned_minecart.sh
 
     - name: Install dependencies
@@ -432,7 +399,7 @@ jobs:
       with:
         crystal: latest
 
-    - name: Build pinned Minecart
+    - name: Install pinned Minecart
       run: scripts/install_pinned_minecart.sh
 
     - name: Install dependencies
@@ -502,7 +469,7 @@ jobs:
         fi
         echo "$crystal_root/bin" >> "$GITHUB_PATH"
 
-    - name: Build pinned Minecart
+    - name: Install pinned Minecart
       run: scripts/install_pinned_minecart.sh
 
     - name: Install dependencies
@@ -559,7 +526,7 @@ jobs:
         fi
         echo "$crystal_root/bin" >> "$GITHUB_PATH"
 
-    - name: Build pinned Minecart
+    - name: Install pinned Minecart
       run: scripts/install_pinned_minecart.sh
 
     - name: Install dependencies

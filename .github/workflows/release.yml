@@ -80,7 +80,7 @@ jobs:
           test "v$shard_version" = "$requested_ref"
         fi
     
-    - name: Build pinned Minecart
+    - name: Install pinned Minecart
       run: scripts/install_pinned_minecart.sh
 
     # The release recipe (scripts/build_release_binaries.sh, which the vision gate
