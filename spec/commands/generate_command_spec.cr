@@ -357,6 +357,25 @@ describe AmberCLI::Commands::GenerateCommand do
     end
   end
 
+  describe "the type a generated API spec reads its responses into" do
+    {
+      "a required text field"  => {["adopted:bool", "name:string:required"], "  getter id : Int64\n  getter name : String\nend\n"},
+      "an optional text field" => {["adopted:bool", "name:string"], "  getter id : Int64\n  getter name : String?\nend\n"},
+      "no text field"          => {["adopted:bool"], "  getter id : Int64\nend\n"},
+    }.each do |description, (list_of_fields, expected_getters)|
+      it "holds the id and the updated field with #{description}" do
+        SpecHelper.within_temp_directory do
+          File.write(".amber.yml", "template: ecr\ndatabase: sqlite\nmodel: grant\n")
+
+          AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["api", "Pet"] + list_of_fields)
+
+          File.read("spec/controllers/api_pet_controller_spec.cr").should contain(
+            "struct PetApiRecord\n  include JSON::Serializable\n\n#{expected_getters}")
+        end
+      end
+    end
+  end
+
   it "generates exercised write specs that send a CSRF token" do
     SpecHelper.within_temp_directory do
       File.write(".amber.yml", "template: ecr\ndatabase: sqlite\nmodel: grant\n")

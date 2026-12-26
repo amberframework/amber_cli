@@ -1490,6 +1490,26 @@ end
 CONTROLLER
     end
 
+    # The type a generated API spec parses its response bodies into: the id and,
+    # when there is one, the text field the update example changes.
+    private def api_record_source(changed_field : Tuple(String, String)?) : String
+      changed_field_getter = if changed_field
+                               "  getter #{changed_field[0]} : String#{"?" unless field_required?(changed_field[0])}\n"
+                             else
+                               ""
+                             end
+
+      <<-RECORD
+# The fields of one #{class_name} in the API's JSON that these specs read.
+struct #{class_name}ApiRecord
+  include JSON::Serializable
+
+  getter id : Int64
+#{changed_field_getter}end
+
+RECORD
+    end
+
     private def api_spec_template
       sample_json = fields.map { |field_name, field_type| json_sample_pairs(field_name, field_type) }.join(", ")
       changed_field = fields.find { |_, type| %w[string text email].includes?(type) }
@@ -1502,7 +1522,7 @@ CONTROLLER
       end.join(", ")
 
       update_check = if changed_field
-                       "      assert_json_body(response)[\"#{changed_field[0]}\"].as_s.should eq(\"Updated\")"
+                       "      response.json(#{class_name}ApiRecord).#{changed_field[0]}.should eq(\"Updated\")"
                      else
                        ""
                      end
@@ -1510,6 +1530,7 @@ CONTROLLER
       <<-SPEC
 require "../spec_helper"
 
+#{api_record_source(changed_field)}
 #{parent_helpers_source}def create_sample_#{variable_name} : #{class_name}
   saved = #{class_name}.new
 #{fields.map { |field_name, field_type| "  saved.#{field_name} = #{sample_expression(field_name, field_type)}" }.join("\n")}
@@ -1529,7 +1550,7 @@ describe Api::#{controller_name} do
       response = get("/api/#{plural_name}")
       assert_response_success(response)
       assert_json_content_type(response)
-      response.json.as_a.map { |row| row["id"].as_i64 }.should eq([newer.id, older.id])
+      response.json(Array(#{class_name}ApiRecord)).map(&.id).should eq([newer.id, older.id])
     end
   end
 
@@ -1539,7 +1560,7 @@ describe Api::#{controller_name} do
       response = get("/api/#{plural_name}/\#{saved.id}")
       assert_response_success(response)
       assert_json_content_type(response)
-      response.json["id"].as_i64.should eq(saved.id)
+      response.json(#{class_name}ApiRecord).id.should eq(saved.id)
     end
 
     it "responds with 404 for an unknown id" do
