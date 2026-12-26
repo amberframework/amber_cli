@@ -101,16 +101,24 @@ module AmberLSP::Rules::Library::Support
       raw_name = reference.referenced_name
       return raw_name if reference.global?
 
-      reference.list_of_enclosing_scopes.reverse_each do |enclosing_scope|
-        candidate_name = raw_name.starts_with?("#{enclosing_scope}::") ? raw_name : "#{enclosing_scope}::#{raw_name}"
-        return candidate_name if set_of_type_names.includes?(candidate_name)
+      current_scope = reference.list_of_enclosing_scopes.last?
+      if current_scope && !current_scope.empty?
+        prefix = current_scope
+        loop do
+          candidate_name = "#{prefix}::#{raw_name}"
+          return candidate_name if set_of_type_names.includes?(candidate_name)
+
+          separator_index = prefix.rindex("::")
+          break unless separator_index && separator_index > 0
+
+          prefix = prefix[0, separator_index]
+        end
       end
 
       return raw_name if set_of_type_names.includes?(raw_name)
-      return raw_name if reference.list_of_enclosing_scopes.empty?
+      return raw_name unless current_scope && !current_scope.empty?
 
-      enclosing_scope = reference.list_of_enclosing_scopes.last
-      raw_name.starts_with?("#{enclosing_scope}::") ? raw_name : "#{enclosing_scope}::#{raw_name}"
+      raw_name.starts_with?("#{current_scope}::") ? raw_name : "#{current_scope}::#{raw_name}"
     end
   end
 end

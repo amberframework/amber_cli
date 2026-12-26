@@ -334,6 +334,136 @@ describe AmberLSP::Rules::Library::ChangedMethodCollar do
           output.should_not contain("0 issues")
         end
       end
+
+      context "compound and three-level namespaces" do
+        compound_source = <<-CRYSTAL
+          module Elements
+            module Base
+              class HTMLElement
+                def set_attribute(name : String, value : String) : self
+                  validate_attribute(name, value)
+                  self
+                end
+
+                protected def validate_attribute(name : String, value : String) : Nil
+                end
+              end
+            end
+          end
+
+          module Elements::Embedded
+            class Img < Base::HTMLElement
+              protected def validate_attribute(name : String, value : String) : Nil
+                if value.empty?
+                  raise ArgumentError.new("empty")
+                end
+              end
+            end
+          end
+          CRYSTAL
+
+        img_collared_spec = <<-CRYSTAL
+          describe Elements::Embedded::Img do
+            describe "#set_attribute" do
+              it "accepts a typical loading value" do
+                Elements::Embedded::Img.new.set_attribute("loading", "lazy").should be_a(Elements::Embedded::Img)
+              end
+
+              context "at the boundary: accepted edge" do
+                it "accepts eager" do
+                  Elements::Embedded::Img.new.set_attribute("loading", "eager").should be_a(Elements::Embedded::Img)
+                end
+              end
+
+              context "just past the boundary: rejected edge" do
+                it "rejects an empty value" do
+                  expect_raises(ArgumentError, "empty") { Elements::Embedded::Img.new.set_attribute("loading", "") }
+                end
+              end
+            end
+          end
+          CRYSTAL
+
+        it "passes when a subclass inside module A::B inherits from an outer prefix" do
+          source_after = compound_source.sub(%("empty"), %("must not be empty"))
+          exit_code, output, error_output = run_library_lint_with_git_changes(
+            {"src/elements.cr" => compound_source, "spec/elements_spec.cr" => img_collared_spec},
+            {"src/elements.cr" => source_after},
+          )
+
+          exit_code.should eq(0)
+          error_output.should be_empty
+          output.should contain("0 issues (0 blocking, 0 advisory)")
+        end
+
+        it "passes when a class inside module A::B includes a mixin from an outer prefix" do
+          mixin_source = <<-CRYSTAL
+            module Sample
+              module Mix
+                def set_value(value : String) : self
+                  validate_value(value)
+                  self
+                end
+              end
+            end
+
+            module Sample::Nested
+              class Child
+                include Mix
+
+                protected def validate_value(value : String) : Nil
+                  if value.empty?
+                    raise ArgumentError.new("empty")
+                  end
+                end
+              end
+            end
+            CRYSTAL
+          mixin_spec = <<-CRYSTAL
+            describe Sample::Nested::Child do
+              describe "#set_value" do
+                it "accepts text" do
+                  Sample::Nested::Child.new.set_value("ok").should be_a(Sample::Nested::Child)
+                end
+
+                context "at the boundary: accepted edge" do
+                  it "accepts one character" do
+                    Sample::Nested::Child.new.set_value("a").should be_a(Sample::Nested::Child)
+                  end
+                end
+
+                context "just past the boundary: rejected edge" do
+                  it "rejects empty" do
+                    expect_raises(ArgumentError, "empty") { Sample::Nested::Child.new.set_value("") }
+                  end
+                end
+              end
+            end
+            CRYSTAL
+          source_after = mixin_source.sub(%("empty"), %("must not be empty"))
+          exit_code, output, error_output = run_library_lint_with_git_changes(
+            {"src/sample.cr" => mixin_source, "spec/sample_spec.cr" => mixin_spec},
+            {"src/sample.cr" => source_after},
+          )
+
+          exit_code.should eq(0)
+          error_output.should be_empty
+          output.should contain("0 issues (0 blocking, 0 advisory)")
+        end
+
+        it "reports the inherited caller instead of no public caller when the child spec is missing" do
+          source_after = compound_source.sub(%("empty"), %("must not be empty"))
+          exit_code, output, error_output = run_library_lint_with_git_changes(
+            {"src/elements.cr" => compound_source},
+            {"src/elements.cr" => source_after},
+          )
+
+          exit_code.should eq(1)
+          error_output.should be_empty
+          expected_message = "src/elements.cr:17:15 [blocking] library/changed-method-collar: Changed method #validate_attribute is called by public callers #set_attribute; missing collar parts: #set_attribute: Add a matching describe for #set_attribute; Add a direct golden `it` or `context` case; Add a context starting with `at the boundary`; Add a context starting with `just past the boundary`; Add an expected-failure assertion to the just-past-the-boundary context"
+          output.lines.should contain(expected_message)
+        end
+      end
     end
   end
 end
@@ -347,6 +477,66 @@ describe AmberLSP::Rules::Library::Support::TypeInheritanceGraph do
         [AmberLSP::Rules::Library::Support::TypeAncestorReference.new("Sample::Child", "Mixin", false, ["Sample", "Sample::Child"])],
       )
       graph.ancestors_of("Sample::Child", include_mixins: true).should eq(["Sample::Base", "Sample::Mixin"])
+    end
+
+    it "resolves compound two-level module A::B prefixes for superclasses and mixins" do
+      graph = AmberLSP::Rules::Library::Support::TypeInheritanceGraph.new(
+        Set{"Base", "Mix", "A::Base", "A::Base::Parent", "A::Mix", "A::B::Child", "A::B::Sub", "A::B::Specific", "A::B::Base"},
+        [
+          AmberLSP::Rules::Library::Support::TypeAncestorReference.new("A::B::Child", "Base", false, ["A::B"]),
+          AmberLSP::Rules::Library::Support::TypeAncestorReference.new("A::B::Sub", "Base::Parent", false, ["A::B"]),
+        ],
+        [AmberLSP::Rules::Library::Support::TypeAncestorReference.new("A::B::Child", "Mix", false, ["A::B", "A::B::Child"])],
+      )
+      graph.ancestors_of("A::B::Child", include_mixins: true).should eq(["A::B::Base", "A::Mix"])
+      graph.ancestors_of("A::B::Sub", include_mixins: false).should eq(["A::Base::Parent"])
+
+      outer_only_graph = AmberLSP::Rules::Library::Support::TypeInheritanceGraph.new(
+        Set{"Base", "A::Base", "A::B::Child"},
+        [AmberLSP::Rules::Library::Support::TypeAncestorReference.new("A::B::Child", "Base", false, ["A::B"])],
+        [] of AmberLSP::Rules::Library::Support::TypeAncestorReference,
+      )
+      outer_only_graph.ancestors_of("A::B::Child", include_mixins: false).should eq(["A::Base"])
+    end
+
+    it "resolves three-level compound and nested namespaces from innermost prefix outward" do
+      graph_with_ab = AmberLSP::Rules::Library::Support::TypeInheritanceGraph.new(
+        Set{"A::Base", "A::B::Base", "A::Mix", "A::B::Mix", "A::B::C::Child", "A::B::C::NestedChild"},
+        [
+          AmberLSP::Rules::Library::Support::TypeAncestorReference.new("A::B::C::Child", "Base", false, ["A::B::C"]),
+          AmberLSP::Rules::Library::Support::TypeAncestorReference.new("A::B::C::NestedChild", "Base", false, ["A", "A::B", "A::B::C"]),
+        ],
+        [AmberLSP::Rules::Library::Support::TypeAncestorReference.new("A::B::C::Child", "Mix", false, ["A::B::C", "A::B::C::Child"])],
+      )
+      graph_with_ab.ancestors_of("A::B::C::Child", include_mixins: true).should eq(["A::B::Base", "A::B::Mix"])
+      graph_with_ab.ancestors_of("A::B::C::NestedChild", include_mixins: false).should eq(["A::B::Base"])
+
+      graph_with_a_only = AmberLSP::Rules::Library::Support::TypeInheritanceGraph.new(
+        Set{"A::Base", "A::Mix", "A::B::C::Child"},
+        [AmberLSP::Rules::Library::Support::TypeAncestorReference.new("A::B::C::Child", "Base", false, ["A::B::C"])],
+        [AmberLSP::Rules::Library::Support::TypeAncestorReference.new("A::B::C::Child", "Mix", false, ["A::B::C", "A::B::C::Child"])],
+      )
+      graph_with_a_only.ancestors_of("A::B::C::Child", include_mixins: true).should eq(["A::Base", "A::Mix"])
+    end
+
+    it "does not search outer modules past a global :: reset or inside a top-level compound class header" do
+      reset_graph = AmberLSP::Rules::Library::Support::TypeInheritanceGraph.new(
+        Set{"A::Base", "A::OnlyInA", "C::Base", "C::D::Child", "C::D::Other"},
+        [
+          AmberLSP::Rules::Library::Support::TypeAncestorReference.new("C::D::Child", "Base", false, ["A", "C::D"]),
+          AmberLSP::Rules::Library::Support::TypeAncestorReference.new("C::D::Other", "OnlyInA", false, ["A", "C::D"]),
+        ],
+        [] of AmberLSP::Rules::Library::Support::TypeAncestorReference,
+      )
+      reset_graph.ancestors_of("C::D::Child", include_mixins: false).should eq(["C::Base"])
+      reset_graph.ancestors_of("C::D::Other", include_mixins: false).should eq(["C::D::OnlyInA"])
+
+      header_graph = AmberLSP::Rules::Library::Support::TypeInheritanceGraph.new(
+        Set{"A::B::Base", "A::Base", "A::B::Child"},
+        [AmberLSP::Rules::Library::Support::TypeAncestorReference.new("A::B::Child", "Base", false, [] of String)],
+        [] of AmberLSP::Rules::Library::Support::TypeAncestorReference,
+      )
+      header_graph.ancestors_of("A::B::Child", include_mixins: false).should eq(["Base"])
     end
 
     context "at the boundary: global path and empty enclosing scope" do
