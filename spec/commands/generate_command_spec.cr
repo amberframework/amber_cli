@@ -289,16 +289,48 @@ describe AmberCLI::Commands::GenerateCommand do
       end
     end
 
-    AmberCLI::Commands::GenerateCommand::VALID_TYPES.each do |generator_type|
-      it "refuses an empty name for the #{generator_type} generator and writes nothing" do
+    it "names Ays in the scaffold view heading for ay" do
+      SpecHelper.within_temp_directory do
+        File.write(".amber.yml", "template: ecr\ndatabase: sqlite\nmodel: grant\n")
+        AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["scaffold", "ay", "first_name:string"])
+        index_view = File.read("src/views/ay/index.ecr")
+        index_view.should contain("<h1>Ays</h1>")
+        index_view.should_not contain("Aies")
+      end
+    end
+  end
+
+  describe "#validate_arguments" do
+    it "accepts a valid generator name" do
+      SpecHelper.within_temp_directory do
+        File.write(".amber.yml", "template: ecr\ndatabase: sqlite\nmodel: grant\n")
+        AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["model", "Pet"])
+        File.exists?("src/models/pet.cr").should be_true
+      end
+    end
+
+    context "at the boundary: a single-letter name" do
+      it "accepts the single-letter name y" do
         SpecHelper.within_temp_directory do
-          ["", " "].each do |empty_name|
-            expect_raises(ExitRaisingGenerateCommand::ExitError,
-              "exit 1: The name is empty; write one after the generator type, such as: amber generate model Pet") do
-              ExitRaisingGenerateCommand.new("generate").parse_and_execute([generator_type, empty_name])
+          File.write(".amber.yml", "template: ecr\ndatabase: sqlite\nmodel: grant\n")
+          AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["model", "y"])
+          File.read("src/models/y.cr").should contain("  table ys\n")
+        end
+      end
+    end
+
+    context "just past the boundary: an empty or blank name" do
+      AmberCLI::Commands::GenerateCommand::VALID_TYPES.each do |generator_type|
+        it "refuses an empty name for the #{generator_type} generator and writes nothing" do
+          SpecHelper.within_temp_directory do
+            ["", " "].each do |empty_name|
+              expect_raises(ExitRaisingGenerateCommand::ExitError,
+                "exit 1: The name is empty; write one after the generator type, such as: amber generate model Pet") do
+                ExitRaisingGenerateCommand.new("generate").parse_and_execute([generator_type, empty_name])
+              end
             end
+            Dir.children(".").should eq([] of String)
           end
-          Dir.children(".").should eq([] of String)
         end
       end
     end
@@ -555,6 +587,7 @@ describe AmberCLI::Commands::GenerateCommand do
         spec.should_not contain(%(put_json("/api/pings/\#{saved.id}", {})))
         spec.should contain("response.json(PingApiRecord).id.should be > 0")
         put_block = spec[spec.index!(%(describe "PUT /api/pings/:id"))...spec.index!(%(describe "DELETE /api/pings/:id"))]
+        put_block.should contain("assert_json_content_type(response)")
         put_block.should contain("response.json(PingApiRecord).id.should eq(saved.id)")
       end
     end
@@ -573,6 +606,8 @@ describe AmberCLI::Commands::GenerateCommand do
           spec = File.read("spec/controllers/api_contact_controller_spec.cr")
           spec.should contain(%(put_json("/api/contacts/\#{saved.id}", {address: #{expected_value.inspect}})))
           spec.should contain(%(response.json(ContactApiRecord).address.should eq(#{expected_value.inspect})))
+          put_block = spec[spec.index!(%(describe "PUT /api/contacts/:id"))...spec.index!(%(describe "DELETE /api/contacts/:id"))]
+          put_block.should contain("assert_json_content_type(response)")
         end
       end
     end

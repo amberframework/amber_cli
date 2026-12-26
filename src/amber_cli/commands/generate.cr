@@ -1602,6 +1602,7 @@ describe Api::#{controller_name} do
       saved = create_sample_#{variable_name}
       response = put_json("/api/#{plural_name}/\#{saved.id}", #{put_body})
       assert_response_success(response)
+      assert_json_content_type(response)
 #{update_check}
     end
   end
@@ -2810,11 +2811,11 @@ SPEC
 
     # The plural of *word* by its last letters. A `y` after a consonant becomes
     # `ies` (`city`, `cities`); after a vowel, or as the whole word, it takes an
-    # `s` (`day`, `days`; `y`, `ys`).
+    # `s` (`day`, `days`; `Ay`, `Ays`; `y`, `ys`).
     private def pluralize(word : String) : String
       return word if word.empty?
 
-      if word.matches?(/[^aeiou]y\z/)
+      if word.matches?(/[^aeiouAEIOU]y\z/)
         word[0..-2] + "ies"
       elsif word.ends_with?("s") || word.ends_with?("x") || word.ends_with?("z") ||
             word.ends_with?("ch") || word.ends_with?("sh")
