@@ -336,7 +336,7 @@ describe AmberCLI::Commands::GenerateCommand do
           `created_at` TIMESTAMP,
           `updated_at` TIMESTAMP
         );
-        CREATE INDEX IF NOT EXISTS `index_pets_on_owner_id` ON `pets` (`owner_id`);
+        CREATE INDEX `index_pets_on_owner_id` ON `pets` (`owner_id`);
 
         -- +micrate Down
         DROP TABLE IF EXISTS `pets`;

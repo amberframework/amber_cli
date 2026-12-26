@@ -2013,9 +2013,11 @@ SPEC
       end.join(",\n")
 
       field_sql = column_definitions.empty? ? "" : "#{column_definitions},\n"
+      # MySQL 8.4 CREATE INDEX syntax has no IF NOT EXISTS clause; SQLite and PostgreSQL support it.
+      create_index_prefix = database_type == "mysql" ? "CREATE INDEX" : "CREATE INDEX IF NOT EXISTS"
       foreign_key_indexes = fields.select { |_, field_type| field_type == "reference" }.join do |field_name, _|
         index_name = "index_#{table_name}_on_#{field_name}"
-        "CREATE INDEX IF NOT EXISTS #{quoted_identifier(index_name)} ON #{quoted_identifier(table_name)} (#{quoted_identifier(field_name)});\n"
+        "#{create_index_prefix} #{quoted_identifier(index_name)} ON #{quoted_identifier(table_name)} (#{quoted_identifier(field_name)});\n"
       end
 
       <<-SQL
