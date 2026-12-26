@@ -22,12 +22,13 @@ describe AmberCLI::Commands::WatchCommand do
     end
 
     context "just past the boundary: missing argument for --build" do
-      it "raises OptionParser::MissingOption" do
+      it "raises OptionParser::MissingOption and names the flag" do
         command = AmberCLI::Commands::WatchCommand.new("watch")
 
-        expect_raises(OptionParser::MissingOption) do
+        error = expect_raises(OptionParser::MissingOption) do
           command.option_parser.parse(["--build"])
         end
+        error.message.should eq("Missing option: --build")
       end
     end
   end

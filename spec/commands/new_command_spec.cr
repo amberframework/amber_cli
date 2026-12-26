@@ -577,6 +577,8 @@ describe AmberCLI::Commands::NewCommand do
 
         documentation = File.read(File.expand_path("../../src/amber_cli/documentation.cr", __DIR__))
         documentation.should contain("# #{expected_spec_line}")
+        documentation.lines.count("#   crystal-alpha docs  # or crystal docs with Crystal 1.22.3 or later").should eq(1)
+        documentation.lines.none? { |line| line.strip == "#   crystal docs" }.should be_true
         documentation.should contain(%(#       - "crystal-alpha build ./src/app.cr -o bin/app"  # or crystal build with Crystal 1.22.3 or later))
         documentation.should_not contain(%(#       - "crystal build ./src/app.cr -o bin/app"))
       end
