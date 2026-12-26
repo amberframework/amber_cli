@@ -84,6 +84,9 @@ module AmberCLI::Commands
 
     DEFAULT_AUTH_MODEL_NAME = "User"
 
+    # Shown when the name argument is empty or only spaces.
+    EMPTY_NAME_MESSAGE = "The name is empty; write one after the generator type, such as: amber generate model Pet"
+
     # Generators that write a controller inheriting from ApplicationController.
     CONTROLLER_GENERATOR_TYPES = %w[controller scaffold api auth]
 
@@ -200,6 +203,10 @@ module AmberCLI::Commands
       end
 
       @name = remaining_arguments[1]? || DEFAULT_AUTH_MODEL_NAME
+      if name.blank?
+        error EMPTY_NAME_MESSAGE
+        exit(1)
+      end
 
       # Parse remaining arguments as fields or actions
       (remaining_arguments[2..]? || [] of String).each do |arg|
@@ -1490,6 +1497,26 @@ end
 CONTROLLER
     end
 
+    # The type a generated API spec parses its response bodies into: the id and,
+    # when there is one, the text field the update example changes.
+    private def api_record_source(changed_field : Tuple(String, String)?) : String
+      changed_field_getter = if changed_field
+                               "  getter #{changed_field[0]} : String#{"?" unless field_required?(changed_field[0])}\n"
+                             else
+                               ""
+                             end
+
+      <<-RECORD
+# The fields of one #{class_name} in the API's JSON that these specs read.
+struct #{class_name}ApiRecord
+  include JSON::Serializable
+
+  getter id : Int64
+#{changed_field_getter}end
+
+RECORD
+    end
+
     private def api_spec_template
       sample_json = fields.map { |field_name, field_type| json_sample_pairs(field_name, field_type) }.join(", ")
       changed_field = fields.find { |_, type| %w[string text email].includes?(type) }
@@ -1502,7 +1529,7 @@ CONTROLLER
       end.join(", ")
 
       update_check = if changed_field
-                       "      assert_json_body(response)[\"#{changed_field[0]}\"].as_s.should eq(\"Updated\")"
+                       "      response.json(#{class_name}ApiRecord).#{changed_field[0]}.should eq(\"Updated\")"
                      else
                        ""
                      end
@@ -1510,6 +1537,7 @@ CONTROLLER
       <<-SPEC
 require "../spec_helper"
 
+#{api_record_source(changed_field)}
 #{parent_helpers_source}def create_sample_#{variable_name} : #{class_name}
   saved = #{class_name}.new
 #{fields.map { |field_name, field_type| "  saved.#{field_name} = #{sample_expression(field_name, field_type)}" }.join("\n")}
@@ -1529,7 +1557,7 @@ describe Api::#{controller_name} do
       response = get("/api/#{plural_name}")
       assert_response_success(response)
       assert_json_content_type(response)
-      response.json.as_a.map { |row| row["id"].as_i64 }.should eq([newer.id, older.id])
+      response.json(Array(#{class_name}ApiRecord)).map(&.id).should eq([newer.id, older.id])
     end
   end
 
@@ -1539,7 +1567,7 @@ describe Api::#{controller_name} do
       response = get("/api/#{plural_name}/\#{saved.id}")
       assert_response_success(response)
       assert_json_content_type(response)
-      response.json["id"].as_i64.should eq(saved.id)
+      response.json(#{class_name}ApiRecord).id.should eq(saved.id)
     end
 
     it "responds with 404 for an unknown id" do
@@ -1970,25 +1998,26 @@ SPEC
                    when "time", "timestamp"       then "TIMESTAMP"
                    else                                "VARCHAR(255)"
                    end
-        "  #{field_name} #{sql_type}#{nullability}"
+        "  #{quoted_identifier(field_name)} #{sql_type}#{nullability}"
       end.join(",\n")
 
       field_sql = column_definitions.empty? ? "" : "#{column_definitions},\n"
       foreign_key_indexes = fields.select { |_, field_type| field_type == "reference" }.join do |field_name, _|
-        "CREATE INDEX IF NOT EXISTS index_#{table_name}_on_#{field_name} ON #{table_name} (#{field_name});\n"
+        index_name = "index_#{table_name}_on_#{field_name}"
+        "CREATE INDEX IF NOT EXISTS #{quoted_identifier(index_name)} ON #{quoted_identifier(table_name)} (#{quoted_identifier(field_name)});\n"
       end
 
       <<-SQL
 -- +micrate Up
 -- Create #{table_name} table
-CREATE TABLE IF NOT EXISTS #{table_name} (
+CREATE TABLE IF NOT EXISTS #{quoted_identifier(table_name)} (
   #{primary_key_sql},
-#{field_sql}  created_at TIMESTAMP,
-  updated_at TIMESTAMP
+#{field_sql}  #{quoted_identifier("created_at")} TIMESTAMP,
+  #{quoted_identifier("updated_at")} TIMESTAMP
 );
 #{foreign_key_indexes}
 -- +micrate Down
-DROP TABLE IF EXISTS #{table_name};
+DROP TABLE IF EXISTS #{quoted_identifier(table_name)};
 SQL
     end
 
@@ -2292,15 +2321,22 @@ VIEW
       Amber::CLI.config.database
     end
 
+    # *identifier* (a table, column or index name) quoted for the application's
+    # database, so an SQL keyword such as `order` works as a name: backticks on
+    # MySQL, double quotes on PostgreSQL and SQLite. A quote character inside
+    # the name is doubled.
+    private def quoted_identifier(identifier : String) : String
+      quote = database_type == "mysql" ? "`" : "\""
+      "#{quote}#{identifier.gsub(quote, quote * 2)}#{quote}"
+    end
+
     private def primary_key_sql : String
-      case database_type
-      when "pg"
-        "id BIGSERIAL PRIMARY KEY"
-      when "mysql"
-        "id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY"
-      else
-        "id INTEGER PRIMARY KEY AUTOINCREMENT"
-      end
+      column_type = case database_type
+                    when "pg"    then "BIGSERIAL PRIMARY KEY"
+                    when "mysql" then "BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY"
+                    else              "INTEGER PRIMARY KEY AUTOINCREMENT"
+                    end
+      "#{quoted_identifier("id")} #{column_type}"
     end
 
     private def csrf_helpers_template
@@ -2614,9 +2650,9 @@ METHOD
     # The migration lines for an amount column and, for money without a fixed
     # currency, its companion currency column.
     private def exact_amount_column_sql(amount_field : AmberCLI::Generators::ExactAmountField, nullability : String) : String
-      column_sql = "  #{amount_field.field_name} #{amount_field.sql_type(database_type)}#{nullability}"
+      column_sql = "  #{quoted_identifier(amount_field.field_name)} #{amount_field.sql_type(database_type)}#{nullability}"
       if amount_field.has_a_currency_column?
-        column_sql += ",\n  #{amount_field.currency_column_name} #{amount_field.currency_sql_type(database_type)}#{nullability}"
+        column_sql += ",\n  #{quoted_identifier(amount_field.currency_column_name)} #{amount_field.currency_sql_type(database_type)}#{nullability}"
       end
       column_sql
     end
@@ -2759,10 +2795,13 @@ SPEC
       end.join("\n")
     end
 
+    # The plural of *word* by its last letters. A `y` after a consonant becomes
+    # `ies` (`city`, `cities`); after a vowel, or as the whole word, it takes an
+    # `s` (`day`, `days`; `y`, `ys`).
     private def pluralize(word : String) : String
       return word if word.empty?
 
-      if word.ends_with?("y") && !%w[a e i o u].includes?(word[-2].to_s)
+      if word.matches?(/[^aeiou]y\z/)
         word[0..-2] + "ies"
       elsif word.ends_with?("s") || word.ends_with?("x") || word.ends_with?("z") ||
             word.ends_with?("ch") || word.ends_with?("sh")
