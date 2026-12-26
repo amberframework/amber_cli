@@ -17,7 +17,7 @@ name: Vision gate
 #   gh workflow run vision-gate.yml -R amberframework/amber_cli \
 #     -f compiler_version=1.22.3-incremental-12 -f tap_commit=<40-hex tap commit>
 # and against a new CLI release:
-#   gh workflow run vision-gate.yml -R amberframework/amber_cli -f cli_tag=v2.0.32 \
+#   gh workflow run vision-gate.yml -R amberframework/amber_cli -f cli_tag=v2.0.33 \
 #     -f sha256_darwin_arm64=... -f sha256_linux_arm64=... -f sha256_linux_x86_64=...
 
 on:
@@ -28,19 +28,19 @@ on:
       cli_tag:
         description: 'Amber CLI release tag'
         required: false
-        default: 'v2.0.32'
+        default: 'v2.0.33'
       sha256_darwin_arm64:
         description: 'sha256 of amber_cli-darwin-arm64.tar.gz'
         required: false
-        default: 'b9792615d80156a7df61b25137f3faf41870fa167db75d2cb87a3aac286652a0'
+        default: '32df793141842d5d179eb2e337a55add009f2bdfbbb3d0219a38b7383763e850'
       sha256_linux_arm64:
         description: 'sha256 of amber_cli-linux-arm64.tar.gz'
         required: false
-        default: '0f9852e04e6b00f114e90aa687bdebbab68c907b3236447f7d9a3475c060d0e0'
+        default: 'c866cf7fe16c1974c03281b0b5f1b4484d994f742da56fcf2e34ad2e35bfe384'
       sha256_linux_x86_64:
         description: 'sha256 of amber_cli-linux-x86_64.tar.gz'
         required: false
-        default: '7c741c841ff520b4d390fa10466e33548f54bfab3581c398aa1554be4acc15a3'
+        default: '4bdaa7af446919467f7492ec2f4577feea3828996bee86f883cc7225eaa8fc84'
       compiler_version:
         description: 'agent-crystal installed package version: version, plus _<revision> when the formula has one'
         required: false
@@ -71,20 +71,20 @@ permissions:
   contents: read
 
 env:
-  CLI_TAG: ${{ github.event.release.tag_name || inputs.cli_tag || 'v2.0.32' }}
-  SHA256_DARWIN_ARM64: ${{ inputs.sha256_darwin_arm64 || 'b9792615d80156a7df61b25137f3faf41870fa167db75d2cb87a3aac286652a0' }}
-  SHA256_LINUX_ARM64: ${{ inputs.sha256_linux_arm64 || '0f9852e04e6b00f114e90aa687bdebbab68c907b3236447f7d9a3475c060d0e0' }}
-  SHA256_LINUX_X86_64: ${{ inputs.sha256_linux_x86_64 || '7c741c841ff520b4d390fa10466e33548f54bfab3581c398aa1554be4acc15a3' }}
+  CLI_TAG: ${{ github.event.release.tag_name || inputs.cli_tag || 'v2.0.33' }}
+  SHA256_DARWIN_ARM64: ${{ inputs.sha256_darwin_arm64 || '32df793141842d5d179eb2e337a55add009f2bdfbbb3d0219a38b7383763e850' }}
+  SHA256_LINUX_ARM64: ${{ inputs.sha256_linux_arm64 || 'c866cf7fe16c1974c03281b0b5f1b4484d994f742da56fcf2e34ad2e35bfe384' }}
+  SHA256_LINUX_X86_64: ${{ inputs.sha256_linux_x86_64 || '4bdaa7af446919467f7492ec2f4577feea3828996bee86f883cc7225eaa8fc84' }}
   COMPILER_VERSION: ${{ inputs.compiler_version || '1.22.3-incremental-12' }}
   TAP_COMMIT: ${{ inputs.tap_commit || '0ee95ef41587aa76b9912eb625b87dd20ade8ced' }}
   # Homebrew 7.0.17, and homebrew/core at a fixed commit (2026-11-30): every
   # dependency formula and its bottle sha256 come from these commits.
   BREW_COMMIT: f0d978b35cf8803c7f3ac877e051949767470cd1
   CORE_COMMIT: 47c8ff00cad50e517123a6e5b5f17187e39a8a62
-  # amberframework/homebrew-amber_cli: amber_cli 2.0.32_1 and minecart
+  # amberframework/homebrew-amber_cli: amber_cli 2.0.33 and minecart
   # 2025.11.25.14_1 (built on agent-crystal 1.22.3-incremental-12), bottles
   # verified by Homebrew against the formula sha256.
-  AMBER_CLI_TAP_COMMIT: bdfcf233d2e07f142eddb5debed7824a34d9bed3
+  AMBER_CLI_TAP_COMMIT: edb60b93973f85491b714fe6fe8ea21cf71f3749
   PG_IMAGE: postgres:17.12@sha256:87c8b42f423b45d5247e6aa8fdb2e7762fec164c68a50fe3eb07e7bfcaf4dbcf
   MYSQL_IMAGE: mysql:8.4.13@sha256:8c233bad33d520a7aae1c1e619c3a9775f4a1ba2d463d692fada04ec7f40be00
   PG_MACOS_URL: https://get.enterprisedb.com/postgresql/postgresql-17.12-1-osx-binaries.zip
