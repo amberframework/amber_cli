@@ -86,7 +86,7 @@ describe AmberCLI::Commands::NewCommand do
       AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "sqlite").should be_nil
     end
 
-    amber_problem = "Minecart locked Amber at a revision other than v2.0.0-beta.25 " \
+    amber_problem = "Minecart locked Amber at a revision other than v2.0.0-beta.26 " \
                     "(commit #{AmberCLI::AmberRelease::COMMIT}, checksum #{AmberCLI::AmberRelease::CHECKSUM})"
 
     it "rejects an Amber commit off by one hex digit or a missing version line" do
@@ -110,7 +110,7 @@ describe AmberCLI::Commands::NewCommand do
         .should eq("Minecart did not lock every dependency with exactly one checksum")
     end
 
-    grant_problem = "Minecart locked Grant at a revision other than v0.32.4 " \
+    grant_problem = "Minecart locked Grant at a revision other than v0.32.5 " \
                     "(commit #{AmberCLI::GrantRelease::COMMIT}, checksum #{AmberCLI::GrantRelease::CHECKSUM})"
 
     it "rejects a Grant commit off by one hex digit or a missing version line" do

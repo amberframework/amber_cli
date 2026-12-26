@@ -1,5 +1,5 @@
 name: amber_cli
-version: 2.0.32
+version: 2.0.33
 
 authors:
   - crimson-knight <crimsonknightstudios@gmail.com>
@@ -23,15 +23,15 @@ dependencies:
   # Stable static-asset compiler used by the CLI and generated applications.
   asset_pipeline:
     github: amberframework/asset_pipeline
-    commit: 40e1f534c3dbc9eb98d4afc86b6e839d5513b8ea # v0.44.2
+    commit: 8cf6749bfc6df133d0fcc646a37216141e97906d # v0.44.3
 
   grant:
     github: crimson-knight/grant
     # `amber database` runs migrations on Grant: its PostgreSQL driver on
     # Beryl TLS 1.3 and its own SQLite engine, as generated SQLite apps do
-    # (v0.32.4, on Mica 0.10.6 and crystal-db 0.15.0), which orders 14-digit
+    # (v0.32.5, on Mica 0.10.6 and crystal-db 0.15.0), which orders 14-digit
     # and 17-digit Micrate versions by the moment they name.
-    commit: 1fddc9ec90276841046c1018e082a76b46e933fc # v0.32.4
+    commit: 5e6e3dbd77194c699ac4da30b0fc57a4cb7dba4b # v0.32.5
 
   # The MySQL driver generated MySQL applications use (0.22.0 on crystal-db
   # 0.15.0, TLS 1.3 and the password exchanges on Beryl 0.2.10).

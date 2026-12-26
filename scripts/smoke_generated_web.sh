@@ -46,11 +46,11 @@ grep -F 'AMBER_ENV=test crystal spec' "$script_dir/../src/amber_cli/templates/ap
 ! grep -F 'crystal-alpha' "$script_dir/../src/amber_cli/templates/app/.amber.yml.ecr"
 
 grep -F "github: amberframework/amber" "$app_path/shard.yml"
-grep -F "commit: 2ed73c3edef6b22f0e4c5fabeaa21948f5f79c48 # v2.0.0-beta.25" "$app_path/shard.yml"
+grep -F "commit: 0ebea9c8314bcfc6a166840e43715888d6c68099 # v2.0.0-beta.26" "$app_path/shard.yml"
 grep -F "github: crimson-knight/grant" "$app_path/shard.yml"
 grep -F "github: amberframework/asset_pipeline" "$app_path/shard.yml"
-grep -F "commit: 40e1f534c3dbc9eb98d4afc86b6e839d5513b8ea # v0.44.2" "$app_path/shard.yml"
-grep -F "commit: 1fddc9ec90276841046c1018e082a76b46e933fc" "$app_path/shard.yml"
+grep -F "commit: 8cf6749bfc6df133d0fcc646a37216141e97906d # v0.44.3" "$app_path/shard.yml"
+grep -F "commit: 5e6e3dbd77194c699ac4da30b0fc57a4cb7dba4b" "$app_path/shard.yml"
 if grep -F "crystal-sqlite3" "$app_path/shard.yml"; then
   echo "Generated shard.yml lists a separate SQLite driver" >&2
   exit 1
@@ -72,7 +72,7 @@ fi
 
 if [[ -n "$framework_commit" ]]; then
   sed -i.bak -E "s#    github: amberframework/amber#    github: ${framework_repository}#" "$app_path/shard.yml"
-  sed -i.bak -E "s/    commit: 2ed73c3edef6b22f0e4c5fabeaa21948f5f79c48( # [^#]+)?$/    commit: ${framework_commit}/" "$app_path/shard.yml"
+  sed -i.bak -E "s/    commit: 0ebea9c8314bcfc6a166840e43715888d6c68099( # [^#]+)?$/    commit: ${framework_commit}/" "$app_path/shard.yml"
   rm -f "$app_path/shard.yml.bak"
 fi
 
@@ -90,10 +90,10 @@ else
   minecart install --frozen
 fi
 test -s shard.lock
-grep -F "version: 0.32.4+git.commit.1fddc9ec90276841046c1018e082a76b46e933fc" shard.lock
-grep -A3 '^  grant:$' shard.lock | grep -qE '^    checksum: (sha256-v2:a7fc22955eb4e8995c86645d8058f112fc40fd1ddef96eaec9490744ee775672|git-tree:fe404a8069cff283b3ef762334540fa3d978c654)$'
-grep -F "version: 0.44.2+git.commit.40e1f534c3dbc9eb98d4afc86b6e839d5513b8ea" shard.lock
-grep -A3 '^  asset_pipeline:$' shard.lock | grep -qE '^    checksum: (sha256-v2:981f05dec2fc76ac4c7b7d5270c34d13d2cfbe13d19319c2ed7dbadc5913f16f|git-tree:85ac6ff2dca9e3bf757cc10542a6265603dc955e)$'
+grep -F "version: 0.32.5+git.commit.5e6e3dbd77194c699ac4da30b0fc57a4cb7dba4b" shard.lock
+grep -A3 '^  grant:$' shard.lock | grep -qE '^    checksum: (sha256-v2:785fdd77cc8b05ba3171326f577379a5acaa6c8caf0d41ed0c28faa84918239b|git-tree:c2ec349f37a0cdb6bf83f4f5a3aabeb335c5a532)$'
+grep -F "version: 0.44.3+git.commit.8cf6749bfc6df133d0fcc646a37216141e97906d" shard.lock
+grep -A3 '^  asset_pipeline:$' shard.lock | grep -qE '^    checksum: (sha256-v2:b1a8a42f52a0c13ab4dc0b2818be37726a70c1273221f900a851e2c0b121ca0a|git-tree:54a57793cb3724e0a3ce2973a28251ccdd824582)$'
 grep -A3 '^  db:$' shard.lock | grep -qF '    version: 0.15.0'
 grep -A3 '^  db:$' shard.lock | grep -qE '^    checksum: (sha256-v2:e7bed32e11b4d05384a5f2795808ac86682594a390c3c7b5a12d7e961f7b07f8|git-tree:947ce919a48fc8faa01d10a6e1fadfffd6dde369)$'
 # Each shard entry carries exactly one checksum.
@@ -108,14 +108,14 @@ if [[ -n "$framework_commit" ]]; then
   expected_amber_commit="$framework_commit"
   expected_amber_git="https://github.com/${framework_repository}.git"
 else
-  expected_amber_commit="2ed73c3edef6b22f0e4c5fabeaa21948f5f79c48"
+  expected_amber_commit="0ebea9c8314bcfc6a166840e43715888d6c68099"
   expected_amber_git="https://github.com/amberframework/amber.git"
 fi
 grep -qxF "    git: ${expected_amber_git}" <<<"$amber_entry"
 grep -qE "^    version: [^ ]+\+git\.commit\.${expected_amber_commit}$" <<<"$amber_entry"
 if [[ -z "$framework_commit" ]]; then
-  grep -qxF "    version: 2.0.0-beta.25+git.commit.2ed73c3edef6b22f0e4c5fabeaa21948f5f79c48" <<<"$amber_entry"
-  grep -qxF "    checksum: sha256-v2:219cd0291af16be935179c02df212d33385abf215cb52f8fc3f20e228e543a54" <<<"$amber_entry"
+  grep -qxF "    version: 2.0.0-beta.26+git.commit.0ebea9c8314bcfc6a166840e43715888d6c68099" <<<"$amber_entry"
+  grep -qxF "    checksum: sha256-v2:03479f99679d7ba717e1ddedea386fdc7b82f8fe870c7aec8621b63caed0a4b4" <<<"$amber_entry"
 fi
 "$cli_path" assets build
 "$cli_path" assets check

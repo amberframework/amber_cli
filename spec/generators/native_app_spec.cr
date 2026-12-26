@@ -60,7 +60,7 @@ describe AmberCLI::Generators::NativeApp do
 
         # asset_pipeline is pinned by commit, the release amber_cli pins
         shard_content.should contain("asset_pipeline:")
-        shard_content.should contain("commit: 40e1f534c3dbc9eb98d4afc86b6e839d5513b8ea # v0.44.2")
+        shard_content.should contain("commit: 8cf6749bfc6df133d0fcc646a37216141e97906d # v0.44.3")
         shard_content.should_not contain("version: ~>")
 
         # Release manifests must be reproducible; no mutable dependency branches.

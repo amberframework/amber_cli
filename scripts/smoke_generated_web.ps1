@@ -43,13 +43,13 @@ $amberConfig = [System.IO.File]::ReadAllText($amberConfigPath)
 if (-not $manifest.Contains("github: amberframework/amber")) {
   throw "Generated shard.yml does not include Amber"
 }
-if (-not $manifest.Contains("commit: 2ed73c3edef6b22f0e4c5fabeaa21948f5f79c48 # v2.0.0-beta.25")) {
+if (-not $manifest.Contains("commit: 0ebea9c8314bcfc6a166840e43715888d6c68099 # v2.0.0-beta.26")) {
   throw "Generated shard.yml does not pin the supported Amber beta"
 }
 if (-not $manifest.Contains("github: crimson-knight/grant")) {
   throw "Generated shard.yml does not include Grant"
 }
-if (-not $manifest.Contains("commit: 1fddc9ec90276841046c1018e082a76b46e933fc # v0.32.4")) {
+if (-not $manifest.Contains("commit: 5e6e3dbd77194c699ac4da30b0fc57a4cb7dba4b # v0.32.5")) {
   throw "Generated shard.yml does not pin the supported Grant release"
 }
 if ($manifest.Contains("crystal-sqlite3")) {
@@ -58,7 +58,7 @@ if ($manifest.Contains("crystal-sqlite3")) {
 if (-not $manifest.Contains("github: amberframework/asset_pipeline")) {
   throw "Generated shard.yml does not include Asset Pipeline"
 }
-if (-not $manifest.Contains("commit: 40e1f534c3dbc9eb98d4afc86b6e839d5513b8ea # v0.44.2")) {
+if (-not $manifest.Contains("commit: 8cf6749bfc6df133d0fcc646a37216141e97906d # v0.44.3")) {
   throw "Generated shard.yml does not pin the supported Asset Pipeline release"
 }
 if (-not (Test-Path (Join-Path $appPath ".claude/CLAUDE.md"))) {
@@ -77,7 +77,7 @@ if (-not $amberConfig.Contains("database: sqlite") -or -not $amberConfig.Contain
 
 if ($FrameworkCommit) {
   $releasedRepository = "    github: amberframework/amber"
-  $releasedFramework = "    commit: 2ed73c3edef6b22f0e4c5fabeaa21948f5f79c48 # v2.0.0-beta.25"
+  $releasedFramework = "    commit: 0ebea9c8314bcfc6a166840e43715888d6c68099 # v2.0.0-beta.26"
   if (-not $manifest.Contains($releasedRepository)) {
     throw "Generated shard.yml does not contain the expected Amber repository"
   }
@@ -121,7 +121,7 @@ try {
     $expectedAmberCommit = $FrameworkCommit
     $expectedAmberGit = "https://github.com/$FrameworkRepository.git"
   } else {
-    $expectedAmberCommit = "2ed73c3edef6b22f0e4c5fabeaa21948f5f79c48"
+    $expectedAmberCommit = "0ebea9c8314bcfc6a166840e43715888d6c68099"
     $expectedAmberGit = "https://github.com/amberframework/amber.git"
   }
   if ($amberEntry -notmatch "(?m)^    git: $([regex]::Escape($expectedAmberGit))\r?$") {
