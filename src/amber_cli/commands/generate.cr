@@ -84,6 +84,9 @@ module AmberCLI::Commands
 
     DEFAULT_AUTH_MODEL_NAME = "User"
 
+    # Shown when the name argument is empty or only spaces.
+    EMPTY_NAME_MESSAGE = "The name is empty; write one after the generator type, such as: amber generate model Pet"
+
     # Generators that write a controller inheriting from ApplicationController.
     CONTROLLER_GENERATOR_TYPES = %w[controller scaffold api auth]
 
@@ -200,6 +203,10 @@ module AmberCLI::Commands
       end
 
       @name = remaining_arguments[1]? || DEFAULT_AUTH_MODEL_NAME
+      if name.blank?
+        error EMPTY_NAME_MESSAGE
+        exit(1)
+      end
 
       # Parse remaining arguments as fields or actions
       (remaining_arguments[2..]? || [] of String).each do |arg|
@@ -2780,10 +2787,13 @@ SPEC
       end.join("\n")
     end
 
+    # The plural of *word* by its last letters. A `y` after a consonant becomes
+    # `ies` (`city`, `cities`); after a vowel, or as the whole word, it takes an
+    # `s` (`day`, `days`; `y`, `ys`).
     private def pluralize(word : String) : String
       return word if word.empty?
 
-      if word.ends_with?("y") && !%w[a e i o u].includes?(word[-2].to_s)
+      if word.matches?(/[^aeiou]y\z/)
         word[0..-2] + "ies"
       elsif word.ends_with?("s") || word.ends_with?("x") || word.ends_with?("z") ||
             word.ends_with?("ch") || word.ends_with?("sh")

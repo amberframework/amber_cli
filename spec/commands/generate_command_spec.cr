@@ -2,6 +2,24 @@ require "../amber_cli_spec"
 require "../../src/amber_cli/amber_release"
 require "../../src/amber_cli/commands/generate"
 
+# A generate command that raises where the real one ends the process, so an
+# example can read how it ended.
+private class ExitRaisingGenerateCommand < AmberCLI::Commands::GenerateCommand
+  # Raised in place of `exit`; its message holds the status and the last error shown.
+  class ExitError < Exception
+  end
+
+  @last_error_message = ""
+
+  protected def error(message : String) : Nil
+    @last_error_message = message
+  end
+
+  private def exit(status : Int32 = 0) : NoReturn
+    raise ExitError.new("exit #{status}: #{@last_error_message}")
+  end
+end
+
 describe AmberCLI::Commands::GenerateCommand do
   describe "#execute" do
     guide_root = "https://github.com/amberframework/amber/blob/v#{AmberCLI::AmberRelease::VERSION}/docs/guides"
@@ -240,6 +258,49 @@ describe AmberCLI::Commands::GenerateCommand do
       routes.should contain(%(get "/pets/:id", PetController, :show, constraints: {"id" => :numeric}))
       routes.should contain(%(resources "/pets", PetController, except: [:index, :show]))
       routes.index!(%(get "/pets", PetController)).should be < routes.index!("routes :web do")
+    end
+  end
+
+  describe "names at the edges of the plural rule" do
+    {
+      "y"  => "ys",
+      "by" => "bies",
+      "ay" => "ays",
+    }.each do |singular, plural|
+      {
+        "model"      => {"src/models/#{singular}.cr", "  table #{plural}\n"},
+        "scaffold"   => {"src/controllers/#{singular}_controller.cr", %(redirect_to("/#{plural}"))},
+        "migration"  => {"db/migrations/*_#{singular}.sql", "-- Create #{plural} table\n"},
+        "api"        => {"spec/controllers/api_#{singular}_controller_spec.cr", %(get("/api/#{plural}"))},
+        "auth"       => {"src/models/#{singular}.cr", "  table #{plural}\n"},
+        "controller" => {"spec/controllers/#{singular}_controller_spec.cr", "GET /#{plural} "},
+      }.each do |generator_type, (file_pattern, expected_text)|
+        it "names #{plural} in the #{generator_type} of #{singular}" do
+          SpecHelper.within_temp_directory do
+            File.write(".amber.yml", "template: ecr\ndatabase: sqlite\nmodel: grant\n")
+
+            arguments = [generator_type, singular]
+            arguments << "first_name:string" unless generator_type.in?("auth", "controller")
+            AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(arguments)
+
+            File.read(Dir.glob(file_pattern).first).should contain(expected_text)
+          end
+        end
+      end
+    end
+
+    AmberCLI::Commands::GenerateCommand::VALID_TYPES.each do |generator_type|
+      it "refuses an empty name for the #{generator_type} generator and writes nothing" do
+        SpecHelper.within_temp_directory do
+          ["", " "].each do |empty_name|
+            expect_raises(ExitRaisingGenerateCommand::ExitError,
+              "exit 1: The name is empty; write one after the generator type, such as: amber generate model Pet") do
+              ExitRaisingGenerateCommand.new("generate").parse_and_execute([generator_type, empty_name])
+            end
+          end
+          Dir.children(".").should eq([] of String)
+        end
+      end
     end
   end
 

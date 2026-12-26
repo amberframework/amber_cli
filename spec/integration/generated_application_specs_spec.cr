@@ -52,14 +52,15 @@ module GeneratedApplicationSpecs
 end
 
 describe "The specs of a generated application" do
-  it "compile and pass for an API" do
+  it "compile and pass for an API, and for one named with the single letter y" do
     GeneratedApplicationSpecs.within_new_application do
       GeneratedApplicationSpecs.generate(["api", "Pet", "name:string:required", "adopted:bool"])
+      GeneratedApplicationSpecs.generate(["api", "y", "first_name:string"])
       GeneratedApplicationSpecs.migrate_test_database
 
-      result = GeneratedApplicationSpecs.run_specs(["spec/controllers/api_pet_controller_spec.cr"])
+      result = GeneratedApplicationSpecs.run_specs(["spec/controllers"])
       fail "the generated API specs did not pass:\n#{result.output}" unless result.has_passed
-      result.output.should contain("6 examples, 0 failures, 0 errors, 0 pending")
+      result.output.should contain("13 examples, 0 failures, 0 errors, 0 pending")
     end
   end
 end
