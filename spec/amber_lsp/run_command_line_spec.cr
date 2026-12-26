@@ -1,5 +1,6 @@
 require "./spec_helper"
 require "../../src/amber_lsp/run_command_line"
+require "../../src/amber_lsp/rules/fsdd/method_type_signature_rule"
 
 private def run_command_line(list_of_arguments : Array(String)) : Tuple(UInt8, String, String)
   input = IO::Memory.new("request")
@@ -12,6 +13,20 @@ end
 
 private def usage_error(message : String) : Tuple(UInt8, String, String)
   {2_u8, "", "amber-lsp: #{message}\n#{AmberLSP::USAGE}\n"}
+end
+
+# Runs the block with the signature rule as the only registered one. Other examples empty
+# the shared list of rules, so an example that expects a rule to run has to add it.
+private def with_only_the_signature_rule(& : -> Nil) : Nil
+  list_of_earlier_rules = AmberLSP::Rules::RuleRegistry.rules.dup
+  begin
+    AmberLSP::Rules::RuleRegistry.clear
+    AmberLSP::Rules::RuleRegistry.register(AmberLSP::Rules::FSDD::MethodTypeSignatureRule.new)
+    yield
+  ensure
+    AmberLSP::Rules::RuleRegistry.clear
+    list_of_earlier_rules.each { |rule| AmberLSP::Rules::RuleRegistry.register(rule) }
+  end
 end
 
 describe AmberLSP::RunCommandLine do
@@ -81,7 +96,9 @@ describe AmberLSP::RunCommandLine do
             end
             CRYSTAL
 
-          run_command_line(["--check", file_path]).should eq({0_u8, "amber-lsp: covered no diagnostics\n", ""})
+          with_only_the_signature_rule do
+            run_command_line(["--check", file_path]).should eq({0_u8, "amber-lsp: covered no diagnostics\n", ""})
+          end
         end
       end
 
@@ -117,12 +134,14 @@ describe AmberLSP::RunCommandLine do
             end
             CRYSTAL
 
-          status, output, error_output = run_command_line(["--check", file_path])
-          status.should eq(0_u8)
-          error_output.should be_empty
-          output.should contain("warning: fsdd/method-type-signature: Method 'trusted_origins' has incomplete type signature: missing return type")
-          output.should contain("warning: fsdd/method-type-signature: Method 'trusted_origins=' has incomplete type signature: untyped parameter(s)")
-          output.should contain("warning: fsdd/method-type-signature: Method 'fallback_origins=' has incomplete type signature: missing return type")
+          with_only_the_signature_rule do
+            status, output, error_output = run_command_line(["--check", file_path])
+            status.should eq(0_u8)
+            error_output.should be_empty
+            output.should contain("warning: fsdd/method-type-signature: Method 'trusted_origins' has incomplete type signature: missing return type")
+            output.should contain("warning: fsdd/method-type-signature: Method 'trusted_origins=' has incomplete type signature: untyped parameter(s)")
+            output.should contain("warning: fsdd/method-type-signature: Method 'fallback_origins=' has incomplete type signature: missing return type")
+          end
         end
       end
 
