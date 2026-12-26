@@ -242,19 +242,108 @@ describe AmberLSP::Rules::FSDD::MethodTypeSignatureRule do
         diagnostics[0].message.should eq("Method 'trusted_origins=' has incomplete type signature: untyped parameter(s), missing return type")
       end
     end
+
+    context "signature scanner branches" do
+      it "stays quiet on a multi-line signature" do
+        rule = AmberLSP::Rules::FSDD::MethodTypeSignatureRule.new
+        content = <<-CRYSTAL
+        def send_notice(
+          recipient : String,
+          message : String
+        ) : Bool
+          true
+        end
+        CRYSTAL
+        rule.check("src/services/notifier.cr", content).should be_empty
+      end
+
+      it "stays quiet on a default value containing a quoted closing parenthesis and comma" do
+        rule = AmberLSP::Rules::FSDD::MethodTypeSignatureRule.new
+        content = <<-CRYSTAL
+        def wrap_label(label : String = "a, b)", count : Int32) : String
+          label
+        end
+        CRYSTAL
+        rule.check("src/models/label.cr", content).should be_empty
+      end
+
+      it "stays quiet on a bracketed parameter type and bracketed default" do
+        rule = AmberLSP::Rules::FSDD::MethodTypeSignatureRule.new
+        content = <<-CRYSTAL
+        def read_block(bytes : UInt8[4], bounds : Array(Int32) = [1, 2]) : UInt8[4]
+          bytes
+        end
+        CRYSTAL
+        rule.check("src/models/block.cr", content).should be_empty
+      end
+
+      it "stays quiet on a named-tuple parameter type" do
+        rule = AmberLSP::Rules::FSDD::MethodTypeSignatureRule.new
+        content = <<-CRYSTAL
+        def render_point(point : {x: Int32, y: Int32}, label : String) : {x: Int32, y: Int32}
+          point
+        end
+        CRYSTAL
+        rule.check("src/models/point.cr", content).should be_empty
+      end
+
+      it "stays quiet on a char literal of a parenthesis" do
+        rule = AmberLSP::Rules::FSDD::MethodTypeSignatureRule.new
+        content = <<-CRYSTAL
+        def delimit(closer : Char = ')', separator : Char = ',') : String
+          closer.to_s
+        end
+        CRYSTAL
+        rule.check("src/models/delimiter.cr", content).should be_empty
+      end
+
+      it "stays quiet on an escaped quote inside a string or char default" do
+        rule = AmberLSP::Rules::FSDD::MethodTypeSignatureRule.new
+        content = <<-'CRYSTAL'
+        def quote_text(sample : String = "say \"hi, )\"", tick : Char = '\'') : String
+          sample
+        end
+        CRYSTAL
+        rule.check("src/models/quote.cr", content).should be_empty
+      end
+
+      it "flags an untyped parameter with a symbol default" do
+        rule = AmberLSP::Rules::FSDD::MethodTypeSignatureRule.new
+        content = <<-CRYSTAL
+        def apply_mode(mode = :strict) : Nil
+        end
+        CRYSTAL
+        diagnostics = rule.check("src/models/mode.cr", content)
+        diagnostics.size.should eq(1)
+        diagnostics[0].message.should eq("Method 'apply_mode' has incomplete type signature: untyped parameter(s)")
+      end
+    end
   end
 
   describe "#closing_paren_index" do
-    it "accepts and returns UInt32 indices at the boundaries" do
+    it "returns the UInt32 index of the matching closing parenthesis" do
       probe = MethodTypeSignatureScannerProbe.new
-      result = probe.matching_closing_paren("()", 0_u32)
-      result.should eq(1_u32)
+      result = probe.matching_closing_paren("  (a : Array(String))", 2_u32)
+      result.should eq(20_u32)
       result.should be_a(UInt32)
+    end
 
-      probe.matching_closing_paren("  (a : Array(String))", 2_u32).should eq(20_u32)
-      probe.matching_closing_paren("(x : Int32, # see note)", 0_u32).should be_nil
-      probe.matching_closing_paren(")", 0_u32).should be_nil
-      probe.matching_closing_paren("()", 2_u32).should be_nil
+    context "at the boundary: empty parameter list at index 0" do
+      it "returns 1_u32 for adjacent parentheses" do
+        probe = MethodTypeSignatureScannerProbe.new
+        result = probe.matching_closing_paren("()", 0_u32)
+        result.should eq(1_u32)
+        result.should be_a(UInt32)
+      end
+    end
+
+    context "just past the boundary: unmatched paren, trailing comment, or index past end" do
+      it "returns nil without underflowing" do
+        probe = MethodTypeSignatureScannerProbe.new
+        probe.matching_closing_paren("(x : Int32, # see note)", 0_u32).should be_nil
+        probe.matching_closing_paren(")", 0_u32).should be_nil
+        probe.matching_closing_paren("()", 2_u32).should be_nil
+      end
     end
   end
 end
