@@ -1528,11 +1528,16 @@ RECORD
         end
       end.join(", ")
 
+      post_body = sample_json.empty? ? "{} of String => String" : "{#{sample_json}}"
+      put_body = updated_json.empty? ? "{} of String => String" : "{#{updated_json}}"
+
       update_check = if changed_field
                        "      response.json(#{class_name}ApiRecord).#{changed_field[0]}.should eq(\"Updated\")"
                      else
-                       ""
+                       "      response.json(#{class_name}ApiRecord).id.should eq(saved.id)"
                      end
+
+      sample_assignments = fields.empty? ? "" : fields.map { |field_name, field_type| "  saved.#{field_name} = #{sample_expression(field_name, field_type)}" }.join("\n") + "\n"
 
       <<-SPEC
 require "../spec_helper"
@@ -1540,8 +1545,7 @@ require "../spec_helper"
 #{api_record_source(changed_field)}
 #{parent_helpers_source}def create_sample_#{variable_name} : #{class_name}
   saved = #{class_name}.new
-#{fields.map { |field_name, field_type| "  saved.#{field_name} = #{sample_expression(field_name, field_type)}" }.join("\n")}
-  saved.save.should be_true
+#{sample_assignments}  saved.save.should be_true
   saved
 end
 
@@ -1579,9 +1583,10 @@ describe Api::#{controller_name} do
 
   describe "POST /api/#{plural_name}" do
     it "creates a new #{class_name.underscore}" do
-      response = post_json("/api/#{plural_name}", {#{sample_json}})
+      response = post_json("/api/#{plural_name}", #{post_body})
       assert_response_status(response, 201)
       assert_json_content_type(response)
+      response.json(#{class_name}ApiRecord).id.should be > 0
       #{class_name}.all.to_a.size.should eq(1)
     end
   end
@@ -1589,7 +1594,7 @@ describe Api::#{controller_name} do
   describe "PUT /api/#{plural_name}/:id" do
     it "updates the #{class_name.underscore}" do
       saved = create_sample_#{variable_name}
-      response = put_json("/api/#{plural_name}/\#{saved.id}", {#{updated_json}})
+      response = put_json("/api/#{plural_name}/\#{saved.id}", #{put_body})
       assert_response_success(response)
 #{update_check}
     end

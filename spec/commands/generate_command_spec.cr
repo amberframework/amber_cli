@@ -528,6 +528,7 @@ describe AmberCLI::Commands::GenerateCommand do
       "a required text field"  => {["adopted:bool", "name:string:required"], "  getter id : Int64\n  getter name : String\nend\n"},
       "an optional text field" => {["adopted:bool", "name:string"], "  getter id : Int64\n  getter name : String?\nend\n"},
       "no text field"          => {["adopted:bool"], "  getter id : Int64\nend\n"},
+      "no fields"              => {[] of String, "  getter id : Int64\nend\n"},
     }.each do |description, (list_of_fields, expected_getters)|
       it "holds the id and the updated field with #{description}" do
         SpecHelper.within_temp_directory do
@@ -538,6 +539,37 @@ describe AmberCLI::Commands::GenerateCommand do
           File.read("spec/controllers/api_pet_controller_spec.cr").should contain(
             "struct PetApiRecord\n  include JSON::Serializable\n\n#{expected_getters}")
         end
+      end
+    end
+
+    it "writes typed empty JSON bodies and checks the returned id for an API without fields" do
+      SpecHelper.within_temp_directory do
+        File.write(".amber.yml", "template: ecr\ndatabase: sqlite\nmodel: grant\n")
+
+        AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["api", "Ping"])
+
+        spec = File.read("spec/controllers/api_ping_controller_spec.cr")
+        spec.should contain(%(post_json("/api/pings", {} of String => String)))
+        spec.should contain(%(put_json("/api/pings/\#{saved.id}", {} of String => String)))
+        spec.should_not contain(%(post_json("/api/pings", {})))
+        spec.should_not contain(%(put_json("/api/pings/\#{saved.id}", {})))
+        spec.should contain("response.json(PingApiRecord).id.should be > 0")
+        put_block = spec[spec.index!(%(describe "PUT /api/pings/:id"))...spec.index!(%(describe "DELETE /api/pings/:id"))]
+        put_block.should contain("response.json(PingApiRecord).id.should eq(saved.id)")
+      end
+    end
+
+    it "generates valid model and scaffold files when given no fields" do
+      SpecHelper.within_temp_directory do
+        File.write(".amber.yml", "template: ecr\ndatabase: sqlite\nmodel: grant\n")
+
+        AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["model", "Stamp"])
+        AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["scaffold", "Marker"])
+
+        File.read("src/models/stamp.cr").should contain("column id : Int64, primary: true")
+        File.read(Dir.glob("db/migrations/*_create_stamps.sql").first).should contain(%(CREATE TABLE IF NOT EXISTS "stamps"))
+        scaffold_spec = File.read("spec/controllers/marker_controller_spec.cr")
+        scaffold_spec.should contain("HTTP::Params.encode({} of String => String)")
       end
     end
   end
