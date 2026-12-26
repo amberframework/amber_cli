@@ -1,6 +1,12 @@
 require "../spec_helper"
 require "../../../src/amber_lsp/rules/fsdd/method_type_signature_rule"
 
+private class MethodTypeSignatureScannerProbe < AmberLSP::Rules::FSDD::MethodTypeSignatureRule
+  def matching_closing_paren(text : String, open_index : UInt32) : UInt32?
+    closing_paren_index(text, open_index)
+  end
+end
+
 describe AmberLSP::Rules::FSDD::MethodTypeSignatureRule do
   before_each do
     AmberLSP::Rules::RuleRegistry.clear
@@ -204,6 +210,19 @@ describe AmberLSP::Rules::FSDD::MethodTypeSignatureRule do
         diagnostics.size.should eq(1)
         diagnostics[0].message.should eq("Method 'trusted_origins=' has incomplete type signature: untyped parameter(s), missing return type")
       end
+    end
+  end
+
+  describe "#closing_paren_index" do
+    it "accepts and returns UInt32 indices at the boundaries" do
+      probe = MethodTypeSignatureScannerProbe.new
+      result = probe.matching_closing_paren("()", 0_u32)
+      result.should eq(1_u32)
+      result.should be_a(UInt32)
+
+      probe.matching_closing_paren("  (a : Array(String))", 2_u32).should eq(20_u32)
+      probe.matching_closing_paren(")", 0_u32).should be_nil
+      probe.matching_closing_paren("()", 2_u32).should be_nil
     end
   end
 end

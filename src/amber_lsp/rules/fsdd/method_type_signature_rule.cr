@@ -52,12 +52,13 @@ module AmberLSP::Rules::FSDD
           paren_start = rest.index('(')
           next unless paren_start
 
-          paren_end = closing_paren_index(rest, paren_start)
+          open_index = paren_start.to_u32
+          paren_end = closing_paren_index(rest, open_index)
           # Multi-line signatures (no matching closing ) on this line) are skipped — known limitation
           next unless paren_end
 
-          params_str = rest[paren_start + 1...paren_end]
-          after_paren = rest[paren_end + 1..]
+          params_str = rest[(open_index + 1_u32)...paren_end]
+          after_paren = rest[(paren_end + 1_u32)..]
 
           has_return_type = RETURN_TYPE_PATTERN.matches?(after_paren)
           has_untyped_params = untyped_params?(params_str)
@@ -92,14 +93,15 @@ module AmberLSP::Rules::FSDD
       diagnostics
     end
 
-    private def closing_paren_index(text : String, open_index : Int32) : Int32?
+    private def closing_paren_index(text : String, open_index : UInt32) : UInt32?
       depth = 0_u32
       in_double_quote = false
       in_single_quote = false
       escaped = false
 
       text.each_char_with_index do |char, index|
-        next if index < open_index
+        char_index = index.to_u32
+        next if char_index < open_index
 
         if escaped
           escaped = false
@@ -127,8 +129,9 @@ module AmberLSP::Rules::FSDD
         when '\'' then in_single_quote = true
         when '('  then depth += 1_u32
         when ')'
+          return nil if depth == 0_u32
           depth -= 1_u32
-          return index if depth == 0_u32
+          return char_index if depth == 0_u32
         end
       end
 
