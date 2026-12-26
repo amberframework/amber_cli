@@ -28,14 +28,18 @@ esac
 
 mkdir -p "$install_root/bin"
 if [[ -n "$archive" ]]; then
-  curl --fail --silent --show-error --location --retry 3 \
-    --output "$install_root/$archive" "$minecart_release/$archive"
+  if ! curl --fail --silent --show-error --location --retry 3 --connect-timeout 30 --max-time 300 \
+    --output "$install_root/$archive" "$minecart_release/$archive"; then
+    echo "$archive could not be downloaded from $minecart_release" >&2
+    exit 1
+  fi
   if command -v sha256sum >/dev/null 2>&1; then
     actual_sha256=$(sha256sum "$install_root/$archive" | cut -d' ' -f1)
   else
     actual_sha256=$(shasum -a 256 "$install_root/$archive" | cut -d' ' -f1)
   fi
   if [[ "$actual_sha256" != "$archive_sha256" ]]; then
+    rm -f "$install_root/$archive"
     echo "$archive has sha256 $actual_sha256, expected $archive_sha256" >&2
     exit 1
   fi
@@ -49,8 +53,11 @@ else
   fi
   git -C "$install_root" fetch --depth=1 origin "$minecart_source_ref"
   git -C "$install_root" checkout -q --detach FETCH_HEAD
-  test "$(git -C "$install_root" rev-parse HEAD)" = "$minecart_commit"
-  test "$(git -C "$install_root" rev-parse 'HEAD^{tree}')" = "$minecart_tree"
+  actual_source=$(git -C "$install_root" log -1 --format='commit %H, tree %T')
+  if [[ "$actual_source" != "commit $minecart_commit, tree $minecart_tree" ]]; then
+    echo "The Minecart source is $actual_source, expected commit $minecart_commit, tree $minecart_tree" >&2
+    exit 1
+  fi
 
   # crystal-alpha is preferred; CI runners and Homebrew have stock crystal.
   if [[ -z "${CRYSTAL:-}" ]]; then
