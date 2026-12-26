@@ -39,11 +39,10 @@ trap cleanup EXIT
 test -s "$app_path/shard.lock"
 
 grep -F 'minecart install --frozen' "$app_path/README.md"
-grep -F 'crystal spec' "$app_path/README.md"
+grep -Fx 'crystal-alpha spec  # or crystal spec with Crystal 1.22.3 or later' "$app_path/README.md"
 grep -F 'sha256-v2:' "$app_path/README.md"
 ! grep -F 'crystal-alpha' "$app_path/.amber.yml"
-grep -F 'AMBER_ENV=test crystal spec' "$script_dir/../src/amber_cli/templates/app/.amber.yml.ecr"
-! grep -F 'crystal-alpha' "$script_dir/../src/amber_cli/templates/app/.amber.yml.ecr"
+grep -F 'AMBER_ENV=test crystal-alpha spec  # or crystal spec with Crystal 1.22.3 or later' "$script_dir/../src/amber_cli/templates/app/.amber.yml.ecr"
 
 grep -F "github: amberframework/amber" "$app_path/shard.yml"
 grep -F "commit: 0ebea9c8314bcfc6a166840e43715888d6c68099 # v2.0.0-beta.26" "$app_path/shard.yml"

@@ -74,7 +74,7 @@ module AmberCLI::Commands
       option_parser.separator "  amber watch"
       option_parser.separator "  amber watch --name my_app"
       option_parser.separator "  amber watch --info"
-      option_parser.separator "  amber watch --build 'crystal build src/my_app.cr' --run './my_app'"
+      option_parser.separator "  amber watch --build 'crystal-alpha build src/my_app.cr' --run './my_app'  # or crystal build with Crystal 1.22.3 or later"
     end
 
     def execute

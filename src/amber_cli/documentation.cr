@@ -1,11 +1,12 @@
 # Amber CLI Documentation
 #
 # This module contains comprehensive documentation for the Amber CLI tool.
-# It is designed to be processed by Crystal's `crystal docs` command to generate
-# HTML documentation that can be hosted on GitHub Pages.
+# It is designed to be processed by the `crystal-alpha docs` command, or by
+# `crystal docs` with Crystal 1.22.3 or later, to generate HTML documentation
+# that can be hosted on GitHub Pages.
 #
 # Usage:
-#   crystal docs
+#   crystal-alpha docs  # or crystal docs with Crystal 1.22.3 or later
 #   # Documentation will be generated in the ./docs directory
 #
 # For more information about Crystal documentation formatting, see:
@@ -24,7 +25,7 @@ module AmberCLI::Documentation
   # ```bash
   # amber new my_app
   # cd my_app
-  # crystal spec
+  # crystal-alpha spec  # or crystal spec with Crystal 1.22.3 or later
   # amber watch
   # ```
   #
@@ -477,7 +478,7 @@ module AmberCLI::Documentation
   #   run:
   #     build_commands:
   #       - "mkdir -p bin"
-  #       - "crystal build ./src/app.cr -o bin/app"
+  #       - "crystal-alpha build ./src/app.cr -o bin/app"  # or crystal build with Crystal 1.22.3 or later
   #     run_commands:
   #       - "bin/app"
   #     include:

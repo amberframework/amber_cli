@@ -1166,6 +1166,7 @@ CONTROLLER
     # An update must show on the next read of a page that was already stored.
     private def cached_page_update_spec(changed_field : Tuple(String, String)?, updated_hash : String) : String
       return "" unless changed_field
+      updated_value = updated_text_value(changed_field[1])
 
       <<-SPEC
 
@@ -1175,21 +1176,26 @@ CONTROLLER
       get("/#{plural_name}/\#{saved.id}")
       headers = csrf_headers("/#{plural_name}/\#{saved.id}/edit")
       put("/#{plural_name}/\#{saved.id}", body: HTTP::Params.encode(#{updated_hash}), headers: headers)
-      get("/#{plural_name}/\#{saved.id}").body.should contain("Updated")
+      get("/#{plural_name}/\#{saved.id}").body.should contain(#{updated_value.inspect})
     end
 SPEC
     end
 
     private def scaffold_spec_template
       changed_field = fields.find { |_, type| %w[string text email].includes?(type) }
+      updated_value = changed_field ? updated_text_value(changed_field[1]) : nil
       sample_hash = form_hash_literal
-      updated_hash = changed_field ? form_hash_literal(changed_field[0], "Updated") : sample_hash
+      updated_hash = if changed_field && updated_value
+                       form_hash_literal(changed_field[0], updated_value)
+                     else
+                       sample_hash
+                     end
 
-      update_check = if changed_field
+      update_check = if changed_field && updated_value
                        <<-CHECK
 
       if reloaded = #{class_name}.find(saved.id)
-        reloaded.#{changed_field[0]}.should eq("Updated")
+        reloaded.#{changed_field[0]}.should eq(#{updated_value.inspect})
       else
         fail "#{class_name} disappeared after the update"
       end
@@ -1517,7 +1523,7 @@ struct #{class_name}ApiRecord
 RECORD
     end
 
-    # Returns the updated value for a text-like field in generated API specs.
+    # Returns the updated value for a text-like field in generated specs.
     private def updated_text_value(field_type : String) : String
       field_type == "email" ? "updated@example.com" : "Updated"
     end

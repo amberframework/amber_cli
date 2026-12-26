@@ -627,7 +627,7 @@ with Grant `#{GrantRelease::VERSION}`.
 minecart install --frozen
 amber assets build
 amber assets check
-crystal spec
+crystal-alpha spec  # or crystal spec with Crystal 1.22.3 or later
 amber generate scaffold Pet name:string:required species:string:required adopted:bool
 amber database migrate
 amber watch

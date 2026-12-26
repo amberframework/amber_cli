@@ -298,6 +298,14 @@ describe AmberCLI::Commands::GenerateCommand do
         index_view.should_not contain("Aies")
       end
     end
+
+    it "names Bies in the scaffold view heading for by" do
+      SpecHelper.within_temp_directory do
+        File.write(".amber.yml", "template: ecr\ndatabase: sqlite\nmodel: grant\n")
+        AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["scaffold", "by", "first_name:string"])
+        File.read("src/views/by/index.ecr").should contain("<h1>Bies</h1>")
+      end
+    end
   end
 
   describe "#validate_arguments" do
@@ -646,6 +654,27 @@ describe AmberCLI::Commands::GenerateCommand do
       helpers = File.read("spec/support/csrf_helpers.cr")
       helpers.should contain("X-CSRF-TOKEN")
       helpers.should contain(%(name="_csrf"))
+    end
+  end
+
+  it "updates a scaffold email field to updated@example.com while keeping Updated for string and text" do
+    {
+      {"email", "updated@example.com"},
+      {"string", "Updated"},
+      {"text", "Updated"},
+    }.each do |field_type, expected_value|
+      SpecHelper.within_temp_directory do
+        File.write(".amber.yml", "template: ecr\ndatabase: sqlite\nmodel: grant\n")
+
+        AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["scaffold", "Contact", "email:#{field_type}"])
+
+        spec = File.read("spec/controllers/contact_controller_spec.cr")
+        expected_form = %({"email" => #{expected_value.inspect}} of String => String)
+        spec.should contain(%(put("/contacts/\#{saved.id}", body: HTTP::Params.encode(#{expected_form}), headers: headers)))
+        spec.should contain(%(reloaded.email.should eq(#{expected_value.inspect})))
+        spec.should contain(%(get("/contacts/\#{saved.id}").body.should contain(#{expected_value.inspect})))
+        spec.should_not contain(%("Updated")) if field_type == "email"
+      end
     end
   end
 
