@@ -36,18 +36,29 @@ if $PROGRAM_NAME == __FILE__
     abort "cannot read release compiler pins"
   end
   abort "unsupported archive version: #{args.last}" unless args.last == "1.22.3-incremental-12"
+  %w[RUNNER_TEMP GITHUB_PATH GITHUB_ENV].each do |field|
+    abort "missing #{field}" if ENV.fetch(field, "").empty?
+  end
   if CiCompiler.needs_llvm_config?(ENV["GITHUB_JOB"])
     install = <<~'SH'
       set -euo pipefail
+      # Publish the single verified llvm-config path. Keep Homebrew's own
+      # shell environment and search paths in this subprocess.
+      docs_env="$GITHUB_ENV"
+      unset GITHUB_PATH GITHUB_ENV
       source scripts/homebrew_pinned.sh
+      # Keep errexit active inside both sourced functions.
+      trap 'echo "Homebrew setup failed" >&2; exit 1' EXIT
       homebrew_setup "$1" "$2"
+      trap 'echo "Homebrew llvm@21 install failed" >&2; exit 1' EXIT
       homebrew_install_pinned llvm@21
+      trap - EXIT
       config="$HOMEBREW_PINNED_PREFIX/opt/llvm@21/bin/llvm-config"
       if [[ ! -x "$config" ]] || ! version=$("$config" --version) || [[ "$version" != 21.1.8 ]]; then
         echo "expected llvm-config 21.1.8" >&2
         exit 1
       fi
-      echo "LLVM_CONFIG=$config" >> "$GITHUB_ENV"
+      echo "LLVM_CONFIG=$config" >> "$docs_env"
     SH
     exit($?&.exitstatus || 1) unless system("bash", "-c", install, "install-docs-llvm", args[0], args[1])
   end

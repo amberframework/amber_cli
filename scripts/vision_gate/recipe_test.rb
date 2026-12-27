@@ -104,6 +104,8 @@ class VisionRecipeTest < Minitest::Test
     assert_equal ["bash scripts/build_release_binaries.sh ."], commands.compact.grep(/build_release_binaries/)
     workflow = YAML.load_file("#{ROOT}/.github/workflows/vision-gate.yml")
     steps = workflow.fetch("jobs").fetch("gate").fetch("steps")
+    events = workflow["on"] || workflow.fetch(true)
+    assert_includes events.fetch("pull_request").fetch("paths"), "scripts/install_ci_compiler.rb"
     selector = steps.fetch(steps.index { |s| s["id"] == "recipe" })
     refute selector.key?("if")
     assert_includes selector.fetch("run"), 'ruby scripts/vision_gate/recipe.rb "$BASE_SHA"'
@@ -134,10 +136,10 @@ class VisionRecipeTest < Minitest::Test
     expected_inputs = %w[
       shard.yml shard.lock scripts/build_release_binaries.sh scripts/build_release.sh
       scripts/install_released_crystal_alpha.sh scripts/install_pinned_minecart.sh
-      scripts/install_archives.sh scripts/homebrew_pinned.sh scripts/vision_gate/install_homebrew_amber_cli.sh
+      scripts/install_ci_compiler.rb scripts/install_archives.sh scripts/homebrew_pinned.sh scripts/vision_gate/install_homebrew_amber_cli.sh
       scripts/vision_gate/recipe.rb .github/workflows/release.yml .github/workflows/vision-gate.yml
     ]
-    assert_equal expected_inputs.sort, groups.sort, "all twelve recipe inputs participate"
+    assert_equal expected_inputs.sort, groups.sort, "all thirteen recipe inputs participate"
     [PR, "pull_request_target", "release", "workflow_dispatch", "push", "", nil].each do |event|
       [nil, [], [""], ["src/a.cr", ""]].each do |paths|
         assert_equal "release", VisionRecipe.mode(event, paths), "unknown diff keeps optimization"

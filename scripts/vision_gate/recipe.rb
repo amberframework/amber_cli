@@ -7,7 +7,7 @@ module VisionRecipe
   INPUTS = %w[
     shard.yml shard.lock scripts/build_release_binaries.sh scripts/build_release.sh
     scripts/install_released_crystal_alpha.sh scripts/install_pinned_minecart.sh
-    scripts/install_archives.sh scripts/homebrew_pinned.sh scripts/vision_gate/install_homebrew_amber_cli.sh
+    scripts/install_ci_compiler.rb scripts/install_archives.sh scripts/homebrew_pinned.sh scripts/vision_gate/install_homebrew_amber_cli.sh
     scripts/vision_gate/recipe.rb .github/workflows/release.yml .github/workflows/vision-gate.yml
   ].freeze
 

@@ -56,6 +56,7 @@ on:
       - 'scripts/build_release_binaries.sh'
       - 'scripts/install_released_crystal_alpha.sh'
       - 'scripts/homebrew_pinned.sh'
+      - 'scripts/install_ci_compiler.rb'
       - 'scripts/install_archives.sh'
       - 'scripts/install_archives_test.sh'
       - 'scripts/install_pinned_minecart.sh'
