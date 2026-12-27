@@ -51,6 +51,34 @@ class VisionInstallTest < Minitest::Test
                     "bash", SCRIPT, "brew", "core", "compiler", "1.22.3", "compiler.txt", *extra, chdir: @root)
   end
 
+  def test_short_installer
+    5.times do |count|
+      out, err, status = Open3.capture3("bash", SCRIPT, *Array.new(count, "arg"), chdir: @root)
+      assert_equal 2, status.exitstatus
+      assert_empty out
+      assert_equal "usage: #{SCRIPT} BREW_COMMIT CORE_COMMIT TAP_COMMIT COMPILER_VERSION EVIDENCE_FILE [CLI_TAP CLI_REPORT]\n", err
+      refute File.exist?("#{@root}/trace")
+    end
+  end
+
+  def test_standalone_bottles
+    File.write("#{@root}/bin/brew", "#!/bin/sh\ntest \"$1\" = shellenv\n")
+    File.chmod(0755, "#{@root}/bin/brew")
+    [42, 0].each do |code|
+      output, status = Open3.capture2e({"RESULT" => code.to_s, "HOMEBREW_PINNED_PREFIX" => @root},
+                                      "bash", "vision_gate/install_homebrew_amber_cli.sh", "cli", "cli.txt", chdir: @root)
+      assert_equal code, status.exitstatus, output
+      assert_equal ["pin #{CLI} https://github.com/amberframework/homebrew-amber_cli cli",
+                    "install #{CLI}/amber_cli #{CLI}/minecart"], File.readlines("#{@root}/trace").map(&:chomp)
+      File.delete("#{@root}/trace")
+      if code.zero?
+        assert_includes File.read("#{@root}/cli.txt"), "verified"
+      else
+        refute File.exist?("#{@root}/cli.txt")
+      end
+    end
+  end
+
   def test_vision
     output, status = install(%w[cli cli.txt])
     assert status.success?, output

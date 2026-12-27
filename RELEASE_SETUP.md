@@ -196,7 +196,9 @@ bottles at a pinned `amberframework/homebrew-amber_cli` commit and checks those
 binaries, and checks amber and amber-lsp from the release archive (verified by
 sha256), or on a pull request, built from the pull request's source with the
 release recipe (`scripts/build_release_binaries.sh`, the script `release.yml`
-runs). It then runs every generated-app cell (sqlite, pg, mysql, each with and
+runs). The six generated apps and the PCRE2 control use `--no-debug` on
+pull requests and `--release --no-debug` for release and manual runs. The
+control also sets `-Duse_pcre2`. The gate runs every generated-app cell (sqlite, pg, mysql, each with and
 without `--tls`) against TLS 1.3-only PostgreSQL 17 and MySQL 8.4 servers; each
 `--tls` app must complete a TLS 1.3 handshake with the chain verified and refuse
 TLS 1.2. Each platform uploads its evidence as `vision-gate-<target>`, with
