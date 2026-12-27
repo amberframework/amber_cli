@@ -14,14 +14,19 @@ minecart_repository="${MINECART_SOURCE_REPOSITORY:-https://github.com/crimson-kn
 minecart_source_ref="${MINECART_SOURCE_REF:-refs/tags/v$minecart_version}"
 install_root="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/amber-pinned-minecart"
 
-case "${MINECART_PLATFORM:-$(uname -s)-$(uname -m)}" in
-  Linux-x86_64)
+# Reuse the platform and runtime rules while preserving source-only hosts.
+source "$(dirname "$0")/install_archives.sh"
+platform="${MINECART_PLATFORM:-$(uname -s)-$(uname -m)}"
+target=$(archive_platform "${platform%%-*}" "${platform#*-}" 2>/dev/null) || target=source
+case "$target" in
+  linux-x86_64)
     archive=minecart-linux-x86_64.tar.gz
     archive_sha256=6e588ab8a1e0a1c2981f4108f73e6ce6f7daee7ddfe4182d73836bae12d234f4 ;;
-  Linux-arm64|Linux-aarch64)
+  linux-arm64)
+    check_runtime "$(getconf GNU_LIBC_VERSION || :)"
     archive=minecart-linux-arm64.tar.gz
     archive_sha256=a6c9419fc74f415e8fc9de575e90769cbce8ea0aea57e8b30ef8c239e2b73afa ;;
-  Darwin-arm64)
+  darwin-arm64)
     archive=minecart-darwin-arm64.tar.gz
     archive_sha256=ceeabb2dfafaaea68f29efb73379c9ac827ef26b33e3421a7cafd8e9f0480d8b ;;
   *)

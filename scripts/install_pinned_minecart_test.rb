@@ -24,8 +24,11 @@ class InstallPinnedMinecartTest < Minitest::Test
     FileUtils.remove_entry(@root)
   end
 
-  def install(platform)
+  def install(platform, runtime = 'glibc 2.38')
+    File.write("#{@root}/getconf", "#!/bin/sh\necho '#{runtime}'\n")
+    File.chmod(0755, "#{@root}/getconf")
     Open3.capture2e({
+      'PATH' => "#{@root}:#{ENV.fetch('PATH')}",
       'RUNNER_TEMP' => @root, 'GITHUB_PATH' => @github_path, 'MINECART_PLATFORM' => platform,
       'MINECART_RELEASE_URL' => "file://#{@root}/release",
       'MINECART_SOURCE_REPOSITORY' => File.join(@root, 'source')
@@ -60,6 +63,17 @@ class InstallPinnedMinecartTest < Minitest::Test
       refute status.success?
       assert_equal "#{archive} could not be downloaded from file://#{@root}/release", output.lines.last.chomp
       assert_nothing_installed
+    end
+  end
+
+  def test_arm64_refuses_an_old_or_missing_runtime_before_fetch
+    %w[Linux-aarch64 Linux-arm64].each do |platform|
+      ['glibc 2.37', ''].each do |runtime|
+        output, status = install(platform, runtime)
+        assert_equal 1, status.exitstatus
+        assert_equal "release archives require glibc 2.38 or newer\n", output
+        assert_nothing_installed
+      end
     end
   end
 
