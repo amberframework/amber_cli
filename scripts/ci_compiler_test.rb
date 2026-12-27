@@ -50,10 +50,35 @@ class CiCompilerTest < Minitest::Test
     assert_includes steps("ci", "test").map { |s| s["run"] }.join("\n"),
                     "crystal-alpha build src/amber_lsp.cr --release --no-debug -o amber_lsp"
     assert_includes steps("ci", "integration").last.fetch("run"), "crystal-alpha spec spec/integration/"
-    assert_equal "scripts/coverage_test.sh", steps("coverage", "coverage")[-2].fetch("run")
-    assert_equal "scripts/coverage.sh", steps("coverage", "coverage").last.fetch("run")
-    assert_equal "src/amber_lsp/ .coverage-floor-amber-lsp",
-                 steps("coverage", "coverage").last.fetch("env").fetch("COVERAGE_PART")
+  end
+
+  def test_coverage_jobs
+    path = File.expand_path("../.github/workflows/coverage.yml", __dir__)
+    jobs = YAML.safe_load(File.read(path), aliases: true).fetch("jobs")
+    assert_equal %w[cli lsp], jobs.dig("coverage", "strategy", "matrix", "part")
+    actions = steps("coverage", "coverage")
+    guards = actions.find { |s| s["run"] == "scripts/coverage_test.sh" }
+    assert_equal "matrix.part == 'lsp'", guards.fetch("if")
+    share = actions.find { |s| s["run"] == 'scripts/coverage.sh --share ${{ matrix.part }}' }
+    assert_equal "src/amber_lsp/ .coverage-floor-amber-lsp", share.fetch("env").fetch("COVERAGE_PART")
+    assert_equal 'coverage-${{ github.run_attempt }}-${{ matrix.part }}', actions.last.dig("with", "name")
+    assert_equal "coverage", jobs.dig("floors", "needs")
+    assert_equal '${{ !cancelled() }}', jobs.dig("floors", "if")
+    assert actions.any? { |s| s["run"] == "python3 scripts/compare_coverage_test.py" && !s.key?("if") }
+    assert actions.any? { |s| s["run"].to_s.include?("ruby scripts/ci_compiler_test.rb") &&
+      s["run"].include?("ruby scripts/ci_concurrency_test.rb") && s["if"] == "matrix.part == 'lsp'" }
+    merge = steps("coverage", "floors")
+    assert_equal "needs.coverage.result != 'success'", merge.first["if"]
+    assert_equal "exit 1", merge.first["run"]
+    %w[cli lsp].each do |part|
+      assert merge.any? { |step| step.dig("with", "name") == 'coverage-${{ github.run_attempt }}-' + part &&
+        step.dig("with", "path") == "reports/#{part}" }
+    end
+    assert_equal "python3 scripts/compare_coverage.py merge > merged.json", merge[-3]["run"]
+    assert_equal "ruby scripts/install_ci_compiler.rb", merge[-2]["run"]
+    assert_includes merge.last["run"], "merged.json .coverage-floor --outside src/amber_lsp/ || cli=$?"
+    assert_includes merge.last["run"], "merged.json .coverage-floor-amber-lsp --within src/amber_lsp/ || lsp=$?"
+    assert_includes merge.last["run"], 'exit "$((cli > lsp ? cli : lsp))"'
   end
 
   def test_compatibility_jobs
