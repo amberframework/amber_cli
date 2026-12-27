@@ -114,7 +114,7 @@ class CiCompilerTest
       FileUtils.mkdir_p("#{root}/.github/workflows")
       FileUtils.mkdir_p("#{root}/scripts")
       File.write("#{root}/scripts/install_archives.sh", "touch trace")
-      env = {"RUNNER_TEMP" => root, "GITHUB_ENV" => "#{root}/env"}
+      env = {"GITHUB_JOB" => nil, "RUNNER_TEMP" => root, "GITHUB_ENV" => "#{root}/env"}
       release = YAML.safe_load(File.read(RELEASE))
       inputs = ["", "env:", "env: []", "[]", "env: {}", "env: false"].map { |text| [text, "BREW_COMMIT"] }
       CiCompiler::PINS.each_key do |key|
@@ -151,6 +151,51 @@ class CiCompilerTest
     end
   end
 
+  def test_only_full_mac_suites_need_the_documentation_tool
+    (JOBS.values.flatten + ["floors", "generate-docs", nil, "", "test-macos-extra"]).each do |job|
+      assert_equal %w[test-macos build-macos].include?(job), CiCompiler.needs_llvm_config?(job), job.inspect
+    end
+    Dir.mktmpdir do |root|
+      FileUtils.mkdir_p("#{root}/.github/workflows")
+      FileUtils.mkdir_p("#{root}/scripts")
+      FileUtils.cp(RELEASE, "#{root}/.github/workflows/")
+      File.write("#{root}/scripts/install_archives.sh", 'echo archives >> trace')
+      File.write("#{root}/scripts/homebrew_pinned.sh", <<~'SH')
+        HOMEBREW_PINNED_PREFIX="$PWD"
+        homebrew_setup() { echo "$1 $2" >> trace; }
+        homebrew_install_pinned() { echo "$1" >> trace; }
+      SH
+      pins = YAML.safe_load(File.read(RELEASE)).fetch("env")
+      config = "#{root}/opt/llvm@21/bin/llvm-config"
+      FileUtils.mkdir_p(File.dirname(config))
+      ["test-macos", "build-macos"].each do |job|
+        [nil, "21.1.7", "21.1.9", "21.1.80", "exit", "21.1.8"].each do |version|
+          FileUtils.rm_f(config)
+          if version
+            body = version == "exit" ? "exit 42" : "echo #{version}"
+            File.write(config, "#!/bin/sh\n#{body}\n")
+            File.chmod(0755, config)
+          end
+          env = {"GITHUB_JOB" => job, "GITHUB_ENV" => "#{root}/env"}
+          _, err, status = Open3.capture3(env, "ruby", "#{__dir__}/install_ci_compiler.rb", chdir: root)
+          trace = ["#{pins['BREW_COMMIT']} #{pins['CORE_COMMIT']}", "llvm@21"]
+          if version == "21.1.8"
+            assert_equal 0, status.exitstatus, err
+            assert_equal "LLVM_CONFIG=#{config}\n", File.read("#{root}/env")
+            File.delete("#{root}/env")
+            trace << "archives"
+          else
+            assert_equal 1, status.exitstatus
+            assert_equal "expected llvm-config 21.1.8\n", err
+            refute File.exist?("#{root}/env")
+          end
+          assert_equal trace, File.readlines("#{root}/trace").map(&:chomp)
+          File.delete("#{root}/trace")
+        end
+      end
+    end
+  end
+
   def test_installer_status
     Dir.mktmpdir do |root|
       FileUtils.mkdir_p("#{root}/.github/workflows")
@@ -168,7 +213,7 @@ class CiCompilerTest
       refute File.exist?("#{root}/trace")
       FileUtils.cp(RELEASE, "#{root}/.github/workflows/")
       [42, 0].each do |code|
-        env = {"RUNNER_TEMP" => root, "GITHUB_ENV" => "#{root}/env", "RESULT" => code.to_s}
+        env = {"GITHUB_JOB" => nil, "RUNNER_TEMP" => root, "GITHUB_ENV" => "#{root}/env", "RESULT" => code.to_s}
         _, status = Open3.capture2e(env, "ruby", "#{__dir__}/install_ci_compiler.rb", chdir: root)
         assert_equal code, status.exitstatus
         assert_equal "run", File.read("#{root}/trace").strip

@@ -10,6 +10,12 @@ module CiCompiler
     "COMPILER_VERSION" => /\A\d+\.\d+\.\d+-incremental-\d+(?:_[1-9]\d*)?\z/,
   }.freeze
 
+  # Only full Mac suites build the standard library API index. The release
+  # archive bundles LLVM's runtime, while src/docs_main.cr needs llvm-config.
+  def self.needs_llvm_config?(job)
+    %w[test-macos build-macos].include?(job)
+  end
+
   def self.arguments(env)
     PINS.map do |key, pattern|
       value = env.is_a?(Hash) ? env[key] : nil
@@ -30,5 +36,20 @@ if $PROGRAM_NAME == __FILE__
     abort "cannot read release compiler pins"
   end
   abort "unsupported archive version: #{args.last}" unless args.last == "1.22.3-incremental-12"
+  if CiCompiler.needs_llvm_config?(ENV["GITHUB_JOB"])
+    install = <<~'SH'
+      set -euo pipefail
+      source scripts/homebrew_pinned.sh
+      homebrew_setup "$1" "$2"
+      homebrew_install_pinned llvm@21
+      config="$HOMEBREW_PINNED_PREFIX/opt/llvm@21/bin/llvm-config"
+      if [[ ! -x "$config" ]] || ! version=$("$config" --version) || [[ "$version" != 21.1.8 ]]; then
+        echo "expected llvm-config 21.1.8" >&2
+        exit 1
+      fi
+      echo "LLVM_CONFIG=$config" >> "$GITHUB_ENV"
+    SH
+    exit($?&.exitstatus || 1) unless system("bash", "-c", install, "install-docs-llvm", args[0], args[1])
+  end
   exec "bash", "scripts/install_archives.sh"
 end
