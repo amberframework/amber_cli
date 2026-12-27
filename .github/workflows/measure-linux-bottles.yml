@@ -1,0 +1,20 @@
+name: Measure Linux compiler bottle extraction
+on:
+  push:
+    branches: [measure/vision-linux-bottles]
+permissions:
+  contents: read
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check and unpack all ten bottles, then check the compiler
+        run: /usr/bin/time -v bash scripts/measure_linux_bottles.sh
