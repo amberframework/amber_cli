@@ -21,6 +21,11 @@
 # usage: install_released_crystal_alpha.sh BREW_COMMIT CORE_COMMIT TAP_COMMIT COMPILER_VERSION EVIDENCE_FILE [CLI_TAP CLI_REPORT]
 set -euo pipefail
 
+if (( $# < 5 )); then
+  echo "usage: install_released_crystal_alpha.sh BREW_COMMIT CORE_COMMIT TAP_COMMIT COMPILER_VERSION EVIDENCE_FILE [CLI_TAP CLI_REPORT]" >&2
+  exit 2
+fi
+
 if [[ $# != 5 && ( $# != 7 || -z "${6:-}" || -z "${7:-}" ) ]]; then
   echo "Vision requires the CLI tap and report" >&2
   exit 2
