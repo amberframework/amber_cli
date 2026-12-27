@@ -47,6 +47,8 @@ class CiCompilerTest < Minitest::Test
     end
     assert_includes steps("ci", "test").map { |s| s["run"] }.join("\n"),
                     "crystal-alpha build src/amber_cli.cr -Dwithout_openssl --release --no-debug -o amber_cli"
+    assert_includes steps("ci", "test").map { |s| s["run"] }.join("\n"),
+                    "crystal-alpha build src/amber_lsp.cr --release --no-debug -o amber_lsp"
     assert_includes steps("ci", "integration").last.fetch("run"), "crystal-alpha spec spec/integration/"
     assert_equal "scripts/coverage_test.sh", steps("coverage", "coverage")[-2].fetch("run")
     assert_equal "scripts/coverage.sh", steps("coverage", "coverage").last.fetch("run")
