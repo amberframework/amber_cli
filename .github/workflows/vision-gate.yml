@@ -161,7 +161,7 @@ jobs:
           ruby scripts/vision_gate/build_test.rb
 
       - name: Install the compiler and CLI from pinned bottles together
-        run: INSTALL_PCRE2_CONTROL=1 bash scripts/install_released_crystal_alpha.sh "$BREW_COMMIT" "$CORE_COMMIT" "$TAP_COMMIT" "$COMPILER_VERSION" "$OUT/compiler-install.txt" "$AMBER_CLI_TAP_COMMIT" "$OUT/homebrew-amber-cli.txt"
+        run: INSTALL_PCRE2_CONTROL=${{ github.event_name == 'pull_request' && '0' || '1' }} bash scripts/install_released_crystal_alpha.sh "$BREW_COMMIT" "$CORE_COMMIT" "$TAP_COMMIT" "$COMPILER_VERSION" "$OUT/compiler-install.txt" "$AMBER_CLI_TAP_COMMIT" "$OUT/homebrew-amber-cli.txt"
 
       # A pull request proves the release recipe: amber and amber-lsp built from
       # its own source exactly as release.yml builds them.

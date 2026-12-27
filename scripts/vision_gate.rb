@@ -21,7 +21,7 @@
 #      server side); sqlite files pass PRAGMA integrity_check.
 # It also checks the tool binaries given with --tool (the amber release binaries,
 # and amber and minecart as Homebrew bottles install them) and crystal-alpha
-# itself, and builds a positive control (-Duse_pcre2) that the checker must
+# itself, and builds a positive control (a PR fixture or -Duse_pcre2) that the checker must
 # report as FAIL.
 #
 # Standard library only; Ruby 2.6 compatible (macOS runners use system Ruby).
@@ -32,6 +32,7 @@
 # Run with --help for every option. Exit status 0 only when every cell and every
 # tool binary passes and every positive control fails as expected.
 require "optparse"
+require "shellwords"
 require "open3"
 require "fileutils"
 require "digest"
@@ -101,6 +102,19 @@ module VisionGate
 
   def self.build_flags(event)
     APP_FLAGS.fetch(event, RELEASE_FLAGS)
+  end
+
+  # A failed process or stripped binary alone cannot prove either check.
+  def self.fixture_rejected?(result)
+    return false unless result && result[:pass] == false && result.dig(:counts, "pcre2") == 1
+
+    Array(result[:libraries]).any? { |library| File.basename(library) == "libvision.so" } &&
+      Array(result[:problems]).include?("1 pcre2 imports") &&
+      Array(result[:problems]).any? do |problem|
+        prefix = "links disallowed libraries: "
+        problem.start_with?(prefix) &&
+          problem.delete_prefix(prefix).split(", ").any? { |entry| File.basename(entry) == "libvision.so" }
+      end
   end
 
   class Gate
@@ -390,9 +404,10 @@ module VisionGate
       cell.problem("build failed") unless ok && File.exist?(cell.binary)
     end
 
-    # The checker has to be able to fail: a program built with -Duse_pcre2 links
-    # PCRE2, and the checker must call it FAIL.
+    # PRs check a controlled import. Release and manual runs exercise real PCRE2.
     def build_controls
+      return build_fixture if VisionGate::APP_FLAGS.key?(@options[:event])
+
       dir = File.join(@out, "controls")
       FileUtils.mkdir_p(dir)
       source = File.expand_path(File.join(__dir__, "linkage", "regex_control.cr"))
@@ -407,6 +422,28 @@ module VisionGate
         as_expected: expected,
       }
       log "control pcre2_control: #{ok ? (result[:pass] ? "checker said PASS (bad)" : "checker said FAIL (expected)") : "did not build"}"
+    end
+
+    # The fixture exports a single symbol. The ordinary Crystal consumer has
+    # a full symbol table so the stripped-binary check remains independent.
+    def build_fixture
+      dir = File.join(@out, "controls")
+      work = File.join(@work, "controls")
+      FileUtils.mkdir_p([dir, work])
+      library = File.join(work, "libvision.so")
+      binary = File.join(work, "fixture")
+      source = File.expand_path("vision_gate/forbidden", __dir__)
+      args = ["cc", @macos ? "-dynamiclib" : "-shared", "-fPIC", "#{source}.c", "-o", library]
+      ok, = step(dir, "fixture-library", args, chdir: work, env: {})
+      if ok
+        command = [@crystal, "build", *@flags, "--link-flags", Shellwords.escape(library), "#{source}.cr", "-o", binary]
+        env = { "CRYSTAL_CACHE_DIR" => File.join(@work, "cache", "controls") }
+        ok, = step(dir, "fixture-build", command, chdir: work, env: env)
+      end
+      result = ok && File.file?(binary) ? Linkage.check(binary, :app, dir) : nil
+      expected = VisionGate.fixture_rejected?(result)
+      @control_results << {name: "libvision.so", built: ok, result: result, as_expected: expected}
+      log "control libvision.so: #{expected ? "checker rejected library and import" : "FAILED"}"
     end
 
     # ---- run -----------------------------------------------------------------

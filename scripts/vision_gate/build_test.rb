@@ -6,6 +6,7 @@ require_relative "../vision_gate"
 class VisionBuildTest < Minitest::Test
   # Capture the production build invocations at the process boundary.
   class Recorder < VisionGate::Gate
+    attr_accessor :library_failure
     attr_reader :commands, :cache_dirs
 
     def initialize(root, event)
@@ -34,7 +35,7 @@ class VisionBuildTest < Minitest::Test
       @cache_dirs << env["CRYSTAL_CACHE_DIR"] if command.first == @crystal
       File.write(File.join(dir, "#{label}.log"), "")
       File.write(command.last, "") if label == "06-build"
-      [label == "06-build", 1]
+      [label == "06-build" || (label == "fixture-library" && !library_failure), 1]
     end
   end
 
@@ -68,25 +69,109 @@ class VisionBuildTest < Minitest::Test
         assert_equal ["- Build: `crystal-alpha build #{flags.join(" ")}` and no other flag, with #{VisionGate::Gate::SCRUBBED_ENV.join(", ")} unset\n"],
                      gate.record_summary, "summary records the selected command"
         gate.build_controls
+        if event == "pull_request"
+          assert_equal "cc", gate.commands[-2].first, "PR builds a tiny library"
+          assert_equal ["build", *flags, "--link-flags"], gate.commands.last[1..3]
+        else
+          assert_equal ["build", *flags, "-Duse_pcre2"], gate.commands.last[1..-4], "control follows app mode"
+        end
         expected_dirs = VisionGate::ALL_CELLS.map(&:first) + ["controls"]
         assert_equal expected_dirs.map { |name| File.join(root, "cache", name) }, gate.cache_dirs,
                      "each app and the control have an independent cache"
-        assert_equal ["build", *flags, "-Duse_pcre2"], gate.commands.last[1..-4], "control follows app mode"
         refute gate.gate_passed?, "a failed control build must fail the gate"
       end
     end
   end
 
+  def test_failed_fixture_library
+    Dir.mktmpdir do |root|
+      gate = Recorder.new(root, "pull_request")
+      gate.library_failure = true
+      gate.build_controls
+      assert_equal ["cc"], gate.commands.map(&:first)
+      refute gate.gate_passed?
+    end
+  end
+
+  def test_failed_or_missing_fixture_cannot_be_inspected
+    [false, true].repeated_permutation(3) do |cc, crystal, present|
+      next if cc && crystal && present
+
+      Dir.mktmpdir do |root|
+        gate = Recorder.new(root, "pull_request")
+        FileUtils.mkdir_p(File.join(root, "controls"))
+        File.write(File.join(root, "controls", "fixture"), "old") if present
+        calls = []
+        record = lambda do |_, label, *|
+          calls << label
+          [label == "fixture-library" ? cc : crystal, 1]
+        end
+        gate.stub(:step, record) do
+          VisionGate::Linkage.stub(:check, ->(*) { flunk "inspect only a successful build with a binary" }) do
+            gate.build_controls
+          end
+        end
+        assert_equal (cc ? %w[fixture-library fixture-build] : %w[fixture-library]), calls
+        refute gate.gate_passed?
+        gate.record_summary
+        assert_includes File.read(File.join(root, "summary.md")), "did not build or strip (see controls/) -> NOT AS EXPECTED"
+      end
+    end
+  end
+
+  def test_exact_library_diagnostic
+    ["not_libvision.so", "/tmp/libvision.so.1", "libvision.so.bak", ""].each do |name|
+      result = {pass: false, counts: {"pcre2" => 1}, libraries: ["libvision.so"],
+                problems: ["links disallowed libraries: #{name}", "1 pcre2 imports"]}
+      refute VisionGate.fixture_rejected?(result), "require the exact library basename"
+      result[:problems][0] = "links disallowed libraries: other.so, /tmp/libvision.so"
+      assert VisionGate.fixture_rejected?(result)
+    end
+  end
+
+  def test_fixture_verdict
+    refute VisionGate.fixture_rejected?(nil)
+    refute VisionGate.fixture_rejected?({pass: false})
+    [true, false].repeated_permutation(5) do |pass, imported, linked, library_error, symbol_error|
+      problems = []
+      problems << "links disallowed libraries: libvision.so" if library_error
+      problems << "1 pcre2 imports" if symbol_error
+      result = {pass: pass, counts: {"pcre2" => imported ? 1 : 0},
+                libraries: linked ? ["/tmp/libvision.so"] : [],
+                problems: problems}
+      assert_equal (!pass && imported && linked && library_error && symbol_error), VisionGate.fixture_rejected?(result),
+                   "the checker reports both the library and its import"
+    end
+  end
+
+  def test_count_and_diagnostic_are_independent
+    values = [nil, 0, 1, 2, 11]
+    values.product(values).each do |count, reported|
+      problems = ["links disallowed libraries: libvision.so"]
+      problems << "#{reported} pcre2 imports" unless reported.nil?
+      result = {pass: false, counts: {"pcre2" => count}, libraries: ["libvision.so"], problems: problems}
+      assert_equal (count == 1 && reported == 1), VisionGate.fixture_rejected?(result),
+                   "count and diagnostic must each equal one: #{count.inspect}, #{reported.inspect}"
+    end
+  end
+
   def test_control_needs_rejection_and_a_positive_import_count
     ["release", "pull_request"].each do |event|
-      [false, true].product([0, 1, 11]).each do |pass, count|
+      [false, true].product([0, 1, 2, 11]).each do |pass, count|
         Dir.mktmpdir do |root|
           gate = Recorder.new(root, event)
           result = {pass: pass, counts: {"pcre2" => count}}
+          if event == "pull_request"
+            FileUtils.mkdir_p(File.join(root, "controls"))
+            File.write(File.join(root, "controls", "fixture"), "fixture")
+            result[:libraries] = ["libvision.so"]
+            result[:problems] = ["links disallowed libraries: libvision.so", "#{count} pcre2 imports"]
+          end
           gate.stub(:step, [true, 1]) do
             VisionGate::Linkage.stub(:check, result) { gate.build_controls }
           end
-          assert_equal (!pass && count.positive?), gate.gate_passed?,
+          valid_count = event == "pull_request" ? count == 1 : count.positive?
+          assert_equal (!pass && valid_count), gate.gate_passed?,
                        "control requires both rejection and PCRE2 imports: #{event}, pass=#{pass}, count=#{count}"
         end
       end
