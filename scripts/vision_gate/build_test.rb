@@ -144,6 +144,17 @@ class VisionBuildTest < Minitest::Test
     end
   end
 
+  def test_count_and_diagnostic_are_independent
+    values = [nil, 0, 1, 2, 11]
+    values.product(values).each do |count, reported|
+      problems = ["links disallowed libraries: libvision.so"]
+      problems << "#{reported} pcre2 imports" unless reported.nil?
+      result = {pass: false, counts: {"pcre2" => count}, libraries: ["libvision.so"], problems: problems}
+      assert_equal (count == 1 && reported == 1), VisionGate.fixture_rejected?(result),
+                   "count and diagnostic must each equal one: #{count.inspect}, #{reported.inspect}"
+    end
+  end
+
   def test_control_needs_rejection_and_a_positive_import_count
     ["release", "pull_request"].each do |event|
       [false, true].product([0, 1, 2, 11]).each do |pass, count|
