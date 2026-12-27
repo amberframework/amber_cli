@@ -28,6 +28,7 @@ class CiCompilerTest < Minitest::Test
         commands = definitions.map { |step| step["run"].to_s }
         setup = "ruby scripts/install_ci_compiler.rb"
         assert_equal 1, commands.count(setup), "#{file}/#{job} installs the release compiler once"
+        refute definitions.fetch(commands.index(setup)).key?("if"), "#{file}/#{job} setup runs unconditionally"
         refute_includes commands, "scripts/install_pinned_minecart.sh"
         assert_operator commands.index(setup), :<, commands.index { |cmd| cmd.include?("minecart install") }
         text = commands.join("\n")
@@ -77,6 +78,7 @@ class CiCompilerTest < Minitest::Test
     end
     assert_equal "python3 scripts/compare_coverage.py merge > merged.json", merge[-3]["run"]
     assert_equal "ruby scripts/install_ci_compiler.rb", merge[-2]["run"]
+    refute merge[-2].key?("if")
     assert_includes merge.last["run"], "merged.json .coverage-floor --outside src/amber_lsp/ || cli=$?"
     assert_includes merge.last["run"], "merged.json .coverage-floor-amber-lsp --within src/amber_lsp/ || lsp=$?"
     assert_includes merge.last["run"], 'exit "$((cli > lsp ? cli : lsp))"'
@@ -142,9 +144,17 @@ class CiCompilerTest
 
   def test_docs_and_release_install_the_pair
     [["docs", "generate-docs"], ["release", "build"]].each do |file, job|
-      commands = steps(file, job).map { |step| step["run"] }
+      definitions = steps(file, job)
+      commands = definitions.map { |step| step["run"] }
       assert_equal 1, commands.grep(/ruby scripts\/install_ci_compiler.rb/).size
+      setup = commands.index { |cmd| cmd.to_s.include?("ruby scripts/install_ci_compiler.rb") }
+      refute definitions.fetch(setup).key?("if")
+      first_use = commands.index { |cmd| cmd.to_s.match?(/minecart install|bash scripts\/build_release_binaries/) }
+      assert_operator setup, :<, first_use
       if file == "release"
+        assert_includes commands.join, 'echo "CRYSTAL_LIBRARY_PATH=$(tail -1 "$GITHUB_PATH")/../libexec/gc/lib" >> "$GITHUB_ENV"'
+        assert_equal "bash", definitions.fetch(setup).fetch("shell")
+        assert_includes commands.join, "set -o pipefail"
         assert_includes commands.join, 'tee "$RUNNER_TEMP/compiler-install.txt"'
       end
       refute_includes commands, "scripts/install_pinned_minecart.sh"
