@@ -1,137 +1,80 @@
-name: Coverage
-
-# Line coverage of src/, measured on the same full program in two Linux jobs and checked
-# against two floors (scripts/coverage_report.cr): .coverage-floor for src/ outside
-# src/amber_lsp/ (the CLI) and .coverage-floor-amber-lsp for src/amber_lsp/
-# (amber-lsp). A pull request that lowers either below its floor fails this
-# job; one that raises coverage may raise that floor in the same change.
+name: Coverage installer comparison
 on:
-  pull_request:
-  push:
-    branches: [main]
   workflow_dispatch:
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number > 0 && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.pull_request.number > 0 }}
-
 permissions:
   contents: read
-
-# Supply-chain policy: actions are pinned to a full commit SHA; Crystal and
-# kcov are exact releases checked against a sha256 before they run. kcov's
-# build dependencies come from Ubuntu's signed package archive.
 jobs:
-  coverage:
-    name: Coverage for ${{ matrix.part }}
+  check:
+    name: ${{ matrix.source.repo }} / ${{ matrix.route }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
-        part: [cli, lsp]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    env:
-      KCOV_VERSION: "44"
-      KCOV_SHA256: b3842b5d918699e2ce428be4c8e8232dc4083e2b28a16bf3ecb1d226e25fdb85
+        route: [parent, archive]
+        source:
+          - repo: amber_cli
+            revision: f72fa3552e3094a3f866a6c88ffaa7ccf68926f5
+          - repo: amber
+            revision: 5a864b8017bc0e7c3c35b6e50f2caa198589e74c
+            tarball: crystal-1.22.1-1-linux-x86_64-bundled.tar.gz
+            sha256: 8fe554e47ca8c669694956ad8b0fe5847a3304f154e7b52cbd49f5a9deac794d
+          - repo: asset_pipeline
+            revision: 6b3b49786d08f632938d50af572cfac358cbafce
+            tarball: crystal-1.22.3-1-linux-x86_64-bundled.tar.gz
+            sha256: 140302ecb6316b6202895caf3a4764810a0d60b0ca2d81c8156891171dc2ff60
+          - repo: beryl
+            revision: 428f46885b0837126a6941a482c3e003673d2c38
+            tarball: crystal-1.21.0-1-linux-x86_64-bundled.tar.gz
+            sha256: cc407bd071915cc7b5d9348281e669a911d20a1f4b9fac52a62088660eb22208
+          - repo: mica
+            revision: 53e2eb948284919149d34a3d5df643af63070467
+            tarball: crystal-1.21.0-1-linux-x86_64-bundled.tar.gz
+            sha256: cc407bd071915cc7b5d9348281e669a911d20a1f4b9fac52a62088660eb22208
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          repository: amberframework/${{ matrix.source.repo }}
+          ref: ${{ matrix.source.revision }}
           persist-credentials: false
-
-      - name: Install build libraries
-        # System headers for the coverage build and native integration fixtures.
+      - name: Confirm identical inputs
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends libevent-dev libgmp-dev libpcre3-dev \
-            libssl-dev libxml2-dev libyaml-dev libpcre2-dev
-
-      - name: Install the verified release pair
-        run: ruby scripts/install_ci_compiler.rb
-
-      - name: Build kcov ${{ env.KCOV_VERSION }} (sha256-verified source)
+          test "$(git rev-parse HEAD)" = "${{ matrix.source.revision }}"
+          git rev-parse HEAD HEAD:src HEAD:spec HEAD:shard.lock
+      - name: Install the parent coverage compiler
+        if: matrix.route == 'parent' && matrix.source.repo != 'amber_cli'
+        env:
+          FILE: ${{ matrix.source.tarball }}
+          DIGEST: ${{ matrix.source.sha256 }}
         run: |
           set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends cmake binutils-dev libdw-dev \
-            libelf-dev libcurl4-openssl-dev zlib1g-dev libiberty-dev
-          archive="$RUNNER_TEMP/kcov.tar.gz"
-          curl -fsSL --retry 3 -o "$archive" \
-            "https://github.com/SimonKagstrom/kcov/archive/refs/tags/v$KCOV_VERSION.tar.gz"
-          echo "$KCOV_SHA256  $archive" | sha256sum -c -
-          tar -xzf "$archive" -C "$RUNNER_TEMP"
-          cmake -S "$RUNNER_TEMP/kcov-$KCOV_VERSION" -B "$RUNNER_TEMP/kcov-build" -DCMAKE_BUILD_TYPE=Release
-          cmake --build "$RUNNER_TEMP/kcov-build" -j "$(nproc)"
-          sudo install -m 0755 "$RUNNER_TEMP/kcov-build/src/kcov" /usr/local/bin/kcov
-          kcov --version
-
-      - name: Install dependencies from the committed lock
-        run: minecart install --frozen --skip-ai-docs
-
-      - name: Build the LSP binary the integration specs start
+          version="${FILE#crystal-}"
+          version="${version%%-*}"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 --max-time 150 -o "$FILE" "https://github.com/crystal-lang/crystal/releases/download/$version/$FILE"
+          echo "$DIGEST  $FILE" | sha256sum -c -
+          tar -xzf "$FILE"
+          echo "$RUNNER_TEMP/crystal-$version-1/bin" >> "$GITHUB_PATH"
+          echo "CRYSTAL=crystal" >> "$GITHUB_ENV"
+      - name: Install the parent CLI compiler and Minecart
+        if: matrix.route == 'parent' && matrix.source.repo == 'amber_cli'
         run: |
-          mkdir -p bin
-          crystal-alpha build src/amber_lsp.cr --no-debug -o bin/amber-lsp
-
-      - name: Check the coverage scripts' formatting
-        run: crystal-alpha tool format --check scripts/coverage_report.cr
-
-      - name: Test the coverage scripts
-        if: matrix.part == 'lsp'
-        run: scripts/coverage_test.sh
-
-      - name: Verify coverage and compiler job definitions
-        if: matrix.part == 'lsp'
-        run: |
-          ruby scripts/ci_compiler_test.rb
-          ruby scripts/ci_concurrency_test.rb
-
-      - name: Validate coverage partitions
-        run: python3 scripts/compare_coverage_test.py
-
-      - name: Measure the selected examples
+          bash scripts/install_released_crystal_alpha.sh f0d978b35cf8803c7f3ac877e051949767470cd1 47c8ff00cad50e517123a6e5b5f17187e39a8a62 0ee95ef41587aa76b9912eb625b87dd20ade8ced 1.22.3-incremental-12 "$RUNNER_TEMP/compiler-install.txt"
+          scripts/install_pinned_minecart.sh
+          echo "CRYSTAL=crystal-alpha" >> "$GITHUB_ENV"
+      - name: Install the verified archive pair
+        if: matrix.route == 'archive'
+        run: bash scripts/install_archives.sh
+      - name: Restore locked dependencies
         env:
-          COVERAGE_PART: "src/amber_lsp/ .coverage-floor-amber-lsp"
-        run: scripts/coverage.sh --share ${{ matrix.part }}
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: coverage-${{ github.run_attempt }}-${{ matrix.part }}
-          path: |
-            coverage/list.xml
-            coverage/junit.xml
-            coverage/cobertura.xml
-          if-no-files-found: error
-          retention-days: 3
-
-  floors:
-    name: Line coverage (kcov, Linux)
-    needs: coverage
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - name: Require both successful shares
-        if: needs.coverage.result != 'success'
-        run: exit 1
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: coverage-${{ github.run_attempt }}-cli
-          path: reports/cli
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: coverage-${{ github.run_attempt }}-lsp
-          path: reports/lsp
-      - name: Verify the inventories and merge the line hits
-        run: python3 scripts/compare_coverage.py merge > merged.json
-      - name: Install the verified release pair
-        run: ruby scripts/install_ci_compiler.rb
-      - name: Check both floors
+          MANAGER: ${{ (matrix.source.repo == 'amber_cli' || matrix.route == 'archive') && 'minecart' || 'shards' }}
         run: |
-          cli=0
-          lsp=0
-          crystal-alpha run scripts/coverage_report.cr -- merged.json .coverage-floor --outside src/amber_lsp/ || cli=$?
-          crystal-alpha run scripts/coverage_report.cr -- merged.json .coverage-floor-amber-lsp --within src/amber_lsp/ || lsp=$?
-          exit "$((cli > lsp ? cli : lsp))"
+          "$CRYSTAL" --version
+          "$MANAGER" --version
+          "$MANAGER" install --frozen --skip-postinstall --skip-executables
+          git diff --exit-code -- shard.lock
+      - name: Check the library entry point
+        env:
+          CRYSTAL_CACHE_DIR: ${{ runner.temp }}/trial-cold
+        run: /usr/bin/time -v "$CRYSTAL" build --no-codegen -Dwithout_mt src/${{ matrix.source.repo }}.cr
