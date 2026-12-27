@@ -1,7 +1,7 @@
 name: Coverage
 
 # Line coverage of src/, measured on the same full program in two Linux jobs and checked
-# against two floors (scripts/coverage.sh): .coverage-floor for src/ outside
+# against two floors (scripts/coverage_report.cr): .coverage-floor for src/ outside
 # src/amber_lsp/ (the CLI) and .coverage-floor-amber-lsp for src/amber_lsp/
 # (amber-lsp). A pull request that lowers either below its floor fails this
 # job; one that raises coverage may raise that floor in the same change.
@@ -82,6 +82,12 @@ jobs:
         if: matrix.part == 'lsp'
         run: scripts/coverage_test.sh
 
+      - name: Verify coverage and compiler job definitions
+        if: matrix.part == 'lsp'
+        run: |
+          ruby scripts/ci_compiler_test.rb
+          ruby scripts/ci_concurrency_test.rb
+
       - name: Validate coverage partitions
         run: python3 scripts/compare_coverage_test.py
 
@@ -103,7 +109,7 @@ jobs:
   floors:
     name: Line coverage (kcov, Linux)
     needs: coverage
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

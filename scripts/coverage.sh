@@ -66,6 +66,7 @@ if [[ "${1:-}" == --share ]]; then
     echo "coverage: --share requires cli or lsp and the full file list" >&2
     exit 64
   fi
+  command -v python3 >/dev/null || { echo "coverage: python3 is not on PATH" >&2; exit 64; }
   share="$2"
   shift 2
 fi
@@ -126,12 +127,17 @@ for index in "${!list_of_entries[@]}"; do
   echo "coverage: group $group_number of ${#list_of_groups[@]} (${list_of_group_sizes[$index]} spec files)"
   "$crystal" build --debug ${list_of_build_flags[@]+"${list_of_build_flags[@]}"} -o "$binary" "$entry"
   if [[ -n "$share" ]]; then
+    trap 'rm -f "$binary"' EXIT
     "$binary" --dry-run --junit_output "$out/list.xml" > /dev/null
     python3 scripts/compare_coverage.py locations "$out/list.xml" "$share" > "$out/locations"
     test -s "$out/locations"
     locations=()
     while IFS= read -r location; do locations+=(--location "$location"); done < "$out/locations"
-    kcov --include-path="$source_folder" "$out/kcov-1" "$binary" --no-color --junit_output "$out/junit.xml" "${locations[@]}"
+    kcov --include-path="$source_folder" "$out/kcov-1" "$binary" --no-color --junit_output "$out/junit.xml" "${locations[@]}" || {
+      status=$?
+      echo "coverage: the specs failed under kcov (status $status)" >&2
+      exit "$status"
+    }
     cp "$out/kcov-1/specs-1/cobertura.xml" "$out/cobertura.xml"
     exit 0
   fi

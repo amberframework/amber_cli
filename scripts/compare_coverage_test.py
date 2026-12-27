@@ -1,4 +1,6 @@
 """Exercise the same evidence boundary as the hosted merger."""
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -66,6 +68,50 @@ class CoverageTest(unittest.TestCase):
         self.suite(manifest, self.cli)
         with self.assertRaisesRegex(ValueError, '^empty selection$'):
             coverage.locations(manifest, 'lsp')
+
+    def test_inventory_boundaries(self):
+        path = self.root / 'cli/junit.xml'
+        zero = self.cli.replace('line="1"', 'line="0"')
+        for record, error in [
+                ('<testsuite tests="0"/>', 'incomplete suite inventory'),
+                (f'<testsuite tests="2">{self.cli}</testsuite>', 'incomplete suite inventory'),
+                (f'<testsuite tests="1">{zero}</testsuite>', 'invalid example line'),
+                (f'<testsuite tests="1" failures="1">{self.cli}</testsuite>', 'failed suite'),
+                (f'<testsuite tests="1" errors="1">{self.cli}</testsuite>', 'failed suite')]:
+            path.write_text(record)
+            with self.assertRaisesRegex(ValueError, '^' + error + '$'):
+                coverage.inventory(path)
+
+    def test_coverage_paths(self):
+        path = self.root / 'cli/cobertura.xml'
+        original = path.read_text()
+        for replacement in ['', '<source>/tmp/lib</source>', '<source>/a/src</source><source>/b/src</source>']:
+            path.write_text(original.replace('<source>/build/src/</source>', replacement))
+            with self.assertRaisesRegex(ValueError, '^ambiguous coverage source$'):
+                coverage.lines(path)
+        for name in ('', '.', '../a.cr', 'folder/../a.cr'):
+            path.write_text(original.replace('filename="a.cr"', f'filename="{name}"'))
+            with self.assertRaisesRegex(ValueError, '^ambiguous coverage path$'):
+                coverage.lines(path)
+        path.write_text('<coverage><sources><source>/a/src</source></sources></coverage>')
+        with self.assertRaisesRegex(ValueError, '^missing coverage lines$'):
+            coverage.lines(path)
+
+    def test_both_scopes_required(self):
+        for old, new in [('amber_lsp/', 'else/'), ('filename="a.cr"', 'filename="amber_lsp/a.cr"')]:
+            for group in ('cli', 'lsp'):
+                self.lines(self.root / group, 1, 1)
+                path = self.root / group / 'cobertura.xml'
+                path.write_text(path.read_text().replace(old, new))
+            with self.assertRaisesRegex(ValueError, '^missing coverage scope$'):
+                coverage.merge(self.root)
+
+    def test_argument_count(self):
+        for args in ([], ['unknown'], ['locations'], ['locations', 'file'],
+                     ['locations', 'file', 'cli', 'extra'], ['merge', 'extra']):
+            process = subprocess.run([sys.executable, coverage.__file__, *args], capture_output=True, text=True)
+            self.assertEqual(process.returncode, 1)
+            self.assertEqual(process.stderr, 'expected locations FILE GROUP or merge\n')
 
     def test_missing(self):
         for file in self.root.glob('*/*.xml'):

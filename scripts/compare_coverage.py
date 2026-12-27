@@ -10,6 +10,8 @@ GROUPS = ('cli', 'lsp')
 
 def inventory(path):
     suite = ET.parse(path).getroot()
+    if any(int(suite.get(key, '0')) != 0 for key in ('failures', 'errors')):
+        raise ValueError('failed suite')
     names = Counter()
     for case in suite.iter('testcase'):
         file = Path(case.attrib['file']).resolve().relative_to(Path.cwd() / 'spec')
@@ -44,7 +46,7 @@ def lines(path):
     measured, hit = set(), set()
     for node in report.iter('class'):
         file = (roots[0] / node.attrib['filename']).relative_to(roots[0])
-        if '..' in file.parts:
+        if not file.parts or '..' in file.parts:
             raise ValueError('ambiguous coverage path')
         for line in node.findall('./lines/line'):
             key = (str(Path('src') / file), int(line.attrib['number']))
@@ -78,7 +80,7 @@ def merge(root):
 
 
 if __name__ == '__main__':
-    if sys.argv[1:2] == ['locations']:
+    if len(sys.argv) == 4 and sys.argv[1] == 'locations':
         print(*locations(*sys.argv[2:]), sep='\n')
     elif sys.argv[1:] == ['merge']:
         print(json.dumps(merge(Path('reports'))))

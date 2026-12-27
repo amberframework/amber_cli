@@ -63,7 +63,10 @@ class CiCompilerTest < Minitest::Test
     assert_equal "src/amber_lsp/ .coverage-floor-amber-lsp", share.fetch("env").fetch("COVERAGE_PART")
     assert_equal 'coverage-${{ github.run_attempt }}-${{ matrix.part }}', actions.last.dig("with", "name")
     assert_equal "coverage", jobs.dig("floors", "needs")
-    assert_equal "always()", jobs.dig("floors", "if")
+    assert_equal '${{ !cancelled() }}', jobs.dig("floors", "if")
+    assert actions.any? { |s| s["run"] == "python3 scripts/compare_coverage_test.py" && !s.key?("if") }
+    assert actions.any? { |s| s["run"].to_s.include?("ruby scripts/ci_compiler_test.rb") &&
+      s["run"].include?("ruby scripts/ci_concurrency_test.rb") && s["if"] == "matrix.part == 'lsp'" }
     merge = steps("coverage", "floors")
     assert_equal "needs.coverage.result != 'success'", merge.first["if"]
     assert_equal "exit 1", merge.first["run"]
