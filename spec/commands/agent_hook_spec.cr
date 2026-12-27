@@ -131,7 +131,7 @@ module AgentHookSpecHelper
   def self.run_hook(fixture : AgentHookFixture, mode : String, payload : String = "{}", environment_overrides : Hash(String, String) = {} of String => String) : Tuple(Int32, String, String)
     output = IO::Memory.new
     errors = IO::Memory.new
-    environment = fixture.environment.merge(environment_overrides)
+    environment = fixture.environment.merge({"CRYSTAL" => nil}).merge(environment_overrides)
     status = Process.run(
       fixture.hook_path,
       [mode],
@@ -191,7 +191,13 @@ describe "amber-agent-hook readiness and preflight" do
       File.chmod(compiler_path, 0o755)
       payload = {"tool_name" => "Edit", "tool_input" => {"file_path" => File.join(project_root, "src/app.cr")}}.to_json
 
-      post = AgentHookSpecHelper.run_hook(fixture, "post", payload)
+      inherited_compiler = ENV["CRYSTAL"]?
+      post = begin
+        ENV["CRYSTAL"] = "/missing/absolute/compiler"
+        AgentHookSpecHelper.run_hook(fixture, "post", payload)
+      ensure
+        ENV["CRYSTAL"] = inherited_compiler
+      end
 
       post[0].should eq(0)
       post[2].should eq("")
@@ -296,7 +302,7 @@ describe "amber-agent-hook readiness and preflight" do
   it "finds amber-lsp on PATH when AMBER_LSP_BIN is unset" do
     SpecHelper.within_temp_directory do |project_root|
       fixture = AgentHookSpecHelper.create_ready_project(project_root)
-      environment = fixture.environment.dup
+      environment = fixture.environment.merge({"CRYSTAL" => nil})
       environment.delete("AMBER_LSP_BIN")
       status = Process.run(fixture.hook_path, ["check"], input: IO::Memory.new("{}"), output: IO::Memory.new,
         error: IO::Memory.new, env: environment)
