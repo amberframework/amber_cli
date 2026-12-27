@@ -7,11 +7,17 @@ require_relative "ci_linux_suite"
 
 class LinuxSuiteTest < Minitest::Test
   def workflow(file)
-    YAML.safe_load(File.read(".github/workflows/#{file}.yml"), aliases: true)
+    YAML.safe_load(File.read(File.expand_path("../.github/workflows/#{file}.yml", __dir__)), aliases: true)
   end
 
   def test_shared_main_and_standalone_routes
     steps = workflow("build").fetch("jobs").fetch("build").fetch("steps")
+    ["Verify the Linux suite routes", "Test binaries", "The CLI links no C SQLite library"].each do |name|
+      active = steps.select { |step| step["name"] == name && !step["if"] && !step["continue-on-error"] }
+      assert_equal 1, active.size, "always run #{name}"
+      refute_empty active.first.fetch("run").strip
+    end
+    assert steps.any? { |s| s["run"] == "ruby scripts/ci_linux_suite_test.rb" && !s["if"] }
     selector = steps.find { |s| s["id"] == "suite" }
     refute_nil selector, "select the Linux full suite owner"
     assert_equal 'ruby scripts/ci_linux_suite.rb >> "$GITHUB_OUTPUT"', selector.fetch("run")
@@ -75,6 +81,9 @@ class LinuxSuiteTest < Minitest::Test
       assert_includes triggers.fetch(event).fetch("branches"), "main"
     end
     job = ci.fetch("jobs").fetch("test")
+    refute job["needs"], "the CI suite has independent scheduling"
+    mac = ci.fetch("jobs").fetch("test-macos").fetch("steps")
+    assert mac.any? { |s| s["run"] == "crystal-alpha spec" && !s["if"] }, "the Mac suite still runs"
     refute job["if"]
     assert_equal ["ubuntu-24.04"], job.fetch("strategy").fetch("matrix").fetch("os")
     suite = job.fetch("steps").select { |s| s["run"] == "crystal-alpha spec" }
@@ -88,7 +97,7 @@ class LinuxSuiteTest < Minitest::Test
     [["push", "refs/heads/main", "", "ci"], ["pull_request", "refs/pull/123/merge", "main", "ci"],
      ["workflow_dispatch", "refs/heads/main", "", "build"], [nil, nil, nil, "build"]].each do |event, ref, base, owner|
       env = {"GITHUB_EVENT_NAME" => event, "GITHUB_REF" => ref, "GITHUB_BASE_REF" => base}
-      output, status = Open3.capture2e(env, "ruby", "scripts/ci_linux_suite.rb")
+      output, status = Open3.capture2e(env, "ruby", File.join(__dir__, "ci_linux_suite.rb"))
       assert status.success?, output
       assert_equal "owner=#{owner}\n", output
     end
