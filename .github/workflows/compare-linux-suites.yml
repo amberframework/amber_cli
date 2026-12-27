@@ -1,0 +1,100 @@
+name: Compare Linux suite inventories
+on:
+  push:
+    branches: [perf/linux-suite-proof]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+    - name: Install the verified release compiler
+      run: ruby scripts/install_ci_compiler.rb
+
+    - name: Install pinned Minecart
+      run: scripts/install_pinned_minecart.sh
+
+    - name: Install dependencies
+      run: minecart install --frozen --skip-ai-docs
+
+    - name: Build LSP binary for integration specs
+      run: |
+        mkdir -p bin
+        crystal-alpha build src/amber_lsp.cr --no-debug -o bin/amber-lsp
+
+    - name: Record every example identity and the verified compiler digest
+      run: |
+        grep '^crystal_alpha_binary_sha256=' "$RUNNER_TEMP/compiler-install.txt"
+        mkdir -p proof
+        /usr/bin/time -v crystal-alpha spec --junit_output proof/examples.xml
+        python3 - <<'PYTHON'
+        import hashlib, json, xml.etree.ElementTree as ET
+        suite = ET.parse("proof/examples.xml")
+        names = sorted((t.attrib["classname"], t.attrib["name"]) for t in suite.iter("testcase"))
+        if not names or len(names) != int(suite.getroot().attrib["tests"]):
+            raise SystemExit("incomplete suite inventory")
+        print("examples", len(names), "sha256", hashlib.sha256(json.dumps(names).encode()).hexdigest())
+        PYTHON
+  ci:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+    - name: Install the verified release compiler
+      run: ruby scripts/install_ci_compiler.rb
+
+    - name: Install pinned Minecart
+      run: scripts/install_pinned_minecart.sh
+
+    - name: Install dependencies
+      run: minecart install --frozen --skip-ai-docs
+
+    - name: Check Amber V2 beta contract
+      run: scripts/check_beta_contract.sh
+
+    - name: Check code formatting
+      run: crystal-alpha tool format --check src spec
+
+    - name: Run code climate checks
+      run: ./bin/ameba src/amber_cli/native src/amber_lsp
+      continue-on-error: true
+
+    - name: Compile CLI
+      run: crystal-alpha build src/amber_cli.cr -Dwithout_openssl --no-debug -o amber
+
+    - name: Compile LSP
+      run: crystal-alpha build src/amber_lsp.cr --no-debug -o amber-lsp
+
+    - &prepare-integration-lsp
+      name: Prepare the compiled LSP for integration specs
+      run: |
+        if [[ ! -f amber-lsp || ! -x amber-lsp || ! -s amber-lsp ]]; then
+          echo "missing or unusable amber-lsp" >&2
+          exit 1
+        fi
+        if ! mkdir -p bin || [[ -d bin/amber-lsp ]] ||
+           ! install -m 0755 amber-lsp bin/amber-lsp ||
+           [[ ! -x bin/amber-lsp ]] || ! cmp -s amber-lsp bin/amber-lsp; then
+          echo "cannot prepare bin/amber-lsp" >&2
+          exit 1
+        fi
+
+    - name: Record every example identity and the verified compiler digest
+      run: |
+        grep '^crystal_alpha_binary_sha256=' "$RUNNER_TEMP/compiler-install.txt"
+        mkdir -p proof
+        /usr/bin/time -v crystal-alpha spec --junit_output proof/examples.xml
+        python3 - <<'PYTHON'
+        import hashlib, json, xml.etree.ElementTree as ET
+        suite = ET.parse("proof/examples.xml")
+        names = sorted((t.attrib["classname"], t.attrib["name"]) for t in suite.iter("testcase"))
+        if not names or len(names) != int(suite.getroot().attrib["tests"]):
+            raise SystemExit("incomplete suite inventory")
+        print("examples", len(names), "sha256", hashlib.sha256(json.dumps(names).encode()).hexdigest())
+        PYTHON
