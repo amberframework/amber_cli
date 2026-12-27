@@ -110,7 +110,11 @@ module VisionGate
 
     Array(result[:libraries]).any? { |library| File.basename(library) == "libvision.so" } &&
       Array(result[:problems]).include?("1 pcre2 imports") &&
-      Array(result[:problems]).any? { |problem| problem.start_with?("links disallowed libraries: ") && problem.include?("libvision.so") }
+      Array(result[:problems]).any? do |problem|
+        prefix = "links disallowed libraries: "
+        problem.start_with?(prefix) &&
+          problem.delete_prefix(prefix).split(", ").any? { |entry| File.basename(entry) == "libvision.so" }
+      end
   end
 
   class Gate

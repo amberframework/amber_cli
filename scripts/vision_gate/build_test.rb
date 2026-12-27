@@ -93,6 +93,42 @@ class VisionBuildTest < Minitest::Test
     end
   end
 
+  def test_failed_or_missing_fixture_cannot_be_inspected
+    [false, true].repeated_permutation(3) do |cc, crystal, present|
+      next if cc && crystal && present
+
+      Dir.mktmpdir do |root|
+        gate = Recorder.new(root, "pull_request")
+        FileUtils.mkdir_p(File.join(root, "controls"))
+        File.write(File.join(root, "controls", "fixture"), "old") if present
+        calls = []
+        record = lambda do |_, label, *|
+          calls << label
+          [label == "fixture-library" ? cc : crystal, 1]
+        end
+        gate.stub(:step, record) do
+          VisionGate::Linkage.stub(:check, ->(*) { flunk "inspect only a successful build with a binary" }) do
+            gate.build_controls
+          end
+        end
+        assert_equal (cc ? %w[fixture-library fixture-build] : %w[fixture-library]), calls
+        refute gate.gate_passed?
+        gate.record_summary
+        assert_includes File.read(File.join(root, "summary.md")), "did not build or strip (see controls/) -> NOT AS EXPECTED"
+      end
+    end
+  end
+
+  def test_exact_library_diagnostic
+    ["not_libvision.so", "/tmp/libvision.so.1", "libvision.so.bak", ""].each do |name|
+      result = {pass: false, counts: {"pcre2" => 1}, libraries: ["libvision.so"],
+                problems: ["links disallowed libraries: #{name}", "1 pcre2 imports"]}
+      refute VisionGate.fixture_rejected?(result), "require the exact library basename"
+      result[:problems][0] = "links disallowed libraries: other.so, /tmp/libvision.so"
+      assert VisionGate.fixture_rejected?(result)
+    end
+  end
+
   def test_fixture_verdict
     refute VisionGate.fixture_rejected?(nil)
     refute VisionGate.fixture_rejected?({pass: false})
@@ -110,7 +146,7 @@ class VisionBuildTest < Minitest::Test
 
   def test_control_needs_rejection_and_a_positive_import_count
     ["release", "pull_request"].each do |event|
-      [false, true].product([0, 1, 11]).each do |pass, count|
+      [false, true].product([0, 1, 2, 11]).each do |pass, count|
         Dir.mktmpdir do |root|
           gate = Recorder.new(root, event)
           result = {pass: pass, counts: {"pcre2" => count}}
