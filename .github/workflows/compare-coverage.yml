@@ -61,19 +61,23 @@ jobs:
       - name: Compare the same examples with debug line coverage
         run: |
           mkdir -p result coverage
-          case "$PART" in
-            full) find spec -name '*_spec.cr' ;;
-            cli) find spec -name '*_spec.cr' ! -path 'spec/amber_lsp/*' ;;
-            lsp) find spec/amber_lsp -name '*_spec.cr' ;;
-            *) exit 64 ;;
-          esac | LC_ALL=C sort > result/files
+          find spec -type f -name '*_spec.cr' | LC_ALL=C sort > result/files
           test -s result/files
           while read -r file; do
             [[ "$file" =~ ^[A-Za-z0-9_./-]+\.cr$ ]] || exit 64
             printf 'require "../%s"\n' "$file"
           done < result/files > coverage/specs-1.cr
           /usr/bin/time -v crystal-alpha build --debug -o coverage/specs-1 coverage/specs-1.cr
-          /usr/bin/time -v kcov --include-path="$PWD/src" "$PWD/coverage/kcov-1" "$PWD/coverage/specs-1" --no-color --junit_output "$PWD/result/junit.xml"
+          selection=()
+          if [[ "$PART" != full ]]; then
+            coverage/specs-1 --dry-run --junit_output coverage/list.xml > /dev/null
+            python3 scripts/compare_coverage.py locations coverage/list.xml "$PART" > coverage/locations
+            test -s coverage/locations
+            while IFS= read -r location; do
+              selection+=(--location "$location")
+            done < coverage/locations
+          fi
+          /usr/bin/time -v kcov --include-path="$PWD/src" "$PWD/coverage/kcov-1" "$PWD/coverage/specs-1" --no-color --junit_output "$PWD/result/junit.xml" "${selection[@]}"
           ls -la coverage/kcov-1/specs-1
           cp coverage/kcov-1/specs-1/{cobertura.xml,coverage.json} result/
           if [[ "$PART" == full ]]; then

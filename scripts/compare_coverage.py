@@ -11,11 +11,19 @@ def read(folder):
     if not names or sum(names.values()) != int(suite.attrib['tests']):
         raise ValueError('incomplete suite inventory')
     report = ET.parse(folder / 'cobertura.xml')
+    roots = [Path(item.text) for item in report.iter('source') if item.text]
+    if len(roots) != 1 or 'src' not in roots[0].parts:
+        raise ValueError('ambiguous coverage source')
+    root = roots[0]
+    project = next(folder for folder in (root, *root.parents) if folder.name == 'src').parent
     measured, hit = set(), set()
     for node in report.iter('class'):
-        path = node.attrib['filename']
-        if '/src/' in path:
-            path = 'src/' + path.split('/src/', 1)[1]
+        source = root / node.attrib['filename']
+        if '..' in source.parts:
+            raise ValueError('ambiguous coverage path')
+        path = source.relative_to(project).as_posix()
+        if not path.startswith('src/'):
+            raise ValueError('line outside source tree')
         for line in node.findall('./lines/line'):
             key = (path, int(line.attrib['number']))
             measured.add(key)
@@ -49,7 +57,27 @@ def compare(full, cli, lsp):
     return failures
 
 
+def locations(path, group):
+    if group not in ("cli", "lsp"):
+        raise ValueError("unknown coverage group")
+    found = set()
+    for test in ET.parse(path).iter("testcase"):
+        source = Path(test.attrib["file"]).resolve()
+        relative = source.relative_to(Path.cwd() / "spec")
+        line = int(test.attrib["line"])
+        if line < 1:
+            raise ValueError("invalid example line")
+        if (relative.parts[0] == "amber_lsp") == (group == "lsp"):
+            found.add(f"{source}:{line}")
+    if not found:
+        raise ValueError("empty selection")
+    return sorted(found)
+
+
 if __name__ == '__main__':
+    if sys.argv[1:2] == ["locations"]:
+        print(*locations(*sys.argv[2:]), sep="\n")
+        sys.exit(0)
     data = [read(Path('reports') / group) for group in ('full', 'cli', 'lsp')]
     differences = compare(*data)
     if differences:
