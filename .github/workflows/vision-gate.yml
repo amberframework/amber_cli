@@ -177,7 +177,7 @@ jobs:
         run: INSTALL_PCRE2_CONTROL=${{ github.event_name == 'pull_request' && '0' || '1' }} bash scripts/install_released_crystal_alpha.sh "$BREW_COMMIT" "$CORE_COMMIT" "$TAP_COMMIT" "$COMPILER_VERSION" "$OUT/compiler-install.txt" "$AMBER_CLI_TAP_COMMIT" "$OUT/homebrew-amber-cli.txt"
 
       - name: Install verified compiler and Minecart archives
-        if: env.COMPILER_VERSION == '1.22.3-incremental-12'
+        if: env.COMPILER_VERSION == '1.22.3-incremental-12' && env.TAP_COMMIT == '0ee95ef41587aa76b9912eb625b87dd20ade8ced'
         run: |
           set -o pipefail
           bash scripts/install_archives_test.sh

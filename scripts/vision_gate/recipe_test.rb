@@ -47,9 +47,17 @@ class VisionRecipeTest < Minitest::Test
       binary = "#{root}/libexec/agent-crystal-bin"
       FileUtils.mkdir_p(["#{root}/bin", "#{root}/libexec"])
       File.write(wrapper, "#!/bin/sh\n" + 'exec "$root/libexec/agent-crystal-bin" "$@"')
-      assert_raises(Errno::ENOENT) { linkage.resolve_executable(wrapper) }
+      error = assert_raises(Errno::ENOENT) { linkage.resolve_executable(wrapper) }
+      resolved = File.join(File.realpath(root), "libexec/agent-crystal-bin")
+      # Ruby includes a platform-dependent realpath operation in the diagnostic.
+      expected = assert_raises(Errno::ENOENT) { File.realpath(resolved) }
+      assert_equal expected.message, error.message
+      assert_includes error.message, resolved
       File.write(binary, "compiler")
       assert_equal [wrapper, binary].map { |path| File.realpath(path) }, linkage.resolve_executable(wrapper)
+      File.write(wrapper, "#!/bin/sh\n" + 'exec "$root/libexec/other" "$@"')
+      error = assert_raises(ArgumentError) { linkage.resolve_executable(wrapper) }
+      assert_equal "unsupported archive wrapper target: $root/libexec/other", error.message
     end
     paths = ["$ORIGIN/../lib"]
     assert linkage.archive_loader?(:compiler, paths, true)
@@ -57,7 +65,37 @@ class VisionRecipeTest < Minitest::Test
     [[], ["$ORIGIN/../lib2"], paths + ["/tmp"]].each do |other|
       refute linkage.archive_loader?(:compiler, other, true)
     end
-    refute linkage.archive_loader?(:compiler, paths, false)
+    assert_equal false, linkage.archive_loader?(:compiler, paths, false)
+    assert_equal false, linkage.archive_loader?(:compiler, paths, nil)
+  end
+
+  def test_compiler_loader_verdict
+    linkage = VisionGate::Linkage
+    loader = "/lib64/ld-linux-x86-64.so.2"
+    path = "$ORIGIN/../lib"
+    [[path, loader, []], [path + "2", loader, ["library search path outside Homebrew: #{path}2"]],
+     [path + ":/tmp", loader, ["library search path outside Homebrew: #{path}, /tmp"]],
+     [path, "/tmp/ld.so", ["library search path outside Homebrew: #{path}",
+                           'interpreter "/tmp/ld.so" is neither the system loader nor Homebrew' + "'s"]]].each do |entry, interpreter, expected|
+      command = lambda do |*args|
+        output = case args.first
+                 when "file" then "ELF executable"
+                 when "readelf"
+                   args[1] == "-l" ? "[program interpreter: #{interpreter}]" : "(NEEDED) [libc.so.6]\n(RUNPATH) [#{entry}]"
+                 when "ldd" then "libc.so.6"
+                 when "nm" then args.size == 2 ? "0 T main\n" * linkage::MINIMUM_DEFINED_SYMBOLS : ""
+                 else flunk args.inspect
+                 end
+        [output, true]
+      end
+      linkage.stub(:macos?, false) do
+        linkage.stub(:run, command) do
+          result = linkage.check(__FILE__, :compiler)
+          assert_equal expected, result[:problems]
+          assert_equal expected.empty?, result[:pass]
+        end
+      end
+    end
   end
 
   def test_workflow_report
@@ -67,12 +105,17 @@ class VisionRecipeTest < Minitest::Test
     workflow = YAML.load_file("#{ROOT}/.github/workflows/vision-gate.yml")
     steps = workflow.fetch("jobs").fetch("gate").fetch("steps")
     selector = steps.fetch(steps.index { |s| s["id"] == "recipe" })
+    refute selector.key?("if")
     assert_includes selector.fetch("run"), 'ruby scripts/vision_gate/recipe.rb "$BASE_SHA"'
     bottles = steps.find { |s| s["run"].to_s.include?("bash scripts/install_released_crystal_alpha.sh") }
     assert_equal "steps.recipe.outputs.mode != 'ordinary'", bottles.fetch("if")
     archive = steps.find { |s| s["run"].to_s.include?("bash scripts/install_archives.sh") }
+    assert_equal "env.COMPILER_VERSION == '1.22.3-incremental-12' && env.TAP_COMMIT == '0ee95ef41587aa76b9912eb625b87dd20ade8ced'", archive.fetch("if")
+    assert_operator steps.index(selector), :<, steps.index(bottles)
     assert_operator steps.index(bottles), :<, steps.index(archive)
-    gate = steps.find { |s| s["name"] == "Run the vision gate" }.fetch("run")
+    gate_step = steps.find { |s| s["name"] == "Run the vision gate" }
+    refute gate_step.key?("if")
+    gate = gate_step.fetch("run")
     assert_includes gate, 'if [[ "${{ steps.recipe.outputs.mode }}" != ordinary ]]'
     assert_equal 3, gate.scan(/--tool "homebrew:/).size
     assert_includes gate, '"${bottles[@]}"'
