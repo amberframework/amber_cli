@@ -45,7 +45,7 @@ jobs:
           sudo apt-get install -y -qq --no-install-recommends libevent-dev libgmp-dev libpcre3-dev \
             libssl-dev libxml2-dev libyaml-dev libpcre2-dev
 
-      - name: Install the verified release compiler
+      - name: Install the verified release pair
         run: ruby scripts/install_ci_compiler.rb
 
       - name: Build kcov ${{ env.KCOV_VERSION }} (sha256-verified source)
@@ -63,9 +63,6 @@ jobs:
           cmake --build "$RUNNER_TEMP/kcov-build" -j "$(nproc)"
           sudo install -m 0755 "$RUNNER_TEMP/kcov-build/src/kcov" /usr/local/bin/kcov
           kcov --version
-
-      - name: Install pinned Minecart
-        run: scripts/install_pinned_minecart.sh
 
       - name: Install dependencies from the committed lock
         run: minecart install --frozen --skip-ai-docs
@@ -129,7 +126,7 @@ jobs:
           path: reports/lsp
       - name: Verify the inventories and merge the line hits
         run: python3 scripts/compare_coverage.py merge > merged.json
-      - name: Install the verified release compiler
+      - name: Install the verified release pair
         run: ruby scripts/install_ci_compiler.rb
       - name: Check both floors
         run: |

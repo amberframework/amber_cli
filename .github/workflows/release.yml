@@ -14,9 +14,8 @@ on:
         type: string
 
 env:
-  # agent-crystal from crimson-knight/homebrew-agent-crystal at a pinned tap commit,
-  # installed with Homebrew 7.0.17 at a pinned Homebrew/brew commit, its dependencies
-  # (LLVM among them) from homebrew/core at a pinned commit.
+  # The archive installer reads this version. The tap pins stay aligned
+  # with Vision's published bottle check.
   COMPILER_VERSION: 1.22.3-incremental-12
   TAP_COMMIT: 0ee95ef41587aa76b9912eb625b87dd20ade8ced
   BREW_COMMIT: f0d978b35cf8803c7f3ac877e051949767470cd1
@@ -63,12 +62,12 @@ jobs:
         fi
         printf 'Verified runner architecture: %s\n' "$actual_arch"
 
-    # The released crystal-alpha (agent-crystal), poured from its bottle at a pinned
-    # tap commit; Homebrew checks the bottle against the sha256 in the formula.
-    # Its standard library needs no C libraries beyond the OS layer, which is what
-    # lets the archives pass the vision gate's linkage check below.
-    - name: Install the released crystal-alpha
-      run: bash scripts/install_released_crystal_alpha.sh "$BREW_COMMIT" "$CORE_COMMIT" "$TAP_COMMIT" "$COMPILER_VERSION" "$RUNNER_TEMP/compiler-install.txt"
+    - name: Install the verified release pair
+      shell: bash
+      run: |
+        set -o pipefail
+        ruby scripts/install_ci_compiler.rb | tee "$RUNNER_TEMP/compiler-install.txt"
+        echo "CRYSTAL_LIBRARY_PATH=$(tail -1 "$GITHUB_PATH")/../libexec/gc/lib" >> "$GITHUB_ENV"
 
     - name: Verify release versions agree
       run: |
@@ -80,9 +79,6 @@ jobs:
           test "v$shard_version" = "$requested_ref"
         fi
     
-    - name: Install pinned Minecart
-      run: scripts/install_pinned_minecart.sh
-
     # The release recipe (scripts/build_release_binaries.sh, which the vision gate
     # also builds pull requests with): dependencies as the Homebrew formula installs
     # them, no extra flags, the architecture's baseline CPU, and on Linux the

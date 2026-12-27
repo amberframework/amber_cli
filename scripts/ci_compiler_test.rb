@@ -28,7 +28,9 @@ class CiCompilerTest < Minitest::Test
         commands = definitions.map { |step| step["run"].to_s }
         setup = "ruby scripts/install_ci_compiler.rb"
         assert_equal 1, commands.count(setup), "#{file}/#{job} installs the release compiler once"
-        assert_operator commands.index(setup), :<, commands.index("scripts/install_pinned_minecart.sh")
+        refute definitions.fetch(commands.index(setup)).key?("if"), "#{file}/#{job} setup runs unconditionally"
+        refute_includes commands, "scripts/install_pinned_minecart.sh"
+        assert_operator commands.index(setup), :<, commands.index { |cmd| cmd.include?("minecart install") }
         text = commands.join("\n")
         refute_match(/brew install .*\bcrystal\b|install_pinned_crystal/, text, "one compiler installer")
         refute_match(/\bcrystal (build|tool|spec)\b/, text)
@@ -76,6 +78,7 @@ class CiCompilerTest < Minitest::Test
     end
     assert_equal "python3 scripts/compare_coverage.py merge > merged.json", merge[-3]["run"]
     assert_equal "ruby scripts/install_ci_compiler.rb", merge[-2]["run"]
+    refute merge[-2].key?("if")
     assert_includes merge.last["run"], "merged.json .coverage-floor --outside src/amber_lsp/ || cli=$?"
     assert_includes merge.last["run"], "merged.json .coverage-floor-amber-lsp --within src/amber_lsp/ || lsp=$?"
     assert_includes merge.last["run"], 'exit "$((cli > lsp ? cli : lsp))"'
@@ -112,8 +115,8 @@ class CiCompilerTest
     Dir.mktmpdir do |root|
       FileUtils.mkdir_p("#{root}/.github/workflows")
       FileUtils.mkdir_p("#{root}/scripts")
-      File.write("#{root}/scripts/install_released_crystal_alpha.sh", "touch trace")
-      env = {"RUNNER_TEMP" => root, "GITHUB_ENV" => "#{root}/env"}
+      File.write("#{root}/scripts/install_archives.sh", "touch trace")
+      env = {"GITHUB_JOB" => nil, "RUNNER_TEMP" => root, "GITHUB_PATH" => "#{root}/paths", "GITHUB_ENV" => "#{root}/env"}
       release = YAML.safe_load(File.read(RELEASE))
       inputs = ["", "env:", "env: []", "[]", "env: {}", "env: false"].map { |text| [text, "BREW_COMMIT"] }
       CiCompiler::PINS.each_key do |key|
@@ -139,19 +142,137 @@ class CiCompilerTest
     end
   end
 
+  def test_docs_and_release_install_the_pair
+    [["docs", "generate-docs"], ["release", "build"]].each do |file, job|
+      definitions = steps(file, job)
+      commands = definitions.map { |step| step["run"] }
+      assert_equal 1, commands.grep(/ruby scripts\/install_ci_compiler.rb/).size
+      setup = commands.index { |cmd| cmd.to_s.include?("ruby scripts/install_ci_compiler.rb") }
+      refute definitions.fetch(setup).key?("if")
+      first_use = commands.index { |cmd| cmd.to_s.match?(/minecart install|bash scripts\/build_release_binaries/) }
+      assert_operator setup, :<, first_use
+      if file == "release"
+        assert_includes commands.fetch(setup), 'echo "CRYSTAL_LIBRARY_PATH=$(tail -1 "$GITHUB_PATH")/../libexec/gc/lib" >> "$GITHUB_ENV"'
+        assert_equal "bash", definitions.fetch(setup).fetch("shell")
+        assert_includes commands.fetch(setup), "set -o pipefail"
+        assert_includes commands.fetch(setup), 'tee "$RUNNER_TEMP/compiler-install.txt"'
+      end
+      refute_includes commands, "scripts/install_pinned_minecart.sh"
+    end
+  end
+
+  def test_only_full_mac_suites_need_the_documentation_tool
+    (JOBS.values.flatten + ["floors", "generate-docs", nil, "", "test-macos-extra"]).each do |job|
+      assert_equal %w[test-macos build-macos].include?(job), CiCompiler.needs_llvm_config?(job), job.inspect
+    end
+    Dir.mktmpdir do |root|
+      FileUtils.mkdir_p("#{root}/.github/workflows")
+      FileUtils.mkdir_p("#{root}/scripts")
+      FileUtils.cp(RELEASE, "#{root}/.github/workflows/")
+      File.write("#{root}/scripts/install_archives.sh", 'echo archives >> trace')
+      File.write("#{root}/scripts/homebrew_pinned.sh", <<~'SH')
+        HOMEBREW_PINNED_PREFIX="$PWD"
+        homebrew_setup() {
+          echo "$1 $2" >> trace
+          if [[ -n "${GITHUB_PATH:-}" ]]; then echo brew >> "$GITHUB_PATH"; fi
+          if [[ -n "${GITHUB_ENV:-}" ]]; then echo brew >> "$GITHUB_ENV"; fi
+        }
+        homebrew_install_pinned() { echo "$1" >> trace; }
+      SH
+      pins = YAML.safe_load(File.read(RELEASE)).fetch("env")
+      config = "#{root}/opt/llvm@21/bin/llvm-config"
+      FileUtils.mkdir_p(File.dirname(config))
+      ["test-macos", "build-macos"].each do |job|
+        [nil, "21.1.7", "21.1.9", "21.1.80", "exit", "21.1.8"].each do |version|
+          FileUtils.rm_f(config)
+          if version
+            body = version == "exit" ? "exit 42" : "echo #{version}"
+            File.write(config, "#!/bin/sh\n#{body}\n")
+            File.chmod(0755, config)
+          end
+          env = {"GITHUB_JOB" => job, "GITHUB_ENV" => "#{root}/env", "RUNNER_TEMP" => root, "GITHUB_PATH" => "#{root}/paths"}
+          _, err, status = Open3.capture3(env, "ruby", "#{__dir__}/install_ci_compiler.rb", chdir: root)
+          refute File.exist?("#{root}/paths")
+          trace = ["#{pins['BREW_COMMIT']} #{pins['CORE_COMMIT']}", "llvm@21"]
+          if version == "21.1.8"
+            assert_equal 0, status.exitstatus, err
+            assert_equal "LLVM_CONFIG=#{config}\n", File.read("#{root}/env")
+            File.delete("#{root}/env")
+            trace << "archives"
+          else
+            assert_equal 1, status.exitstatus
+            assert_equal "expected llvm-config 21.1.8\n", err
+            refute File.exist?("#{root}/env")
+          end
+          assert_equal trace, File.readlines("#{root}/trace").map(&:chomp)
+          File.delete("#{root}/trace")
+        end
+      end
+    end
+  end
+
+  def test_missing_runner_inputs_and_homebrew_failures_stop_before_the_next_step
+    Dir.mktmpdir do |root|
+      FileUtils.mkdir_p("#{root}/.github/workflows")
+      FileUtils.mkdir_p("#{root}/scripts")
+      FileUtils.cp(RELEASE, "#{root}/.github/workflows/")
+      File.write("#{root}/scripts/install_archives.sh", "echo archive >> trace")
+      File.write("#{root}/scripts/homebrew_pinned.sh", <<~'SH')
+        homebrew_setup() { echo setup >> trace; test "$FAULT" != setup; }
+        homebrew_install_pinned() { echo install >> trace; test "$FAULT" != install; }
+      SH
+      run = lambda do |env, message, expected|
+        out, error, status = Open3.capture3(env, "ruby", "#{__dir__}/install_ci_compiler.rb", chdir: root)
+        assert_equal 1, status.exitstatus
+        assert_empty out
+        assert_equal "#{message}\n", error
+        trace = "#{root}/trace"
+        if expected
+          assert_equal expected, File.read(trace)
+        else
+          refute File.exist?(trace)
+        end
+        FileUtils.rm_f(trace)
+        %w[env paths].each { |file| refute File.exist?("#{root}/#{file}") }
+      end
+      %w[test-macos build-macos test].each do |job|
+        env = {"GITHUB_JOB" => job, "RUNNER_TEMP" => root, "GITHUB_PATH" => "#{root}/paths", "GITHUB_ENV" => "#{root}/env"}
+        %w[RUNNER_TEMP GITHUB_PATH GITHUB_ENV].each do |field|
+          [nil, ""].each { |value| run.call(env.merge(field => value), "missing #{field}", nil) }
+        end
+        next if job == "test"
+
+        run.call(env.merge("FAULT" => "setup"), "Homebrew setup failed", "setup\n")
+        run.call(env.merge("FAULT" => "install"), "Homebrew llvm@21 install failed", "setup\ninstall\n")
+      end
+    end
+  end
+
   def test_installer_status
     Dir.mktmpdir do |root|
       FileUtils.mkdir_p("#{root}/.github/workflows")
       FileUtils.mkdir_p("#{root}/scripts")
       FileUtils.cp(RELEASE, "#{root}/.github/workflows/")
-      File.write("#{root}/scripts/install_released_crystal_alpha.sh", 'printf "%s\n" "$@" > trace; exit "$RESULT"')
+      File.write("#{root}/scripts/install_archives.sh", 'echo run > trace
+        if [ "$RESULT" = 0 ]; then echo CRYSTAL=crystal-alpha >> "$GITHUB_ENV"; fi
+        exit "$RESULT"')
+      pins = YAML.safe_load(File.read(RELEASE))
+      %w[1.22.3-incremental-11 1.22.3-incremental-13 1.22.3-incremental-12_1].each do |version|
+        wrong = pins.merge("env" => pins["env"].merge("COMPILER_VERSION" => version))
+        File.write("#{root}/.github/workflows/release.yml", YAML.dump(wrong))
+        _, error, status = Open3.capture3("ruby", "#{__dir__}/install_ci_compiler.rb", chdir: root)
+        assert_equal 1, status.exitstatus
+        assert_equal "unsupported archive version: #{version}\n", error
+        refute File.exist?("#{root}/trace")
+        refute File.exist?("#{root}/env")
+      end
+      FileUtils.cp(RELEASE, "#{root}/.github/workflows/")
       [42, 0].each do |code|
-        env = {"RUNNER_TEMP" => root, "GITHUB_ENV" => "#{root}/env", "RESULT" => code.to_s}
+        env = {"GITHUB_JOB" => nil, "RUNNER_TEMP" => root, "GITHUB_PATH" => "#{root}/paths", "GITHUB_ENV" => "#{root}/env", "RESULT" => code.to_s}
         _, status = Open3.capture2e(env, "ruby", "#{__dir__}/install_ci_compiler.rb", chdir: root)
         assert_equal code, status.exitstatus
-        pins = YAML.safe_load(File.read(RELEASE)).fetch("env")
-        assert_equal pins.values_at("BREW_COMMIT", "CORE_COMMIT", "TAP_COMMIT", "COMPILER_VERSION") +
-                     ["#{root}/compiler-install.txt"], File.readlines("#{root}/trace").map(&:chomp)
+        assert_equal "run", File.read("#{root}/trace").strip
+        File.delete("#{root}/trace")
         if code.zero?
           assert_equal "CRYSTAL=crystal-alpha\n", File.read("#{root}/env")
         else

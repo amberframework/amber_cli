@@ -27,26 +27,15 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Refresh apt package index
-        # install-crystal runs apt-get install without an update, so a stale
-        # runner image index 404s on superseded packages.
-        if: runner.os == 'Linux'
-        run: sudo apt-get update
-
-      - name: Install Crystal
-        uses: crystal-lang/install-crystal@47f17b5ecff0cc09e96fa95f5220311329bf4bc8 # v1.10.0
-        with:
-          crystal: latest
-
-      - name: Install pinned Minecart
-        run: scripts/install_pinned_minecart.sh
+      - name: Install the verified release pair
+        run: ruby scripts/install_ci_compiler.rb
 
       - name: Install dependencies
         run: minecart install --frozen --skip-ai-docs
 
       - name: Generate documentation
         run: |
-          crystal docs \
+          crystal-alpha docs \
             --project-name="Amber CLI" \
             --project-version="${GITHUB_REF_NAME:-main}" \
             --source-url-pattern="https://github.com/amberframework/amber_cli/blob/%{refname}/%{path}#L%{line}" \
