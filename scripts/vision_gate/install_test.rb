@@ -88,6 +88,16 @@ class VisionInstallTest < Minitest::Test
     %w[compiler cli].each { |name| assert_includes File.read("#{@root}/#{name}.txt"), "verified" }
   end
 
+  def test_pr_bottles
+    output, status = Open3.capture2e({"RESULT" => "0", "INSTALL_PCRE2_CONTROL" => "0"}, "bash", SCRIPT,
+                                    "brew", "core", "compiler", "1.22.3", "compiler.txt", "cli", "cli.txt", chdir: @root)
+    assert status.success?, output
+    assert_equal ["install #{COMPILER} #{CLI}/amber_cli #{CLI}/minecart\n"],
+                 File.readlines("#{@root}/trace").grep(/^install/)
+    workflow = File.read(File.expand_path("../../.github/workflows/vision-gate.yml", __dir__))
+    assert_includes workflow, "INSTALL_PCRE2_CONTROL=${{ github.event_name == 'pull_request' && '0' || '1' }}"
+  end
+
   def test_release
     output, status = install([])
     assert status.success?, output

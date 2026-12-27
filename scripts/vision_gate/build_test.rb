@@ -7,6 +7,7 @@ class VisionBuildTest < Minitest::Test
   # Capture the production build invocations at the process boundary.
   class Recorder < VisionGate::Gate
     attr_reader :commands
+    attr_accessor :library_failure
 
     def initialize(root, event)
       super(out: root, work: root, amber: "amber", minecart: "minecart",
@@ -21,7 +22,7 @@ class VisionBuildTest < Minitest::Test
       @commands << command
       File.write(File.join(dir, "#{label}.log"), "")
       File.write(command.last, "") if label == "06-build"
-      [label == "06-build", 1]
+      [label == "06-build" || (label == "fixture-library" && !library_failure), 1]
     end
   end
 
@@ -53,9 +54,39 @@ class VisionBuildTest < Minitest::Test
           assert_equal ["crystal-alpha", *gate.commands.last[1..-3]].join(" "), cell.facts["build_command"]
         end
         gate.build_controls
-        assert_equal ["build", *flags, "-Duse_pcre2"], gate.commands.last[1..-4], "control follows app mode"
+        if event == "pull_request"
+          assert_equal "cc", gate.commands[-2].first, "PR builds a tiny library"
+          assert_equal ["build", *flags, "--link-flags"], gate.commands.last[1..3]
+        else
+          assert_equal ["build", *flags, "-Duse_pcre2"], gate.commands.last[1..-4], "control follows app mode"
+        end
         refute gate.gate_passed?, "a failed control build must fail the gate"
       end
+    end
+  end
+
+  def test_failed_fixture_library
+    Dir.mktmpdir do |root|
+      gate = Recorder.new(root, "pull_request")
+      gate.library_failure = true
+      gate.build_controls
+      assert_equal ["cc"], gate.commands.map(&:first)
+      refute gate.gate_passed?
+    end
+  end
+
+  def test_fixture_verdict
+    refute VisionGate.fixture_rejected?(nil)
+    refute VisionGate.fixture_rejected?({pass: false})
+    [true, false].repeated_permutation(5) do |pass, imported, linked, library_error, symbol_error|
+      problems = []
+      problems << "links disallowed libraries: libvision.so" if library_error
+      problems << "1 pcre2 imports" if symbol_error
+      result = {pass: pass, counts: {"pcre2" => imported ? 1 : 0},
+                libraries: linked ? ["/tmp/libvision.so"] : [],
+                problems: problems}
+      assert_equal (!pass && imported && linked && library_error && symbol_error), VisionGate.fixture_rejected?(result),
+                   "the checker reports both the library and its import"
     end
   end
 
