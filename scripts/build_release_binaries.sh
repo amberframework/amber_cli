@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The release recipe for amber and amber-lsp, shared by the release workflow,
 # scripts/build_release.sh and the vision gate (which builds a pull request's own
-# source with it, so the pull request proves the recipe the release will use).
+# source with it, so recipe changes exercise the same optimization as releases).
 #
 #   - dependencies as the Homebrew formula installs them: frozen, production, no
 #     shard postinstall step or executables;
@@ -16,7 +16,7 @@
 # Requires crystal-alpha (agent-crystal COMPILER_VERSION, default
 # 1.22.3-incremental-12) and minecart (MINECART, default `minecart` on PATH).
 #
-# usage: build_release_binaries.sh OUTPUT_DIR
+# usage: build_release_binaries.sh OUTPUT_DIR [ordinary|release]
 set -euo pipefail
 
 output_dir="${1:?usage: build_release_binaries.sh OUTPUT_DIR}"
@@ -55,8 +55,12 @@ if [[ "$(uname -s)" == Linux ]]; then
 fi
 echo "compiler=$compiler CRYSTAL_OPTS=$CRYSTAL_OPTS CRYSTAL_PATH=${CRYSTAL_PATH:-(wrapper)}"
 "$compiler" --version
-"$compiler" build src/amber_cli.cr -o "$output_dir/amber" --release
-"$compiler" build src/amber_lsp.cr -o "$output_dir/amber-lsp" --release
+optimization=--release
+if [[ "${GITHUB_EVENT_NAME:-}" == pull_request && "${2:-}" == ordinary ]]; then
+  optimization=--no-debug
+fi
+"$compiler" build src/amber_cli.cr -o "$output_dir/amber" "$optimization"
+"$compiler" build src/amber_lsp.cr -o "$output_dir/amber-lsp" "$optimization"
 
 if [[ "$(uname -s)" == Linux ]]; then
   if readelf -d "$output_dir/amber" "$output_dir/amber-lsp" | grep -E 'RPATH|RUNPATH'; then

@@ -187,6 +187,10 @@ script [`scripts/vision_gate.rb`](scripts/vision_gate.rb)) must be green for:
 
 It runs on `release: published` (after waiting for the archives to upload) and
 on pull requests that change the gate, the release recipe or the CLI source.
+The CLI and LSP use ordinary compilation for pull requests with a verified
+diff outside the recipe inputs. Recipe scripts, toolchain workflows, installer
+pins, `shard.yml`, `shard.lock` and uncertain diffs keep release optimization.
+
 Each job installs crystal-alpha from a pinned
 `crimson-knight/homebrew-agent-crystal` commit, with Homebrew and homebrew/core
 at pinned commits (`HOMEBREW_NO_INSTALL_FROM_API=1`, so every dependency and its
