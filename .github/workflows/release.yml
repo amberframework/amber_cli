@@ -278,3 +278,12 @@ jobs:
         append_body: true
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    # Keep the pre-upload source archive check above. The published binary
+    # check exits 0 complete, 1 incomplete, 2 invalid arguments or 3 unreadable.
+    - name: Verify published binary and checksum pairs
+      timeout-minutes: 5
+      env:
+        GH_TOKEN: ${{ github.token }}
+        RELEASE_TAG: ${{ github.event.release.tag_name }}
+      run: ruby scripts/release_assets.rb "$RELEASE_TAG" artifacts
