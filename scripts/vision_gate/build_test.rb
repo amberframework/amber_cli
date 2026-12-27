@@ -6,13 +6,25 @@ require_relative "../vision_gate"
 class VisionBuildTest < Minitest::Test
   # Capture the production build invocations at the process boundary.
   class Recorder < VisionGate::Gate
-    attr_reader :commands
     attr_accessor :library_failure
+    attr_reader :commands, :cache_dirs
 
     def initialize(root, event)
       super(out: root, work: root, amber: "amber", minecart: "minecart",
             crystal: "/fixture/crystal-alpha", event: event)
       @commands = []
+      @cache_dirs = []
+    end
+
+    def record_summary
+      @compiler_binary = @crystal
+      @compiler_version = "fixture"
+      @cells.each do |cell|
+        cell.evidence_dir = File.join(@out, cell.name)
+        FileUtils.mkdir_p(cell.evidence_dir)
+      end
+      stub(:capture, ["fixture", true]) { write_summary }
+      File.readlines(File.join(@out, "summary.md")).grep(/^- Build:/)
     end
 
     def log(_line)
@@ -20,6 +32,7 @@ class VisionBuildTest < Minitest::Test
 
     def step(dir, label, command, chdir:, env:)
       @commands << command
+      @cache_dirs << env["CRYSTAL_CACHE_DIR"] if command.first == @crystal
       File.write(File.join(dir, "#{label}.log"), "")
       File.write(command.last, "") if label == "06-build"
       [label == "06-build" || (label == "fixture-library" && !library_failure), 1]
@@ -53,6 +66,8 @@ class VisionBuildTest < Minitest::Test
                        gate.commands.last, "ordinary compilation only for pull requests: #{event.inspect}"
           assert_equal ["crystal-alpha", *gate.commands.last[1..-3]].join(" "), cell.facts["build_command"]
         end
+        assert_equal ["- Build: `crystal-alpha build #{flags.join(" ")}` and no other flag, with #{VisionGate::Gate::SCRUBBED_ENV.join(", ")} unset\n"],
+                     gate.record_summary, "summary records the selected command"
         gate.build_controls
         if event == "pull_request"
           assert_equal "cc", gate.commands[-2].first, "PR builds a tiny library"
@@ -60,6 +75,9 @@ class VisionBuildTest < Minitest::Test
         else
           assert_equal ["build", *flags, "-Duse_pcre2"], gate.commands.last[1..-4], "control follows app mode"
         end
+        expected_dirs = VisionGate::ALL_CELLS.map(&:first) + ["controls"]
+        assert_equal expected_dirs.map { |name| File.join(root, "cache", name) }, gate.cache_dirs,
+                     "each app and the control have an independent cache"
         refute gate.gate_passed?, "a failed control build must fail the gate"
       end
     end
@@ -87,6 +105,29 @@ class VisionBuildTest < Minitest::Test
                 problems: problems}
       assert_equal (!pass && imported && linked && library_error && symbol_error), VisionGate.fixture_rejected?(result),
                    "the checker reports both the library and its import"
+    end
+  end
+
+  def test_control_needs_rejection_and_a_positive_import_count
+    ["release", "pull_request"].each do |event|
+      [false, true].product([0, 1, 11]).each do |pass, count|
+        Dir.mktmpdir do |root|
+          gate = Recorder.new(root, event)
+          result = {pass: pass, counts: {"pcre2" => count}}
+          if event == "pull_request"
+            FileUtils.mkdir_p(File.join(root, "controls"))
+            File.write(File.join(root, "controls", "fixture"), "fixture")
+            result[:libraries] = ["libvision.so"]
+            result[:problems] = ["links disallowed libraries: libvision.so", "#{count} pcre2 imports"]
+          end
+          gate.stub(:step, [true, 1]) do
+            VisionGate::Linkage.stub(:check, result) { gate.build_controls }
+          end
+          valid_count = event == "pull_request" ? count == 1 : count.positive?
+          assert_equal (!pass && valid_count), gate.gate_passed?,
+                       "control requires both rejection and PCRE2 imports: #{event}, pass=#{pass}, count=#{count}"
+        end
+      end
     end
   end
 
