@@ -35,8 +35,7 @@ jobs:
           persist-credentials: false
 
       - name: Install build libraries
-        # The libraries crystal-lang/install-crystal adds in ci.yml's Linux
-        # test job, so the specs link the same way here.
+        # System headers for the coverage build and native integration fixtures.
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends libevent-dev libgmp-dev libpcre3-dev \

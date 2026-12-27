@@ -1,0 +1,110 @@
+# frozen_string_literal: true
+
+require "minitest/autorun"
+require_relative "../vision_gate"
+
+class VisionBuildTest < Minitest::Test
+  # Capture the production build invocations at the process boundary.
+  class Recorder < VisionGate::Gate
+    attr_reader :commands, :cache_dirs
+
+    def initialize(root, event)
+      super(out: root, work: root, amber: "amber", minecart: "minecart",
+            crystal: "/fixture/crystal-alpha", event: event)
+      @commands = []
+      @cache_dirs = []
+    end
+
+    def record_summary
+      @compiler_binary = @crystal
+      @compiler_version = "fixture"
+      @cells.each do |cell|
+        cell.evidence_dir = File.join(@out, cell.name)
+        FileUtils.mkdir_p(cell.evidence_dir)
+      end
+      stub(:capture, ["fixture", true]) { write_summary }
+      File.readlines(File.join(@out, "summary.md")).grep(/^- Build:/)
+    end
+
+    def log(_line)
+    end
+
+    def step(dir, label, command, chdir:, env:)
+      @commands << command
+      @cache_dirs << env["CRYSTAL_CACHE_DIR"] if command.first == @crystal
+      File.write(File.join(dir, "#{label}.log"), "")
+      File.write(command.last, "") if label == "06-build"
+      [label == "06-build", 1]
+    end
+  end
+
+  def test_only_the_pull_request_event_changes_the_release_contract
+    assert_equal ["pull_request"], VisionGate::APP_FLAGS.keys
+    assert_equal %w[--release --no-debug], VisionGate::RELEASE_FLAGS
+    previous = ENV["GITHUB_EVENT_NAME"]
+    ["pull_request", "release", "workflow_dispatch", nil].each do |event|
+      ENV["GITHUB_EVENT_NAME"] = event
+      options = VisionGate.parse(%w[--amber a --minecart m --out o])
+      assert_equal [event], [options[:event]]
+    end
+  ensure
+    ENV["GITHUB_EVENT_NAME"] = previous
+  end
+
+  def test_app_and_control_modes
+    ["pull_request", "pull_request_target", "release", "workflow_dispatch", "push", "", nil].each do |event|
+      Dir.mktmpdir do |root|
+        gate = Recorder.new(root, event)
+        flags = event == "pull_request" ? %w[--no-debug] : %w[--release --no-debug]
+        VisionGate::ALL_CELLS.each do |args|
+          cell = VisionGate::Cell.new(*args)
+          cell.app_dir = cell.evidence_dir = root
+          gate.build(cell)
+          assert cell.pass?
+          assert_equal ["/fixture/crystal-alpha", "build", *flags, "src/#{cell.app_name}.cr", "-o", cell.binary],
+                       gate.commands.last, "ordinary compilation only for pull requests: #{event.inspect}"
+          assert_equal ["crystal-alpha", *gate.commands.last[1..-3]].join(" "), cell.facts["build_command"]
+        end
+        assert_equal ["- Build: `crystal-alpha build #{flags.join(" ")}` and no other flag, with #{VisionGate::Gate::SCRUBBED_ENV.join(", ")} unset\n"],
+                     gate.record_summary, "summary records the selected command"
+        gate.build_controls
+        expected_dirs = VisionGate::ALL_CELLS.map(&:first) + ["controls"]
+        assert_equal expected_dirs.map { |name| File.join(root, "cache", name) }, gate.cache_dirs,
+                     "each app and the control have an independent cache"
+        assert_equal ["build", *flags, "-Duse_pcre2"], gate.commands.last[1..-4], "control follows app mode"
+        refute gate.gate_passed?, "a failed control build must fail the gate"
+      end
+    end
+  end
+
+  def test_control_needs_rejection_and_a_positive_import_count
+    ["release", "pull_request"].each do |event|
+      [false, true].product([0, 1, 11]).each do |pass, count|
+        Dir.mktmpdir do |root|
+          gate = Recorder.new(root, event)
+          result = {pass: pass, counts: {"pcre2" => count}}
+          gate.stub(:step, [true, 1]) do
+            VisionGate::Linkage.stub(:check, result) { gate.build_controls }
+          end
+          assert_equal (!pass && count.positive?), gate.gate_passed?,
+                       "control requires both rejection and PCRE2 imports: #{event}, pass=#{pass}, count=#{count}"
+        end
+      end
+    end
+  end
+
+  def test_failed_build
+    Dir.mktmpdir do |root|
+      gate = Recorder.new(root, "pull_request")
+      cell = VisionGate::Cell.new(*VisionGate::ALL_CELLS.first)
+      cell.app_dir = cell.evidence_dir = root
+      gate.stub(:step, [false, 1]) do
+        File.write(File.join(root, "06-build.log"), "Warning: fixture\n")
+        gate.build(cell)
+      end
+      assert_equal ["build failed"], cell.problems
+      assert_equal "failed", cell.facts["build"]
+      assert_equal 1, cell.facts["crystal_warnings"]
+    end
+  end
+end

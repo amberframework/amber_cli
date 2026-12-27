@@ -7,8 +7,7 @@
 #      --frozen` before and after `amber generate scaffold Post title:string
 #      body:text` and `amber generate mailer User --actions=welcome`, and checks
 #      the lock never changes;
-#   2. builds it with the released compiler and no extra flags
-#      (`--release --no-debug` only);
+#   2. uses --no-debug on pull requests and --release --no-debug otherwise;
 #   3. checks its linkage: macOS links only /usr/lib/libSystem.B.dylib; Linux
 #      loads only libc, libm, libgcc_s, the loader and the vDSO, through the
 #      system loader and with no RPATH or RUNPATH; the binary has a full symbol
@@ -93,9 +92,21 @@ module VisionGate
     end
   end
 
+  # Only the explicit pull request event selects an ordinary build.
+  # A standalone invocation, release or new event gets the full release check.
+  APP_FLAGS = {
+    "pull_request" => %w[--no-debug].freeze,
+  }.freeze
+  RELEASE_FLAGS = %w[--release --no-debug].freeze
+
+  def self.build_flags(event)
+    APP_FLAGS.fetch(event, RELEASE_FLAGS)
+  end
+
   class Gate
     def initialize(options)
       @options = options
+      @flags = VisionGate.build_flags(options[:event])
       @macos = RUBY_PLATFORM.include?("darwin")
       @out = File.expand_path(options.fetch(:out))
       @work = File.expand_path(options[:work] || File.join(ENV["RUNNER_TEMP"] || Dir.tmpdir, "vision-gate-work"))
@@ -366,13 +377,13 @@ module VisionGate
       log "#{cell.name}: building"
       FileUtils.mkdir_p(File.join(cell.app_dir, "bin"))
       cell.binary = File.join(cell.app_dir, "bin", cell.app_name)
-      command = [@crystal, "build", "--release", "--no-debug", "src/#{cell.app_name}.cr", "-o", cell.binary]
+      command = [@crystal, "build", *@flags, "src/#{cell.app_name}.cr", "-o", cell.binary]
       env = { "CRYSTAL_CACHE_DIR" => File.join(@work, "cache", cell.name) }
       ok, seconds = step(cell.evidence_dir, "06-build", command, chdir: cell.app_dir, env: env)
       text = File.read(File.join(cell.evidence_dir, "06-build.log"))
       cell.fact("build", ok ? "ok" : "failed")
       cell.fact("build_seconds", seconds)
-      cell.fact("build_command", "crystal-alpha build --release --no-debug src/#{cell.app_name}.cr")
+      cell.fact("build_command", "crystal-alpha build #{@flags.join(" ")} src/#{cell.app_name}.cr")
       cell.fact("crystal_warnings", text.scan(/Warning:/).size)
       cell.fact("linker_warnings", text.scan(/^\S*ld\S*: warning/i).size)
       log "#{cell.name}: build #{ok ? "ok" : "FAILED"} in #{seconds}s"
@@ -388,7 +399,7 @@ module VisionGate
       binary = File.join(@work, "controls", "pcre2_control")
       FileUtils.mkdir_p(File.dirname(binary))
       env = { "CRYSTAL_CACHE_DIR" => File.join(@work, "cache", "controls") }
-      ok, = step(dir, "pcre2_control-build", [@crystal, "build", "-Duse_pcre2", source, "-o", binary], chdir: File.dirname(binary), env: env)
+      ok, = step(dir, "pcre2_control-build", [@crystal, "build", *@flags, "-Duse_pcre2", source, "-o", binary], chdir: File.dirname(binary), env: env)
       result = ok ? Linkage.check(binary, :app, dir) : nil
       expected = !result.nil? && !result[:pass] && result[:counts]["pcre2"] > 0
       @control_results << {
@@ -619,7 +630,7 @@ module VisionGate
       md << "- Amber CLI (generates the apps): `#{capture(@amber, "--version").first.strip}` at `#{@amber}`, sha256 `#{sha256(@amber)}`"
       md << "- Compiler: `#{@compiler_binary}` (#{@compiler_version.lines.first.to_s.strip}), sha256 `#{sha256(@compiler_binary)}`"
       md << "- Minecart: `#{capture(@minecart, "--version").first.strip}`"
-      md << "- Build: `crystal-alpha build --release --no-debug` and no other flag, with #{SCRUBBED_ENV.join(", ")} unset"
+      md << "- Build: `crystal-alpha build #{@flags.join(" ")}` and no other flag, with #{SCRUBBED_ENV.join(", ")} unset"
       @gate_problems.each { |problem| md << "- Gate problem: #{problem}" }
       md << ""
       md << "## Apps"
@@ -705,6 +716,7 @@ module VisionGate
 
   def self.parse(argv)
     options = {
+      event: ENV["GITHUB_EVENT_NAME"],
       crystal: "crystal-alpha", pg_port: 55433, mysql_port: 53307,
       pg_image: PG_IMAGE, mysql_image: MYSQL_IMAGE,
     }
