@@ -66,6 +66,7 @@ jobs:
           done
 
   version-references:
+    timeout-minutes: 10
     # Every place that shows the current version agrees with shard.yml
     # (scripts/version_references.yml lists them).
     name: Version references
