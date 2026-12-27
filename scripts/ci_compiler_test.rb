@@ -28,7 +28,8 @@ class CiCompilerTest < Minitest::Test
         commands = definitions.map { |step| step["run"].to_s }
         setup = "ruby scripts/install_ci_compiler.rb"
         assert_equal 1, commands.count(setup), "#{file}/#{job} installs the release compiler once"
-        assert_operator commands.index(setup), :<, commands.index("scripts/install_pinned_minecart.sh")
+        refute_includes commands, "scripts/install_pinned_minecart.sh"
+        assert_operator commands.index(setup), :<, commands.index { |cmd| cmd.include?("minecart install") }
         text = commands.join("\n")
         refute_match(/brew install .*\bcrystal\b|install_pinned_crystal/, text, "one compiler installer")
         refute_match(/\bcrystal (build|tool|spec)\b/, text)
@@ -112,7 +113,7 @@ class CiCompilerTest
     Dir.mktmpdir do |root|
       FileUtils.mkdir_p("#{root}/.github/workflows")
       FileUtils.mkdir_p("#{root}/scripts")
-      File.write("#{root}/scripts/install_released_crystal_alpha.sh", "touch trace")
+      File.write("#{root}/scripts/install_archives.sh", "touch trace")
       env = {"RUNNER_TEMP" => root, "GITHUB_ENV" => "#{root}/env"}
       release = YAML.safe_load(File.read(RELEASE))
       inputs = ["", "env:", "env: []", "[]", "env: {}", "env: false"].map { |text| [text, "BREW_COMMIT"] }
@@ -139,19 +140,39 @@ class CiCompilerTest
     end
   end
 
+  def test_docs_and_release_install_the_pair
+    [["docs", "generate-docs"], ["release", "build"]].each do |file, job|
+      commands = steps(file, job).map { |step| step["run"] }
+      assert_equal 1, commands.grep(/ruby scripts\/install_ci_compiler.rb/).size
+      if file == "release"
+        assert_includes commands.join, 'tee "$RUNNER_TEMP/compiler-install.txt"'
+      end
+      refute_includes commands, "scripts/install_pinned_minecart.sh"
+    end
+  end
+
   def test_installer_status
     Dir.mktmpdir do |root|
       FileUtils.mkdir_p("#{root}/.github/workflows")
       FileUtils.mkdir_p("#{root}/scripts")
       FileUtils.cp(RELEASE, "#{root}/.github/workflows/")
-      File.write("#{root}/scripts/install_released_crystal_alpha.sh", 'printf "%s\n" "$@" > trace; exit "$RESULT"')
+      File.write("#{root}/scripts/install_archives.sh", 'echo run > trace
+        if [ "$RESULT" = 0 ]; then echo CRYSTAL=crystal-alpha >> "$GITHUB_ENV"; fi
+        exit "$RESULT"')
+      pins = YAML.safe_load(File.read(RELEASE))
+      wrong = pins.merge("env" => pins["env"].merge("COMPILER_VERSION" => "1.22.3-incremental-13"))
+      File.write("#{root}/.github/workflows/release.yml", YAML.dump(wrong))
+      _, error, status = Open3.capture3("ruby", "#{__dir__}/install_ci_compiler.rb", chdir: root)
+      assert_equal 1, status.exitstatus
+      assert_equal "unsupported archive version: 1.22.3-incremental-13\n", error
+      refute File.exist?("#{root}/trace")
+      FileUtils.cp(RELEASE, "#{root}/.github/workflows/")
       [42, 0].each do |code|
         env = {"RUNNER_TEMP" => root, "GITHUB_ENV" => "#{root}/env", "RESULT" => code.to_s}
         _, status = Open3.capture2e(env, "ruby", "#{__dir__}/install_ci_compiler.rb", chdir: root)
         assert_equal code, status.exitstatus
-        pins = YAML.safe_load(File.read(RELEASE)).fetch("env")
-        assert_equal pins.values_at("BREW_COMMIT", "CORE_COMMIT", "TAP_COMMIT", "COMPILER_VERSION") +
-                     ["#{root}/compiler-install.txt"], File.readlines("#{root}/trace").map(&:chomp)
+        assert_equal "run", File.read("#{root}/trace").strip
+        File.delete("#{root}/trace")
         if code.zero?
           assert_equal "CRYSTAL=crystal-alpha\n", File.read("#{root}/env")
         else

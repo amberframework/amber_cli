@@ -18,6 +18,9 @@ case "${MINECART_PLATFORM:-$(uname -s)-$(uname -m)}" in
   Linux-x86_64)
     archive=minecart-linux-x86_64.tar.gz
     archive_sha256=6e588ab8a1e0a1c2981f4108f73e6ce6f7daee7ddfe4182d73836bae12d234f4 ;;
+  Linux-arm64|Linux-aarch64)
+    archive=minecart-linux-arm64.tar.gz
+    archive_sha256=a6c9419fc74f415e8fc9de575e90769cbce8ea0aea57e8b30ef8c239e2b73afa ;;
   Darwin-arm64)
     archive=minecart-darwin-arm64.tar.gz
     archive_sha256=ceeabb2dfafaaea68f29efb73379c9ac827ef26b33e3421a7cafd8e9f0480d8b ;;
@@ -43,7 +46,10 @@ if [[ -n "$archive" ]]; then
     echo "$archive has sha256 $actual_sha256, expected $archive_sha256" >&2
     exit 1
   fi
-  tar -xzf "$install_root/$archive" -C "$install_root/bin" minecart shards-alpha
+  # The arm64 release stores both members under ./.
+  prefix=
+  if [[ $archive == minecart-linux-arm64.tar.gz ]]; then prefix=./; fi
+  tar -xzf "$install_root/$archive" -C "$install_root/bin" "${prefix}minecart" "${prefix}shards-alpha"
 else
   git -C "$install_root" init -q
   if git -C "$install_root" remote get-url origin >/dev/null 2>&1; then

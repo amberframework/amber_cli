@@ -43,6 +43,8 @@ class InstallPinnedMinecartTest < Minitest::Test
   end
 
   { 'Linux-x86_64' => 'minecart-linux-x86_64.tar.gz',
+    'Linux-arm64' => 'minecart-linux-arm64.tar.gz',
+    'Linux-aarch64' => 'minecart-linux-arm64.tar.gz',
     'Darwin-arm64' => 'minecart-darwin-arm64.tar.gz' }.each do |platform, archive|
     define_method("test_an_archive_with_another_sha256_is_refused_on_#{platform}") do
       publish(archive)
@@ -62,7 +64,7 @@ class InstallPinnedMinecartTest < Minitest::Test
   end
 
   def test_a_machine_without_a_release_binary_asks_for_the_source
-    output, status = install('Linux-aarch64')
+    output, status = install('Linux-riscv64')
     refute status.success?
     assert_includes output, "fatal: '#{@root}/source' does not appear to be a git repository"
     assert_nothing_installed
@@ -74,7 +76,7 @@ class InstallPinnedMinecartTest < Minitest::Test
     assert system('git', 'init', '-q', source)
     assert system(*git, 'commit', '-q', '--allow-empty', '--no-verify', '-m', 'Another commit')
     assert system(*git, 'tag', 'v2025.11.25.14')
-    output, status = install('Linux-aarch64')
+    output, status = install('Linux-riscv64')
     refute status.success?
     assert_match(/\AThe Minecart source is commit \h{40}, tree \h{40}, expected commit \h{40}, tree \h{40}\n\z/,
                  output.lines.last)

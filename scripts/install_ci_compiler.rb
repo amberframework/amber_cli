@@ -2,7 +2,7 @@
 
 require "yaml"
 
-# Read the same pins the release job passes to the shared bottle installer.
+# Check the release defaults before installing the matching archive pair.
 module CiCompiler
   SHA = /\A[0-9a-f]{40}\z/
   PINS = {
@@ -29,8 +29,6 @@ if $PROGRAM_NAME == __FILE__
   rescue SystemCallError, Psych::Exception
     abort "cannot read release compiler pins"
   end
-  report = File.join(ENV.fetch("RUNNER_TEMP"), "compiler-install.txt")
-  ok = system({"HOMEBREW_NO_AUTO_UPDATE" => "1"}, "bash", "scripts/install_released_crystal_alpha.sh", *args, report)
-  exit($?&.exitstatus || 1) unless ok
-  File.open(ENV.fetch("GITHUB_ENV"), "a") { |file| file.puts "CRYSTAL=crystal-alpha" }
+  abort "unsupported archive version: #{args.last}" unless args.last == "1.22.3-incremental-12"
+  exec "bash", "scripts/install_archives.sh"
 end

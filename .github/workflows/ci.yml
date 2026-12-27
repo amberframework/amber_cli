@@ -114,7 +114,9 @@ jobs:
       run: ruby scripts/release_assets_test.rb
 
     - name: Test the Minecart install
-      run: ruby scripts/install_pinned_minecart_test.rb
+      run: |
+        bash scripts/install_archives_test.sh
+        ruby scripts/install_pinned_minecart_test.rb
 
   test:
     runs-on: ${{ matrix.os }}
@@ -130,11 +132,8 @@ jobs:
     - name: Checkout code
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-    - name: Install the verified release compiler
+    - name: Install the verified release pair
       run: ruby scripts/install_ci_compiler.rb
-
-    - name: Install pinned Minecart
-      run: scripts/install_pinned_minecart.sh
 
     - name: Install dependencies
       run: minecart install --frozen --skip-ai-docs
@@ -203,11 +202,8 @@ jobs:
     - name: Checkout code
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-    - name: Install the verified release compiler
+    - name: Install the verified release pair
       run: ruby scripts/install_ci_compiler.rb
-
-    - name: Install pinned Minecart
-      run: scripts/install_pinned_minecart.sh
 
     - name: Install dependencies
       run: minecart install --frozen --skip-ai-docs
@@ -306,11 +302,8 @@ jobs:
     - name: Checkout code
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-    - name: Install the verified release compiler
+    - name: Install the verified release pair
       run: ruby scripts/install_ci_compiler.rb
-
-    - name: Install pinned Minecart
-      run: scripts/install_pinned_minecart.sh
 
     - name: Install dependencies
       run: minecart install --frozen --skip-ai-docs
@@ -342,11 +335,8 @@ jobs:
     - name: Checkout code
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-    - name: Install the verified release compiler
+    - name: Install the verified release pair
       run: ruby scripts/install_ci_compiler.rb
-
-    - name: Install pinned Minecart
-      run: scripts/install_pinned_minecart.sh
 
     - name: Install dependencies
       run: minecart install --frozen --skip-ai-docs
@@ -372,11 +362,8 @@ jobs:
     - name: Checkout code
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-    - name: Install the verified release compiler
+    - name: Install the verified release pair
       run: ruby scripts/install_ci_compiler.rb
-
-    - name: Install pinned Minecart
-      run: scripts/install_pinned_minecart.sh
 
     - name: Install dependencies
       run: minecart install --frozen --skip-ai-docs
