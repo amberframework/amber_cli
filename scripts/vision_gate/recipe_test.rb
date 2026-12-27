@@ -6,6 +6,7 @@ require "open3"
 require "fileutils"
 require "yaml"
 require_relative "recipe"
+require_relative "linkage"
 
 class VisionRecipeTest < Minitest::Test
   ROOT = File.expand_path("../..", __dir__)
@@ -39,12 +40,42 @@ class VisionRecipeTest < Minitest::Test
     end
   end
 
+  def test_archive_layout
+    linkage = VisionGate::Linkage
+    Dir.mktmpdir do |root|
+      wrapper = "#{root}/bin/crystal-alpha"
+      binary = "#{root}/libexec/agent-crystal-bin"
+      FileUtils.mkdir_p(["#{root}/bin", "#{root}/libexec"])
+      File.write(wrapper, "#!/bin/sh\n" + 'exec "$root/libexec/agent-crystal-bin" "$@"')
+      assert_raises(Errno::ENOENT) { linkage.resolve_executable(wrapper) }
+      File.write(binary, "compiler")
+      assert_equal [wrapper, binary].map { |path| File.realpath(path) }, linkage.resolve_executable(wrapper)
+    end
+    paths = ["$ORIGIN/../lib"]
+    assert linkage.archive_loader?(:compiler, paths, true)
+    [:homebrew, :app].each { |kind| refute linkage.archive_loader?(kind, paths, true) }
+    [[], ["$ORIGIN/../lib2"], paths + ["/tmp"]].each do |other|
+      refute linkage.archive_loader?(:compiler, other, true)
+    end
+    refute linkage.archive_loader?(:compiler, paths, false)
+  end
+
   def test_workflow_report
     release = YAML.load_file("#{ROOT}/.github/workflows/release.yml")
     commands = release.fetch("jobs").fetch("build").fetch("steps").map { |step| step["run"] }
     assert_equal ["bash scripts/build_release_binaries.sh ."], commands.compact.grep(/build_release_binaries/)
     workflow = YAML.load_file("#{ROOT}/.github/workflows/vision-gate.yml")
     steps = workflow.fetch("jobs").fetch("gate").fetch("steps")
+    selector = steps.fetch(steps.index { |s| s["id"] == "recipe" })
+    assert_includes selector.fetch("run"), 'ruby scripts/vision_gate/recipe.rb "$BASE_SHA"'
+    bottles = steps.find { |s| s["run"].to_s.include?("bash scripts/install_released_crystal_alpha.sh") }
+    assert_equal "steps.recipe.outputs.mode != 'ordinary'", bottles.fetch("if")
+    archive = steps.find { |s| s["run"].to_s.include?("bash scripts/install_archives.sh") }
+    assert_operator steps.index(bottles), :<, steps.index(archive)
+    gate = steps.find { |s| s["name"] == "Run the vision gate" }.fetch("run")
+    assert_includes gate, 'if [[ "${{ steps.recipe.outputs.mode }}" != ordinary ]]'
+    assert_equal 3, gate.scan(/--tool "homebrew:/).size
+    assert_includes gate, '"${bottles[@]}"'
     assert_equal 2, steps.first.fetch("with").fetch("fetch-depth")
     build = steps.find { |step| step["run"].to_s.include?("bash scripts/build_release_binaries.sh") }
     assert_equal "github.event_name == 'pull_request'", build.fetch("if")
@@ -60,10 +91,10 @@ class VisionRecipeTest < Minitest::Test
     expected_inputs = %w[
       shard.yml shard.lock scripts/build_release_binaries.sh scripts/build_release.sh
       scripts/install_released_crystal_alpha.sh scripts/install_pinned_minecart.sh
-      scripts/homebrew_pinned.sh scripts/vision_gate/install_homebrew_amber_cli.sh
+      scripts/install_archives.sh scripts/homebrew_pinned.sh scripts/vision_gate/install_homebrew_amber_cli.sh
       scripts/vision_gate/recipe.rb .github/workflows/release.yml .github/workflows/vision-gate.yml
     ]
-    assert_equal expected_inputs.sort, groups.sort, "all eleven recipe inputs participate"
+    assert_equal expected_inputs.sort, groups.sort, "all twelve recipe inputs participate"
     [PR, "pull_request_target", "release", "workflow_dispatch", "push", "", nil].each do |event|
       [nil, [], [""], ["src/a.cr", ""]].each do |paths|
         assert_equal "release", VisionRecipe.mode(event, paths), "unknown diff keeps optimization"
