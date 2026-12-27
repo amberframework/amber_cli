@@ -187,6 +187,10 @@ script [`scripts/vision_gate.rb`](scripts/vision_gate.rb)) must be green for:
 
 It runs on `release: published` (after waiting for the archives to upload) and
 on pull requests that change the gate, the release recipe or the CLI source.
+The CLI and LSP use ordinary compilation for pull requests with a verified
+diff outside the recipe inputs. Recipe scripts, toolchain workflows, installer
+pins, `shard.yml`, `shard.lock` and uncertain diffs keep release optimization.
+
 Each job installs crystal-alpha from a pinned
 `crimson-knight/homebrew-agent-crystal` commit, with Homebrew and homebrew/core
 at pinned commits (`HOMEBREW_NO_INSTALL_FROM_API=1`, so every dependency and its
@@ -194,7 +198,7 @@ bottle sha256 come from those commits; `compiler-install.txt` records each
 version and bottle sha256). It installs amber and minecart from their Homebrew
 bottles at a pinned `amberframework/homebrew-amber_cli` commit and checks those
 binaries, and checks amber and amber-lsp from the release archive (verified by
-sha256), or on a pull request, built from the pull request's source with the
+sha256), or on a pull request, built in the ordinary or optimized mode of the
 release recipe (`scripts/build_release_binaries.sh`, the script `release.yml`
 runs). The six apps and the control use `--no-debug` on pull requests, where
 the checker must reject a locally built library and its PCRE2-family import.

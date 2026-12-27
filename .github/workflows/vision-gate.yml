@@ -8,8 +8,8 @@ name: Vision gate
 # themselves link only the OS layer. A positive control proves the checker can fail.
 #
 # Tool binaries checked: amber and amber-lsp from the release archive (on a pull
-# request, built instead from the pull request's source with the release recipe,
-# scripts/build_release_binaries.sh, so the pull request proves that recipe);
+# request, built from the merge commit using the selected optimization mode,
+# scripts/build_release_binaries.sh, with optimization for recipe inputs);
 # amber, amber-lsp and minecart as Homebrew installs them, bottles from
 # amberframework/homebrew-amber_cli at a pinned tap commit; and crystal-alpha.
 #
@@ -144,6 +144,8 @@ jobs:
     steps:
       - name: Check out the gate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
 
       - name: Verify runner architecture
         run: |
@@ -163,16 +165,21 @@ jobs:
       - name: Install the compiler and CLI from pinned bottles together
         run: INSTALL_PCRE2_CONTROL=${{ github.event_name == 'pull_request' && '0' || '1' }} bash scripts/install_released_crystal_alpha.sh "$BREW_COMMIT" "$CORE_COMMIT" "$TAP_COMMIT" "$COMPILER_VERSION" "$OUT/compiler-install.txt" "$AMBER_CLI_TAP_COMMIT" "$OUT/homebrew-amber-cli.txt"
 
-      # A pull request proves the release recipe: amber and amber-lsp built from
-      # its own source exactly as release.yml builds them.
-      - name: Build amber from this pull request with the release recipe
+      - name: Test the CLI recipe selection
+        run: ruby scripts/vision_gate/recipe_test.rb
+
+      - name: Build amber and amber-lsp from this pull request
         if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
+          mode="$(ruby scripts/vision_gate/recipe.rb "$BASE_SHA")"
           scripts/install_pinned_minecart.sh
-          MINECART="$RUNNER_TEMP/amber-pinned-minecart/bin/minecart" bash scripts/build_release_binaries.sh "$RUNNER_TEMP/cli"
+          MINECART="$RUNNER_TEMP/amber-pinned-minecart/bin/minecart" bash scripts/build_release_binaries.sh "$RUNNER_TEMP/cli" "$mode"
           {
             echo "source=pull request ${{ github.event.pull_request.number }} merge commit $(git rev-parse HEAD)"
             echo "recipe=scripts/build_release_binaries.sh"
+            echo "mode=$mode"
             for binary in amber amber-lsp; do
               if command -v sha256sum >/dev/null 2>&1; then
                 echo "$binary sha256=$(sha256sum "$RUNNER_TEMP/cli/$binary" | cut -d' ' -f1)"
@@ -182,7 +189,7 @@ jobs:
             done
             "$RUNNER_TEMP/cli/amber" --version
           } | tee "$OUT/cli-install.txt"
-          echo "AMBER_SOURCE=pull request build, release recipe" >> "$GITHUB_ENV"
+          echo "AMBER_SOURCE=pull request build, $mode recipe" >> "$GITHUB_ENV"
 
       - name: Download and verify the Amber CLI release archive
         if: github.event_name != 'pull_request'
