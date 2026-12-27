@@ -88,12 +88,23 @@ jobs:
     - name: Install dependencies
       run: minecart install --frozen --skip-ai-docs
     
+    # CI runs this identical suite on main. Keep the static build and
+    # generated-app smoke here on every trigger, including main.
+    - name: Verify the Linux suite routes
+      run: ruby scripts/ci_linux_suite_test.rb
+
+    - name: Select the Linux suite owner
+      id: suite
+      run: ruby scripts/ci_linux_suite.rb >> "$GITHUB_OUTPUT"
+
     - name: Build LSP binary for integration specs
+      if: steps.suite.outputs.owner != 'ci'
       run: |
         mkdir -p bin
         crystal-alpha build src/amber_lsp.cr --no-debug -o bin/amber-lsp
 
     - name: Run tests
+      if: steps.suite.outputs.owner != 'ci'
       run: crystal-alpha spec
     
     - name: Build binaries (Linux)
