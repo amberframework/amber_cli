@@ -83,6 +83,8 @@ module VisionGate
         # The verified archive wrapper derives root from its own bin directory.
         current = if target == "$root/libexec/agent-crystal-bin"
                     File.expand_path("../libexec/agent-crystal-bin", File.dirname(current))
+                  elsif target.start_with?("$root/")
+                    raise ArgumentError, "unsupported archive wrapper target: #{target}"
                   else
                     target
                   end
@@ -91,7 +93,7 @@ module VisionGate
     end
 
     def archive_loader?(kind, paths, system_loader)
-      kind == :compiler && system_loader && paths == ["$ORIGIN/../lib"]
+      kind == :compiler && !!system_loader && paths == ["$ORIGIN/../lib"]
     end
 
     def file_description(binary)
