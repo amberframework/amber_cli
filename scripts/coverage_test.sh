@@ -24,7 +24,17 @@ if [ "$1" = build ]; then
     case "$argument" in *.cr) sed 's/^/entry: /' "$argument" >> "$STUB_LOG" ;; esac
   done
   while [ "$#" -gt 0 ]; do
-    if [ "$1" = -o ]; then : > "$2"; exit 0; fi
+    if [ "$1" = -o ]; then
+      cat > "$2" <<'PROGRAM'
+#!/usr/bin/env bash
+set -eu
+test "$1" = --dry-run && test "$2" = --junit_output || exit 41
+echo "dry run" >> "$STUB_LOG"
+echo '<testsuite tests="2"><testcase classname="A" name="cli" file="spec/a.cr" line="1"/><testcase classname="B" name="lsp" file="spec/amber_lsp/b.cr" line="2"/></testsuite>' > "$3"
+PROGRAM
+      chmod +x "$2"
+      exit 0
+    fi
     shift
   done
   exit 1
@@ -53,13 +63,19 @@ json_variable="STUB_GROUP_JSON_$number"
 status_variable="STUB_KCOV_STATUS_$number"
 printf '%s' "${!json_variable}" > "$out/$name/coverage.json"
 echo "kcov $name" >> "$STUB_LOG"
+if [[ "${4:-}" == --junit_output ]]; then
+  test "$6" = --location && test "$#" = 7 || exit 42
+  echo "selected $7" >> "$STUB_LOG"
+  echo executed > "$5"
+  echo measured > "$out/$name/cobertura.xml"
+fi
 exit "${!status_variable:-0}"
 STUB
 chmod +x "$scratch/bin/crystal" "$scratch/bin/kcov"
 
 project="$scratch/project"
 mkdir -p "$project/scripts" "$project/spec/a" "$project/src"
-cp "$repository/scripts/coverage.sh" "$repository/scripts/coverage_report.cr" "$project/scripts/"
+cp "$repository/scripts/compare_coverage.py" "$repository/scripts/coverage.sh" "$repository/scripts/coverage_report.cr" "$project/scripts/"
 : > "$project/spec/a/one_spec.cr"
 : > "$project/spec/two_spec.cr"
 
@@ -106,6 +122,39 @@ expect_output() { # NAME TEXT
 
 echo "54.3" > "$project/.coverage-floor"
 half="$(json_for x.cr 543 1000)"
+
+refused_share() {
+  expect "$1" 64 "${@:2}"
+  expect_output "$1" "coverage: --share requires cli or lsp and the full file list"
+  expect_no_build "$1"
+}
+for share in "" unknown CLI; do refused_share "refuse share $share" -- --share "$share"; done
+refused_share "missing share name" -- --share
+refused_share "extra share argument" -- --share cli other
+refused_share "conflicting groups" COVERAGE_GROUPS_COMMAND=false -- --share lsp
+
+ln -s "$(command -v bash)" "$scratch/bin/bash"
+expect "sharing requires Python" 64 "PATH=$scratch/bin" -- --share cli
+expect_output "name the missing interpreter" "coverage: python3 is not on PATH"
+expect_no_build "missing Python builds nothing"
+
+for share in cli lsp; do
+  expect "measure $share" 0 -- --share "$share"
+  expect_output "dry run $share" "dry run"
+  if [[ "$share" == cli ]]; then
+    expect_output "select CLI" "selected $project/spec/a.cr:1"
+  else
+    expect_output "select LSP" "selected $project/spec/amber_lsp/b.cr:2"
+  fi
+  if grep -qx executed "$project/coverage/junit.xml" && grep -qx measured "$project/coverage/cobertura.xml" &&
+     [[ ! -f "$project/coverage/specs-1" ]]; then
+    passes=$((passes + 1))
+  else
+    list_of_failures+=("$share did not leave just the reports")
+  fi
+done
+expect "share propagates spec failure" 5 STUB_KCOV_STATUS_1=5 -- --share cli
+expect_output "share names spec failure" "coverage: the specs failed under kcov (status 5)"
 
 expect "one group at the floor passes" 0 "STUB_GROUP_JSON_1=$half"
 expect "an empty GITHUB_STEP_SUMMARY is ignored" 0 "STUB_GROUP_JSON_1=$half" GITHUB_STEP_SUMMARY=

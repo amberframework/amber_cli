@@ -66,6 +66,7 @@ jobs:
           done
 
   version-references:
+    timeout-minutes: 10
     # Every place that shows the current version agrees with shard.yml
     # (scripts/version_references.yml lists them).
     name: Version references
@@ -78,11 +79,19 @@ jobs:
       with:
         persist-credentials: false
 
+    - name: Verify action pins against their release tags
+      run: |
+        ruby scripts/action_pins_test.rb
+        ruby scripts/action_pins.rb
+
     - name: Test workflow concurrency
       run: >-
         docker run --rm --network none --volume "$PWD:/repo:ro" --workdir /repo
         ruby:3.3.10-slim-bookworm@sha256:5e91410f3dd304de860361dbb7f1eb0347b9675dc4e21036c1d36a309da25b82
         ruby scripts/ci_concurrency_test.rb
+    - name: Check primary compiler installation and stock compatibility jobs
+      run: ruby scripts/ci_compiler_test.rb
+
     - name: Test release compiler defaults and overrides
       run: >-
         docker run --rm --network none --volume "$PWD:/repo:ro" --workdir /repo
@@ -114,31 +123,15 @@ jobs:
       matrix:
         # macos-latest runs in test-macos, gated by macos-decision.
         os: [ubuntu-24.04]
-        crystal: [latest]
 
-    name: Test on ${{ matrix.os }} with Crystal ${{ matrix.crystal }}
+    name: Test on ${{ matrix.os }} with crystal-alpha
 
     steps:
     - name: Checkout code
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-    - name: Refresh apt package index
-      # install-crystal runs apt-get install without an update, so a stale
-      # runner image index 404s on superseded packages.
-      if: runner.os == 'Linux'
-      run: sudo apt-get update
-
-    - name: Install Crystal
-      if: runner.os == 'Linux'
-      uses: crystal-lang/install-crystal@47f17b5ecff0cc09e96fa95f5220311329bf4bc8 # v1.10.0
-      with:
-        crystal: ${{ matrix.crystal }}
-
-    - name: Install Crystal with Homebrew
-      # Homebrew's Crystal brings llvm-config, which the API lookup specs need to
-      # build the standard library docs; the install-crystal macOS tarball has none.
-      if: runner.os == 'macOS'
-      run: brew install crystal
+    - name: Install the verified release compiler
+      run: ruby scripts/install_ci_compiler.rb
 
     - name: Install pinned Minecart
       run: scripts/install_pinned_minecart.sh
@@ -150,17 +143,17 @@ jobs:
       run: scripts/check_beta_contract.sh
 
     - name: Check code formatting
-      run: crystal tool format --check src spec
+      run: crystal-alpha tool format --check src spec
 
     - name: Run code climate checks
       run: ./bin/ameba src/amber_cli/native src/amber_lsp
       continue-on-error: true
 
     - name: Compile CLI
-      run: crystal build src/amber_cli.cr -Dwithout_openssl --no-debug -o amber
+      run: crystal-alpha build src/amber_cli.cr -Dwithout_openssl --no-debug -o amber
 
     - name: Compile LSP
-      run: crystal build src/amber_lsp.cr --no-debug -o amber-lsp
+      run: crystal-alpha build src/amber_lsp.cr --no-debug -o amber-lsp
 
     - &prepare-integration-lsp
       name: Prepare the compiled LSP for integration specs
@@ -177,16 +170,16 @@ jobs:
         fi
 
     - name: Run tests
-      run: crystal spec
+      run: crystal-alpha spec
 
     - name: Build release binaries
       if: matrix.os == 'ubuntu-24.04'
       run: |
-        crystal build src/amber_cli.cr -Dwithout_openssl --release --no-debug -o amber_cli
-        crystal build src/amber_lsp.cr --release --no-debug -o amber_lsp
+        crystal-alpha build src/amber_cli.cr -Dwithout_openssl --release --no-debug -o amber_cli
+        crystal-alpha build src/amber_lsp.cr --release --no-debug -o amber_lsp
 
     - name: Upload binary artifacts (Linux)
-      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       if: matrix.os == 'ubuntu-24.04'
       with:
         name: amber-cli-linux
@@ -203,18 +196,15 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-latest]
-        crystal: [latest]
 
-    name: Test on ${{ matrix.os }} with Crystal ${{ matrix.crystal }}
+    name: Test on ${{ matrix.os }} with crystal-alpha
 
     steps:
     - name: Checkout code
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-    - name: Install Crystal with Homebrew
-      # Homebrew's Crystal brings llvm-config, which the API lookup specs need to
-      # build the standard library docs; the install-crystal macOS tarball has none.
-      run: brew install crystal
+    - name: Install the verified release compiler
+      run: ruby scripts/install_ci_compiler.rb
 
     - name: Install pinned Minecart
       run: scripts/install_pinned_minecart.sh
@@ -226,22 +216,22 @@ jobs:
       run: scripts/check_beta_contract.sh
 
     - name: Check code formatting
-      run: crystal tool format --check src spec
+      run: crystal-alpha tool format --check src spec
 
     - name: Run code climate checks
       run: ./bin/ameba src/amber_cli/native src/amber_lsp
       continue-on-error: true
 
     - name: Compile CLI
-      run: crystal build src/amber_cli.cr -Dwithout_openssl --no-debug -o amber
+      run: crystal-alpha build src/amber_cli.cr -Dwithout_openssl --no-debug -o amber
 
     - name: Compile LSP
-      run: crystal build src/amber_lsp.cr --no-debug -o amber-lsp
+      run: crystal-alpha build src/amber_lsp.cr --no-debug -o amber-lsp
 
     - *prepare-integration-lsp
 
     - name: Run tests
-      run: crystal spec
+      run: crystal-alpha spec
 
   # crystal-alpha's default Regex engine is Mica, which leaves out lookaround,
   # backreferences, atomic groups and possessive quantifiers; a literal that
@@ -250,6 +240,7 @@ jobs:
   # every `amber generate` type write, against Mica's dialect. The checker
   # comes from amberframework/mica at a pinned commit, verified by its Git
   # tree (scripts/check_regex_on_mica.sh).
+  # This checker needs its own CRYSTAL_PATH for the Mica source checkout.
   regex-on-mica:
     runs-on: ubuntu-24.04
     name: Every regex runs on Mica
@@ -315,16 +306,8 @@ jobs:
     - name: Checkout code
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-    - name: Refresh apt package index
-      # install-crystal runs apt-get install without an update, so a stale
-      # runner image index 404s on superseded packages.
-      if: runner.os == 'Linux'
-      run: sudo apt-get update
-
-    - name: Install Crystal
-      uses: crystal-lang/install-crystal@47f17b5ecff0cc09e96fa95f5220311329bf4bc8 # v1.10.0
-      with:
-        crystal: latest
+    - name: Install the verified release compiler
+      run: ruby scripts/install_ci_compiler.rb
 
     - name: Install pinned Minecart
       run: scripts/install_pinned_minecart.sh
@@ -334,13 +317,13 @@ jobs:
 
     - name: Test CLI functionality
       run: |
-        crystal build src/amber_cli.cr -Dwithout_openssl -o amber_cli
+        crystal-alpha build src/amber_cli.cr -Dwithout_openssl -o amber_cli
         ./amber_cli --help || true
         ./amber_cli --version || true
 
     - name: Test LSP functionality
       run: |
-        crystal build src/amber_lsp.cr -o amber_lsp
+        crystal-alpha build src/amber_lsp.cr -o amber_lsp
         test -x ./amber_lsp
 
   # The platform-specific job's macOS cell. It waits for both test jobs, as the
@@ -359,10 +342,8 @@ jobs:
     - name: Checkout code
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-    - name: Install Crystal
-      uses: crystal-lang/install-crystal@47f17b5ecff0cc09e96fa95f5220311329bf4bc8 # v1.10.0
-      with:
-        crystal: latest
+    - name: Install the verified release compiler
+      run: ruby scripts/install_ci_compiler.rb
 
     - name: Install pinned Minecart
       run: scripts/install_pinned_minecart.sh
@@ -372,13 +353,13 @@ jobs:
 
     - name: Test CLI functionality
       run: |
-        crystal build src/amber_cli.cr -Dwithout_openssl -o amber_cli
+        crystal-alpha build src/amber_cli.cr -Dwithout_openssl -o amber_cli
         ./amber_cli --help || true
         ./amber_cli --version || true
 
     - name: Test LSP functionality
       run: |
-        crystal build src/amber_lsp.cr -o amber_lsp
+        crystal-alpha build src/amber_lsp.cr -o amber_lsp
         test -x ./amber_lsp
 
   # Job to run integration tests
@@ -391,16 +372,8 @@ jobs:
     - name: Checkout code
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-    - name: Refresh apt package index
-      # install-crystal runs apt-get install without an update, so a stale
-      # runner image index 404s on superseded packages.
-      if: runner.os == 'Linux'
-      run: sudo apt-get update
-
-    - name: Install Crystal
-      uses: crystal-lang/install-crystal@47f17b5ecff0cc09e96fa95f5220311329bf4bc8 # v1.10.0
-      with:
-        crystal: latest
+    - name: Install the verified release compiler
+      run: ruby scripts/install_ci_compiler.rb
 
     - name: Install pinned Minecart
       run: scripts/install_pinned_minecart.sh
@@ -411,7 +384,7 @@ jobs:
     - name: Run integration tests
       run: |
         if [ -d "spec/integration" ]; then
-          crystal spec spec/integration/
+          crystal-alpha spec spec/integration/
         else
           echo "No integration tests found, skipping..."
         fi 
@@ -558,7 +531,7 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         repository: amberframework/amber_game_kit
-        ref: f7cd5ad71704b80fdeb1710dc3247d9177ca1695
+        ref: f7cd5ad71704b80fdeb1710dc3247d9177ca1695 # v0.1.4
         persist-credentials: false
 
     - name: Check out amber_cli
@@ -578,7 +551,7 @@ jobs:
         grep -q "amber_game_kit/.github/actions/kit-toolchain@$pinned" amber_cli/.github/workflows/ci.yml
 
     - name: Install the kit's pinned toolchain
-      uses: amberframework/amber_game_kit/.github/actions/kit-toolchain@f7cd5ad71704b80fdeb1710dc3247d9177ca1695
+      uses: amberframework/amber_game_kit/.github/actions/kit-toolchain@f7cd5ad71704b80fdeb1710dc3247d9177ca1695 # v0.1.4
 
     - name: The embedded sample game matches the kit's release tarball (sha256-checked)
       run: |
@@ -703,7 +676,7 @@ jobs:
 
     - name: Keep the playtest runs and logs
       if: always()
-      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: generated-game-playtest
         path: |

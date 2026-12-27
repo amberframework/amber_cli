@@ -22,16 +22,8 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Refresh apt package index
-        # install-crystal runs apt-get install without an update, so a stale
-        # runner image index 404s on superseded packages.
-        if: runner.os == 'Linux'
-        run: sudo apt-get update
-
-      - name: Install Crystal
-        uses: crystal-lang/install-crystal@47f17b5ecff0cc09e96fa95f5220311329bf4bc8 # v1.10.0
-        with:
-          crystal: latest
+      - name: Install the verified release compiler
+        run: ruby scripts/install_ci_compiler.rb
 
       - name: Install pinned Minecart
         run: scripts/install_pinned_minecart.sh
@@ -40,12 +32,13 @@ jobs:
         run: minecart install --frozen --skip-ai-docs
 
       - name: Build Amber CLI
-        run: crystal build src/amber_cli.cr -Dwithout_openssl --no-debug -o amber
+        run: crystal-alpha build src/amber_cli.cr -Dwithout_openssl --no-debug -o amber
 
       - name: Compile generated Amber V2 web app
         # Exercise the exact published framework emitted by the template.
         run: scripts/smoke_generated_web.sh ./amber
 
+  # The Windows smoke exercises the supported upstream compiler and vcpkg.
   windows-x86-64:
     name: Windows x86_64 generated web app
     runs-on: windows-latest
