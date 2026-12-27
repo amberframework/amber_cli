@@ -40,6 +40,9 @@ class VisionRecipeTest < Minitest::Test
   end
 
   def test_workflow_report
+    release = YAML.load_file("#{ROOT}/.github/workflows/release.yml")
+    commands = release.fetch("jobs").fetch("build").fetch("steps").map { |step| step["run"] }
+    assert_equal ["bash scripts/build_release_binaries.sh ."], commands.compact.grep(/build_release_binaries/)
     workflow = YAML.load_file("#{ROOT}/.github/workflows/vision-gate.yml")
     steps = workflow.fetch("jobs").fetch("gate").fetch("steps")
     assert_equal 2, steps.first.fetch("with").fetch("fetch-depth")
@@ -54,10 +57,13 @@ class VisionRecipeTest < Minitest::Test
 
   def test_every_event_and_input_combination
     groups = VisionRecipe::INPUTS
-    assert_includes groups, "shard.yml"
-    assert_includes groups, "shard.lock"
-    assert_includes groups, "scripts/build_release_binaries.sh"
-    assert_includes groups, ".github/workflows/vision-gate.yml"
+    expected_inputs = %w[
+      shard.yml shard.lock scripts/build_release_binaries.sh scripts/build_release.sh
+      scripts/install_released_crystal_alpha.sh scripts/install_pinned_minecart.sh
+      scripts/homebrew_pinned.sh scripts/vision_gate/install_homebrew_amber_cli.sh
+      scripts/vision_gate/recipe.rb .github/workflows/release.yml .github/workflows/vision-gate.yml
+    ]
+    assert_equal expected_inputs.sort, groups.sort, "all eleven recipe inputs participate"
     [PR, "pull_request_target", "release", "workflow_dispatch", "push", "", nil].each do |event|
       [nil, [], [""], ["src/a.cr", ""]].each do |paths|
         assert_equal "release", VisionRecipe.mode(event, paths), "unknown diff keeps optimization"
@@ -71,6 +77,21 @@ class VisionRecipeTest < Minitest::Test
             assert_equal expected, VisionRecipe.mode(event, order), "a recipe change keeps optimization"
           end
         end
+      end
+    end
+  end
+
+  def test_incomplete_tree_reads
+    status = Struct.new(:success?)
+    base = "a" * 40
+    Open3.stub(:capture2, ->(*) { flunk "invalid SHA must be refused before Git" }) do
+      assert_nil VisionRecipe.changed_paths(base.upcase)
+    end
+    [["partial\0", false], ["truncated", true], ["", true]].each do |text, ok|
+      replies = [["#{base} #{'b' * 40}", status.new(true)], [text, status.new(ok)]]
+      Open3.stub(:capture2, ->(*) { replies.shift }) do
+        assert_nil VisionRecipe.changed_paths(base), "failed or incomplete diff keeps optimization"
+        assert_empty replies
       end
     end
   end
@@ -96,11 +117,12 @@ class VisionRecipeTest < Minitest::Test
         git.call("mv", "shard.lock", "renamed\nlock")
         git.call("rm", "shard.yml")
         git.call("commit", "-qm", "move and remove")
+        assert_nil VisionRecipe.changed_paths(base), "a single parent is insufficient"
         git.call("checkout", "-q", "--detach", base)
         git.call("merge", "--no-ff", "-qm", "merge", "change")
         assert_equal ["renamed\nlock", "shard.lock", "shard.yml"], VisionRecipe.changed_paths(base)
         assert_equal "release", VisionRecipe.mode(PR, VisionRecipe.changed_paths(base))
-        [nil, "", base[1..-1], base + "a", "0" * 40].each do |invalid|
+        [nil, "", base[1..-1], base + "a", "0" * 40, "A" * 40].each do |invalid|
           assert_nil VisionRecipe.changed_paths(invalid)
         end
         git.call("checkout", "-qb", "ordinary", base)
@@ -110,6 +132,11 @@ class VisionRecipeTest < Minitest::Test
         git.call("checkout", "-q", "--detach", base)
         git.call("merge", "--no-ff", "-qm", "merge", "ordinary")
         assert_equal "ordinary", VisionRecipe.mode(PR, VisionRecipe.changed_paths(base))
+        git.call("checkout", "-qb", "empty", base)
+        git.call("commit", "--allow-empty", "-qm", "empty")
+        git.call("checkout", "-q", "--detach", base)
+        git.call("merge", "--no-ff", "-qm", "merge", "empty")
+        assert_nil VisionRecipe.changed_paths(base), "empty merge keeps optimization"
         Open3.stub(:capture2, ["", Struct.new(:success?).new(false)]) do
           assert_nil VisionRecipe.changed_paths(base)
         end

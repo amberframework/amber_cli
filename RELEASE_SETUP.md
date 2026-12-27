@@ -198,7 +198,7 @@ bottle sha256 come from those commits; `compiler-install.txt` records each
 version and bottle sha256). It installs amber and minecart from their Homebrew
 bottles at a pinned `amberframework/homebrew-amber_cli` commit and checks those
 binaries, and checks amber and amber-lsp from the release archive (verified by
-sha256), or on a pull request, built from the pull request's source with the
+sha256), or on a pull request, built in the ordinary or optimized mode of the
 release recipe (`scripts/build_release_binaries.sh`, the script `release.yml`
 runs). It then runs every generated-app cell (sqlite, pg, mysql, each with and
 without `--tls`) against TLS 1.3-only PostgreSQL 17 and MySQL 8.4 servers; each
