@@ -155,11 +155,11 @@ jobs:
           echo "runner architecture: $actual"
           mkdir -p "$OUT"
 
-      - name: Install crystal-alpha from the pinned tap
-        run: INSTALL_PCRE2_CONTROL=1 bash scripts/install_released_crystal_alpha.sh "$BREW_COMMIT" "$CORE_COMMIT" "$TAP_COMMIT" "$COMPILER_VERSION" "$OUT/compiler-install.txt"
+      - name: Test the shared bottle install
+        run: ruby scripts/vision_gate/install_test.rb
 
-      - name: Install amber and minecart from the pinned amber_cli tap
-        run: bash scripts/vision_gate/install_homebrew_amber_cli.sh "$AMBER_CLI_TAP_COMMIT" "$OUT/homebrew-amber-cli.txt"
+      - name: Install the compiler and CLI from pinned bottles together
+        run: INSTALL_PCRE2_CONTROL=1 bash scripts/install_released_crystal_alpha.sh "$BREW_COMMIT" "$CORE_COMMIT" "$TAP_COMMIT" "$COMPILER_VERSION" "$OUT/compiler-install.txt" "$AMBER_CLI_TAP_COMMIT" "$OUT/homebrew-amber-cli.txt"
 
       # A pull request proves the release recipe: amber and amber-lsp built from
       # its own source exactly as release.yml builds them.

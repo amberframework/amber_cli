@@ -18,8 +18,13 @@
 # _<revision> when the formula has a revision (1.22.3-incremental-8_2 is version
 # 1.22.3-incremental-8, revision 2), as `brew list --versions` and the keg folder show it.
 #
-# usage: install_released_crystal_alpha.sh BREW_COMMIT CORE_COMMIT TAP_COMMIT COMPILER_VERSION EVIDENCE_FILE
+# usage: install_released_crystal_alpha.sh BREW_COMMIT CORE_COMMIT TAP_COMMIT COMPILER_VERSION EVIDENCE_FILE [CLI_TAP CLI_REPORT]
 set -euo pipefail
+
+if [[ $# != 5 && ( $# != 7 || -z "${6:-}" || -z "${7:-}" ) ]]; then
+  echo "Vision requires the CLI tap and report" >&2
+  exit 2
+fi
 
 brew_commit="$1"
 core_commit="$2"
@@ -60,6 +65,12 @@ formulae=("$formula")
 if [[ "${INSTALL_PCRE2_CONTROL:-0}" == 1 ]]; then
   formulae+=(pcre2)
 fi
+# A second install removes and pours LLVM and the compiler all over again.
+if [[ $# == 7 ]]; then
+  . "$(cd "$(dirname "$0")" && pwd)/vision_gate/install_homebrew_amber_cli.sh"
+  pin_cli_tap "$6"
+  formulae+=(amberframework/amber_cli/amber_cli amberframework/amber_cli/minecart)
+fi
 homebrew_install_pinned "${formulae[@]}"
 installed="$(brew list --versions agent-crystal)"
 if [[ "$installed" != "agent-crystal $compiler_version" ]]; then
@@ -91,3 +102,6 @@ test -x "$keg_binary"
 } > "$evidence_file"
 homebrew_record_bottles "$evidence_file" "${formulae[@]}"
 cat "$evidence_file"
+if [[ $# == 7 ]]; then
+  record_cli_bottles "$7"
+fi
