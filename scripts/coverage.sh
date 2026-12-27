@@ -5,6 +5,7 @@
 # it; it needs Crystal and kcov on PATH and the shards installed.
 #
 #   scripts/coverage.sh                 every spec file
+#   scripts/coverage.sh --share cli|lsp   produce one complete-binary share for CI
 #   scripts/coverage.sh SPEC_FILE...    only these (a partial measurement)
 #
 # Settings, all optional:
@@ -59,6 +60,15 @@ fi
 
 # One group per line; blank lines are skipped. A failing groups command fails
 # the run, so a partial list never passes for the whole suite.
+share=""
+if [[ "${1:-}" == --share ]]; then
+  if [[ $# != 2 || ! "${2:-}" =~ ^(cli|lsp)$ || -n "${COVERAGE_GROUPS_COMMAND:-}" ]]; then
+    echo "coverage: --share requires cli or lsp and the full file list" >&2
+    exit 64
+  fi
+  share="$2"
+  shift 2
+fi
 list_of_groups=()
 if [ -n "${COVERAGE_GROUPS_COMMAND:-}" ]; then
   groups_output="$(bash -o pipefail -c "$COVERAGE_GROUPS_COMMAND")" \
@@ -115,6 +125,16 @@ for index in "${!list_of_entries[@]}"; do
   printf '%s' "${list_of_entries[$index]}" > "$entry"
   echo "coverage: group $group_number of ${#list_of_groups[@]} (${list_of_group_sizes[$index]} spec files)"
   "$crystal" build --debug ${list_of_build_flags[@]+"${list_of_build_flags[@]}"} -o "$binary" "$entry"
+  if [[ -n "$share" ]]; then
+    "$binary" --dry-run --junit_output "$out/list.xml" > /dev/null
+    python3 scripts/compare_coverage.py locations "$out/list.xml" "$share" > "$out/locations"
+    test -s "$out/locations"
+    locations=()
+    while IFS= read -r location; do locations+=(--location "$location"); done < "$out/locations"
+    kcov --include-path="$source_folder" "$out/kcov-1" "$binary" --no-color --junit_output "$out/junit.xml" "${locations[@]}"
+    cp "$out/kcov-1/specs-1/cobertura.xml" "$out/cobertura.xml"
+    exit 0
+  fi
   group_status=0
   kcov --include-path="$source_folder" "$out/kcov-$group_number" "$binary" --no-color || group_status=$?
   if [ "$group_status" -ne 0 ] && [ "$spec_status" -eq 0 ]; then spec_status="$group_status"; fi

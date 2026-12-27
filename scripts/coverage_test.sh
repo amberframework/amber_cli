@@ -107,6 +107,14 @@ expect_output() { # NAME TEXT
 echo "54.3" > "$project/.coverage-floor"
 half="$(json_for x.cr 543 1000)"
 
+for share in "" unknown CLI; do
+  expect "refuse share $share" 64 -- --share "$share"
+  expect_output "identify share options" "coverage: --share requires cli or lsp and the full file list"
+done
+expect "missing share name" 64 -- --share
+expect "extra share argument" 64 -- --share cli other
+expect "conflicting groups" 64 COVERAGE_GROUPS_COMMAND=false -- --share lsp
+
 expect "one group at the floor passes" 0 "STUB_GROUP_JSON_1=$half"
 expect "an empty GITHUB_STEP_SUMMARY is ignored" 0 "STUB_GROUP_JSON_1=$half" GITHUB_STEP_SUMMARY=
 : > "$scratch/summary"

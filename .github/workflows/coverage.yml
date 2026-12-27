@@ -1,6 +1,6 @@
 name: Coverage
 
-# Line coverage of src/, measured with kcov on Linux in one run and checked
+# Line coverage of src/, measured on the same full program in two Linux jobs and checked
 # against two floors (scripts/coverage.sh): .coverage-floor for src/ outside
 # src/amber_lsp/ (the CLI) and .coverage-floor-amber-lsp for src/amber_lsp/
 # (amber-lsp). A pull request that lowers either below its floor fails this
@@ -23,7 +23,11 @@ permissions:
 # build dependencies come from Ubuntu's signed package archive.
 jobs:
   coverage:
-    name: Line coverage (kcov, Linux)
+    name: Coverage for ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [cli, lsp]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -75,14 +79,56 @@ jobs:
         run: crystal-alpha tool format --check scripts/coverage_report.cr
 
       - name: Test the coverage scripts
+        if: matrix.part == 'lsp'
         run: scripts/coverage_test.sh
 
-      - name: Measure line coverage and check the floors
-        # One kcov run: .coverage-floor holds src/ outside src/amber_lsp/ (the
-        # CLI), and .coverage-floor-amber-lsp holds src/amber_lsp/ (amber-lsp).
-        # coverage.sh makes its output folder absolute itself, so the CLI and
-        # amber-lsp that specs start from a temporary folder still find kcov's
-        # preloaded library.
+      - name: Validate coverage partitions
+        run: python3 scripts/compare_coverage_test.py
+
+      - name: Measure the selected examples
         env:
           COVERAGE_PART: "src/amber_lsp/ .coverage-floor-amber-lsp"
-        run: scripts/coverage.sh
+        run: scripts/coverage.sh --share ${{ matrix.part }}
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-${{ github.run_attempt }}-${{ matrix.part }}
+          path: |
+            coverage/list.xml
+            coverage/junit.xml
+            coverage/cobertura.xml
+          if-no-files-found: error
+          retention-days: 3
+
+  floors:
+    name: Line coverage (kcov, Linux)
+    needs: coverage
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Require both successful shares
+        if: needs.coverage.result != 'success'
+        run: exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage-${{ github.run_attempt }}-cli
+          path: reports/cli
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage-${{ github.run_attempt }}-lsp
+          path: reports/lsp
+      - name: Verify the inventories and merge the line hits
+        run: python3 scripts/compare_coverage.py merge > merged.json
+      - name: Install the verified release compiler
+        run: ruby scripts/install_ci_compiler.rb
+      - name: Check both floors
+        run: |
+          cli=0
+          lsp=0
+          crystal-alpha run scripts/coverage_report.cr -- merged.json .coverage-floor --outside src/amber_lsp/ || cli=$?
+          crystal-alpha run scripts/coverage_report.cr -- merged.json .coverage-floor-amber-lsp --within src/amber_lsp/ || lsp=$?
+          exit "$((cli > lsp ? cli : lsp))"
