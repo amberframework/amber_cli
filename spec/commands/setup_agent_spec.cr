@@ -198,8 +198,9 @@ describe "amber setup:agent" do
       run_hook = ->(event : String, payload : String, watch_exit : String, fallback_exit : String) do
         output = IO::Memory.new
         errors = IO::Memory.new
+        # This fixture exercises PATH discovery, including the stock-only fallback.
         status = Process.run(hook, [event], input: IO::Memory.new(payload), output: output, error: errors,
-          env: {"PATH" => path, "TEST_COMMAND_LOG" => log, "TEST_WATCH_EXIT" => watch_exit, "TEST_FALLBACK_EXIT" => fallback_exit})
+          env: {"PATH" => path, "CRYSTAL" => nil, "TEST_COMMAND_LOG" => log, "TEST_WATCH_EXIT" => watch_exit, "TEST_FALLBACK_EXIT" => fallback_exit})
         {status.exit_code, output.to_s, errors.to_s}
       end
 
