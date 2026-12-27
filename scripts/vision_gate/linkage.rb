@@ -80,9 +80,20 @@ module VisionGate
         text = File.read(current)
         target = text[/exec\s+"([^"]+)"/, 1] || text[/exec\s+'([^']+)'/, 1] || text[/exec\s+(\/\S+)/, 1]
         break unless target
-        current = target
+        # The verified archive wrapper derives root from its own bin directory.
+        current = if target == "$root/libexec/agent-crystal-bin"
+                    File.expand_path("../libexec/agent-crystal-bin", File.dirname(current))
+                  elsif target.start_with?("$root/")
+                    raise ArgumentError, "unsupported archive wrapper target: #{target}"
+                  else
+                    target
+                  end
       end
       walked
+    end
+
+    def archive_loader?(kind, paths, system_loader)
+      kind == :compiler && !!system_loader && paths == ["$ORIGIN/../lib"]
     end
 
     def file_description(binary)
@@ -252,8 +263,7 @@ module VisionGate
       # On Linux an app or release binary must load its libraries from the
       # system: no RPATH or RUNPATH (the Homebrew compiler wrapper exports
       # LD_RUN_PATH, which the linker writes in as RUNPATH), and the system loader
-      # as its interpreter. A Homebrew bottle (:homebrew, and the compiler, which
-      # ships only as a bottle) is relocated by Homebrew when it is poured: its
+      # as its interpreter. A Homebrew bottle (:homebrew, and the bottled compiler) is relocated by Homebrew when it is poured: its
       # search path may point only into the Homebrew prefix and its interpreter
       # may be the system loader or Homebrew's lib/ld.so.
       unless macos? || result[:static]
@@ -267,7 +277,7 @@ module VisionGate
         if kind == :app
           result[:problems] << "carries a library search path: #{search_paths.join(", ")}" unless search_paths.empty?
           result[:problems] << "interpreter #{interpreter.inspect} is not the system loader" unless system_loader
-        else
+        elsif !archive_loader?(kind, search_paths, system_loader)
           outside = search_paths.flat_map { |entry| entry.split(":") }.reject { |entry| entry.start_with?(LINUX_HOMEBREW_PREFIX + "/") }
           result[:problems] << "library search path outside Homebrew: #{outside.join(", ")}" unless outside.empty?
           unless system_loader || interpreter == "#{LINUX_HOMEBREW_PREFIX}/lib/ld.so"

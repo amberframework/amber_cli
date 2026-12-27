@@ -79,6 +79,15 @@ class VisionInstallTest < Minitest::Test
     end
   end
 
+  def test_selected_compiler_tap_reaches_the_bottle_installer
+    revision = "b" * 40
+    output, status = Open3.capture2e({"RESULT" => "0"}, "bash", SCRIPT,
+                                    "brew", "core", revision, "1.22.3", "compiler.txt", chdir: @root)
+    assert status.success?, output
+    assert_equal ["pin crimson-knight/agent-crystal https://github.com/crimson-knight/homebrew-agent-crystal #{revision}"],
+                 File.readlines("#{@root}/trace").grep(/^pin /).map(&:chomp)
+  end
+
   def test_vision
     output, status = install(%w[cli cli.txt])
     assert status.success?, output
