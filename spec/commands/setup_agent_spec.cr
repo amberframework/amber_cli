@@ -260,7 +260,7 @@ describe "amber setup:agent" do
       diagnostic_errors = IO::Memory.new
       diagnostic_status = Process.run(hook, ["post"], input: IO::Memory.new({"tool_name" => "Edit", "tool_input" => {"file_path" => edited_file}}.to_json),
         output: diagnostic_output, error: diagnostic_errors,
-        env: {"PATH" => path, "TEST_COMMAND_LOG" => log, "TEST_LSP_EXIT" => "1"})
+        env: {"PATH" => path, "CRYSTAL" => nil, "TEST_COMMAND_LOG" => log, "TEST_LSP_EXIT" => "1"})
       diagnostic_status.exit_code.should eq(2)
       diagnostic_errors.to_s.should contain("lsp violation")
 
@@ -280,7 +280,13 @@ describe "amber setup:agent" do
       run_hook.call("pre", "{}", "0", "2")[0].should eq(0)
 
       File.rename(compiler, File.join(tools, "crystal"))
-      stock_result = run_hook.call("stop", "{}", "0", "0")
+      inherited_compiler = ENV["CRYSTAL"]?
+      stock_result = begin
+        ENV["CRYSTAL"] = compiler
+        run_hook.call("stop", "{}", "0", "0")
+      ensure
+        ENV["CRYSTAL"] = inherited_compiler
+      end
       stock_result[0].should eq(0)
       stock_result[2].should contain("fast rebuilds need crystal-alpha")
 
@@ -368,7 +374,7 @@ describe "amber setup:agent" do
       File.write(compiler, "#!/bin/sh\nprintf 'compiler %s\\n' \"$*\" >> \"$TEST_COMMAND_LOG\"\ncase \"$1\" in\n  watch) echo 'Usage: crystal watch [options] [programfile]'; exit 1 ;;\n  build) exit 0 ;;\nesac\n")
       File.chmod(compiler, 0o755)
       hook = File.join(project, ".amber/amber-agent-hook")
-      environment = {"PATH" => "#{tools}:/usr/bin:/bin", "TEST_COMMAND_LOG" => log}
+      environment = {"PATH" => "#{tools}:/usr/bin:/bin", "CRYSTAL" => nil, "TEST_COMMAND_LOG" => log}
 
       pre_output = IO::Memory.new
       pre_errors = IO::Memory.new
@@ -409,7 +415,7 @@ describe "amber setup:agent" do
       File.write("src/other.cr", "puts :other\n")
       patch = "*** Begin Patch\n*** Update File: src/my_app.cr\n*** Update File: src/other.cr\n*** End Patch"
       multiple_files_payload = {"tool_name" => "apply_patch", "tool_input" => {"command" => patch}}.to_json
-      environment = {"PATH" => "#{tools}:/usr/bin:/bin", "TEST_COMMAND_LOG" => log}
+      environment = {"PATH" => "#{tools}:/usr/bin:/bin", "CRYSTAL" => nil, "TEST_COMMAND_LOG" => log}
 
       errors = IO::Memory.new
       missing_status = Process.run(hook, ["post"], input: IO::Memory.new(multiple_files_payload), output: IO::Memory.new, error: errors, env: environment)

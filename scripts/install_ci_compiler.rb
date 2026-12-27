@@ -12,7 +12,7 @@ module CiCompiler
 
   def self.arguments(env)
     PINS.map do |key, pattern|
-      value = env[key]
+      value = env.is_a?(Hash) ? env[key] : nil
       raise ArgumentError, "invalid release pin: #{key}" unless value.is_a?(String) && pattern.match?(value)
 
       value
@@ -21,10 +21,16 @@ module CiCompiler
 end
 
 if $PROGRAM_NAME == __FILE__
-  pins = YAML.safe_load(File.read(".github/workflows/release.yml")).fetch("env", {})
-  args = CiCompiler.arguments(pins)
+  begin
+    doc = YAML.safe_load(File.read(".github/workflows/release.yml"))
+    args = CiCompiler.arguments(doc.is_a?(Hash) ? doc["env"] : nil)
+  rescue ArgumentError => error
+    abort error.message
+  rescue SystemCallError, Psych::Exception
+    abort "cannot read release compiler pins"
+  end
   report = File.join(ENV.fetch("RUNNER_TEMP"), "compiler-install.txt")
   ok = system({"HOMEBREW_NO_AUTO_UPDATE" => "1"}, "bash", "scripts/install_released_crystal_alpha.sh", *args, report)
-  exit($?.exitstatus || 1) unless ok
+  exit($?&.exitstatus || 1) unless ok
   File.open(ENV.fetch("GITHUB_ENV"), "a") { |file| file.puts "CRYSTAL=crystal-alpha" }
 end

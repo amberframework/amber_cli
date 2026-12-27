@@ -2,10 +2,12 @@
 
 require "minitest/autorun"
 require "tmpdir"
+require "fileutils"
 require "open3"
 require "yaml"
 
 class CiCompilerTest < Minitest::Test
+  RELEASE = File.expand_path("../.github/workflows/release.yml", __dir__)
   JOBS = {
     "ci" => %w[test test-macos platform-specific platform-specific-macos integration],
     "build" => %w[build build-macos],
@@ -21,20 +23,33 @@ class CiCompilerTest < Minitest::Test
   def test_all_primary_jobs
     JOBS.each do |file, jobs|
       jobs.each do |job|
-        commands = steps(file, job).map { |step| step["run"].to_s }
+        definitions = steps(file, job)
+        refute definitions.any? { |step| step["uses"].to_s.include?("install-crystal@") }, "one compiler installer"
+        commands = definitions.map { |step| step["run"].to_s }
         setup = "ruby scripts/install_ci_compiler.rb"
         assert_equal 1, commands.count(setup), "#{file}/#{job} installs the release compiler once"
         assert_operator commands.index(setup), :<, commands.index("scripts/install_pinned_minecart.sh")
         text = commands.join("\n")
+        refute_match(/brew install .*\bcrystal\b|install_pinned_crystal/, text, "one compiler installer")
         refute_match(/\bcrystal (build|tool|spec)\b/, text)
         assert_match(/crystal-alpha (build|spec)\b/, text)
         assert_includes commands, "crystal-alpha spec" if %w[test test-macos build build-macos].include?(job)
         if file == "build"
-          assert_equal 2, text.lines.grep(/crystal-alpha build .*--release --static/).size
+          {"linux-x86_64" => " --static", "darwin-arm64" => ""}.each do |target, flags|
+            step = definitions.find { |item| item["if"] == "matrix.target == '#{target}'" && item["name"].start_with?("Build binaries") }
+            refute_nil step, "release pair for #{target}"
+            assert_equal ["crystal-alpha build src/amber_cli.cr -Dwithout_openssl -o amber --release#{flags}",
+                          "crystal-alpha build src/amber_lsp.cr -o amber-lsp --release#{flags}"], step.fetch("run").lines.map(&:strip)
+          end
           assert_includes text, "scripts/smoke_generated_web.sh ./amber"
         end
       end
     end
+    assert_includes steps("ci", "test").map { |s| s["run"] }.join("\n"),
+                    "crystal-alpha build src/amber_cli.cr -Dwithout_openssl --release --no-debug -o amber_cli"
+    assert_includes steps("ci", "integration").last.fetch("run"), "crystal-alpha spec spec/integration/"
+    assert_equal "scripts/coverage_test.sh", steps("coverage", "coverage")[-2].fetch("run")
+    assert_equal "scripts/coverage.sh", steps("coverage", "coverage").last.fetch("run")
     assert_equal "src/amber_lsp/ .coverage-floor-amber-lsp",
                  steps("coverage", "coverage").last.fetch("env").fetch("COVERAGE_PART")
   end
@@ -56,7 +71,7 @@ class CiCompilerTest
     assert_equal pins.values, CiCompiler.arguments(pins)
     assert_equal "1.22.3-incremental-12_1", CiCompiler.arguments(pins.merge("COMPILER_VERSION" => "1.22.3-incremental-12_1")).last
     pins.each_key do |key|
-      invalid = key == "COMPILER_VERSION" ? %w[1.22.3 1.22.3-incremental-12_0] : ["a" * 39, "a" * 41, "z" * 40]
+      invalid = key == "COMPILER_VERSION" ? %w[1.22.3 1.22.3-incremental-12_0] : ["a" * 39, "a" * 41, "z" * 40, "A" * 40]
       (invalid + [nil, "", 1]).each do |value|
         broken = pins.merge(key => value)
         broken.delete(key) if value.nil?
@@ -66,17 +81,48 @@ class CiCompilerTest
     end
   end
 
+  def test_refusal_before_installation
+    Dir.mktmpdir do |root|
+      FileUtils.mkdir_p("#{root}/.github/workflows")
+      FileUtils.mkdir_p("#{root}/scripts")
+      File.write("#{root}/scripts/install_released_crystal_alpha.sh", "touch trace")
+      env = {"RUNNER_TEMP" => root, "GITHUB_ENV" => "#{root}/env"}
+      release = YAML.safe_load(File.read(RELEASE))
+      inputs = ["", "env:", "env: []", "[]", "env: {}", "env: false"].map { |text| [text, "BREW_COMMIT"] }
+      CiCompiler::PINS.each_key do |key|
+        broken = release.fetch("env").merge(key => "A" * 40)
+        inputs << [YAML.dump({"env" => broken}), key]
+      end
+      [nil, "env: ["].each do |text|
+        File.write("#{root}/.github/workflows/release.yml", text) if text
+        _, err, status = Open3.capture3(env, "ruby", "#{__dir__}/install_ci_compiler.rb", chdir: root)
+        assert_equal 1, status.exitstatus
+        assert_equal "cannot read release compiler pins\n", err
+        refute File.exist?("#{root}/trace")
+        refute File.exist?("#{root}/env")
+      end
+      inputs.each do |text, key|
+        File.write("#{root}/.github/workflows/release.yml", text)
+        _, err, status = Open3.capture3(env, "ruby", "#{__dir__}/install_ci_compiler.rb", chdir: root)
+        assert_equal 1, status.exitstatus
+        assert_equal "invalid release pin: #{key}\n", err
+        refute File.exist?("#{root}/trace")
+        refute File.exist?("#{root}/env")
+      end
+    end
+  end
+
   def test_installer_status
     Dir.mktmpdir do |root|
       FileUtils.mkdir_p("#{root}/.github/workflows")
       FileUtils.mkdir_p("#{root}/scripts")
-      FileUtils.cp(".github/workflows/release.yml", "#{root}/.github/workflows/")
+      FileUtils.cp(RELEASE, "#{root}/.github/workflows/")
       File.write("#{root}/scripts/install_released_crystal_alpha.sh", 'printf "%s\n" "$@" > trace; exit "$RESULT"')
       [42, 0].each do |code|
         env = {"RUNNER_TEMP" => root, "GITHUB_ENV" => "#{root}/env", "RESULT" => code.to_s}
         _, status = Open3.capture2e(env, "ruby", "#{__dir__}/install_ci_compiler.rb", chdir: root)
         assert_equal code, status.exitstatus
-        pins = YAML.safe_load(File.read(".github/workflows/release.yml")).fetch("env")
+        pins = YAML.safe_load(File.read(RELEASE)).fetch("env")
         assert_equal pins.values_at("BREW_COMMIT", "CORE_COMMIT", "TAP_COMMIT", "COMPILER_VERSION") +
                      ["#{root}/compiler-install.txt"], File.readlines("#{root}/trace").map(&:chomp)
         if code.zero?
