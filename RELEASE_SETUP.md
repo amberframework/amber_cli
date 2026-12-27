@@ -193,7 +193,8 @@ pins, `shard.yml`, `shard.lock` and uncertain diffs keep release optimization.
 
 The gate uses the SHA-256 verified crystal-alpha and Minecart archives in
 `scripts/install_archives.sh`. The compiler loads LLVM from its adjacent lib
-directory. Manual compiler version overrides use the pinned compiler tap.
+directory. A manual change to either the compiler version or the tap commit
+keeps the selected compiler bottle, including a rebuild of the same version.
 Release, manual and full recipe checks also install the pinned Homebrew bottles
 of amber, amber-lsp and minecart to check the binaries users receive. Ordinary
 PRs skip that pour. Every job checks amber and amber-lsp from the release archive (verified by

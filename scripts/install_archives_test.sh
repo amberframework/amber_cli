@@ -93,6 +93,7 @@ for tool in $tools; do
   if [[ $tool == crystal-alpha ]]; then version="Crystal 1.22.3 (fixture)"; fi
   if [[ $FAULT == "$tool" ]]; then version="wrong"; fi
   printf '#!/bin/bash\necho "%s"\n' "$version" > "$dest/$tool"
+  if [[ $FAULT == "exit-$tool" ]]; then echo 'exit 42' >> "$dest/$tool"; fi
   chmod +x "$dest/$tool"
 done
 SH
@@ -124,7 +125,10 @@ for file in "$first" "$second"; do
 done
 refused missing 'crystal-alpha: source commit mismatch'
 refused commit 'crystal-alpha: source commit mismatch'
-for tool in crystal-alpha minecart shards-alpha; do refused "$tool" "$tool: version mismatch"; done
+for tool in crystal-alpha minecart shards-alpha; do
+  refused "$tool" "$tool: version mismatch"
+  refused "exit-$tool" "$tool: version mismatch"
+done
 : > "$TRACE"
 FAULT=valid bash "$installer"
 [[ $(cat "$TRACE") == "$(printf 'hash %s\nhash %s\nextract %s\nextract %s' "$first" "$second" "$first" "$second")" ]]
@@ -132,4 +136,4 @@ bin=$(cat "$GITHUB_PATH")
 [[ -x $bin/crystal && -x $bin/shards && -x $bin/minecart ]]
 [[ $(cat "$GITHUB_ENV") == "CRYSTAL=crystal-alpha
 COMPILER_SHA256=f51627f67565508d336f69965d27707104c31bdc0097cf5f7672944af0791a24" ]]
-echo 'Publication: 12 independent refusals and one valid pair passed'
+echo 'Publication: 15 independent refusals and one valid pair passed'
