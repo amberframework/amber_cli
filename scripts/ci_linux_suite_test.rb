@@ -13,21 +13,23 @@ class LinuxSuiteTest < Minitest::Test
   def test_shared_main_and_standalone_routes
     steps = workflow("build").fetch("jobs").fetch("build").fetch("steps")
     ["Verify the Linux suite routes", "Test binaries", "The CLI links no C SQLite library"].each do |name|
-      active = steps.select { |step| step["name"] == name && !step["if"] && !step["continue-on-error"] }
+      active = steps.select { |step| step["name"] == name && !step.key?("if") && !step["continue-on-error"] }
       assert_equal 1, active.size, "always run #{name}"
       refute_empty active.first.fetch("run").strip
     end
-    assert steps.any? { |s| s["run"] == "ruby scripts/ci_linux_suite_test.rb" && !s["if"] }
+    assert steps.any? { |s| s["run"] == "ruby scripts/ci_linux_suite_test.rb" && !s.key?("if") }
+    refute workflow("build").dig("jobs", "build").key?("if"), "Linux build always runs"
     selector = steps.find { |s| s["id"] == "suite" }
     refute_nil selector, "select the Linux full suite owner"
+    refute selector.key?("if"), "selector always runs"
     assert_equal 'ruby scripts/ci_linux_suite.rb >> "$GITHUB_OUTPUT"', selector.fetch("run")
     guarded = steps.select { |s| s["if"] == "steps.suite.outputs.owner != 'ci'" }
     assert_equal ["Build LSP binary for integration specs", "Run tests"], guarded.map { |s| s["name"] }
     assert_operator steps.index(selector), :<, steps.index(guarded.first)
     assert_equal "crystal-alpha spec", guarded.last["run"]
     mac = workflow("build").fetch("jobs").fetch("build-macos").fetch("steps")
-    assert mac.any? { |s| s["run"] == "crystal-alpha spec" && !s["if"] }
-    assert steps.any? { |s| s["name"] == "Smoke test generated Amber V2 web app" && !s["if"] }
+    assert mac.any? { |s| s["run"] == "crystal-alpha spec" && !s.key?("if") }
+    assert steps.any? { |s| s["name"] == "Smoke test generated Amber V2 web app" && !s.key?("if") }
     assert steps.any? { |s| s["name"] == "Build binaries (Linux)" && s["if"] == "matrix.target == 'linux-x86_64'" }
   end
 
@@ -83,12 +85,12 @@ class LinuxSuiteTest < Minitest::Test
     job = ci.fetch("jobs").fetch("test")
     refute job["needs"], "the CI suite has independent scheduling"
     mac = ci.fetch("jobs").fetch("test-macos").fetch("steps")
-    assert mac.any? { |s| s["run"] == "crystal-alpha spec" && !s["if"] }, "the Mac suite still runs"
-    refute job["if"]
+    assert mac.any? { |s| s["run"] == "crystal-alpha spec" && !s.key?("if") }, "the Mac suite still runs"
+    refute job.key?("if"), "CI job always runs"
     assert_equal ["ubuntu-24.04"], job.fetch("strategy").fetch("matrix").fetch("os")
     suite = job.fetch("steps").select { |s| s["run"] == "crystal-alpha spec" }
     assert_equal 1, suite.size
-    refute suite.first["if"]
+    refute suite.first.key?("if"), "CI suite always runs"
     refute suite.first["continue-on-error"]
     refute job["continue-on-error"]
   end
