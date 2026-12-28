@@ -49,9 +49,12 @@ module AmberCLI
   # Answers a request for the help or the version, or runs the command.
   def self.run(args : Array(String) = ARGV) : Nil
     case FirstWord.of(args)
-    in .help?    then show_help
-    in .version? then puts "Amber CLI v#{VERSION}"
-    in .command? then Core::CommandRegistry.execute_command(args[0], args[1..])
+    in .help?
+      show_help
+    in .version?
+      puts "Amber CLI v#{VERSION}"
+    in .command?
+      Core::CommandRegistry.execute_command(args[0], args[1..])
     end
   end
 
