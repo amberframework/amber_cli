@@ -116,6 +116,23 @@ describe AmberLSP::CheckFileForDiagnostics do
     end
   end
 
+  it "checks a file when the rules file holds only a comment" do
+    with_tempdir do |project|
+      File.write(File.join(project, "shard.yml"), "name: app\nversion: 0.1.0\ndependencies:\n  amber:\n    github: amberframework/amber\n")
+      File.write(File.join(project, ".amber-lsp.yml"), "# comment\n")
+      file_path = File.join(project, "main.cr")
+      File.write(file_path, "answer = 42\n")
+      output = IO::Memory.new
+      errors = IO::Memory.new
+
+      status = AmberLSP::CheckFileForDiagnostics.new(file_path, output, errors).perform
+
+      status.should eq(0)
+      output.to_s.should eq("amber-lsp: covered no diagnostics\n")
+      errors.to_s.should be_empty
+    end
+  end
+
   it "returns two and failed status for an invalid shard manifest" do
     with_tempdir do |project|
       File.write(File.join(project, "shard.yml"), "{{invalid yaml")
