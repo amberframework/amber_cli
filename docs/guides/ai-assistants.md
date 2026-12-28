@@ -103,8 +103,10 @@ amber-lsp --help
 `lookup` prints the signature, the resolved return type, where the method is
 defined, its doc comment, and any notes from API cards. In a script, read the
 exit code: 0 found, 3 several candidates, 4 unknown, 5 absent, 2 failed.
-`--verify` compiles a small probe when the index cannot answer, which confirms
-whether the method exists and what it returns.
+`--verify` asks the compiler whether the method exists and what it returns.
+Starting with 2.0.34, both checks stop before code generation. Crystal still
+expands macros. In earlier releases, checking a return type started the app.
+See the [2.0.34 release note](../releases/2.0.34.md) for what to check.
 
 `hint` reads compiler output on stdin. When an error matches a known mistake
 described in an API card, it prints the fix and an example.
