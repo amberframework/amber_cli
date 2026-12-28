@@ -4,7 +4,7 @@ set -euo pipefail
 scripts=$(cd "$(dirname "$0")" && pwd)
 minimum=$(cat "$scripts/macos_minimum")
 refuse() { echo "$1" >&2; exit 1; }
-check() { python3 -B "$scripts/check_macos_minimum.py" "$minimum" "$@"; }
+check() { ruby "$scripts/check_macos_minimum.rb" "$minimum" "$@"; }
 verify() {
   local digest
   [[ -f $1 && ! -L $1 ]] || refuse "missing input ${1##*/}"

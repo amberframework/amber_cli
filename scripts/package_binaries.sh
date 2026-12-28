@@ -20,7 +20,7 @@ name="amber_cli-$target.tar.gz"
 archive="$output/$name"
 tar -czf "$archive" -C "$output/package" amber amber-lsp checksums.txt share
 if [[ $target == darwin-arm64 ]]; then
-  python3 -B scripts/check_macos_minimum.py "$(cat scripts/macos_minimum)" archive "$archive" amber amber-lsp
+  ruby scripts/check_macos_minimum.rb "$(cat scripts/macos_minimum)" archive "$archive" amber amber-lsp
 fi
 tar -xzf "$archive" -C "$output/verify"
 (cd "$output/verify" && "${checksum[@]}" -c checksums.txt)

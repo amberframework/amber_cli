@@ -94,7 +94,7 @@ jobs:
 
     - name: Check both Mac release programs and linked inputs
       run: |
-        python3 -B scripts/test/test_macos_minimum.py
+        ruby scripts/check_macos_minimum_test.rb
         ruby scripts/release_macos_test.rb
 
     - name: Test release compiler defaults and overrides

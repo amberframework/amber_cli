@@ -1,0 +1,225 @@
+# frozen_string_literal: true
+
+require "fileutils"
+require "minitest/autorun"
+require "open3"
+require "rbconfig"
+require "tmpdir"
+require_relative "check_macos_minimum"
+
+# Exercise Mach-O inputs and packed programs on every host, including Linux.
+class CheckMacMinimumTest < Minitest::Test
+  LIMIT = File.read(File.join(__dir__, "macos_minimum")).strip
+  FLOOR = MacMinimum.version(LIMIT)
+
+  def setup
+    @dir = Dir.mktmpdir
+    @input = File.join(@dir, "release")
+  end
+
+  def teardown
+    FileUtils.remove_entry(@dir)
+  end
+
+  def build_command(target = FLOOR, platform = 1)
+    [0x32, 24, platform, target, 0x1A0500, 0].pack("L<6")
+  end
+
+  def binary(target = FLOOR, kind: 2, commands: [build_command(target)])
+    body = commands.join
+    [0xFEEDFACF, 0x0100000C, 0, kind, commands.length, body.bytesize, 0, 0].pack("L<8") + body
+  end
+
+  def bytes_written
+    stream = StringIO.new(String.new)
+    yield stream
+    stream.string
+  end
+
+  def tar(entries, mode = 0o755)
+    bytes_written do |stream|
+      Gem::Package::TarWriter.new(stream) do |writer|
+        entries.each { |name, payload| writer.add_file_simple(name, mode, payload.bytesize) { |io| io.write(payload) } }
+      end
+    end
+  end
+
+  def gzip(bytes)
+    bytes_written do |stream|
+      writer = Zlib::GzipWriter.new(stream)
+      writer.write(bytes)
+      writer.finish
+    end
+  end
+
+  def pack(entries, mode = 0o755)
+    File.binwrite(@input, gzip(tar(entries, mode)))
+  end
+
+  def member(name, payload)
+    body = name.b + payload.b
+    "#1/#{name.bytesize}".ljust(16).b + " " * 32 + body.bytesize.to_s.ljust(10) + "`\n" + body + "\n" * (body.bytesize % 2)
+  end
+
+  def assert_check(status, message, mode, *names)
+    out = StringIO.new
+    result = MacMinimum.main([LIMIT, mode, @input, *names], out, out)
+    assert_equal [status, "#{message}\n"], [result, out.string]
+  end
+
+  def test_both_sides_of_the_supported_floor_and_known_bad_release
+    [0x010000, 0x0E0000, FLOOR].each do |value|
+      pack([["amber", binary(value)]])
+      assert_check(0, "amber: macOS #{MacMinimum.display(value)}", "archive", "amber")
+    end
+    [FLOOR + 1, 0x1A0700].each do |value|
+      pack([["amber", binary(value)]])
+      assert_check(1, "#{@input}: amber: macOS #{MacMinimum.display(value)} exceeds #{LIMIT}", "archive", "amber")
+    end
+  end
+
+  def test_every_shipped_program_is_required_once_and_executable
+    pack([["amber", binary]])
+    assert_check(1, "#{@input}: missing program: amber-lsp", "archive", "amber-lsp")
+    assert_check(1, "#{@input}: duplicate program request", "archive", "amber", "amber")
+    pack([["amber", binary], ["amber", binary]])
+    assert_check(1, "amber: macOS #{LIMIT}\n#{@input}: amber: expected one executable file", "archive", "amber")
+    pack([["amber", binary], ["amber-lsp", binary(FLOOR + 1)]])
+    assert_check(1, "amber: macOS #{LIMIT}\n#{@input}: amber-lsp: macOS #{LIMIT}.1 exceeds #{LIMIT}",
+                 "archive", "amber", "amber-lsp")
+    pack([["./amber", binary], ["./amber-lsp", binary], ["checksums.txt", "text"]])
+    assert_check(0, "amber: macOS #{LIMIT}\namber-lsp: macOS #{LIMIT}", "archive", "amber", "amber-lsp")
+    pack([["amber", binary]], 0o644)
+    assert_check(1, "#{@input}: amber: expected one executable file", "archive", "amber")
+    pack([["amber", ""]])
+    assert_check(1, "#{@input}: amber: missing Mach-O header", "archive", "amber")
+  end
+
+  def test_a_linked_program_is_refused
+    linked = bytes_written do |stream|
+      Gem::Package::TarWriter.new(stream) { |writer| writer.add_symlink("amber", "amber-lsp", 0o755) }
+    end
+    File.binwrite(@input, gzip(linked))
+    assert_check(1, "#{@input}: amber: expected one executable file", "archive", "amber")
+  end
+
+  def test_a_damaged_archive_is_refused_before_any_program_is_read
+    bytes = tar([["amber", binary]])
+    [bytes, ""].each do |raw|
+      File.binwrite(@input, raw)
+      assert_check(1, "#{@input}: not in gzip format", "archive", "amber")
+    end
+
+    whole = gzip(bytes)
+    {
+      whole[0...-8] => "footer is not found",
+      whole[0...-1] => "footer is not found",
+      whole[0...-8] + "\0".b * 8 => "invalid compressed data -- crc error"
+    }.each do |damaged, reason|
+      File.binwrite(@input, damaged)
+      assert_check(1, "#{@input}: #{reason}", "archive", "amber")
+    end
+
+    File.binwrite(@input, gzip(bytes[0, 512]))
+    assert_check(1, "#{@input}: amber: truncated program", "archive", "amber")
+    [200, 512 + 200, bytes.bytesize - 1].each do |cut|
+      File.binwrite(@input, gzip(bytes[0, cut]))
+      assert_check(1, "#{@input}: truncated archive", "archive", "amber")
+    end
+  end
+
+  def test_a_changed_tar_header_is_refused
+    bytes = tar([["amber", binary], ["checksums.txt", "text"]])
+    second = 512 + 512
+    [0, second].each do |start|
+      changed = bytes.dup
+      changed.setbyte(start + 136, changed.getbyte(start + 136) ^ 1)
+      File.binwrite(@input, gzip(changed))
+      accepted = start.zero? ? "" : "amber: macOS #{LIMIT}\n"
+      assert_check(1, "#{accepted}#{@input}: bad tar header checksum", "archive", "amber")
+    end
+  end
+
+  def test_library_checks_the_last_object_and_declines_an_empty_library
+    prefix = "!<arch>\n".b + member("__.SYMDEF SORTED\0", "index")
+    File.binwrite(@input, prefix)
+    assert_check(1, "#{@input}: empty static library", "library")
+    first = prefix + member("first.o\0", binary(kind: 1))
+    File.binwrite(@input, first)
+    assert_check(0, "release(first.o): macOS #{LIMIT}", "library")
+    File.binwrite(@input, first + member("next.o\0", binary(0x1A0700, kind: 1)))
+    assert_check(1, "release(first.o): macOS #{LIMIT}\n#{@input}: release(next.o): macOS 26.7 exceeds #{LIMIT}", "library")
+    {
+      "x" => "expected a static library",
+      prefix + "!" => "invalid library header",
+      first[0...-1] => "truncated library member",
+      prefix + member("x", "").sub("#1/1", "#1/2") => "invalid library name",
+      prefix + member("x", "").sub("#1/1", "#1/0") => "invalid library name",
+      prefix + member("\xFF", binary(kind: 1)) => "invalid library name"
+    }.each do |raw, reason|
+      File.binwrite(@input, raw)
+      assert_check(1, "#{@input}: #{reason}", "library")
+    end
+  end
+
+  def test_missing_wrong_and_ambiguous_load_commands
+    File.binwrite(@input, binary(kind: 1))
+    assert_check(0, "release: macOS #{LIMIT}", "object")
+    legacy = [0x24, 16, FLOOR, 0].pack("L<4")
+    assert_equal FLOOR, MacMinimum.minimum(binary(commands: [legacy]), 2)
+    [
+      [[], "expected one macOS minimum"],
+      [[build_command(0)], "expected one macOS minimum"],
+      [[legacy, build_command], "expected one macOS minimum"],
+      [[build_command(FLOOR, 2)], "unexpected platform"],
+      [[[0x25, 8].pack("L<2")], "unexpected platform"],
+      [[[0x24, 8].pack("L<2")], "invalid minimum version command"],
+      [[[0x32, 8].pack("L<2")], "short build version"],
+      [[[0x32, 0].pack("L<2")], "invalid load command size"],
+      [[build_command[0...-4] + [1].pack("L<")], "invalid build tool list"]
+    ].each do |commands, reason|
+      File.binwrite(@input, binary(kind: 1, commands: commands))
+      assert_check(1, "#{@input}: release: #{reason}", "object")
+    end
+    valid = binary(kind: 1)
+    [
+      ["", "missing Mach-O header"],
+      [valid[0, 31], "missing Mach-O header"],
+      [binary, "unexpected Mach-O architecture or kind"],
+      [valid[0, 4] + [0].pack("L<") + valid[8..-1], "unexpected Mach-O architecture or kind"],
+      [valid[0, 16] + [0].pack("L<") + valid[20..-1], "inconsistent load command count"],
+      [valid[0, 16] + [2].pack("L<") + valid[20..-1], "missing load command"],
+      [valid[0...-1], "truncated load commands"]
+    ].each do |raw, reason|
+      File.binwrite(@input, raw)
+      assert_check(1, "#{@input}: release: #{reason}", "object")
+    end
+  end
+
+  def test_inputs_and_numeric_limits
+    [[], [LIMIT], [LIMIT, "archive", @input], [LIMIT, "object", "x", "y"], [LIMIT, "bad", "x"]].each do |args|
+      err = StringIO.new
+      assert_equal 64, MacMinimum.main(args, StringIO.new, err)
+      assert_equal "#{MacMinimum::USAGE}\n", err.string
+    end
+    assert_check(1, "#{@input}: missing or linked input", "object")
+    File.symlink(__FILE__, @input)
+    assert_check(1, "#{@input}: missing or linked input", "object")
+    assert_equal 0x0001_0000, MacMinimum.version("1.0")
+    assert_equal 0xFFFF_FF00, MacMinimum.version("65535.255")
+    ["", "0.0", "1", "1.00", "65536.0", "15.256", "-1.0", "15.0.0", "15.0\n"].each do |raw|
+      error = assert_raises(MacMinimum::Refusal, raw.inspect) { MacMinimum.version(raw) }
+      assert_equal "invalid macOS minimum", error.message
+    end
+  end
+
+  def test_the_command_returns_the_status_its_callers_stop_on
+    script = File.join(__dir__, "check_macos_minimum.rb")
+    { FLOOR => 0, FLOOR + 1 => 1 }.each do |target, status|
+      File.binwrite(@input, binary(target, kind: 1))
+      assert_equal status, Open3.capture3(RbConfig.ruby, script, LIMIT, "object", @input).last.exitstatus
+    end
+    _, err, result = Open3.capture3(RbConfig.ruby, script)
+    assert_equal [64, "#{MacMinimum::USAGE}\n"], [result.exitstatus, err]
+  end
+end
