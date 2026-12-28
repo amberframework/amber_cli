@@ -62,7 +62,8 @@ Commit everything it generated, including `shard.lock`, `.minecart-policy.yml`,
 
 `amber doctor` ends with exit 0 when the project is ready. It names the fix for
 each item it reports. On a new project it asks you to open it once in Claude Code
-and accept the trust prompt. For Codex, trust `.codex/hooks.json`.
+and accept the trust prompt. Open the app root in Codex and trust
+`.codex/hooks.json`. This also works before you initialize Git.
 
 `amber-lsp lookup` indexes Mica, Amber and the app itself along with the
 standard library.
@@ -127,9 +128,12 @@ amber-lsp lookup 'String#split'
 
 ### In Claude Code and Codex
 
-The generated hooks do this for you. Each session starts with the rules, each
-Crystal edit is formatted and checked, and the project builds when the assistant
-stops. Each dependency's guides are in `.claude/skills/`.
+The generated hooks introduce the rules, format Crystal edits and return each
+warning to the assistant. Errors ask for a repair. At Stop, one compiler pass
+checks the entry file. In a web app it also checks every Crystal file under
+`src/`, including new files the app has yet to require. Run `crystal-alpha spec` for tests. See the
+[agent guide](guides/ai-assistants.md) for command permissions and optional
+continuous builds. Each dependency's guides are in `.claude/skills/`.
 
 ### In another editor
 

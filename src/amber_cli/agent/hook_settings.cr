@@ -1,4 +1,5 @@
 require "json"
+require "./agent_setup_guidance"
 
 module AmberCLI::Agent
   class HookHandler
@@ -8,6 +9,8 @@ module AmberCLI::Agent
     @[JSON::Field(key: "type")]
     property handler_type : String? = nil
     property command : String? = nil
+    @[JSON::Field(key: "additionalContextLimit", emit_null: false)]
+    property additional_context_limit : UInt32? = nil
 
     def initialize(@handler_type : String?, @command : String?)
     end
@@ -69,10 +72,24 @@ module AmberCLI::Agent
     end
   end
 
+  # Preserves user permission rules when adding commands from the agent guide.
+  class ClaudePermissions
+    include JSON::Serializable
+    include JSON::Serializable::Unmapped
+
+    @[JSON::Field(key: "allow")]
+    property list_of_allowed_rules : Array(String) = [] of String
+
+    # Creates an empty allow list for a fresh project.
+    def initialize
+    end
+  end
+
   class HookSettings
     include JSON::Serializable
     include JSON::Serializable::Unmapped
 
+    property permissions : ClaudePermissions?
     @[JSON::Field(key: "hooks", emit_null: false)]
     property agent_hook_events : HookEvents? = nil
     @[JSON::Field(key: "extraKnownMarketplaces", emit_null: false)]
@@ -91,7 +108,8 @@ module AmberCLI::Agent
     CLAUDE_POST_MATCHER   = "Edit|Write"
     CODEX_POST_MATCHER    = "apply_patch|Bash"
     CLAUDE_COMMAND_PREFIX = %("$CLAUDE_PROJECT_DIR"/.amber/amber-agent-hook )
-    CODEX_COMMAND_PREFIX  = %(sh -c 'root=$(git rev-parse --show-toplevel 2>/dev/null) && exec "$root/.amber/amber-agent-hook" )
+    CODEX_COMMAND_PREFIX  = %(sh -c 'root=$(git rev-parse --show-toplevel 2>/dev/null || pwd) && exec "$root/.amber/amber-agent-hook" )
+    LEGACY_CODEX_PREFIX   = CODEX_COMMAND_PREFIX.sub(" || pwd", "")
 
     def self.generated_command_for(mode : String, is_claude_settings : Bool) : String
       if is_claude_settings
@@ -105,7 +123,7 @@ module AmberCLI::Agent
       is_claude_settings ? CLAUDE_POST_MATCHER : CODEX_POST_MATCHER
     end
 
-    def initialize(@existing_json : String, @is_claude_settings : Bool = true)
+    def initialize(@existing_json : String, @is_claude_settings : Bool = true, @main_file : String? = nil)
     end
 
     def perform : String
@@ -118,6 +136,13 @@ module AmberCLI::Agent
       add_hook(agent_hook_events.list_of_post_tool_use_hook_groups, self.class.post_matcher_for(@is_claude_settings), self.class.generated_command_for("post", @is_claude_settings))
       add_hook(agent_hook_events.list_of_stop_hook_groups, nil, self.class.generated_command_for("stop", @is_claude_settings))
       settings.agent_hook_events = agent_hook_events
+      if @is_claude_settings && (main_file = @main_file)
+        permissions = settings.permissions ||= ClaudePermissions.new
+        AgentSetupGuidance::LIST_OF_COMMANDS.each_value do |command|
+          rule = "Bash(#{command.sub("__AMBER_MAIN__", main_file)})"
+          permissions.list_of_allowed_rules << rule unless permissions.list_of_allowed_rules.includes?(rule)
+        end
+      end
       settings.to_pretty_json + "\n"
     end
 
@@ -130,6 +155,7 @@ module AmberCLI::Agent
       }.each do |mode, groups|
         list_of_generated_commands = [
           ".amber/amber-agent-hook #{mode}",
+          "#{LEGACY_CODEX_PREFIX}#{mode}'",
           self.class.generated_command_for(mode, true),
           self.class.generated_command_for(mode, false),
         ]
@@ -149,7 +175,12 @@ module AmberCLI::Agent
       end
       return if group.list_of_hooks.any? { |handler| handler.handler_type == "command" && handler.command == command }
 
-      group.list_of_hooks << HookHandler.new("command", command)
+      handler = HookHandler.new("command", command)
+      # Codex otherwise sends only a preview of long, multi-file reports.
+      if !@is_claude_settings && command == self.class.generated_command_for("post", false)
+        handler.additional_context_limit = 0_u32
+      end
+      group.list_of_hooks << handler
     end
   end
 end

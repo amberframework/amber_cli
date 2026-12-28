@@ -1,13 +1,41 @@
 require "../../amber_lsp/project_context"
 
 module AmberCLI::Agent::AgentSetupGuidance
-  GENERATED_HOOK_VERSION       = "7"
+  GENERATED_HOOK_VERSION       = "8"
   DOCUMENT_START               = "<!-- amber-agent-loop:start -->"
   DOCUMENT_END                 = "<!-- amber-agent-loop:end -->"
   PLAIN_CRYSTAL_READINESS_ITEM = "plain Crystal project: Amber rules do not apply; lookup and Crystal hints are active"
 
-  REQUIRED_LOOKUP_INSTRUCTION               = "Before writing code that calls Grant, Amber, asset_pipeline, or Crystal standard library methods, list each method you will call and run `amber-lsp lookup 'Type.method'` (class method) or `amber-lsp lookup 'Type#method'` (instance method) for each one, adding `--verify` when the answer is unknown. Use exactly the signatures and return types it reports, and follow any card note it prints."
-  PLAIN_CRYSTAL_REQUIRED_LOOKUP_INSTRUCTION = "Before writing code that calls Crystal standard library methods or methods from this project's own shards, list each method you will call and run `amber-lsp lookup 'Type.method'` (class method) or `amber-lsp lookup 'Type#method'` (instance method) for each one, adding `--verify` when the answer is unknown. Use exactly the signatures and return types it reports, and follow any card note it prints."
+  # Only queries and format paths vary. Watch is bound to the validated target.
+  LIST_OF_COMMANDS = {
+    :lookup => "amber-lsp lookup *",
+    :format => "crystal-alpha tool format *",
+    :watch  => "crystal-alpha watch __AMBER_MAIN__",
+    :spec   => "crystal-alpha spec",
+    :setup  => "amber setup:agent",
+  }
+  VERIFY_OPTION                             = "--verify"
+  LOOKUP                                    = LIST_OF_COMMANDS[:lookup].rchop(" *")
+  LOOKUP_STEPS                              = "list each method you will call and run `#{LOOKUP} 'Type.method'` (class method) or `#{LOOKUP} 'Type#method'` (instance method) for each one, adding `#{VERIFY_OPTION}` when the answer is unknown. Use exactly the signatures and return types it reports, and follow any card note it prints."
+  REQUIRED_LOOKUP_INSTRUCTION               = "Before writing code that calls Grant, Amber, asset_pipeline, or Crystal standard library methods, #{LOOKUP_STEPS}"
+  PLAIN_CRYSTAL_REQUIRED_LOOKUP_INSTRUCTION = "Before writing code that calls Crystal standard library methods or methods from this project's own shards, #{LOOKUP_STEPS}"
+
+  # Renders the managed block for both agent instruction files.
+  def self.instructions(main_file : String, lookup_instruction : String) : String
+    <<-MARKDOWN
+      #{DOCUMENT_START}
+      ## Agent loop
+
+      Use `#{LIST_OF_COMMANDS[:spec]}` to run the tests. Format changed files with
+      `#{LIST_OF_COMMANDS[:format].rchop(" *")} FILE.cr`. For continuous builds, start
+      `#{LIST_OF_COMMANDS[:watch].sub("__AMBER_MAIN__", main_file)}` once if needed.
+      The hooks format and check edits, then type-check the app at Stop. In a web app that covers every Crystal file under src/.
+      #{lookup_instruction}
+      Each dependency's guides are in `.claude/skills/<shard>--*`. Read them before using that library.
+      The SessionStart hook reports readiness. When setup is missing, stop and tell the user to run `#{LIST_OF_COMMANDS[:setup]}` before editing Crystal files.
+      #{DOCUMENT_END}
+      MARKDOWN
+  end
 
   def self.uses_amber_v2_stack?(project_root : String) : Bool
     AmberLSP::ProjectContext.detect(project_root).stack_project?
