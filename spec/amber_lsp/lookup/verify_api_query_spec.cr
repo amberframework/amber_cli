@@ -2,6 +2,94 @@ require "../spec_helper"
 require "../../../src/amber_lsp/lookup/verify_api_query"
 
 describe AmberLSP::Lookup::VerifyAPIQuery do
+  describe "#perform" do
+    it "reports a return type while the project entry point stays idle" do
+      with_probe_project do |project|
+        marker = File.join(project, "started")
+        main = File.join(project, "src", "amber_lsp_probe_fixture.cr")
+        File.write(main, "File.write(#{marker.inspect}, \"started\")\n" + File.read(main))
+
+        File.exists?(marker).should be_false
+        result = verify_indexed_class_method(project, "select")
+        result.status.should eq("present")
+        result.verified_return_type.should eq("String")
+        File.exists?(marker).should be_false
+      end
+    end
+
+    context "at the boundary of the compiler type report" do
+      it "keeps the complete compiler type for unions, nested unions and single types" do
+        with_probe_project do |project|
+          {
+            "maybe_text"    => "String | Nil",
+            "many_values"   => "Array(Int32 | String)",
+            "nothing"       => "Nil",
+            "never_returns" => "NoReturn",
+            "large_count"   => "UInt64",
+          }.each do |name, expected|
+            result = verify_indexed_class_method(project, name)
+            result.output.should eq("verified type: #{expected}")
+            result.verified_return_type.should eq(expected)
+            result.list_of_verified_entries.first.verified_return_type.should eq(expected)
+          end
+        end
+      end
+    end
+
+    context "just past the boundary of the compiler type report" do
+      it "keeps an undefined method in a present overload as a type-check failure" do
+        with_probe_project do |project|
+          result = verify_indexed_class_method(project, "broken")
+          result.status.should eq("present")
+          result.verified_return_type.should be_nil
+          reason = result.list_of_verified_entries.first.verification_skip_reason
+          reason.should_not be_nil
+          result.output.should eq("type check skipped: #{reason}")
+          result.output.starts_with?("type check skipped: compiler could not type-check this overload: ").should be_true
+          result.output.lines.last.should eq("Error: undefined method 'absent_for_this_probe' for String")
+        end
+      end
+
+      it "accepts only a complete final type error from a failed compiler check" do
+        with_probe_project do |project|
+          compiler = File.join(project, "diagnostic-compiler")
+          File.write(compiler, <<-SH)
+            #!/bin/sh
+            test "$1" = build && test "$2" = --no-codegen || exit 90
+            case "$3" in
+              */probe.cr) exit 0 ;;
+              --no-color) ;;
+              *) exit 91 ;;
+            esac
+            cat diagnostic >&2
+            if test -e success; then exit 0; fi
+            exit 1
+            SH
+          File.chmod(compiler, 0o700_u16)
+          marker = "Error: AMBER_LSP_VERIFIED_TYPE:"
+          report = "#{marker} UInt64"
+          problem = "Error: undefined method"
+          ["", marker, "source: #{report}", report + "\n" + problem, problem, report].each do |line|
+            File.write(File.join(project, "diagnostic"), line)
+            result = verify_indexed_class_method(project, "select", compiler)
+            if line == report
+              result.output.should eq("verified type: UInt64")
+              result.verified_return_type.should eq("UInt64")
+            else
+              result.verified_return_type.should be_nil
+              result.output.should eq("type check skipped: compiler could not type-check this overload: #{line}")
+            end
+          end
+
+          File.write(File.join(project, "success"), "")
+          result = verify_indexed_class_method(project, "select", compiler)
+          result.verified_return_type.should be_nil
+          result.output.should eq("type check skipped: compiler did not report a return type")
+        end
+      end
+    end
+  end
+
   it "upgrades unknown instance and inherited class methods to present" do
     with_probe_project do |project|
       instance_result = verify_query(project, "ProbeAPI::Child#inherited_api")
@@ -40,7 +128,7 @@ describe AmberLSP::Lookup::VerifyAPIQuery do
 
       result.status.should eq("present")
       result.verified_entry.should_not be_nil
-      result.verified_entry.not_nil!.owner.should eq("ProbeAPI::SecondCandidate")
+      result.verified_entry.try(&.owner).should eq("ProbeAPI::SecondCandidate")
     end
   end
 
@@ -135,6 +223,12 @@ private def verify_query(project : String, query : String) : AmberLSP::Lookup::A
   AmberLSP::Lookup::VerifyAPIQuery.new(project, query, resolution).perform
 end
 
+private def verify_indexed_class_method(project : String, name : String, compiler : String = AmberLSP::Lookup.default_compiler_command) : AmberLSP::Lookup::APIProbeResult
+  entry = probe_method("ProbeAPI::Child", name, "class", "()", "unknown")
+  resolution = AmberLSP::Lookup::APIResolution.new("ProbeAPI::Child.#{name}", "class_method", nil, [entry])
+  AmberLSP::Lookup::VerifyAPIQuery.new(project, resolution.query, resolution, compiler).perform
+end
+
 private def probe_method(
   owner : String,
   name : String,
@@ -166,7 +260,7 @@ private def with_probe_project(&)
       targets:
         amber_lsp_probe_fixture:
           main: src/amber_lsp_probe_fixture.cr
-    YAML
+      YAML
     File.write(File.join(project, "src", "amber_lsp_probe_fixture.cr"), <<-CRYSTAL)
       module ProbeAPI
         module ClassExtensions
@@ -194,6 +288,29 @@ private def with_probe_project(&)
             "selected"
           end
 
+          def self.maybe_text : String?
+            "yes" if ARGV.empty?
+          end
+
+          def self.many_values : Array(Int32 | String)
+            [1, "two"]
+          end
+
+          def self.nothing : Nil
+          end
+
+          def self.never_returns : NoReturn
+            raise "This method is inspected only"
+          end
+
+          def self.large_count : UInt64
+            UInt64::MAX
+          end
+
+          def self.broken
+            "text".absent_for_this_probe
+          end
+
           def self.choices(*fields : String) : Array(String)
             fields.to_a
           end
@@ -218,7 +335,7 @@ private def with_probe_project(&)
           include InstanceExtensions
         end
       end
-    CRYSTAL
+      CRYSTAL
     yield project
   end
 end

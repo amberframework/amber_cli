@@ -63,20 +63,20 @@ module AmberLSP::Lookup
         if safe_target?(match[1], match[2])
           return VerificationTarget.new(match[1], match[2], "instance", nil, entries_named(match[2]))
         end
-        return nil
+        return
       end
 
       if match = @query.strip.match(/\A(.+)\.([^.#]+)\z/)
         if safe_target?(match[1], match[2])
           return VerificationTarget.new(match[1], match[2], "class", nil, entries_named(match[2]))
         end
-        return nil
+        return
       end
 
       if @query.strip[0]?.try(&.uppercase?)
         type_name = @query.strip
         return VerificationTarget.new(type_name, nil, "type", nil, [] of APIIndexMethod) if safe_type_name?(type_name)
-        return nil
+        return
       end
 
       nil
@@ -121,7 +121,6 @@ module AmberLSP::Lookup
       compiler_path : String,
       target : VerificationTarget,
     ) : APIProbeResult
-      probe_root : String? = nil
       entrypoint = project_entrypoint
       probe_root = File.join(@project_root_path, ".amber-lsp-probe-#{Random::Secure.hex(10)}")
       cache_path = File.join(probe_root, "cache")
@@ -182,7 +181,7 @@ module AmberLSP::Lookup
     ) : Tuple(Array(APIIndexMethod), Array(String))
       list_of_entries = [] of APIIndexMethod
       output_lines = [] of String
-      return {list_of_entries, output_lines} unless target.method_name && !target.list_of_entries.empty?
+      return {list_of_entries, output_lines} if target.method_name.nil? || target.list_of_entries.empty?
 
       target.list_of_entries.each_with_index do |entry, index|
         if entry.macro?
@@ -210,14 +209,14 @@ module AmberLSP::Lookup
         error_output = IO::Memory.new
         status = Process.run(
           compiler_path,
-          ["run", probe_path],
+          ["build", "--no-codegen", "--no-color", probe_path],
           chdir: @project_root_path,
           env: {"CRYSTAL_CACHE_DIR" => cache_path},
           output: output,
           error: error_output,
         )
         compiler_output = [output.to_s, error_output.to_s].reject(&.empty?).join("\n").strip
-        verified_type = status.success? ? verified_type_from(compiler_output) : nil
+        verified_type = status.success? ? nil : verified_type_from(compiler_output)
         if verified_type
           list_of_entries << entry.with_verified_return_type(verified_type)
           output_lines << "verified type: #{verified_type}"
@@ -288,7 +287,7 @@ module AmberLSP::Lookup
           next
         end
 
-        if character == '"' || character == '\''
+        if character.in?('"', '\'')
           quote = character
           current_argument << character
           next
@@ -354,17 +353,20 @@ module AmberLSP::Lookup
         list_of_argument_types.each_with_index do |type_name, index|
           source << "amber_lsp_argument_" << index.to_s << " = uninitialized (" << type_name << ")\n"
         end
-        source << "puts \"AMBER_LSP_VERIFIED_TYPE: "
-        source << '#'
-        source << "{typeof("
-        source << call_expression
-        source << ")}\"\n"
+        # The compiler may quote the source line in the error. Split the
+        # marker so only the expanded diagnostic contains it in full.
+        source << <<-'CRYSTAL'
+          def amber_lsp_report_type(type : T.class) forall T
+            {% raise "AMBER_LSP_VERIFIED" + "_TYPE: #{T}" %}
+          end
+          CRYSTAL
+        source << "\namber_lsp_report_type(typeof(" << call_expression << "))\n"
       end
     end
 
     private def verified_type_from(compiler_output : String) : String?
-      match = compiler_output.match(/AMBER_LSP_VERIFIED_TYPE:\s*(.+)/)
-      return nil unless match
+      match = compiler_output.match(/(?:\A|\n)Error: AMBER_LSP_VERIFIED_TYPE: ([^\r\n]+)\z/)
+      return unless match
 
       verified_type = match[1].strip
       remove_outer_type_parentheses(verified_type)
@@ -390,7 +392,7 @@ module AmberLSP::Lookup
       list_of_verified_entries : Array(APIIndexMethod),
     ) : APIIndexMethod?
       verified_candidate = target.verified_entry
-      return nil unless verified_candidate
+      return unless verified_candidate
 
       list_of_verified_entries.find do |entry|
         entry.owner == verified_candidate.owner &&
@@ -413,7 +415,7 @@ module AmberLSP::Lookup
       manifest_path = File.join(@project_root_path, "shard.yml")
       manifest = File.file?(manifest_path) ? ProjectShardManifest.from_yaml(File.read(manifest_path)) : ProjectShardManifest.new
 
-      manifest.targets.values.map(&.main).reject(&.empty?).sort.each do |entrypoint|
+      manifest.targets.values.map(&.main).reject(&.empty?).sort!.each do |entrypoint|
         return File.expand_path(entrypoint, @project_root_path) if File.file?(File.expand_path(entrypoint, @project_root_path))
       end
 
@@ -486,7 +488,7 @@ module AmberLSP::Lookup
           {% end %}
           nil
         end
-      CRYSTAL
+        CRYSTAL
       source << "\n"
 
       case target.target_kind
