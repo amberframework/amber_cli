@@ -18,6 +18,21 @@ describe AmberLSP::Lookup::VerifyAPIQuery do
     end
 
     context "at the boundary of the compiler type report" do
+      it "keeps a returned class, a second class and their union distinct from Object" do
+        with_probe_project do |project|
+          {
+            "self_class"   => "ProbeAPI::Child.class",
+            "string_class" => "String.class",
+            "either_class" => "Int32.class | String.class",
+          }.each do |name, expected|
+            result = verify_indexed_class_method(project, name)
+            result.output.should eq("verified type: #{expected}")
+            result.verified_return_type.should eq(expected)
+            result.list_of_verified_entries.first.verified_return_type.should eq(expected)
+          end
+        end
+      end
+
       it "keeps the complete compiler type for unions, nested unions and single types" do
         with_probe_project do |project|
           {
@@ -69,7 +84,7 @@ describe AmberLSP::Lookup::VerifyAPIQuery do
           marker = "Error: AMBER_LSP_VERIFIED_TYPE:"
           report = "#{marker} UInt64"
           problem = "Error: undefined method"
-          ["", marker, "source: #{report}", report + "\n" + problem, problem, report].each do |line|
+          ["", marker, "#{marker} ()", "#{marker} ( )", "source: #{report}", report + "\n" + problem, problem, report].each do |line|
             File.write(File.join(project, "diagnostic"), line)
             result = verify_indexed_class_method(project, "select", compiler)
             if line == report
@@ -305,6 +320,18 @@ private def with_probe_project(&)
 
           def self.large_count : UInt64
             UInt64::MAX
+          end
+
+          def self.self_class
+            self
+          end
+
+          def self.string_class
+            String
+          end
+
+          def self.either_class
+            ARGV.empty? ? Int32 : String
           end
 
           def self.broken

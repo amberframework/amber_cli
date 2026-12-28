@@ -355,12 +355,15 @@ module AmberLSP::Lookup
         end
         # The compiler may quote the source line in the error. Split the
         # marker so only the expanded diagnostic contains it in full.
+        # Pass the type directly. Passing a class as a value can widen it to Object.
         source << <<-'CRYSTAL'
-          def amber_lsp_report_type(type : T.class) forall T
-            {% raise "AMBER_LSP_VERIFIED" + "_TYPE: #{T}" %}
+          struct AmberLSPTypeReport(T)
+            def self.report : NoReturn
+              {% raise "AMBER_LSP_VERIFIED" + "_TYPE: #{T}" %}
+            end
           end
           CRYSTAL
-        source << "\namber_lsp_report_type(typeof(" << call_expression << "))\n"
+        source << "\nAmberLSPTypeReport(typeof(" << call_expression << ")).report\n"
       end
     end
 
@@ -368,8 +371,8 @@ module AmberLSP::Lookup
       match = compiler_output.match(/(?:\A|\n)Error: AMBER_LSP_VERIFIED_TYPE: ([^\r\n]+)\z/)
       return unless match
 
-      verified_type = match[1].strip
-      remove_outer_type_parentheses(verified_type)
+      verified_type = remove_outer_type_parentheses(match[1].strip)
+      verified_type unless verified_type.empty?
     end
 
     private def remove_outer_type_parentheses(type_name : String) : String
