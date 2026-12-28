@@ -25,9 +25,12 @@ module AmberCLI::Commands
       "Set up the Claude Code and Codex agent loop for a Crystal project"
     end
 
+    # Adds nothing: this command takes no options.
     def setup_command_options : Nil
     end
 
+    # Writes the hooks, their settings and the instructions of both agents into
+    # the current project. Raises `ArgumentError` when it finds no main file.
     def execute : Nil
       main_file = find_project_main_file
       uses_amber_stack = Guidance.uses_amber_v2_stack?(Dir.current)

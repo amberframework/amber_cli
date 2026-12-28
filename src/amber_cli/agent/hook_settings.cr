@@ -123,6 +123,8 @@ module AmberCLI::Agent
       is_claude_settings ? CLAUDE_POST_MATCHER : CODEX_POST_MATCHER
     end
 
+    # Takes the settings file as text, which agent it belongs to, and the main
+    # file whose build and run commands Claude may use without asking.
     def initialize(@existing_json : String, @is_claude_settings : Bool = true, @main_file : String? = nil)
     end
 

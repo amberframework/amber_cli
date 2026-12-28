@@ -445,7 +445,9 @@ describe "amber-agent-hook readiness and preflight" do
 
       payloads.each do |payload|
         AgentHookSpecHelper.run_hook(fixture, "pre", payload)[0].should eq(0)
-        AgentHookSpecHelper.run_hook(fixture, "pre", payload, {"AMBER_LSP_BIN" => "/nonexistent"})[0].should eq(2)
+        refused = AgentHookSpecHelper.run_hook(fixture, "pre", payload, {"AMBER_LSP_BIN" => "/nonexistent"})
+        refused[0].should eq(2)
+        refused[2].should contain("The amber-lsp binary was not found at /nonexistent or on PATH.")
       end
       AgentHookSpecHelper.run_hook(fixture, "pre", markdown, {"AMBER_LSP_BIN" => "/nonexistent"})[0].should eq(0)
     end
@@ -460,7 +462,9 @@ describe "amber-agent-hook readiness and preflight" do
 
       [codex_patch, bash_heredoc].each do |payload|
         AgentHookSpecHelper.run_hook(fixture, "pre", payload)[0].should eq(0)
-        AgentHookSpecHelper.run_hook(fixture, "pre", payload, {"AMBER_LSP_BIN" => "/nonexistent"})[0].should eq(2)
+        refused = AgentHookSpecHelper.run_hook(fixture, "pre", payload, {"AMBER_LSP_BIN" => "/nonexistent"})
+        refused[0].should eq(2)
+        refused[2].should contain("The amber-lsp binary was not found at /nonexistent or on PATH.")
       end
       AgentHookSpecHelper.run_hook(fixture, "pre", no_write_bash, {"AMBER_LSP_BIN" => "/nonexistent"})[0].should eq(0)
     end
@@ -596,7 +600,10 @@ describe "generated agent contracts" do
         environment = {"CRYSTAL" => compiler, "PATH" => ENV["PATH"]? || ""}
         File.write(".amber.yml", "app: hook_app\n#{line}\ndatabase: sqlite\n")
         File.write("src/unrequired.cr", "class Unrequired < MissingBaseClass\nend\n")
-        AgentHookSpecHelper.run_hook(fixture, "stop", "{}", environment)[0].should eq(2)
+        status, output, errors = AgentHookSpecHelper.run_hook(fixture, "stop", "{}", environment)
+        {status, output}.should eq({2, ""})
+        errors.should contain("src/unrequired.cr")
+        errors.should contain("undefined constant MissingBaseClass")
       end
     end
   end
