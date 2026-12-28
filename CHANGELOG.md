@@ -8,6 +8,13 @@ Stop checks every Crystal file under `src/` of a web app in one pass. The guide 
 installed compiler's spec and watch commands, and Claude settings allow the
 recommended commands. Codex hooks also run from the app root before Git setup.
 
+`amber new` starts a Git repository for a new web, native or game app. In a folder
+that a repository already takes in, it starts none. It commits nothing. When Git is
+missing or fails, the app is still made and `amber new` says what to run. Pass
+`--skip-git` to leave Git out. An app without Git gets a note on what Codex then
+needs.
+The README and guides now name `crystal-alpha` in every command that needs it.
+
 `amber-lsp lookup --verify` now checks return types without starting the app.
 Through 2.0.33, that check ran the app's entry file. If you used it, check
 your application and worker logs for work that started at lookup time.

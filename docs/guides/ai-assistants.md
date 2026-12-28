@@ -112,7 +112,7 @@ amber-lsp lookup 'Dir.mkdir_p'           # a class method
 amber-lsp lookup 'String#split'          # an instance method
 amber-lsp lookup 'MyApp::Invoice'        # a type
 amber-lsp lookup 'Array#map' --json     # JSON for scripts
-crystal build src/my_app.cr 2>&1 | amber-lsp hint
+crystal-alpha build src/my_app.cr 2>&1 | amber-lsp hint
 amber-lsp --help
 ```
 

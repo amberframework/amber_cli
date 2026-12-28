@@ -5,6 +5,7 @@ require "../generators/game_app"
 require "../generators/application_name"
 require "../generators/yaml_scalar"
 require "../static_assets"
+require "../git/start_git_repository"
 require "./setup_agent_command"
 require "./check_amber_agent_setup_command"
 
@@ -110,12 +111,18 @@ module AmberCLI::Commands
     TLS_KEY_EXCHANGE_GROUPS  = ["x25519", "secp256r1"]
     TLS_SESSION_TICKET_COUNT = 1
 
+    # What Codex does in an app without Git, tried with Codex 0.180.0: it looks for
+    # the project's hooks from the folder it starts in up to the Git repository's.
+    CODEX_WITHOUT_GIT = "Without Git, Codex runs Amber's checks only when you start it in the app's own folder, " \
+                        "and `codex exec` also needs `--skip-git-repo-check`. `git init` lifts both limits."
+
     getter database : String = "sqlite"
     getter template : String = "ecr"
     getter app_type : String = "web"
     getter should_assume_yes : Bool = false
     getter should_skip_dependency_installation : Bool = false
     getter should_skip_agent_setup : Bool = false
+    getter should_skip_git : Bool = false
     getter should_serve_tls : Bool = false
     getter application_name : String = ""
 
@@ -176,6 +183,11 @@ module AmberCLI::Commands
         @should_skip_agent_setup = true
       end
 
+      option_parser.on("--skip-git", "Don't start a Git repository (started by default when Git is installed)") do
+        @parsed_options["skip_git"] = true
+        @should_skip_git = true
+      end
+
       option_parser.separator ""
       option_parser.separator "Usage: amber new [NAME] [options]"
       option_parser.separator ""
@@ -187,6 +199,10 @@ module AmberCLI::Commands
       option_parser.separator "  game    Co-op browser game on the Amber Game Kit: Crystal rules in"
       option_parser.separator "          WebAssembly, an Amber V2 relay, invites, device saves,"
       option_parser.separator "          a performance budget and a 3-minute playtest."
+      option_parser.separator ""
+      option_parser.separator "Git:"
+      option_parser.separator "  By default a new app gets its own Git repository when Git is installed and"
+      option_parser.separator "  no repository around the folder takes it in. Nothing is committed."
       option_parser.separator ""
       option_parser.separator "Examples:"
       option_parser.separator "  amber new my_app"
@@ -238,6 +254,8 @@ module AmberCLI::Commands
       info "Created native project structure"
       info "Native manifest: config/native.yml"
       info "Generator-owned Apple shell files: mobile/apple/generated/"
+
+      start_git_repository(full_path_name)
 
       success "Successfully created #{project_name}!"
       puts ""
@@ -319,6 +337,8 @@ module AmberCLI::Commands
       info "Location: #{full_path_name}"
       generator.generate
 
+      start_git_repository(full_path_name)
+
       success "Successfully created #{generator.identity.snake_name}!"
       puts ""
       info "To play it:"
@@ -349,6 +369,8 @@ module AmberCLI::Commands
         Dir.cd(cwd)
       end
 
+      start_git_repository(full_path_name)
+
       success "Successfully created #{project_name}!"
       puts ""
       info "To get started:"
@@ -375,6 +397,16 @@ module AmberCLI::Commands
       list_of_lines << "  # Choose -d pg or -d mysql when you need a server database."
       list_of_lines << "  # Before production, set AMBER_SERVER_SECRET_KEY_BASE to the output of: openssl rand -hex 32"
       list_of_lines
+    end
+
+    private def start_git_repository(project_path : String) : Nil
+      report = AmberCLI::Git::StartGitRepository.new(project_path, is_wanted: !should_skip_git).perform
+      if report.outcome.in_a_repository? || report.outcome.skipped?
+        info report.message
+      else
+        warning report.message
+      end
+      warning CODEX_WITHOUT_GIT unless report.outcome.in_a_repository? || should_skip_agent_setup
     end
 
     private def setup_project_agent_loop(project_path : String) : Nil
@@ -634,7 +666,9 @@ amber watch
 ```
 
 `amber new` uses Minecart to write a `shard.lock` with `sha256-v2:` checksums and
-install `.claude/` assistant files. Commit the lock and `.minecart-policy.yml`.
+install `.claude/` assistant files. It also starts a Git repository, unless the
+folder is already in one; the first commit is yours. Commit the lock and
+`.minecart-policy.yml`.
 For later installs, use `minecart install --frozen`. If the project was created
 with `--no-deps`, first run `minecart install --strict-pinning` and
 `minecart assistant init`, then commit the lock.

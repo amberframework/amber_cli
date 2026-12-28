@@ -110,15 +110,19 @@ amber new my_app --type web -y
 cd my_app
 minecart install --frozen
 amber assets check
-crystal spec
-crystal build src/my_app.cr -o bin/my_app
+crystal-alpha spec  # or crystal spec with Crystal 1.22.3 or later
+crystal-alpha build src/my_app.cr -o bin/my_app  # or crystal build with Crystal 1.22.3 or later
 amber watch
 ```
 
 `amber new` runs Minecart by default. It writes exact root dependency pins,
 a `shard.lock` with SHA-256 checksums, `.minecart-policy.yml`, and `.claude/`
 assistant files, plus each dependency's guides, then installs the Claude Code and Codex hooks and prints an
-`amber doctor` summary. Commit the generated files. With `--no-deps`, the first
+`amber doctor` summary. It also starts a Git repository, unless the folder is
+already in one, and leaves the first commit to you: `git add -A` and
+`git commit -m "New Amber app"` keep every generated file. Pass `--skip-git` to
+leave Git out. Codex then runs Amber's checks only when you start it in the
+app's own folder, and `codex exec` needs `--skip-git-repo-check`. With `--no-deps`, the first
 Minecart install and assistant setup are deliberately deferred; run `minecart
 install --strict-pinning` and `minecart assistant init` before frozen installs. Pass `--skip-agent-setup` to generate
 the app without the agent files.
@@ -199,7 +203,7 @@ Create the first complete resource and its database table:
 amber generate scaffold Pet name:string:required species:string:required adopted:bool
 amber database migrate
 AMBER_ENV=test amber database migrate
-crystal spec
+crystal-alpha spec  # or crystal spec with Crystal 1.22.3 or later
 amber watch
 ```
 
@@ -322,7 +326,7 @@ The agent then looks up each library method before calling it:
 ```bash
 amber-lsp lookup 'Dir.mkdir_p'      # class method
 amber-lsp lookup 'String#split'     # instance method
-crystal build src/my_app.cr 2>&1 | amber-lsp hint
+crystal-alpha build src/my_app.cr 2>&1 | amber-lsp hint
 ```
 
 Lookup answers from the project's own code, every shard in `lib/`, and the

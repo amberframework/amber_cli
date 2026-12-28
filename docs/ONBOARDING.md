@@ -54,16 +54,19 @@ amber doctor
 
 `amber new` pins every dependency, writes a `shard.lock` with SHA-256 checksums,
 installs the assistant guides and connects Claude Code and Codex to `amber-lsp`.
+When Git is installed it also starts a repository, unless the folder is already
+in one. Pass `--skip-git` to leave that out.
 SQLite is the default database, and it needs no server. Pass `-d pg` or `-d mysql`
 to choose another.
 
-Commit everything it generated, including `shard.lock`, `.minecart-policy.yml`,
+Nothing is committed yet. Commit everything it generated, including `shard.lock`, `.minecart-policy.yml`,
 `.amber/`, `.claude/` and `.codex/`, so every clone gets the same setup.
 
 `amber doctor` ends with exit 0 when the project is ready. It names the fix for
 each item it reports. On a new project it asks you to open it once in Claude Code
 and accept the trust prompt. Open the app root in Codex and trust
-`.codex/hooks.json`. This also works before you initialize Git.
+`.codex/hooks.json`. Without Git, start Codex in the app's own folder: from a
+subfolder it finds Amber's checks only in a Git repository.
 
 `amber-lsp lookup` indexes Mica, Amber and the app itself along with the
 standard library.
