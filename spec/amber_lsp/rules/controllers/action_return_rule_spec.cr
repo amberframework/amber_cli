@@ -122,6 +122,50 @@ describe AmberLSP::Rules::Controllers::ActionReturnRule do
       diagnostics.should be_empty
     end
 
+    context "at the boundary: the answer is the action's last value" do
+      # The action Amber's docs/guides/schema-api.md tells a developer to write.
+      it "accepts an action that returns the OpenAPI document" do
+        content = <<-CRYSTAL
+        class OpenAPIController < ApplicationController
+          def show
+            response.content_type = "application/json"
+            Amber::Schema::OpenAPI.generate(
+              title: "Pet Tracker API",
+              version: "2.0.0"
+            )
+          end
+        end
+        CRYSTAL
+
+        rule = AmberLSP::Rules::Controllers::ActionReturnRule.new
+        rule.check("src/controllers/open_api_controller.cr", content).should be_empty
+      end
+    end
+
+    context "just past the boundary: the last line only resembles an answer" do
+      {
+        "a comment"             => "# Amber::Schema::OpenAPI.generate(title: \"Pets\", version: \"1\")",
+        "another OpenAPI call"  => "Amber::Schema::OpenAPI.generated_at",
+        "another type's method" => "MyApp::OpenAPI.generate(title: \"Pets\", version: \"1\")",
+      }.each do |description, line|
+        it "still warns when #{description} only resembles the OpenAPI document" do
+          content = <<-CRYSTAL
+          class OpenAPIController < ApplicationController
+            def show
+              #{line}
+            end
+          end
+          CRYSTAL
+
+          rule = AmberLSP::Rules::Controllers::ActionReturnRule.new
+          diagnostics = rule.check("src/controllers/open_api_controller.cr", content)
+          diagnostics.should_not be_empty
+          diagnostics.map(&.code).should eq(["amber/action-return-type"])
+          diagnostics[0].message.should contain("show")
+        end
+      end
+    end
+
     it "skips class methods and controller support files" do
       content = <<-CRYSTAL
       class HomeController < ApplicationController

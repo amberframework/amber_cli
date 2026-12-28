@@ -932,6 +932,9 @@ class ApplicationController < Amber::Controller::Base
 
   # Add shared before_action filters, helpers, etc.
   # All controllers inherit from this class.
+  #
+  # An action returns String | Int32 | Nil: the body from `render` or `respond_with`,
+  # the status from `redirect_to` or `halt!`, or nil after the page cache has answered.
 end
 CONTROLLER
 
@@ -1128,7 +1131,7 @@ YML
       home_controller = <<-CONTROLLER
 class HomeController < ApplicationController
   # The page is the same for every visitor, so it comes from the page cache.
-  def index
+  def index : String | Int32 | Nil
     Components::Cache.page_cache.answer(context, "home") do
       render("index.#{template}")
     end

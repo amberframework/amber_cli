@@ -2,6 +2,7 @@ require "../amber_cli_spec"
 require "../../src/amber_cli/commands/new_command"
 require "../../src/amber_cli/commands/generate"
 require "../../src/amber_cli/database/run_database_task"
+require "../amber_lsp/spec_helper"
 
 # The specs `amber generate` writes must compile and pass against the pinned
 # Amber and Grant. These examples make a new application, generate code into
@@ -47,6 +48,28 @@ module GeneratedApplicationSpecs
     AmberCLI::Database::RunDatabaseTask.new(action, "sqlite3:./db/generated_app_test.db", "test", output: IO::Memory.new).perform
   end
 
+  # Adds *list_of_routes* to the session routes, as the generators tell a developer to.
+  def self.add_web_routes(list_of_routes : Array(String)) : Nil
+    anchor = "  routes :web do\n"
+    routes = File.read("config/routes.cr")
+    raise "config/routes.cr has no web routes" unless routes.includes?(anchor)
+    File.write("config/routes.cr", routes.sub(anchor, anchor + list_of_routes.map { |route| "    #{route}\n" }.join))
+  end
+
+  # What `amber-lsp check --all` prints for the application.
+  def self.check_report : String
+    output = IO::Memory.new
+    AmberLSP::LibraryLint::RunLibraryLintCheck.new(["--all", "--root", Dir.current], output, output).perform
+    output.to_s
+  end
+
+  # Compiles the application itself, without its specs.
+  def self.compile_application : SuiteResult
+    output = IO::Memory.new
+    status = Process.run(crystal_executable, ["build", "--no-codegen", "--no-color", "src/generated_app.cr"], output: output, error: output)
+    SuiteResult.new(status.success?, output.to_s)
+  end
+
   # Compiles and runs the spec files named by *list_of_spec_paths*.
   def self.run_specs(list_of_spec_paths : Array(String)) : SuiteResult
     output = IO::Memory.new
@@ -78,9 +101,98 @@ private ORDER_COLUMN_SPEC = <<-CRYSTAL
   end
   CRYSTAL
 
+# Asks each action of `ANSWERING_ACTIONS` for its answer.
+private ANSWERING_ACTIONS_SPEC = <<-CRYSTAL
+  require "../spec_helper"
+
+  describe AnswersController do
+    it "answers from render, redirect_to, respond_with and an early halt" do
+      get("/rendered").body.should contain("This is the rendered action")
+      assert_redirect_to(get("/redirected"), "/")
+      get("/responded").body.should eq(%({"ready":true}))
+      get("/halted?open=yes").body.should contain("This is the halted action")
+
+      refused = get("/halted")
+      refused.status_code.should eq(403)
+      refused.body.should eq("Closed")
+    end
+  end
+  CRYSTAL
+
+# What a developer writes into three generated actions; `rendered` stays as generated.
+private ANSWERING_ACTIONS = {
+  "redirected" => %(    redirect_to "/"),
+  "responded"  => %(    respond_with { json({ready: true}.to_json) }),
+  "halted"     => %(    return halt!(403, "Closed") unless params["open"]?\n    render("halted.ecr")),
+}
+
 private def list_of_table_and_index_names : Array(String)
   DB.open("sqlite3:./db/generated_app_test.db") do |database|
     database.query_all("SELECT name FROM sqlite_master WHERE tbl_name = 'pets' AND sql IS NOT NULL ORDER BY name", as: String)
+  end
+end
+
+describe "A generated application" do
+  it "has no finding of amber-lsp check --all before anything is generated" do
+    SpecHelper.within_temp_directory do |temp_dir|
+      application_path = File.join(temp_dir, "generated_app")
+      AmberCLI::Commands::NewCommand.new("new").parse_and_execute([application_path, "--no-deps", "--skip-agent-setup"])
+      Dir.cd(application_path) do
+        GeneratedApplicationSpecs.check_report.should eq("0 issues (0 blocking, 0 advisory)\n")
+      end
+    end
+  end
+
+  it "has no finding, compiles and passes its specs after every generator" do
+    GeneratedApplicationSpecs.within_new_application do
+      {
+        ["model", "Owner", "first_name:string"],
+        ["scaffold", "Pet", "first_name:string", "owner:reference"],
+        ["api", "Toy", "title:string", "price:money"],
+        ["controller", "Pages", "index", "show"],
+        ["auth", "Member"],
+        ["job", "SendDigest", "--queue=mailers"],
+        ["mailer", "Digest", "--actions=welcome,notify"],
+        ["schema", "Signup", "email:string:required", "age:int32"],
+        ["channel", "Chat"],
+        ["migration", "AddStatusToPets"],
+      }.each { |list_of_arguments| GeneratedApplicationSpecs.generate(list_of_arguments) }
+      GeneratedApplicationSpecs.check_report.should eq("0 issues (0 blocking, 0 advisory)\n")
+
+      GeneratedApplicationSpecs.add_web_routes([
+        %(get "/pages", PagesController, :index),
+        %(get "/pages/:id", PagesController, :show),
+        %(websocket "/chat", ChatSocket),
+      ])
+      GeneratedApplicationSpecs.migrate_test_database
+      application = GeneratedApplicationSpecs.compile_application
+      fail "the application did not compile:\n#{application.output}" unless application.has_passed
+
+      result = GeneratedApplicationSpecs.run_specs(["spec"])
+      fail "the specs of the application did not pass:\n#{result.output}" unless result.has_passed
+      result.output.should contain("53 examples, 0 failures, 0 errors, 2 pending")
+    end
+  end
+
+  it "keeps the return type of a generated action with a redirect, respond_with or an early halt" do
+    GeneratedApplicationSpecs.within_new_application do
+      GeneratedApplicationSpecs.generate(["controller", "Answers", "rendered"] + ANSWERING_ACTIONS.keys)
+      controller = File.read("src/controllers/answers_controller.cr")
+      ANSWERING_ACTIONS.each do |action, body|
+        generated_body = %(    render("#{action}.ecr"))
+        controller.should contain(generated_body)
+        controller = controller.sub(generated_body, body)
+      end
+      File.write("src/controllers/answers_controller.cr", controller)
+      File.write("spec/controllers/answers_controller_spec.cr", ANSWERING_ACTIONS_SPEC)
+      GeneratedApplicationSpecs.add_web_routes(%w[rendered redirected responded halted].map do |action|
+        %(get "/#{action}", AnswersController, :#{action})
+      end)
+
+      result = GeneratedApplicationSpecs.run_specs(["spec/controllers/answers_controller_spec.cr"])
+      fail "an action did not compile or answer:\n#{result.output}" unless result.has_passed
+      result.output.should contain("1 examples, 0 failures, 0 errors, 0 pending")
+    end
   end
 end
 

@@ -8,6 +8,10 @@ module AmberLSP::Rules::Controllers
     CLASS_DECLARATION  = /^(\s*)class\b/
     END_DECLARATION    = /^(\s*)end\b/
 
+    # Amber's schema guide answers with this document, which is a String:
+    # docs/guides/schema-api.md, "Generate OpenAPI from the same contract".
+    OPENAPI_DOCUMENT = /\bAmber::Schema::OpenAPI\.generate\b/
+
     def id : String
       "amber/action-return-type"
     end
@@ -126,7 +130,8 @@ module AmberLSP::Rules::Controllers
         line.includes?("respond_") ||
         line.matches?(/\bcontext\.response\.(print|write)\b/) ||
         line.matches?(/\b\w+\(context\.response\b/) ||
-        line.includes?("String.build")
+        line.includes?("String.build") ||
+        (line.matches?(OPENAPI_DOCUMENT) && !line.lstrip.starts_with?('#'))
     end
   end
 end

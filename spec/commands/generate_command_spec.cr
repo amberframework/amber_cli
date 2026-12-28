@@ -46,8 +46,51 @@ describe AmberCLI::Commands::GenerateCommand do
     it "gives the channel hooks that return Nil, as Amber declares them" do
       SpecHelper.within_temp_directory do
         AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["channel", "Chat"])
-        list_of_hooks = File.read_lines("src/channels/chat_channel.cr").select(/def handle_(joined|message)/)
-        list_of_hooks.should eq ["  def handle_joined(client_socket, message) : Nil", "  def handle_message(client_socket, msg) : Nil"]
+        list_of_hooks = File.read_lines("src/channels/chat_channel.cr").select(/def handle_/)
+        list_of_hooks.should eq [
+          "  def handle_joined(client_socket, message) : Nil",
+          "  def handle_leave(client_socket) : Nil",
+          "  def handle_message(client_socket, msg) : Nil",
+        ]
+      end
+    end
+
+    {
+      "job"     => {"spec/jobs/pet_spec.cr", ["#perform"]},
+      "channel" => {"spec/channels/pet_channel_spec.cr", ["#handle_joined", "#handle_leave", "#handle_message"]},
+      "auth"    => {"spec/models/pet_spec.cr", ["#password=", ".authenticate"]},
+    }.each do |generator_type, (spec_path, list_of_selectors)|
+      it "writes a spec for each public method of a new #{generator_type}" do
+        SpecHelper.within_temp_directory do
+          AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute([generator_type, "Pet"])
+          File.read(spec_path).scan(/describe "([#.][^"]+)" do/).map(&.[1]).should eq(list_of_selectors)
+        end
+      end
+    end
+
+    it "gives a job's perform the return type Nil" do
+      SpecHelper.within_temp_directory do
+        AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["job", "Publish"])
+        File.read_lines("src/jobs/publish.cr").should contain("  def perform : Nil")
+      end
+    end
+
+    {
+      {"controller", "src/controllers/pet_controller.cr", %w[index archive]},
+      {"scaffold", "src/controllers/pet_controller.cr", %w[index show new create edit update destroy]},
+      {"api", "src/controllers/api/pet_controller.cr", %w[index show create update destroy]},
+      {"auth", "src/controllers/session_controller.cr", %w[new create destroy]},
+      {"auth", "src/controllers/registration_controller.cr", %w[new create]},
+    }.each do |generator_type, controller_path, list_of_actions|
+      it "gives every action in #{controller_path} from the #{generator_type} generator one return type" do
+        SpecHelper.within_temp_directory do
+          list_of_arguments = [generator_type, "Pet"]
+          list_of_arguments.concat(list_of_actions) if generator_type == "controller"
+          AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(list_of_arguments)
+
+          list_of_definitions = File.read_lines(controller_path).map(&.strip).select(&.starts_with?("def "))
+          list_of_definitions.should eq(list_of_actions.map { |action| "def #{action} : String | Int32 | Nil" })
+        end
       end
     end
 
