@@ -1,4 +1,4 @@
-require "../amber_cli_spec"
+require "spec"
 require "../../src/amber_cli/first_word"
 
 # Every word that `amber` answers itself, with what it asks for.
@@ -11,11 +11,16 @@ WORDS_AMBER_ANSWERS = {
   "version"   => AmberCLI::FirstWord::Version,
 }
 
+# What may follow the first word: nothing, one word, or two.
+LIST_OF_FOLLOWING_WORDS = [[] of String, ["routes"], ["--extra"], ["--help"], ["--version"], ["new", "shop"]]
+
 describe AmberCLI::FirstWord do
   describe ".of" do
-    it "reads each word that amber answers itself" do
+    it "reads each word that amber answers itself, whatever follows it" do
       WORDS_AMBER_ANSWERS.each do |word, asked_for|
-        AmberCLI::FirstWord.of([word]).should eq(asked_for), word
+        LIST_OF_FOLLOWING_WORDS.each do |following|
+          AmberCLI::FirstWord.of([word] + following).should eq(asked_for), "#{word} #{following}"
+        end
       end
     end
 
@@ -32,10 +37,17 @@ describe AmberCLI::FirstWord do
     end
 
     context "just past the boundary" do
+      it "leaves an empty word to the commands" do
+        AmberCLI::FirstWord.of([""]).should_not eq(AmberCLI::FirstWord::Help)
+        AmberCLI::FirstWord.of([""]).should eq(AmberCLI::FirstWord::Command)
+      end
+
       it "leaves every other word to the commands, one letter away included" do
-        list_of_other_words = ["", "-", "--", "-H", "-V", "routes", "new"]
+        list_of_other_words = ["--", "routes", "new"]
         WORDS_AMBER_ANSWERS.each_key { |word| list_of_other_words << word.rchop << "#{word}s" << word.upcase }
-        (list_of_other_words - WORDS_AMBER_ANSWERS.keys).each do |word|
+        list_of_other_words = list_of_other_words.uniq - WORDS_AMBER_ANSWERS.keys
+        list_of_other_words.size.should eq(20)
+        list_of_other_words.each do |word|
           AmberCLI::FirstWord.of([word]).should eq(AmberCLI::FirstWord::Command), word
         end
       end

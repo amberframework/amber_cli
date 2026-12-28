@@ -1,4 +1,5 @@
-require "../amber_cli_spec"
+require "file_utils"
+require "../spec_helper"
 
 {% skip_file unless flag?(:unix) %}
 
@@ -42,7 +43,9 @@ describe "AmberCLI" do
       exit_code, version = run_amber(["--version"])
       {exit_code, version.starts_with?("Amber CLI v")}.should eq({0, true})
       exit_code, routes_help = run_amber(["routes", "--help"])
-      {exit_code, routes_help.includes?("Available commands:")}.should eq({0, false})
+      exit_code.should eq(0)
+      routes_help.should contain("Usage: amber routes [options]")
+      routes_help.should_not contain("Available commands:")
     end
 
     context "at the boundary" do

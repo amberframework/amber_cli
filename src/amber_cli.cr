@@ -46,17 +46,17 @@ Log.builder.bind "*", :info, backend
 module AmberCLI
   VERSION = "2.0.33"
 
-  # Answers a request for the help or the version on *output*, or runs the command.
-  def self.run(args : Array(String) = ARGV, output : IO = STDOUT) : Nil
+  # Answers a request for the help or the version, or runs the command.
+  def self.run(args : Array(String) = ARGV) : Nil
     case FirstWord.of(args)
-    in .help?    then show_help(output)
-    in .version? then output.puts "Amber CLI v#{VERSION}"
+    in .help?    then show_help
+    in .version? then puts "Amber CLI v#{VERSION}"
     in .command? then Core::CommandRegistry.execute_command(args[0], args[1..])
     end
   end
 
-  private def self.show_help(output : IO) : Nil
-    output.puts <<-HELP
+  private def self.show_help : Nil
+    puts <<-HELP
       Amber CLI v#{VERSION} - Crystal web framework tool
 
       Usage: amber <command> [options]
