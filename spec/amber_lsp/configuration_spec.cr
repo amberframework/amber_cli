@@ -116,10 +116,30 @@ describe AmberLSP::Configuration do
     end
 
     context "just past the boundary: a value of another kind" do
-      {"rules: 7\n", "exclude: lib/\n", "custom_rules: 7\n", "custom_rules:\n  - id: 7\n    pattern: a\n"}.each do |yaml|
+      {
+        {"rules: 7", "Cast from Int64 to Hash(K, V) failed"},
+        {"rules: {a/b: {enabled: 7}}", "Cast from Int64 to Bool failed"},
+        {"rules: {a/b: {severity: 7}}", "Cast from Int64 to String failed"},
+        {"exclude: lib/", "Cast from String to Array(T) failed"},
+        {"custom_rules: 7", "Cast from Int64 to Array(T) failed"},
+        {"custom_rules: [7]", "Cast from Int64 to Hash(K, V) failed"},
+        {"custom_rules: [[1, 2]]", "Cast from Array(YAML::Any) to Hash(K, V) failed"},
+        {"custom_rules:\n  -", "Cast from Nil to Hash(K, V) failed"},
+        {"custom_rules: [{id: 7, pattern: a}]", "Cast from Int64 to String failed"},
+        {"custom_rules: [{id: p/q, pattern: 7}]", "Cast from Int64 to String failed"},
+        {"custom_rules: [{id: p/q, pattern: a, description: 7}]", "Cast from Int64 to String failed"},
+        {"custom_rules: [{id: p/q, pattern: a, severity: 7}]", "Cast from Int64 to String failed"},
+        {"custom_rules: [{id: p/q, pattern: a, message: 7}]", "Cast from Int64 to String failed"},
+        {"custom_rules: [{id: p/q, pattern: a, negate: 7}]", "Cast from Int64 to Bool failed"},
+        {"custom_rules: [{id: p/q, pattern: a, applies_to: z}]", "Cast from String to Array(T) failed"},
+      }.each do |yaml, message|
         it "refuses #{yaml.inspect}" do
-          expect_raises(TypeCastError) { AmberLSP::Configuration.parse(yaml) }
+          expect_raises(TypeCastError, message) { AmberLSP::Configuration.parse(yaml) }
         end
+      end
+
+      it "leaves out a rule of your own without a pattern, whatever its id is" do
+        AmberLSP::Configuration.parse("custom_rules: [{id: 7}]").custom_rules.should be_empty
       end
     end
 
@@ -132,6 +152,10 @@ describe AmberLSP::Configuration do
         same_answers(mixed.join('\n'), filled.join('\n'))
         compared += 1
       end
+      each_mix(["a/b: ", "other: "], ["a/b: {enabled: false}", "other: {severity: hint}"]) do |mixed, filled|
+        same_answers("rules: {#{mixed.join(", ")}}", "rules: {#{filled.join(", ")}}")
+        compared += 1
+      end
       each_mix(["enabled: ", "severity: "], ["enabled: false", "severity: hint"]) do |mixed, filled|
         same_answers("rules: {a/b: {#{mixed.join(", ")}}}", "rules: {a/b: {#{filled.join(", ")}}}")
         compared += 1
@@ -141,7 +165,7 @@ describe AmberLSP::Configuration do
         same_answers("custom_rules: [{#{mixed.join(", ")}}]", "custom_rules: [{#{filled.join(", ")}}]")
         compared += 1
       end
-      compared.should eq 27 + 9 + 2187
+      compared.should eq 27 + 9 + 9 + 2187
     end
   end
 

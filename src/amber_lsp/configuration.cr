@@ -87,26 +87,27 @@ module AmberLSP
       custom_rules = [] of CustomRuleConfig
       if custom_rules_node = setting(yaml, "custom_rules")
         custom_rules_node.as_a.each do |rule_node|
-          id = setting(rule_node, "id").try(&.as_s)
-          pattern = setting(rule_node, "pattern").try(&.as_s)
+          rule = YAML::Any.new(rule_node.as_h) # refuses an entry that is not a mapping
+          id = setting(rule, "id")
+          pattern = setting(rule, "pattern")
           next unless id && pattern
 
-          description = setting(rule_node, "description").try(&.as_s) || ""
-          severity = setting(rule_node, "severity").try(&.as_s) || "warning"
-          message = setting(rule_node, "message").try(&.as_s) || ""
-          negate = setting(rule_node, "negate").try(&.as_bool) || false
+          description = setting(rule, "description").try(&.as_s) || ""
+          severity = setting(rule, "severity").try(&.as_s) || "warning"
+          message = setting(rule, "message").try(&.as_s) || ""
+          negate = setting(rule, "negate").try(&.as_bool) || false
 
           applies_to = ["src/**"]
-          if applies_node = setting(rule_node, "applies_to")
+          if applies_node = setting(rule, "applies_to")
             applies_to = applies_node.as_a.map(&.as_s)
           end
 
           custom_rules << CustomRuleConfig.new(
-            id: id,
+            id: id.as_s,
             description: description,
             severity: severity,
             applies_to: applies_to,
-            pattern: pattern,
+            pattern: pattern.as_s,
             message: message,
             negate: negate,
           )
