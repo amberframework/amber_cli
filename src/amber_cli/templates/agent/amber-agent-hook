@@ -6,6 +6,7 @@ cd "$project_root" || exit 2
 
 HOOK_VERSION=__HOOK_VERSION__
 DEFAULT_MINIMUM_AMBER_LSP_VERSION=1.0.0
+MAXIMUM_RETURNS_IN_ONE_TURN=3
 MAIN_FILE='__AMBER_MAIN__'
 
 specified_compiler=$(printf '%s' "${CRYSTAL:-}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
@@ -556,14 +557,14 @@ is_web_app() {
   [ -f .amber.yml ] && grep -Eq "^type:[[:space:]]*[\"']?web[\"']?[[:space:]]*(#.*)?\$" .amber.yml
 }
 
-# Both agents read one PostToolUse object. Plain stdout is only a log.
-post_context() {
+# Turns the text it reads into one JSON string.
+json_text() {
   LC_ALL=C awk '
     BEGIN {
       for (i = 1; i < 32; i++) escape[sprintf("%c", i)] = sprintf("\\u%04x", i)
       escape["\""] = "\\\""
       escape["\\"] = "\\\\"
-      printf "{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":\""
+      printf "\""
     }
     NR > 1 { printf "\\n" }
     {
@@ -572,8 +573,45 @@ post_context() {
         printf "%s", (c in escape ? escape[c] : c)
       }
     }
-    END { print "\"}}" }
+    END { print "\"" }
   '
+}
+
+# Both agents read one PostToolUse object. Plain stdout is only a log.
+post_context() {
+  printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":%s}}\n' "$(json_text)"
+}
+
+# The place and the text of the first compile error, on one line.
+first_compile_error() {
+  awk '
+    /^[[:space:]]*$/ { next }
+    first_line == "" { first_line = $0 }
+    /^(Code in|In) .*:[0-9]+:[0-9]+$/ { place = $0; sub(/^(Code in|In) /, "", place) }
+    /^Error: / { print (place == "" ? "" : place ": ") substr($0, 8); found = 1; exit }
+    END { if (!found) print first_line }
+  '
+}
+
+# Decides whether one more failed build sends the agent back to work.
+# $1 is the first error now; $2 holds the errors that already did so in this
+# turn, one on each line. Each error does so once, and a turn has at most three.
+sends_agent_back() {
+  [ -n "$2" ] || return 0
+  number_of_returns=0
+  while IFS= read -r earlier_error; do
+    [ "$earlier_error" != "$1" ] || return 1
+    number_of_returns=$((number_of_returns + 1))
+  done <<EARLIER_ERRORS
+$2
+EARLIER_ERRORS
+  [ "$number_of_returns" -lt "$MAXIMUM_RETURNS_IN_ONE_TURN" ]
+}
+
+# The file that remembers this turn's errors, for one app and one session.
+stop_state_path() {
+  stop_identity=$(printf '%s\n%s' "$project_root" "$1" | cksum | tr ' ' '-')
+  printf '%s/amber-agent-stop-%s.errors\n' "${TMPDIR:-/tmp}" "$stop_identity"
 }
 
 # Keep preflight and post-edit file detection on one payload parser.
@@ -744,17 +782,32 @@ AMBER_LOOKUP_GUIDANCE
     [ -z "$feedback" ] || printf '%s\n' "$feedback" | post_context
     ;;
   stop)
+    hook_input=$(cat)
+    session_id=$(printf '%s\n' "$hook_input" | json_string_value session_id -)
+    stop_state=$(stop_state_path "$session_id")
+    # A stop that no hook held back begins a new count.
+    printf '%s\n' "$hook_input" | grep -Eq '"stop_hook_active"[[:space:]]*:[[:space:]]*false' && rm -f "$stop_state"
     # Keep the app's require order and let Crystal deduplicate already loaded files.
     output=$({
       printf 'require "./%s"\n' "$MAIN_FILE"
       if [ -d src ] && is_web_app; then printf '%s\n' 'require "./src/**"'; fi
     } | "$compiler" build --no-codegen --stdin-filename amber-agent-check.cr 2>&1)
     status=$?
-    if [ "$status" -ne 0 ]; then
-      [ -z "$output" ] || printf '%s\n' "$output" >&2
+    if [ "$status" -eq 0 ]; then
+      rm -f "$stop_state"
+      [ -z "$output" ] || printf '%s\n' "$output"
+      exit 0
+    fi
+    [ -n "$output" ] || output="The compiler stopped with status $status and no message."
+    compile_error=$(printf '%s\n' "$output" | first_compile_error)
+    earlier_errors=$(cat "$stop_state" 2>/dev/null)
+    # An error that cannot be remembered must not send the agent back: nothing would count it.
+    if sends_agent_back "$compile_error" "$earlier_errors" && printf '%s\n' "$compile_error" 2>/dev/null >> "$stop_state"; then
+      printf '%s\n' "$output" >&2
       exit 2
     fi
-    [ -z "$output" ] || printf '%s\n' "$output"
+    rm -f "$stop_state"
+    printf '{"systemMessage":%s}\n' "$(printf '%s\n%s\n' "The app does not compile, and the agent did not repair it in this turn. The first error:" "$compile_error" | json_text)"
     ;;
   *)
     echo 'Usage: amber-agent-hook check|session|pre|post|stop' >&2

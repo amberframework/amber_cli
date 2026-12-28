@@ -1,0 +1,245 @@
+require "../amber_cli_spec"
+require "../../src/amber_cli/commands/setup_agent_command"
+
+# The end-of-turn hook sends an agent back to work when the app does not compile.
+# The promise, in plain words: the first compile error of a turn always sends the
+# agent back, the same error never does so twice, and a turn has at most three
+# such returns. After that the turn ends and the person reads the first error.
+module AgentHookStopLimitSpec
+  MAXIMUM_RETURNS = 3_u8
+  LIST_OF_ERRORS  = {"src/a.cr:1:1: a", "src/a.cr:2:1: a", "[.*] \\n $HOME", "-e"}
+  LONGEST_TURN    = 5_u8
+
+  record HookRun, status : Int32, output : String, errors : String do
+    def sent_back? : Bool
+      status == 2
+    end
+  end
+
+  struct MessageForThePerson
+    include JSON::Serializable
+
+    @[JSON::Field(key: "systemMessage")]
+    getter text : String
+  end
+
+  # One application with its hook and a compiler that prints what `answer` holds.
+  class Application
+    getter root_path : String
+
+    def initialize(@root_path : String)
+      {".amber", "src", "tools", "state"}.each { |folder| Dir.mkdir_p(File.join(@root_path, folder)) }
+      File.write(hook_path, AmberCLI::Commands::SetupAgentCommand::AGENT_HOOK_SCRIPT.gsub("__AMBER_MAIN__", "src/app.cr"), perm: 0o755)
+      File.write(compiler_path, "#!/bin/sh\n[ -s answer ] || exit 0\ncat answer\nexit 1\n", perm: 0o755)
+      compile_without_an_error
+    end
+
+    def hook_path : String
+      File.join(@root_path, ".amber/amber-agent-hook")
+    end
+
+    def compiler_path : String
+      File.join(@root_path, "tools/crystal-alpha")
+    end
+
+    def state_path : String
+      File.join(@root_path, "state")
+    end
+
+    def compile_without_an_error : Nil
+      File.write(File.join(@root_path, "answer"), "")
+    end
+
+    def compile_with(error : String, line_number : UInt32 = 1_u32) : Nil
+      File.write(File.join(@root_path, "answer"), "In src/app.cr:#{line_number}:1\n\n #{line_number} | broken\n     ^\nError: #{error}\n")
+    end
+
+    def compile_with_output(output : String) : Nil
+      File.write(File.join(@root_path, "answer"), output)
+    end
+
+    # Ends the agent's turn. *is_continued* is what the agent program says: true
+    # after a hook sent the agent back, nil when the program says nothing.
+    def stop(is_continued : Bool?, session : String = "one", state_path : String = self.state_path, compiler : String = compiler_path) : HookRun
+      payload = is_continued.nil? ? {session_id: session}.to_json : {session_id: session, stop_hook_active: is_continued}.to_json
+      output = IO::Memory.new
+      errors = IO::Memory.new
+      status = Process.run(hook_path, ["stop"], input: IO::Memory.new(payload), output: output, error: errors,
+        env: {"CRYSTAL" => compiler, "TMPDIR" => state_path})
+      HookRun.new(status.exit_code, output.to_s, errors.to_s)
+    end
+  end
+
+  def self.with_an_application(& : Application ->) : Nil
+    SpecHelper.within_temp_directory { |folder| yield Application.new(File.realpath(folder)) }
+  end
+
+  def self.message_for(error : String) : String
+    "The app does not compile, and the agent did not repair it in this turn. The first error:\n#{error}"
+  end
+
+  # Runs the hook's own decision, taken from the generated script, over every
+  # order of the errors up to the longest turn, in one shell.
+  def self.walk_every_turn : Array(String)
+    script = AmberCLI::Commands::SetupAgentCommand::AGENT_HOOK_SCRIPT
+    limit = script.lines.find!(&.starts_with?("MAXIMUM_RETURNS_IN_ONE_TURN="))
+    decision = script[/^sends_agent_back\(\) \{\n.*?^\}\n/m]
+    program = <<-SHELL
+      set -u
+      #{limit}
+      #{decision}
+      new_line='
+      '
+      walk() {
+        if [ "$1" -eq 0 ]; then return; fi
+        for number in 0 1 2 3; do
+          case "$number" in 0) error=$E0 ;; 1) error=$E1 ;; 2) error=$E2 ;; 3) error=$E3 ;; esac
+          if sends_agent_back "$error" "$2"; then
+            printf '%s\\n' "$3$number+"
+            ( walk $(($1 - 1)) "${2:+$2$new_line}$error" "$3$number+" )
+          else
+            printf '%s\\n' "$3$number-"
+          fi
+        done
+      }
+      walk #{LONGEST_TURN} '' ''
+      SHELL
+    output = IO::Memory.new
+    environment = LIST_OF_ERRORS.to_a.each_with_index.to_h { |error, index| {"E#{index}", error} }
+    Process.run("/bin/sh", ["-c", program], env: environment, output: output, error: STDERR).success?.should be_true
+    output.to_s.lines
+  end
+end
+
+describe "amber-agent-hook stop" do
+  it "keeps the promise in every order of four errors" do
+    list_of_turns = AgentHookStopLimitSpec.walk_every_turn
+
+    list_of_turns.each do |turn|
+      steps = turn.scan(/(\d)([+-])/).map { |match| {match[1], match[2] == "+"} }
+      earlier = steps[0...-1].map(&.first)
+      error, was_sent_back = steps.last
+      should_be_sent_back = !earlier.includes?(error) && earlier.size < AgentHookStopLimitSpec::MAXIMUM_RETURNS
+      was_sent_back.should eq(should_be_sent_back), "after #{earlier}, error #{error}: sent back #{was_sent_back}"
+      steps.count(&.last).should be <= AgentHookStopLimitSpec::MAXIMUM_RETURNS
+    end
+    # First errors, then one, two and three returns before: 4 + 4×4 + 12×4 + 24×4.
+    list_of_turns.size.should eq(164)
+    list_of_turns.uniq.size.should eq(164)
+  end
+
+  it "sends the agent back once for the same error, then tells the person" do
+    AgentHookStopLimitSpec.with_an_application do |app|
+      app.compile_with("undefined method 'nope' for Int32")
+
+      first = app.stop(is_continued: false)
+      second = app.stop(is_continued: true)
+
+      first.status.should eq(2)
+      first.output.should eq("")
+      first.errors.should contain("In src/app.cr:1:1\n")
+      first.errors.should contain("Error: undefined method 'nope' for Int32\n")
+      {second.status, second.errors}.should eq({0, ""})
+      AgentHookStopLimitSpec::MessageForThePerson.from_json(second.output).text.should eq(
+        AgentHookStopLimitSpec.message_for("src/app.cr:1:1: undefined method 'nope' for Int32"))
+      Dir.children(app.state_path).should be_empty
+    end
+  end
+
+  context "at the boundary: the third different error in one turn" do
+    it "sends the agent back a third time" do
+      AgentHookStopLimitSpec.with_an_application do |app|
+        answers = {1_u32, 2_u32, 3_u32}.map do |line_number|
+          app.compile_with("undefined constant Missing", line_number)
+          app.stop(is_continued: line_number > 1).sent_back?
+        end
+        answers.should eq({true, true, true})
+      end
+    end
+  end
+
+  context "just past the boundary: the fourth different error in one turn" do
+    it "ends the turn and names the fourth error" do
+      AgentHookStopLimitSpec.with_an_application do |app|
+        {1_u32, 2_u32, 3_u32}.each do |line_number|
+          app.compile_with("undefined constant Missing", line_number)
+          app.stop(is_continued: line_number > 1)
+        end
+        app.compile_with("undefined constant Missing", 4_u32)
+
+        fourth = app.stop(is_continued: true)
+
+        fourth.status.should eq(0)
+        AgentHookStopLimitSpec::MessageForThePerson.from_json(fourth.output).text.should eq(
+          AgentHookStopLimitSpec.message_for("src/app.cr:4:1: undefined constant Missing"))
+      end
+    end
+  end
+
+  it "begins a new count in the next turn, after a repair, and in another session" do
+    AgentHookStopLimitSpec.with_an_application do |app|
+      app.compile_with("undefined constant Missing")
+      app.stop(is_continued: false).sent_back?.should be_true
+      app.stop(is_continued: false).sent_back?.should be_true
+      app.stop(is_continued: true, session: "two").sent_back?.should be_true
+
+      app.compile_without_an_error
+      app.stop(is_continued: true).should eq(AgentHookStopLimitSpec::HookRun.new(0, "", ""))
+      app.compile_with("undefined constant Missing")
+      app.stop(is_continued: true).sent_back?.should be_true
+    end
+  end
+
+  it "still ends the turn when the agent program does not say whether it was sent back" do
+    AgentHookStopLimitSpec.with_an_application do |app|
+      app.compile_with("undefined constant Missing")
+
+      app.stop(is_continued: nil).sent_back?.should be_true
+      app.stop(is_continued: nil).status.should eq(0)
+    end
+  end
+
+  it "ends the turn at once when it cannot remember the error" do
+    AgentHookStopLimitSpec.with_an_application do |app|
+      app.compile_with("undefined constant Missing")
+
+      run = app.stop(is_continued: false, state_path: File.join(app.root_path, "no-such-folder"))
+
+      {run.status, run.errors}.should eq({0, ""})
+      AgentHookStopLimitSpec::MessageForThePerson.from_json(run.output).text.should eq(
+        AgentHookStopLimitSpec.message_for("src/app.cr:1:1: undefined constant Missing"))
+    end
+  end
+
+  {
+    "a macro"                         => {"Showing last frame. Use --error-trace for full trace.\n\nThere was a problem expanding macro 'm'\n\nCode in src/app.cr:4:1\n\n 4 | m\n     ^\nCalled macro defined in src/app.cr:1:1\n\n 1 | macro m\n\nWhich expanded to:\n\n > 1 | foo_x\n       ^----\nError: undefined local variable or method 'foo_x' for top-level\n", "src/app.cr:4:1: undefined local variable or method 'foo_x' for top-level"},
+    "a file with a space in its name" => {"In src/parts price.cr:2:1\nError: expecting identifier 'end', not 'EOF'\n", "src/parts price.cr:2:1: expecting identifier 'end', not 'EOF'"},
+    "an error without a place"        => {"Error: can't find file './db'\n", "can't find file './db'"},
+    "words that no compiler wrote"    => {"\n  \nBus error\ncore dumped\n", "Bus error"},
+    "quotes and backslashes"          => {"In src/app.cr:1:1\nError: expected \"a\\n\"\tnot 'é'\n", "src/app.cr:1:1: expected \"a\\n\"\tnot 'é'"},
+  }.each do |kind, (output, error)|
+    it "names the first error of #{kind}" do
+      AgentHookStopLimitSpec.with_an_application do |app|
+        app.compile_with_output(output)
+        first = app.stop(is_continued: false)
+        {first.status, first.errors}.should eq({2, output})
+
+        second = app.stop(is_continued: true)
+
+        AgentHookStopLimitSpec::MessageForThePerson.from_json(second.output).text.should eq(AgentHookStopLimitSpec.message_for(error))
+      end
+    end
+  end
+
+  it "sends the agent back once when the compiler cannot start or says nothing" do
+    AgentHookStopLimitSpec.with_an_application do |app|
+      app.stop(is_continued: false, compiler: "/no/such/compiler").sent_back?.should be_true
+      missing = app.stop(is_continued: true, compiler: "/no/such/compiler")
+      missing.status.should eq(0)
+      AgentHookStopLimitSpec::MessageForThePerson.from_json(missing.output).text.should contain("/no/such/compiler")
+
+      silent = app.stop(is_continued: false, compiler: "/usr/bin/false")
+      {silent.status, silent.errors}.should eq({2, "The compiler stopped with status 1 and no message.\n"})
+    end
+  end
+end
