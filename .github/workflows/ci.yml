@@ -557,6 +557,17 @@ jobs:
         # The generator writes these itself: both manifests, both locks, the relay/public link.
         rm "$release_game/shard.yml" "$release_game/shard.lock" "$release_game/relay/shard.yml" \
           "$release_game/relay/shard.lock" "$release_game/relay/public/sample_game"
+        # The soak bot is newer than the release: these two files come from the
+        # kit commit that repaired its move check. Drop this when the pin moves on.
+        soak_commit=4d7b411ee729340184385b6d8dc5021b0a2f923b
+        while read -r file_sha256 file_name; do
+          curl -fsSL --retry 3 -o "$release_game/tooling/$file_name" \
+            "https://raw.githubusercontent.com/amberframework/amber_game_kit/$soak_commit/sample_game/tooling/$file_name"
+          echo "$file_sha256  $release_game/tooling/$file_name" | shasum -a 256 -c -
+        done <<'FILES'
+        530dee18a0a279783c832db76f125b0656100c42071c5a3249a9ca3a17a6d68a room_floor.rb
+        2c7d1de1f7c0262ede55a87136d19cb05619a7ef627bba00178bc58801fa6929 soak_bot.rb
+        FILES
         # amber_cli stores each .cr file as .cr.template, out of its own docs and format checks.
         stored_game="$RUNNER_TEMP/stored_game"
         cp -R amber_cli/src/amber_cli/templates/game/sample_game "$stored_game"

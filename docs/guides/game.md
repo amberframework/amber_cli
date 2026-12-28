@@ -8,6 +8,7 @@ cd my_game
 
 The generator writes a whole game on the [Amber Game Kit](https://github.com/amberframework/amber_game_kit) release v0.1.4 (commit `f7cd5ad71704b80fdeb1710dc3247d9177ca1695`): one room, a walking player per window or phone, a lamp anyone can switch, the Invite panel with a room code and QR code, saves on each player's device, keyboard, gamepad, tilt and a thumb stick, an Amber V2 relay, a performance budget, playtest steps and a soak bot.
 It is the kit's `sample_game/` with every `sample_game`, `SampleGame`, `sampleGame` and `sample-game` renamed to your game's name.
+The soak bot (`tooling/soak_bot.rb` and `tooling/room_floor.rb`) is newer than that release: it comes from kit commit `4d7b411ee729340184385b6d8dc5021b0a2f923b`.
 
 ## What you get
 
@@ -17,7 +18,7 @@ It is the kit's `sample_game/` with every `sample_game`, `SampleGame`, `sampleGa
 | Page (ES modules, no bundler) | `web/index.html`, `web/js/my_game.js`, `web/css/`, `web/game_config.js` |
 | Relay (Amber V2) | `relay/`; its message kinds in `relay/config/initializers/game_kit.cr`, its limits in `relay/config/environments/<env>.yml` |
 | Budget, tooling and deploy settings | `config/performance_budget.json`, `config/tooling.json`, `config/deploy.json` |
-| Playtest steps and soak bot | `tooling/playtest_steps.rb`, `tooling/soak_bot.rb` |
+| Playtest steps and soak bot | `tooling/playtest_steps.rb`, `tooling/soak_bot.rb`, `tooling/room_floor.rb` |
 | First run | `tooling/first_run.rb` |
 
 Both `shard.yml` files depend on the kit by `github: amberframework/amber_game_kit` and `commit:`, and both `shard.lock` files pin that same commit with Minecart's checksum, so `minecart install --frozen` works on the first command.

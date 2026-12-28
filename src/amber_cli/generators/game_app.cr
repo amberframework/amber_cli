@@ -99,6 +99,7 @@ module AmberCLI::Generators
       "src/sample_game/world.cr",
       "src/sample_game_wasm.cr",
       "tooling/playtest_steps.rb",
+      "tooling/room_floor.rb",
       "tooling/soak_bot.rb",
       "web/css/sample_game.css",
       "web/game_config.js",

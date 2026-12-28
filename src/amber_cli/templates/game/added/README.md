@@ -9,7 +9,7 @@ You got one room, a walking player per phone or window, a lamp anyone can switch
 | Page | `web/index.html`, `web/js/sample_game.js`, `web/css/`, settings in `web/game_config.js` |
 | Relay (Amber V2) | `relay/`, its messages in `relay/config/initializers/game_kit.cr` |
 | Budget, tooling and deploy settings | `config/performance_budget.json`, `config/tooling.json`, `config/deploy.json`, the relay's systemd unit `deploy/sample-game-relay.service` |
-| Playtest steps and soak bot | `tooling/playtest_steps.rb`, `tooling/soak_bot.rb` |
+| Playtest steps and soak bot | `tooling/playtest_steps.rb`, `tooling/soak_bot.rb`, `tooling/room_floor.rb` |
 | Mac app (same rules, native window) | `config/mac_app.json`, `src/sample_game_mac.cr`, `mac/sample_game/`, specs in `spec/mac/` |
 
 ## Install the pinned toolchain
