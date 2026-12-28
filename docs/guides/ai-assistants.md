@@ -87,7 +87,7 @@ When `.gitignore` or `.git/info/exclude` hides `.claude` or `.codex`,
 | Session start | The agent reads whether setup is ready, the `amber-lsp` version, and the instruction to look up methods first. |
 | Before a `.cr` edit | The edit is refused if `amber-lsp` is missing, older than the recorded minimum, or fails its checksum. The refusal tells the agent to ask you to run `amber setup:agent`. |
 | After a `.cr` edit | The hook formats the file and checks Amber rules where applicable. Warnings reach the agent as context so it can continue. Errors ask it to repair the edit. |
-| When the agent stops | One `--no-codegen` build loads the main file. In a web app (`type: web` in `.amber.yml`) it then loads every Crystal file under `src/`, so a file that nothing requires yet is checked too. Native, game and plain Crystal projects keep files for one platform or build step under `src/`, so only what the main file requires is checked. A compiler error goes back to the agent with its location. |
+| When the agent stops | One `--no-codegen` build loads the main file. In a web app (`type: web` in `.amber.yml`) it then loads every Crystal file under `src/`, so a file that nothing requires yet is checked too. Native, game and plain Crystal projects keep files for one platform or build step under `src/`, so only what the main file requires is checked. A compiler error goes back to the agent with its location, once for the same error and at most three times in one turn. Then the turn ends, and you read that the app does not compile and what the first error is. |
 
 Use `crystal-alpha spec` to run tests. For optional continuous builds, run
 `crystal-alpha watch src/my_app.cr` with your app's entry file. Stop works

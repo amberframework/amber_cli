@@ -4,9 +4,13 @@
 
 Run `amber setup:agent` again to refresh both agents' hooks and instructions.
 Claude Code and Codex receive warnings after edits and repair requests on errors.
-Stop checks every Crystal file under `src/` of a web app in one pass. The guide uses the
-installed compiler's spec and watch commands, and Claude settings allow the
-recommended commands. Codex hooks also run from the app root before Git setup.
+Stop checks every Crystal file under `src/` of a web app in one pass. It sends the
+agent back once for the same compile error and at most three times in one turn;
+then the turn ends and you read the first error. Through 2.0.33 Stop had no limit,
+so an agent that could not repair an error could go on until you interrupted it.
+The guide uses the installed compiler's spec and watch commands, and Claude
+settings allow the recommended commands. Codex hooks also run from the app root
+before Git setup.
 
 `amber-lsp lookup --verify` now checks return types without starting the app.
 Through 2.0.33, that check ran the app's entry file. If you used it, check
