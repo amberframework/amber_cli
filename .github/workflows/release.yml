@@ -33,10 +33,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - target: darwin-arm64
-            os: macos-26
-            runner_arch: arm64
-            baseline_cpu: apple-m1
           - target: linux-x86_64
             os: ubuntu-24.04
             runner_arch: x86_64
@@ -119,36 +115,9 @@ jobs:
     - name: Smoke test generated Amber V2 web app
       run: scripts/smoke_generated_web.sh ./amber
 
-    - name: Create archive
-      run: |
-        mkdir -p dist/package/share/amber_cli/api dist/verify
-        cp amber amber-lsp dist/package/
-        cp src/amber_lsp/cards/crystal.yml dist/package/share/amber_cli/api/crystal.yml
-        if command -v sha256sum >/dev/null 2>&1; then
-          (cd dist/package && sha256sum amber amber-lsp > checksums.txt)
-        else
-          (cd dist/package && shasum -a 256 amber amber-lsp > checksums.txt)
-        fi
-        tar -czf dist/amber_cli-${{ matrix.target }}.tar.gz -C dist/package amber amber-lsp checksums.txt share
-        tar -xzf dist/amber_cli-${{ matrix.target }}.tar.gz -C dist/verify
-        if command -v sha256sum >/dev/null 2>&1; then
-          (cd dist/verify && sha256sum --check checksums.txt)
-        else
-          (cd dist/verify && shasum -a 256 -c checksums.txt)
-        fi
-        tar -tzf dist/amber_cli-${{ matrix.target }}.tar.gz | grep -Fx 'share/amber_cli/api/crystal.yml'
-        
-    - name: Calculate checksum
-      id: checksum
-      run: |
-        cd dist
-        if command -v sha256sum >/dev/null 2>&1; then
-          sha256sum amber_cli-${{ matrix.target }}.tar.gz > amber_cli-${{ matrix.target }}.tar.gz.sha256
-        else
-          shasum -a 256 amber_cli-${{ matrix.target }}.tar.gz > amber_cli-${{ matrix.target }}.tar.gz.sha256
-        fi
-        echo "sha256=$(cat amber_cli-${{ matrix.target }}.tar.gz.sha256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-        
+    - name: Create archive and checksum
+      run: bash scripts/package_binaries.sh "${{ matrix.target }}" . dist
+
     - name: Upload artifact
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
@@ -157,6 +126,127 @@ jobs:
           dist/amber_cli-${{ matrix.target }}.tar.gz
           dist/amber_cli-${{ matrix.target }}.tar.gz.sha256
           
+  macos-objects:
+    name: Compile darwin-arm64 objects
+    runs-on: macos-26
+    timeout-minutes: 15
+    outputs:
+      commit: ${{ steps.compile.outputs.commit }}
+      amber: ${{ steps.compile.outputs.amber }}
+      lsp: ${{ steps.compile.outputs.lsp }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: ${{ github.event.release.tag_name || github.event.inputs.ref }}
+        persist-credentials: false
+    - name: Install the verified release pair
+      shell: bash
+      run: |
+        set -o pipefail
+        ruby scripts/install_ci_compiler.rb | tee "$RUNNER_TEMP/compiler-install.txt"
+        echo "CRYSTAL_LIBRARY_PATH=$(tail -1 "$GITHUB_PATH")/../libexec/gc/lib" >> "$GITHUB_ENV"
+    - name: Compile for the supported macOS target
+      id: compile
+      env:
+        REQUESTED: ${{ github.event.release.tag_name || github.event.inputs.ref }}
+      run: |
+        set -euo pipefail
+        version=$(awk '/^version:/ {print $2; exit}' shard.yml)
+        [[ $REQUESTED != v* || $REQUESTED == "v$version" ]]
+        commit=$(git rev-parse HEAD)
+        export AMBER_CLI_BUILD_COMMIT="${commit:0:12}"
+        bash scripts/build_release_binaries.sh objects macos-objects
+        echo "commit=$commit" >> "$GITHUB_OUTPUT"
+        echo "amber=$(shasum -a 256 < objects/amber.o | cut -c1-64)" >> "$GITHUB_OUTPUT"
+        echo "lsp=$(shasum -a 256 < objects/amber-lsp.o | cut -c1-64)" >> "$GITHUB_OUTPUT"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: macos-objects
+        path: objects/*.o
+        if-no-files-found: error
+        retention-days: 1
+
+  macos-link:
+    name: Build darwin-arm64
+    needs: macos-objects
+    runs-on: macos-15
+    timeout-minutes: 15
+    outputs:
+      digest: ${{ steps.pack.outputs.digest }}
+      commit: ${{ needs.macos-objects.outputs.commit }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: ${{ needs.macos-objects.outputs.commit }}
+        persist-credentials: false
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: macos-objects
+        path: objects
+    - name: Verify and link both objects
+      env:
+        SOURCE_COMMIT: ${{ needs.macos-objects.outputs.commit }}
+        CLI_OBJECT: ${{ needs.macos-objects.outputs.amber }}
+        LSP_OBJECT: ${{ needs.macos-objects.outputs.lsp }}
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+        bash scripts/release_macos.sh link objects "$CLI_OBJECT" "$LSP_OBJECT"
+        for tool in amber amber-lsp; do
+          ruby scripts/vision_gate/linkage.rb --kind tool "objects/$tool" linkage-evidence
+        done
+    - name: Verify the archive and start both extracted commands on macOS 15
+      id: pack
+      run: |
+        set -euo pipefail
+        bash scripts/package_binaries.sh darwin-arm64 objects dist
+        version=$(awk '/^version:/ {print $2; exit}' shard.yml)
+        bash scripts/release_macos.sh start dist/verify "$version" "$(git rev-parse HEAD | cut -c1-12)"
+        echo "digest=$(cut -c1-64 dist/amber_cli-darwin-arm64.tar.gz.sha256)" >> "$GITHUB_OUTPUT"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: amber_cli-darwin-arm64
+        path: dist/amber_cli-darwin-arm64.tar.gz*
+        if-no-files-found: error
+    - name: Upload linkage evidence
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: linkage-evidence-darwin-arm64
+        path: linkage-evidence
+        if-no-files-found: warn
+
+  macos-smoke:
+    name: Generate a web app with the Mac archive
+    needs: macos-link
+    runs-on: macos-26
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: ${{ needs.macos-link.outputs.commit }}
+        persist-credentials: false
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: amber_cli-darwin-arm64
+        path: dist
+    - name: Check and extract the exact tested Mac archive
+      env:
+        SOURCE_COMMIT: ${{ needs.macos-link.outputs.commit }}
+        EXPECTED: ${{ needs.macos-link.outputs.digest }}
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+        bash scripts/release_macos.sh verify dist/amber_cli-darwin-arm64.tar.gz "$EXPECTED"
+        tar xzf dist/amber_cli-darwin-arm64.tar.gz amber amber-lsp share
+    - name: Install the verified release pair
+      shell: bash
+      run: |
+        set -o pipefail
+        ruby scripts/install_ci_compiler.rb | tee "$RUNNER_TEMP/compiler-install.txt"
+        echo "CRYSTAL_LIBRARY_PATH=$(tail -1 "$GITHUB_PATH")/../libexec/gc/lib" >> "$GITHUB_ENV"
+    - name: Smoke test generated Amber V2 web app
+      run: scripts/smoke_generated_web.sh ./amber
+
   package-source:
     name: Package checksummed source archive
     runs-on: ubuntu-24.04
@@ -193,7 +283,7 @@ jobs:
 
   upload-assets:
     name: Upload Release Assets
-    needs: [build, package-source]
+    needs: [build, macos-link, macos-smoke, package-source]
     runs-on: ubuntu-24.04
     if: github.event_name == 'release'
     permissions:
@@ -210,6 +300,15 @@ jobs:
       with:
         path: artifacts
         
+    - name: Recheck the tested Mac package before publication
+      env:
+        EXPECTED: ${{ needs.macos-link.outputs.digest }}
+        SOURCE_COMMIT: ${{ needs.macos-link.outputs.commit }}
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+        bash scripts/release_macos.sh verify artifacts/amber_cli-darwin-arm64/amber_cli-darwin-arm64.tar.gz "$EXPECTED"
+
     - name: Verify artifacts exist
       run: |
         set -euo pipefail

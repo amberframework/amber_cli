@@ -11,7 +11,7 @@ Homebrew formula pins Amber and Minecart source archives and checksums.
 
 ## 2. CLI release
 
-1. Confirm `shard.yml` and `AmberCLI::VERSION` both say `2.0.33`, committed on
+1. Confirm `shard.yml` and `AmberCLI::VERSION` both say `2.0.34`, committed on
    `release/X.Y.Z` or merged to `main`: that commit is the release commit.
 2. Generate a web app and verify it pins the framework prerelease.
 3. Verify the generated app pins Grant `0.32.5` and Asset Pipeline `0.44.3`
@@ -24,7 +24,12 @@ Homebrew formula pins Amber and Minecart source archives and checksums.
 5. For fingerprinted responses, verify MIME, SRI in rendered tags, immutable
    caching, `nosniff`, and gzip negotiation. Confirm CSS rewrites its authored
    image URL and that `public/assets/` contains no source-owned raw entry point.
-6. On macOS, reject any binary linked to `openssl@1.1`.
+6. On macOS, reject any binary linked to `openssl@1.1`. Compare the minimum
+   macOS of every shipped file with the previous release. Any increase needs
+   an explicit decision and a line in the release notes. Check both arm64
+   objects and every static library member against `scripts/macos_minimum`.
+   Link on macOS 15 and start both commands extracted from the checked
+   archive there. Confirm the generated web app uses that same archive.
 7. Confirm the Windows x86-64 generated app passes its full CI smoke, including
    launch and asset probes. This is a generated-app release gate, with no
    Windows archive yet.
@@ -41,7 +46,7 @@ Homebrew formula pins Amber and Minecart source archives and checksums.
 9. Confirm the CI job "Generated game build, 3-minute playtest, budget
    (hosted)" is green in that run on the release commit: `amber new my_game --type game`
    builds, runs its specs, and plays 3 minutes headless within the kit budget.
-10. Tag `v2.0.33`, publish the release, and wait for the binary and source
+10. Tag `v2.0.34`, publish the release, and wait for the binary and source
     archives and checksum files to upload. Tag only the commit whose macOS run
     passed in step 8. Compare the published source archive hash with the
     reviewed Homebrew formula before pushing the tap.

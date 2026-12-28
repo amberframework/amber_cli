@@ -24,7 +24,7 @@ export CRYSTAL_CACHE_DIR="$PWD/.crystal-cache"
 echo "Building Amber CLI v${VERSION}"
 
 rm -rf "$OUTPUT_DIR"
-mkdir -p "$BUILD_DIR" "$PACKAGE_ROOT/share/amber_cli/api"
+mkdir -p "$BUILD_DIR"
 
 OS=$(uname -s | tr '[:upper:]' '[:lower:]')
 ARCH=$(uname -m)
@@ -62,7 +62,14 @@ if ! command -v minecart >/dev/null 2>&1; then
   command -v shards-alpha >/dev/null 2>&1 || { echo "minecart or shards-alpha is required" >&2; exit 1; }
   export MINECART=shards-alpha
 fi
-bash scripts/build_release_binaries.sh "$BUILD_DIR"
+if [[ $OS == darwin ]]; then
+  bash scripts/build_release_binaries.sh "$BUILD_DIR" macos-objects
+  bash scripts/release_macos.sh link "$BUILD_DIR" \
+    "$(shasum -a 256 < "$BUILD_DIR/amber.o" | cut -c1-64)" \
+    "$(shasum -a 256 < "$BUILD_DIR/amber-lsp.o" | cut -c1-64)"
+else
+  bash scripts/build_release_binaries.sh "$BUILD_DIR"
+fi
 
 echo "Checking linkage..."
 ruby scripts/vision_gate/linkage.rb --kind tool "$BUILD_DIR/amber"
@@ -80,34 +87,14 @@ test -x "$BUILD_DIR/amber"
 test -x "$BUILD_DIR/amber-lsp"
 
 echo "Creating checksummed release archive..."
-cp "$BUILD_DIR/amber" "$BUILD_DIR/amber-lsp" "$PACKAGE_ROOT/"
-cp src/amber_lsp/cards/crystal.yml "$PACKAGE_ROOT/share/amber_cli/api/crystal.yml"
-(
-  cd "$PACKAGE_ROOT"
-  "${CHECKSUM_CMD[@]}" amber amber-lsp > checksums.txt
-)
+bash scripts/package_binaries.sh "$TARGET" "$BUILD_DIR" "$OUTPUT_DIR"
 ARCHIVE="$OUTPUT_DIR/amber_cli-${TARGET}.tar.gz"
-tar -czf "$ARCHIVE" -C "$PACKAGE_ROOT" amber amber-lsp checksums.txt share
-
-VERIFY_DIR="$OUTPUT_DIR/verify"
-mkdir -p "$VERIFY_DIR"
-tar -xzf "$ARCHIVE" -C "$VERIFY_DIR"
-(
-  cd "$VERIFY_DIR"
-  if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum --check checksums.txt
-  else
-    shasum -a 256 -c checksums.txt
-  fi
-)
-tar -tzf "$ARCHIVE" | grep -Fx "share/amber_cli/api/crystal.yml"
 
 SOURCE_ARCHIVE="$OUTPUT_DIR/amber_cli-source-${VERSION}.tar.gz"
 git archive --format=tar.gz --prefix="amber_cli-${VERSION}/" HEAD > "$SOURCE_ARCHIVE"
 
 (
   cd "$OUTPUT_DIR"
-  "${CHECKSUM_CMD[@]}" "$(basename "$ARCHIVE")" > "$(basename "$ARCHIVE").sha256"
   "${CHECKSUM_CMD[@]}" "$(basename "$SOURCE_ARCHIVE")" > "$(basename "$SOURCE_ARCHIVE").sha256"
 )
 

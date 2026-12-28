@@ -6,6 +6,7 @@ module VisionRecipe
   # Each file can change the release command, installed toolchain or frozen graph.
   INPUTS = %w[
     shard.yml shard.lock scripts/build_release_binaries.sh scripts/build_release.sh
+    scripts/release_macos.sh scripts/package_binaries.sh scripts/check_macos_minimum.py scripts/macos_minimum
     scripts/install_released_crystal_alpha.sh scripts/install_pinned_minecart.sh
     scripts/install_ci_compiler.rb scripts/install_archives.sh scripts/homebrew_pinned.sh scripts/vision_gate/install_homebrew_amber_cli.sh
     scripts/vision_gate/recipe.rb .github/workflows/release.yml .github/workflows/vision-gate.yml
