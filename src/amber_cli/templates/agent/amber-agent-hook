@@ -4,11 +4,10 @@ set -u
 project_root=$(CDPATH='' cd "$(dirname "$0")/.." && pwd -P) || exit 2
 cd "$project_root" || exit 2
 
-HOOK_VERSION=7
+HOOK_VERSION=__HOOK_VERSION__
 DEFAULT_MINIMUM_AMBER_LSP_VERSION=1.0.0
 MAIN_FILE='__AMBER_MAIN__'
 
-compiler_is_stock=0
 specified_compiler=$(printf '%s' "${CRYSTAL:-}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
 if [ -n "$specified_compiler" ]; then
   compiler=$specified_compiler
@@ -16,19 +15,10 @@ elif command -v crystal-alpha >/dev/null 2>&1; then
   compiler=crystal-alpha
 elif command -v crystal >/dev/null 2>&1; then
   compiler=crystal
-  compiler_is_stock=1
   echo 'amber-agent-hook: fast rebuilds need crystal-alpha; using stock crystal' >&2
 else
   compiler=''
 fi
-
-watch_coordination_is_available() {
-  [ "$compiler_is_stock" -eq 0 ] || return 1
-  [ -n "$compiler" ] || return 1
-  "$compiler" watch status >/dev/null 2>&1
-  watch_status=$?
-  [ "$watch_status" -eq 0 ] || [ "$watch_status" -eq 2 ]
-}
 
 resolve_lsp() {
   if [ -n "${AMBER_LSP_BIN:-}" ]; then
@@ -184,7 +174,7 @@ generated_hook_commands_are_current() {
     }
     function expected_command(mode) {
       if (platform == "claude") return "\"$CLAUDE_PROJECT_DIR\"/.amber/amber-agent-hook " mode
-      return "sh -c '\''root=$(git rev-parse --show-toplevel 2>/dev/null) && exec \"$root/.amber/amber-agent-hook\" " mode "'\''"
+      return "sh -c '\''root=$(git rev-parse --show-toplevel 2>/dev/null || pwd) && exec \"$root/.amber/amber-agent-hook\" " mode "'\''"
     }
     { document = document $0 "\n" }
     END {
@@ -398,16 +388,16 @@ ${cached_failure}"
     saved_hook_version=$(json_string_value generated_hook_version "$setup_manifest")
     if [ -n "$saved_minimum" ]; then minimum_version=$saved_minimum; fi
     if [ "$saved_hook_version" != "$HOOK_VERSION" ]; then
-      add_check_failure "The generated agent setup metadata is out of date; run \`amber setup:agent\`."
+      add_check_failure "The generated agent setup metadata is out of date; run \`__SETUP_COMMAND__\`."
     fi
   else
-    add_check_failure "The project agent setup metadata is missing; run \`amber setup:agent\`."
+    add_check_failure "The project agent setup metadata is missing; run \`__SETUP_COMMAND__\`."
   fi
 
   if [ ! -f .claude/settings.json ] || [ ! -f .codex/hooks.json ] || \
     ! generated_hook_commands_are_current claude .claude/settings.json || \
     ! generated_hook_commands_are_current codex .codex/hooks.json; then
-    add_check_failure "The generated agent hook commands are out of date; run \`amber setup:agent\`."
+    add_check_failure "The generated agent hook commands are out of date; run \`__SETUP_COMMAND__\`."
   fi
 
   binary_is_verified=0
@@ -456,11 +446,11 @@ ${cached_failure}"
         CHECK_PROJECT_KIND='plain-crystal'
         ;;
       *declined*|*failed*)
-        add_check_failure "amber-lsp does not cover this project main entry file; update the Amber LSP rules and run \`amber setup:agent\` again."
+        add_check_failure "amber-lsp does not cover this project main entry file; update the Amber LSP rules and run \`__SETUP_COMMAND__\` again."
         ;;
       *)
         if [ "$coverage_status" -ne 0 ]; then
-          add_check_failure "amber-lsp could not confirm coverage for this project main entry file; run \`amber setup:agent\` after fixing the project."
+          add_check_failure "amber-lsp could not confirm coverage for this project main entry file; run \`__SETUP_COMMAND__\` after fixing the project."
         fi
         ;;
     esac
@@ -481,7 +471,7 @@ ${cached_failure}"
     ! grep -Fq '".cr": "crystal"' "$server" || \
     ! claude_marketplace_setting_is_current "$settings" || \
     ! grep -Fq '"amber-lsp@amber": true' "$settings"; then
-    add_check_failure "The Claude Amber LSP plugin files or settings are missing or out of date; run \`amber setup:agent\`."
+    add_check_failure "The Claude Amber LSP plugin files or settings are missing or out of date; run \`__SETUP_COMMAND__\`."
   fi
 
   cache_temp="$cache_file.$$"
@@ -513,13 +503,77 @@ print_setup_failures() {
 
 print_setup_refusal() {
   print_setup_failures
-  printf '%s\n' "Do not edit Crystal files yet. Tell the user to run \`amber setup:agent\` in this project, then continue."
+  printf '%s\n' "Do not edit Crystal files yet. Tell the user to run \`__SETUP_COMMAND__\` in this project, then continue."
 }
 
 print_post_refusal() {
   requested_binary=${AMBER_LSP_BIN:-amber-lsp}
   printf 'The amber-lsp binary was not found at %s or on PATH.\n' "$requested_binary" >&2
-  printf '%s\n' "Tell the user to run \`amber setup:agent\` in this project, then continue." >&2
+  printf '%s\n' "Tell the user to run \`__SETUP_COMMAND__\` in this project, then continue." >&2
+}
+
+check_edits() {
+  failed=0
+  while IFS= read -r edited_file; do
+    case "$edited_file" in
+      *.cr) ;;
+      *) continue ;;
+    esac
+    case "$edited_file" in
+      /*) ;;
+      *) edited_file=$project_root/$edited_file ;;
+    esac
+    [ -f "$edited_file" ] || continue
+    [ -L "$edited_file" ] && continue
+    edited_directory=$(CDPATH='' cd "$(dirname "$edited_file")" && pwd -P) || continue
+    case "$edited_directory" in
+      "$project_root"|"$project_root"/*) ;;
+      *) continue ;;
+    esac
+    format_output=$("$compiler" __FORMAT_ARGUMENTS__ "$edited_file" 2>&1)
+    format_status=$?
+    if [ "$format_status" -ne 0 ]; then
+      printf '%s\n' "$format_output"
+      failed=2
+      continue
+    fi
+    [ -z "$format_output" ] || printf '%s\n' "$format_output"
+    diagnostics=$("$lsp" --check "$edited_file" 2>&1)
+    diagnostic_status=$?
+    # A plain Crystal project has no Amber rules to check; formatting is its post-edit step.
+    [ "$diagnostics" = 'amber-lsp: declined project is not an Amber V2 stack project' ] && continue
+    if [ "$diagnostic_status" -ne 0 ]; then
+      failed=2
+    fi
+    [ -z "$diagnostics" ] || printf '%s\n' "$diagnostics"
+  done
+  return "$failed"
+}
+
+# A web app's source files all belong to one program. Native and game apps also
+# keep files for one platform or one build step, which cannot load together.
+is_web_app() {
+  [ -f .amber.yml ] && grep -Eq "^type:[[:space:]]*[\"']?web[\"']?[[:space:]]*(#.*)?\$" .amber.yml
+}
+
+# Both agents read one PostToolUse object. Plain stdout is only a log.
+post_context() {
+  LC_ALL=C awk '
+    BEGIN {
+      for (i = 1; i < 32; i++) escape[sprintf("%c", i)] = sprintf("\\u%04x", i)
+      escape["\""] = "\\\""
+      escape["\\"] = "\\\\"
+      printf "{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":\""
+    }
+    NR > 1 { printf "\\n" }
+    {
+      for (i = 1; i <= length($0); i++) {
+        c = substr($0, i, 1)
+        printf "%s", (c in escape ? escape[c] : c)
+      }
+    }
+    END { print "\"}}" }
+  '
 }
 
 # Keep preflight and post-edit file detection on one payload parser.
@@ -673,12 +727,6 @@ AMBER_LOOKUP_GUIDANCE
         exit 2
       fi
     fi
-    if watch_coordination_is_available; then
-      "$compiler" watch hold
-      status=$?
-      [ "$status" -eq 2 ] && exit 0
-      exit "$status"
-    fi
     ;;
   post)
     edited_files=$(changed_cr_files)
@@ -688,58 +736,19 @@ AMBER_LOOKUP_GUIDANCE
       print_post_refusal
       exit 2
     fi
-    printf '%s\n' "$edited_files" | while IFS= read -r edited_file; do
-      case "$edited_file" in
-        *.cr) ;;
-        *) continue ;;
-      esac
-      case "$edited_file" in
-        /*) ;;
-        *) edited_file=$project_root/$edited_file ;;
-      esac
-      [ -f "$edited_file" ] || continue
-      [ -L "$edited_file" ] && continue
-      edited_directory=$(CDPATH='' cd "$(dirname "$edited_file")" && pwd -P) || continue
-      case "$edited_directory" in
-        "$project_root"|"$project_root"/*) ;;
-        *) continue ;;
-      esac
-      format_output=$("$compiler" tool format "$edited_file" 2>&1)
-      format_status=$?
-      if [ "$format_status" -ne 0 ]; then
-        [ -z "$format_output" ] || printf '%s\n' "$format_output" >&2
-        exit 2
-      fi
-      [ -z "$format_output" ] || printf '%s\n' "$format_output"
-      diagnostics=$("$lsp" --check "$edited_file" 2>&1)
-      diagnostic_status=$?
-      # A plain Crystal project has no Amber rules to check; formatting is its post-edit step.
-      [ "$diagnostics" = 'amber-lsp: declined project is not an Amber V2 stack project' ] && continue
-      if [ "$diagnostic_status" -ne 0 ]; then
-        [ -z "$diagnostics" ] || printf '%s\n' "$diagnostics" >&2
-        exit 2
-      fi
-      [ -z "$diagnostics" ] || printf '%s\n' "$diagnostics"
-    done
-    exit $?
+    feedback=$(printf '%s\n' "$edited_files" | check_edits)
+    if [ "$?" -ne 0 ]; then
+      printf '%s\n' "$feedback" >&2
+      exit 2
+    fi
+    [ -z "$feedback" ] || printf '%s\n' "$feedback" | post_context
     ;;
   stop)
-    if watch_coordination_is_available; then
-      "$compiler" watch release >/dev/null 2>&1 || :
-      output=$("$compiler" watch build 2>&1)
-      status=$?
-      if [ "$status" -eq 0 ]; then
-        [ -z "$output" ] || printf '%s\n' "$output"
-        exit 0
-      fi
-      if [ "$status" -ne 2 ]; then
-        [ -z "$output" ] || printf '%s\n' "$output" >&2
-        exit 2
-      fi
-    elif [ "$compiler_is_stock" -eq 0 ]; then
-      echo 'amber-agent-hook: watch coordination unavailable; using direct build' >&2
-    fi
-    output=$("$compiler" build --no-codegen '__AMBER_MAIN__' 2>&1)
+    # Keep the app's require order and let Crystal deduplicate already loaded files.
+    output=$({
+      printf 'require "./%s"\n' "$MAIN_FILE"
+      if [ -d src ] && is_web_app; then printf '%s\n' 'require "./src/**"'; fi
+    } | "$compiler" build --no-codegen --stdin-filename amber-agent-check.cr 2>&1)
     status=$?
     if [ "$status" -ne 0 ]; then
       [ -z "$output" ] || printf '%s\n' "$output" >&2
