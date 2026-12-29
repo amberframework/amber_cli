@@ -398,6 +398,7 @@ describe AmberCLI::Routes::ReadWrittenRoutes do
           "Amber.env(1).production?"                              => %w[production? env],
           "Shop.env.production?"                                  => %w[production? env],
           "Amber.env.production? { true }"                        => %w[production? env],
+          "Amber.env.production?(Shop.new)"                       => %w[new],
           "Amber.production?"                                     => %w[production?],
           "Shop.new"                                              => %w[new],
           %(get "/a", PetController, Shop.new)                    => %w[new],
