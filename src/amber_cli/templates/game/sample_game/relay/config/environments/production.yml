@@ -89,10 +89,15 @@ server:
 # players use more than one address writes the section here itself, with
 # every address (docs/guide.md, "Which pages may open the game's socket").
 
-# The TLS listener (Cloudflare's direct route) seats as many connections as
-# server.max_connections, so neither route caps players below the other.
+# The TLS listener (Cloudflare's direct route) seats 1,800 of
+# server.max_connections' 2,000, still above the 1,500-player target. The
+# other 200 stay with the plain listener, so Caddy's 443 route and
+# /sample_game/health keep answering when the TLS listener is full, and the
+# TLS listener has a slot to turn the next connection away with 429. The
+# relay refuses to start with this above server.max_connections - 2
+# (TlsListenerSettings#check_plain_listener_keeps_a_slot!).
 tls_listener:
-  max_open_connections: 2000
+  max_open_connections: 1800
 
 # The largest frame a phone may send: the smallest that carries a party_copy
 # (MessageKindSet#smallest_websocket_message_bytes: twice the party_copy limit

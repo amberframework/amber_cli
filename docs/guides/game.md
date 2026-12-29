@@ -6,7 +6,7 @@ cd my_game
 /usr/bin/ruby tooling/first_run.rb
 ```
 
-The generator writes a whole game on the [Amber Game Kit](https://github.com/amberframework/amber_game_kit) release v0.1.4 (commit `f7cd5ad71704b80fdeb1710dc3247d9177ca1695`): one room, a walking player per window or phone, a lamp anyone can switch, the Invite panel with a room code and QR code, saves on each player's device, keyboard, gamepad, tilt and a thumb stick, an Amber V2 relay, a performance budget, playtest steps and a soak bot.
+The generator writes a whole game on the [Amber Game Kit](https://github.com/amberframework/amber_game_kit) release v0.1.5 (commit `0d74f4c3e3c47cd447085040187cbb55b5d60181`): one room, a walking player per window or phone, a lamp anyone can switch, the Invite panel with a room code and QR code, saves on each player's device, keyboard, gamepad, tilt and a thumb stick, an Amber V2 relay, a performance budget, playtest steps and a soak bot.
 It is the kit's `sample_game/` with every `sample_game`, `SampleGame`, `sampleGame` and `sample-game` renamed to your game's name.
 
 ## What you get
@@ -26,8 +26,8 @@ The relay also pins the Amber V2 commit the kit supports.
 
 ## Before the first run: the pinned toolchain
 
-The kit requires crystal-alpha `1.22.3-incremental-10`, minecart `2025.11.25.10_7` and the Homebrew libraries pinned in its `toolchain.lock.json`.
-Install them once per machine with [step 2 of the kit's guide](https://github.com/amberframework/amber_game_kit/blob/f7cd5ad71704b80fdeb1710dc3247d9177ca1695/docs/guide.md#2-install-the-pinned-toolchain).
+The kit requires crystal-alpha `1.22.3-incremental-12`, minecart `2025.11.25.13` and the Homebrew libraries pinned in its `toolchain.lock.json`.
+Install them once per machine with [step 2 of the kit's guide](https://github.com/amberframework/amber_game_kit/blob/0d74f4c3e3c47cd447085040187cbb55b5d60181/docs/guide.md#2-install-the-pinned-toolchain).
 
 ## The first run
 

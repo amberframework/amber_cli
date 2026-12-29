@@ -20,15 +20,15 @@
 # which CI checks against `KIT_COMMIT`.
 module AmberCLI::Generators
   class GameApp
-    # amberframework/amber_game_kit release v0.1.4 (signed tag).
-    KIT_COMMIT      = "f7cd5ad71704b80fdeb1710dc3247d9177ca1695"
-    KIT_RELEASE_TAG = "v0.1.4"
-    # sha256 of the release's source tarball amber_game_kit-0.1.4.tar.gz
-    # (`git archive --prefix=amber_game_kit-0.1.4/ v0.1.4 | gzip -n -9`), as the
+    # amberframework/amber_game_kit release v0.1.5 (signed tag).
+    KIT_COMMIT      = "0d74f4c3e3c47cd447085040187cbb55b5d60181"
+    KIT_RELEASE_TAG = "v0.1.5"
+    # sha256 of the release's source tarball amber_game_kit-0.1.5.tar.gz
+    # (`git archive --prefix=amber_game_kit-0.1.5/ v0.1.5 | gzip -n -9`), as the
     # release notes publish it; CI checks templates/game/sample_game/ against it.
-    KIT_TARBALL_SHA256 = "6d741636ed2c773d0798592a0775ee0536414b96cd1f5bfe4e2cd3d97de19f90"
+    KIT_TARBALL_SHA256 = "433f3ab4b492a7a357e9da7749f21926ef3985765b8079ba147fcf0edcff59de"
     # The version the kit's shard.yml names at KIT_COMMIT.
-    KIT_VERSION = "0.1.4"
+    KIT_VERSION = "0.1.5"
 
     # The Amber V2 commit the relay pins: the one the kit's toolchain.lock.json
     # lists in list_of_supported_amber_commits (verify_toolchain.rb refuses others).
@@ -38,14 +38,14 @@ module AmberCLI::Generators
     # One entry of a shard.lock a generated game ships with.
     record LockedShard, shard_name : String, git : String, version : String, checksum : String
 
-    # The checksums are what Minecart 2025.11.25.10_7 recorded on 2026-12-12 for a
-    # fresh `minecart install` of a root and a relay/ manifest pinned to these
-    # commits (trust on first use, then checked against the kit's release
-    # tarball; Amber's equals the one `amber new` writes for web apps, and
+    # The checksums are what Minecart recorded (the kit's when its pin moved, the
+    # others on 2026-12-12) for a fresh `minecart install` of a root and a relay/
+    # manifest pinned to these commits (trust on first use, then checked against
+    # the kit's release tarball; Amber's equals the one `amber new` writes for web apps, and
     # Beryl's and Mica's equal the kit's own relay lock); moving a pin means
     # re-recording its checksum the same way.
     KIT_LOCKED_SHARD = LockedShard.new("amber_game_kit", "https://github.com/amberframework/amber_game_kit.git",
-      "#{KIT_VERSION}+git.commit.#{KIT_COMMIT}", "sha256-v2:65823fc52de60a6ff0b96c265fa42a74d630f717dee9fd12afbce35275c28ad0")
+      "#{KIT_VERSION}+git.commit.#{KIT_COMMIT}", "sha256-v2:00ad278599752d1c8afe559dd402b3f9d5b4c36b08262a99a99936652fd4a7fd")
     RELAY_AMBER_LOCKED_SHARD = LockedShard.new("amber", "https://github.com/amberframework/amber.git",
       "#{RELAY_AMBER_VERSION}+git.commit.#{RELAY_AMBER_COMMIT}", "sha256-v2:953a523467bd9427ef1cb2545c6d2cc60b2cb5ddb6e12cf8ea4585af7f3203d2")
 
@@ -99,12 +99,15 @@ module AmberCLI::Generators
       "src/sample_game/world.cr",
       "src/sample_game_wasm.cr",
       "tooling/playtest_steps.rb",
+      "tooling/room_floor.rb",
       "tooling/soak_bot.rb",
       "web/css/sample_game.css",
       "web/game_config.js",
       "web/index.html",
       "web/js/own_use_tally.js",
+      "web/js/party_copy_sending.js",
       "web/js/sample_game.js",
+      "web/js/save_notes.js",
     ]
 
     # Files amber_cli adds to every game (README, .gitignore, the relay's systemd unit,

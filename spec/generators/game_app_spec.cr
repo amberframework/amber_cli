@@ -31,7 +31,8 @@ describe AmberCLI::Generators::GameApp do
           config/performance_budget.json config/tooling.json config/deploy.json
           relay/shard.yml relay/shard.lock relay/src/relay.cr relay/config/routes.cr
           relay/config/initializers/game_kit.cr relay/spec/relay_spec.cr
-          tooling/first_run.rb tooling/playtest_steps.rb tooling/soak_bot.rb
+          tooling/first_run.rb tooling/playtest_steps.rb tooling/room_floor.rb tooling/soak_bot.rb
+          web/js/party_copy_sending.js web/js/save_notes.js
           config/mac_app.json src/space_race_mac.cr mac/space_race/play_space_race_on_mac.cr spec/mac/spec_helper.cr
         ].each do |relative_path|
           File.exists?(File.join(project_path, relative_path)).should be_true, "missing #{relative_path}"
