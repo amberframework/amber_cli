@@ -59,8 +59,9 @@ in one. Pass `--skip-git` to leave that out.
 SQLite is the default database, and it needs no server. Pass `-d pg` or `-d mysql`
 to choose another.
 
-Nothing is committed yet. Commit everything it generated, including `shard.lock`, `.minecart-policy.yml`,
-`.amber/`, `.claude/` and `.codex/`, so every clone gets the same setup.
+Nothing is committed yet. Commit everything it generated, including
+`shard.lock`, `.minecart-policy.yml`, `.amber/`, `.claude/` and `.codex/`, so
+every clone gets the same setup.
 
 `amber doctor` ends with exit 0 when the project is ready. It names the fix for
 each item it reports. On a new project it asks you to open it once in Claude Code

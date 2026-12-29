@@ -117,15 +117,18 @@ amber watch
 
 `amber new` runs Minecart by default. It writes exact root dependency pins,
 a `shard.lock` with SHA-256 checksums, `.minecart-policy.yml`, and `.claude/`
-assistant files, plus each dependency's guides, then installs the Claude Code and Codex hooks and prints an
-`amber doctor` summary. It also starts a Git repository, unless the folder is
-already in one, and leaves the first commit to you: `git add -A` and
+assistant files, plus each dependency's guides, then installs the Claude Code
+and Codex hooks and prints an `amber doctor` summary. Pass `--skip-agent-setup`
+to generate the app without the agent files. With `--no-deps`, the first Minecart
+install and assistant setup are deliberately deferred; run `minecart install
+--strict-pinning` and `minecart assistant init` before frozen installs.
+
+When Git is installed, `amber new` also starts a Git repository, unless the
+folder is already in one. The first commit is yours: `git add -A` and
 `git commit -m "New Amber app"` keep every generated file. Pass `--skip-git` to
 leave Git out. Codex then runs Amber's checks only when you start it in the
-app's own folder, and `codex exec` needs `--skip-git-repo-check`. With `--no-deps`, the first
-Minecart install and assistant setup are deliberately deferred; run `minecart
-install --strict-pinning` and `minecart assistant init` before frozen installs. Pass `--skip-agent-setup` to generate
-the app without the agent files.
+app's own folder, and `codex exec` needs `--skip-git-repo-check`.
+
 TLS is opt-in: a generated app links no OpenSSL. Pass `--tls` when the app
 serves HTTPS itself (`server.ssl`) or sends mail over SMTP STARTTLS; it adds
 `require "amber/tls"` to `config/application.cr`.
