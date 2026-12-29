@@ -76,27 +76,21 @@ private def saved_allow_list : Array(String)
 end
 
 describe AmberCLI::Agent::AgentPermission do
-  describe "#rule" do
-    it "writes the command as a Claude Code entry" do
-      AmberCLI::Agent::LIST_OF_AGENT_PERMISSIONS.first.rule.should eq("Bash(amber-lsp lookup *)")
-    end
+  it "writes the command as a Claude Code entry" do
+    AmberCLI::Agent::LIST_OF_AGENT_PERMISSIONS.first.rule.should eq("Bash(amber-lsp lookup *)")
   end
 end
 
-describe Choices do
-  describe ".new" do
-    it "orders the entries like the page" do
-      permissions = AmberCLI::Agent::LIST_OF_AGENT_PERMISSIONS
-      Choices.new([permissions[3], permissions[0]]).list_of_allowed_rules.should eq(["Bash(amber-lsp lookup *)", "Bash(crystal-alpha spec *)"])
-    end
+describe AmberCLI::Agent::AgentPermissionChoices do
+  it "orders the entries like the page" do
+    permissions = AmberCLI::Agent::LIST_OF_AGENT_PERMISSIONS
+    Choices.new([permissions[3], permissions[0]]).list_of_allowed_rules.should eq(["Bash(amber-lsp lookup *)", "Bash(crystal-alpha spec *)"])
   end
 
-  describe ".at_first" do
-    it "starts with looking up, building, tidying and testing" do
-      Choices.at_first.list_of_allowed_rules.should eq([
-        "Bash(amber-lsp lookup *)", "Bash(crystal-alpha watch *)", "Bash(crystal-alpha tool format *)", "Bash(crystal-alpha spec *)",
-      ])
-    end
+  it "starts with looking up, building, tidying and testing" do
+    Choices.at_first.list_of_allowed_rules.should eq([
+      "Bash(amber-lsp lookup *)", "Bash(crystal-alpha watch *)", "Bash(crystal-alpha tool format *)", "Bash(crystal-alpha spec *)",
+    ])
   end
 
   describe ".from_names" do
@@ -178,11 +172,9 @@ describe Choices do
     end
   end
 
-  describe "#allows?" do
-    it "tells a switch that is on from one that is off" do
-      Choices.at_first.allows?(AmberCLI::Agent::LIST_OF_AGENT_PERMISSIONS.first).should be_true
-      Choices.at_first.allows?(AmberCLI::Agent::LIST_OF_AGENT_PERMISSIONS.last).should be_false
-    end
+  it "tells a switch that is on from one that is off" do
+    Choices.at_first.allows?(AmberCLI::Agent::LIST_OF_AGENT_PERMISSIONS.first).should be_true
+    Choices.at_first.allows?(AmberCLI::Agent::LIST_OF_AGENT_PERMISSIONS.last).should be_false
   end
 end
 
@@ -285,7 +277,7 @@ describe AmberCLI::Agent::SaveAgentPermissions do
   end
 end
 
-describe Page do
+describe AmberCLI::Agent::AgentPermissionsPage do
   describe "#answer" do
     it "reads the switches the page sends" do
       answer = page.answer(post("allow=lookup&allow=install"), HOST)
@@ -326,7 +318,11 @@ describe Page do
           without_a_size => PageAnswer.new(:bad_request, "The choices did not arrive in full."),
           post("deny=tests") => PageAnswer.new(:bad_request, "The page sent an unknown field."),
           post("allow=deploy") => PageAnswer.new(:bad_request, "'deploy' #{NAMES_HELP}"),
-        }.each { |request, expected| page.answer(request, HOST).should eq(expected) }
+        }.each do |request, expected|
+          answer = page.answer(request, HOST)
+          answer.should eq(expected)
+          answer.choices.should be_nil
+        end
       end
     end
   end
@@ -423,11 +419,9 @@ describe AmberCLI::Commands::SetupPermissionsCommand do
     AmberCLI::Core::CommandRegistry.find_command("permissions").should eq(AmberCLI::Commands::SetupPermissionsCommand)
   end
 
-  describe "#help_description" do
-    it "lists the seven names" do
-      help = AmberCLI::Commands::SetupPermissionsCommand.new("setup:permissions").help_description
-      AmberCLI::Agent::LIST_OF_AGENT_PERMISSIONS.each { |permission| help.should contain("\n  #{permission.choice_name} ") }
-    end
+  it "lists the seven names" do
+    help = AmberCLI::Commands::SetupPermissionsCommand.new("setup:permissions").help_description
+    AmberCLI::Agent::LIST_OF_AGENT_PERMISSIONS.each { |permission| help.should contain("\n  #{permission.choice_name} ") }
   end
 
   describe "#setup_command_options" do
@@ -435,9 +429,19 @@ describe AmberCLI::Commands::SetupPermissionsCommand do
       within_project { run_command(["--allow", "tests"]) && saved_allow_list.should eq(["Bash(crystal-alpha spec *)"]) }
     end
 
+    context "at the boundary with a single name" do
+      it "allows only that one" do
+        within_project { run_command(["--allow", "lookup"]) && saved_allow_list.should eq(["Bash(amber-lsp lookup *)"]) }
+      end
+    end
+
     context "just past the boundary with --allow and no names" do
       it "shows how to write them" do
-        within_project { failed_messages(["--allow"]).should eq(["Error: --allow needs names, such as --allow lookup,tests"]) }
+        within_project do
+          command = RecordPermissionsMessages.new("setup:permissions")
+          expect_raises(StoppedWithFailure, "status 1") { command.parse_and_execute(["--allow"]) }
+          command.list_of_messages.should eq(["Error: --allow needs names, such as --allow lookup,tests"])
+        end
       end
     end
   end
@@ -489,6 +493,19 @@ describe AmberCLI::Commands::SetupPermissionsCommand do
         end
       end
     end
+
+    context "just past the boundary with a saved file that cannot be read" do
+      it "opens no page and names the file" do
+        within_project do
+          Dir.mkdir(".amber")
+          File.write(Choices::FILE_PATH, "[]")
+          command = RecordPermissionsMessages.new("setup:permissions", Dir.current, 10.seconds)
+          command.perform.should be_false
+          command.list_of_opened_addresses.should be_empty
+          command.list_of_messages.first.should start_with("Error: .amber/agent_permissions.json cannot be read: ")
+        end
+      end
+    end
   end
 
   describe "#execute" do
@@ -510,6 +527,7 @@ describe AmberCLI::Commands::SetupPermissionsCommand do
     context "just past the boundary" do
       it "ends with status 1 and the reason" do
         within_project do
+          expect_raises(StoppedWithFailure, "status 1") { run_command(["--list", "--allow", "deploy"]) }
           failed_messages([] of String, 20.milliseconds).last.should eq("Error: Nobody pressed Save within 0 minutes. Nothing was saved.")
           failed_messages(["tests"]).should eq(["Error: Unknown argument tests. Write names after --allow, such as --allow lookup,tests."])
           failed_messages(["--allow", "deploy"]).should eq(["Error: 'deploy' #{NAMES_HELP}"])
