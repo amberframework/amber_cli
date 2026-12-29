@@ -526,6 +526,18 @@ describe AmberCLI::Agent::SaveAgentPermissions do
       end
     end
 
+    context "just past the boundary with a manifest that nobody may read" do
+      it "names it and saves nothing" do
+        within_project do |root|
+          File.chmod("shard.yml", 0o000)
+          expect_raises(PermissionsError, "shard.yml cannot be read: Error opening file with mode 'r': '#{File.join(root, "shard.yml")}': Permission denied. Nothing was saved.") do
+            Save.new(root, Choices.at_first).perform
+          end
+          File.exists?(Choices::FILE_PATH).should be_false
+        end
+      end
+    end
+
     context "just past the boundary with a file where the folder should be" do
       it "leaves the project's file as it was, or missing" do
         within_project do |root|
@@ -632,6 +644,16 @@ describe AmberCLI::Agent::SaveAgentPermissions do
         saved_allow_list.should eq(["Bash(crystal-alpha watch src/worker.cr)"])
         Save.new(root, Choices.from_names(["tests"])).perform
         saved_allow_list.should eq(["Bash(crystal-alpha watch src/worker.cr)", "Bash(crystal-alpha spec *)"])
+      end
+    end
+
+    it "turns off the watch entry of the main file without a record too" do
+      within_project do |root|
+        ["src", ".claude"].each { |folder| Dir.mkdir(folder) }
+        File.write("src/home_garage.cr", "")
+        File.write(".claude/settings.json", %({"permissions":{"allow":["Bash(crystal-alpha watch src/home_garage.cr)","Bash(crystal-alpha watch src/worker.cr)"]}}))
+        Save.new(root, Choices.from_option("none")).perform
+        saved_allow_list.should eq(["Bash(crystal-alpha watch src/worker.cr)"])
       end
     end
 
@@ -773,6 +795,22 @@ describe AmberCLI::Agent::AgentSettingsFiles do
         within_project do |root|
           expect_raises(KeyError, %(Missing hash key: "shard.yml")) { Files.new(root).replace("shard.yml", "") }
           File.read("shard.yml").should eq("name: home_garage\n")
+        end
+      end
+
+      it "takes one replacement for each time it was prepared, inside one lock" do
+        within_project do |root|
+          files = Files.new(root)
+          files.lock do
+            files.prepare(["done.txt", "left.txt"])
+            files.replace("done.txt", "new")
+            expect_raises(KeyError, %(Missing hash key: "done.txt")) { files.replace("done.txt", "newer") }
+          end
+          files.lock do
+            expect_raises(KeyError, %(Missing hash key: "left.txt")) { files.replace("left.txt", "late") }
+          end
+          File.read("done.txt").should eq("new")
+          File.exists?("left.txt").should be_false
         end
       end
     end
@@ -1153,6 +1191,20 @@ describe AmberCLI::Agent::AgentPermissionsPage do
         choices.try(&.list_of_allowed_rules).should eq(["Bash(crystal-alpha spec *)"])
         saved_allow_list.should eq(["Bash(crystal-alpha spec *)"])
         expect_raises(Socket::ConnectError, "Error connecting to '127.0.0.1:") { HTTP::Client.get(page_address) }
+      end
+    end
+
+    it "stays open after it was opened and after a save that failed" do
+      within_project do |root|
+        choices = page(root).run(10.seconds) do |address|
+          HTTP::Client.get(address).status_code.should eq(200)
+          Dir.mkdir(".claude")
+          File.write(".claude/settings.json", "{")
+          send_save(address, "allow=tests").status_code.should eq(500)
+          File.delete(".claude/settings.json")
+          spawn { sleep 50.milliseconds; send_save(address, "allow=tests") }
+        end
+        choices.try(&.to_option).should eq("tests")
       end
     end
 

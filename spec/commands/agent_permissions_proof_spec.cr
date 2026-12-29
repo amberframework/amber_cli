@@ -213,6 +213,7 @@ describe "every step of a save that can fail" do
                 files = FilesWithCountedSteps.new(root, [step], fails_to_remove)
                 problem = problem_of { AmberCLI::Agent::SaveAgentPermissions.new(root, choices, files).perform }
                 files.list_of_steps.should eq(STEPS_OF_A_SAVE.first(step.to_i + 1))
+                names_left_behind.should be_empty unless fails_to_remove
 
                 case step
                 when 0..4
