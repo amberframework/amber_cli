@@ -30,7 +30,7 @@ private def run_check(mode : String, payload : String = "", diagnostic : String 
   output = IO::Memory.new
   errors = IO::Memory.new
   Dir.mkdir("hook tmp")
-  environment = {"CRYSTAL" => compiler, "TMPDIR" => tmpdir, "BUILD_EXIT" => status.to_s}
+  environment = {"CRYSTAL" => compiler, "TMPDIR" => tmpdir, "LC_ALL" => "en_US.UTF-8", "BUILD_EXIT" => status.to_s}
   File.write("diagnostic", diagnostic)
   File.write("input", payload)
   File.open("input") do |input|
@@ -95,6 +95,7 @@ describe "amber-agent-hook stop" do
     %({"last_assistant_message":"\\"stop_hook_active\\":false"})                         => FINISH,
     %({"stop_hook_active" \n\t: \r\n false })                                            => RETRY,
     %({"stop_hook_active":"false"})                                                      => FINISH,
+    %({"stop_hook_active":false)                                                         => FINISH,
     %({"stop_hook_active":falsehood})                                                    => FINISH,
     %({"stop_hook_active":true,"stop_hook_active":false})                                => FINISH,
     %({"stop_hook_active":false,\n"stop_hook_active" : true})                            => FINISH,
@@ -148,6 +149,17 @@ describe "amber-agent-hook errors" do
 
   it "adds a newline to a short unterminated error only before the repair instructions" do
     with_stop_hook { expect_report("Error: ab", "\n\n") }
+  end
+
+  it "reads only the last byte to see whether the error ends its line" do
+    with_stop_hook do
+      expect_report("Error: ab\n\n", "\n")
+      expect_report("Error: a\nb", "\n\n")
+    end
+  end
+
+  it "keeps an error that starts with a byte outside UTF-8" do
+    with_stop_hook { expect_report("\xFFError\n", "\n") }
   end
 
   it "names the missing temporary directory and exits with status 1" do

@@ -584,7 +584,7 @@ post_context() {
 is_first_stop_of_the_turn() {
   LC_ALL=C tr '\n\r\t' '   ' |
     grep -v '"stop_hook_active" *: *true' |
-    grep -Eq '"stop_hook_active" *: *false([ ,}]|$)'
+    grep -q '"stop_hook_active" *: *false[ ,}]'
 }
 
 build_app() {
