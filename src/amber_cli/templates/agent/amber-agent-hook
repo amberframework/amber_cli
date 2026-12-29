@@ -613,9 +613,15 @@ first_compile_error() {
     is_text_next { text = $0 }
     /^Error:[[:space:]]*$/ { is_text_next = 1; next }
     # With --error-trace these lines lead to the error; they are not the error.
-    /^Error: / && !/^Error: (instantiating|while requiring) / { text = substr($0, 8) }
+    # When nothing follows them, the last of them is the error after all.
+    /^Error: (instantiating|while requiring) / {
+      last_step = (place == "" ? "" : place ": ") substr($0, 8)
+      place = ""
+      next
+    }
+    /^Error: / { text = substr($0, 8) }
     text != "" { print (place == "" ? "" : place ": ") text; exit }
-    END { if (text == "") print first_line }
+    END { if (text == "") print (last_step == "" ? first_line : last_step) }
   '
 }
 
@@ -629,10 +635,12 @@ is_first_stop_of_the_turn() {
   # `shape` is the payload without its texts: a quote and one letter stand for
   # each text or value. k: the text "stop_hook_active", e: a text with a
   # backslash, s: another text, f: false, v: another value.
-  { cat; echo; } | LC_ALL=C awk '
+  # awk can end a line at a zero byte; byte 1 stands for it, which JSON allows nowhere.
+  { LC_ALL=C tr '\000' '\001'; echo; } | LC_ALL=C awk '
     BEGIN { RS = "\"" }
     in_text {
       if (index($0, "\\")) has_a_backslash = 1
+      if ($0 ~ /[\001-\037]/) has_a_control_byte = 1
       # After an odd number of backslashes this quote belongs to the text.
       match($0, /[^\\]\\*$/)
       if ((RSTART ? RLENGTH - 1 : length($0)) % 2) next
@@ -655,7 +663,7 @@ is_first_stop_of_the_turn() {
         if (!gsub(/[[]("[a-z](,"[a-z])*)?[]]|[{]("[kes]:"[a-z](,"[kes]:"[a-z])*)?[}]/, "\"v", members)) break
       is_an_object = shape ~ /^[{].*[}]$/ && members ~ /^"[kes]:"[a-z](,"[kes]:"[a-z])*$/
       is_false = members ~ /"k:"f/
-      exit !(is_an_object && is_false && gsub(/"k:/, "", members) == 1 && members !~ /"e:/)
+      exit !(is_an_object && !has_a_control_byte && is_false && gsub(/"k:/, "", members) == 1 && members !~ /"e:/)
     }
   '
 }
@@ -846,7 +854,7 @@ AMBER_LOOKUP_GUIDANCE
     # cannot repair the error would go on until a person interrupts it.
     if [ "$is_first_stop" = yes ]; then
       printf '%s\n\n%s\n%s\n' "$output" \
-        'Repair this now: the next stop ends the turn. After each repair, repeat this check from the app root until it names no error:' \
+        'Repair this now: the next stop ends the turn. If you cannot repair it, end your answer with the place and the text of the error that is left. After each repair, repeat this check from the app root until it names no error:' \
         'sh .amber/amber-agent-hook stop < /dev/null' >&2
       exit 2
     fi

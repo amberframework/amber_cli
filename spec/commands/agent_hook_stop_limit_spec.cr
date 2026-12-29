@@ -7,8 +7,8 @@ require "../../src/amber_cli/commands/setup_agent_command"
 # other case the turn ends, and the person reads the first error. The hook keeps
 # nothing between two stops.
 module AgentHookStopLimitSpec
-  REPEAT_THE_CHECK = "\nRepair this now: the next stop ends the turn. After each repair, repeat this check " \
-                     "from the app root until it names no error:\nsh .amber/amber-agent-hook stop < /dev/null\n"
+  REPEAT_THE_CHECK = "\nRepair this now: the next stop ends the turn. If you cannot repair it, end your answer with " \
+                     "the place and the text of the error that is left. After each repair, repeat this check from the app root until it names no error:\nsh .amber/amber-agent-hook stop < /dev/null\n"
   ONE_ERROR = "In src/app.cr:1:1\n\n 1 | broken\n     ^\nError: undefined constant Missing\n"
 
   record HookRun, status : Int32, output : String, errors : String do
@@ -211,9 +211,21 @@ describe "amber-agent-hook stop" do
   end
 
   it "reads 100 levels of lists and objects, and lets the turn end one level deeper" do
-    list_of_payloads = {99, 100}.map { |size| %({"stop_hook_active":false,"a":#{"[" * size}#{"]" * size}}) }.to_a
+    list_of_payloads = {99_u8, 100_u8}.map { |size| %({"stop_hook_active":false,"a":#{"[" * size}#{"]" * size}}) }.to_a
 
     AgentHookStopLimitSpec.first_stops_among(list_of_payloads).should eq([true, false])
+  end
+
+  # RFC 8259 section 7: a text holds no byte below 0x20 as it is; 0x20 and 0x7f may stand there.
+  it "lets the turn end for a control byte at any place, and reads the bytes beside that limit and an escaped zero" do
+    payload = %({"last":"ab","stop_hook_active":false})
+    list_of_broken_payloads = {'\0', '\u0001', '\u001f'}.to_a.flat_map do |byte|
+      (0..payload.size).map { |index| payload.insert(index, byte) }
+    end
+    list_of_whole_payloads = {" ", "\u007f", "\\u0000"}.to_a.map { |text| payload.sub("ab", "a#{text}b") }
+
+    AgentHookStopLimitSpec.first_stops_among(list_of_broken_payloads).uniq.should eq([false])
+    AgentHookStopLimitSpec.first_stops_among(list_of_whole_payloads).should eq([true, true, true])
   end
 
   it "lets the turn end for a payload that is cut off at any place, empty, or a list" do
@@ -249,12 +261,14 @@ describe "amber-agent-hook stop" do
   end
 
   {
-    "the flag left out"             => "{}",
-    "a flag that is null"           => %({"stop_hook_active":null}),
-    "no payload at all"             => "",
-    "words that are no JSON"        => "stop_hook_active false",
-    "a word that starts with false" => %({"stop_hook_active":falsehood}),
-    "two flags that disagree"       => %({"stop_hook_active":true,"stop_hook_active":false}),
+    "the flag left out"              => "{}",
+    "a flag that is null"            => %({"stop_hook_active":null}),
+    "no payload at all"              => "",
+    "words that are no JSON"         => "stop_hook_active false",
+    "a word that starts with false"  => %({"stop_hook_active":falsehood}),
+    "a zero byte and more words"     => %({"stop_hook_active":false}\0junk),
+    "a zero byte in the flag's name" => %({"stop_hook_active\0more":false}),
+    "two flags that disagree"        => %({"stop_hook_active":true,"stop_hook_active":false}),
   }.each do |kind, payload|
     it "lets the turn end and names the first error with #{kind}" do
       AgentHookStopLimitSpec.with_an_application do |app|
@@ -284,7 +298,9 @@ describe "amber-agent-hook stop" do
   it "keeps nothing between two stops" do
     AgentHookStopLimitSpec.with_an_application do |app|
       list_of_files = app.list_of_files
-      {AgentHookStopLimitSpec::FIRST_STOP, AgentHookStopLimitSpec::LATER_STOP, "{}"}.each { |payload| app.stop(payload) }
+      list_of_statuses = {AgentHookStopLimitSpec::FIRST_STOP, AgentHookStopLimitSpec::LATER_STOP, "{}"}.map { |payload| app.stop(payload).status }
+
+      list_of_statuses.should eq({2, 0, 0})
 
       app.list_of_files.should eq(list_of_files)
     end
@@ -323,18 +339,22 @@ describe "amber-agent-hook stop" do
   end
 
   {
-    "a macro"                             => {"Showing last frame. Use --error-trace for full trace.\n\nThere was a problem expanding macro 'm'\n\nCode in src/app.cr:4:1\n\n 4 | m\n     ^\nCalled macro defined in src/app.cr:1:1\n\n 1 | macro m\n\nWhich expanded to:\n\n > 1 | foo_x\n       ^----\nError: undefined local variable or method 'foo_x' for top-level\n", "src/app.cr:4:1: undefined local variable or method 'foo_x' for top-level"},
-    "a macro inside a macro"              => {"There was a problem expanding macro 'm'\n\nCode in macro 'n'\n\n 1 | m\n     ^\nCalled macro defined in src/app.cr:1:1\n\n 1 | macro m\n\nError: undefined constant Missing\n", "src/app.cr:1:1: undefined constant Missing"},
-    "a text that starts on the next line" => {"In src/app.cr:4:1\n\n 4 | m\n     ^\nError: \n\nsecond line\nthird line\n", "src/app.cr:4:1: second line"},
-    "an error without a text"             => {"In src/app.cr:4:1\nError: \n", "In src/app.cr:4:1"},
-    "an error trace"                      => {"In src/app.cr:9:1\nError: while requiring \"./b\"\n\nIn src/b.cr:5:1\nError: instantiating 'b()'\n\nIn src/b.cr:2:3\nError: undefined constant Missing\n", "src/b.cr:2:3: undefined constant Missing"},
-    "an error after a warning"            => {"In src/app.cr:4:1\nWarning: Deprecated old.\n\nError: can't find file './db'\n", "can't find file './db'"},
-    "a file with a space in its name"     => {"In src/parts price.cr:2:1\nError: expecting identifier 'end', not 'EOF'\n", "src/parts price.cr:2:1: expecting identifier 'end', not 'EOF'"},
-    "an error without a place"            => {"Error: can't find file './db'\n", "can't find file './db'"},
-    "lines that end with CR LF"           => {"In src/app.cr:2:1\r\nError: missing\r\n", "src/app.cr:2:1: missing"},
-    "two errors"                          => {"In src/app.cr:1:1\nError: first\nIn src/app.cr:2:1\nError: second\n", "src/app.cr:1:1: first"},
-    "words that no compiler wrote"        => {"\n  \nBus error\ncore dumped\n", "Bus error"},
-    "quotes and backslashes"              => {"In src/app.cr:1:1\nError: expected \"a\\n\"\tnot 'é'\n", "src/app.cr:1:1: expected \"a\\n\"\tnot 'é'"},
+    "a macro"                                         => {"Showing last frame. Use --error-trace for full trace.\n\nThere was a problem expanding macro 'm'\n\nCode in src/app.cr:4:1\n\n 4 | m\n     ^\nCalled macro defined in src/app.cr:1:1\n\n 1 | macro m\n\nWhich expanded to:\n\n > 1 | foo_x\n       ^----\nError: undefined local variable or method 'foo_x' for top-level\n", "src/app.cr:4:1: undefined local variable or method 'foo_x' for top-level"},
+    "a macro inside a macro"                          => {"There was a problem expanding macro 'm'\n\nCode in macro 'n'\n\n 1 | m\n     ^\nCalled macro defined in src/app.cr:1:1\n\n 1 | macro m\n\nError: undefined constant Missing\n", "src/app.cr:1:1: undefined constant Missing"},
+    "a text that starts on the next line"             => {"In src/app.cr:4:1\n\n 4 | m\n     ^\nError: \n\nsecond line\nthird line\n", "src/app.cr:4:1: second line"},
+    "an error without a text"                         => {"In src/app.cr:4:1\nError: \n", "In src/app.cr:4:1"},
+    "an error trace"                                  => {"In src/app.cr:9:1\nError: while requiring \"./b\"\n\nIn src/b.cr:5:1\nError: instantiating 'b()'\n\nIn src/b.cr:2:3\nError: undefined constant Missing\n", "src/b.cr:2:3: undefined constant Missing"},
+    "an error that reads like a step of a trace"      => {"In src/app.cr:1:4\nError: instantiating Widget requires a key\n", "src/app.cr:1:4: instantiating Widget requires a key"},
+    "an error without a place that reads like a step" => {"Error: while requiring a key\n", "while requiring a key"},
+    "a trace whose last error reads like a step"      => {"In src/app.cr:9:1\nError: instantiating 'b()'\n\nIn src/b.cr:2:3\nError: instantiating Widget requires a key\n", "src/b.cr:2:3: instantiating Widget requires a key"},
+    "a trace into a macro inside a macro"             => {"In src/app.cr:9:1\nError: instantiating 'b()'\n\nCode in macro 'n'\nCalled macro defined in src/b.cr:1:1\n\nError: undefined constant Missing\n", "src/b.cr:1:1: undefined constant Missing"},
+    "an error after a warning"                        => {"In src/app.cr:4:1\nWarning: Deprecated old.\n\nError: can't find file './db'\n", "can't find file './db'"},
+    "a file with a space in its name"                 => {"In src/parts price.cr:2:1\nError: expecting identifier 'end', not 'EOF'\n", "src/parts price.cr:2:1: expecting identifier 'end', not 'EOF'"},
+    "an error without a place"                        => {"Error: can't find file './db'\n", "can't find file './db'"},
+    "lines that end with CR LF"                       => {"In src/app.cr:2:1\r\nError: missing\r\n", "src/app.cr:2:1: missing"},
+    "two errors"                                      => {"In src/app.cr:1:1\nError: first\nIn src/app.cr:2:1\nError: second\n", "src/app.cr:1:1: first"},
+    "words that no compiler wrote"                    => {"\n  \nBus error\ncore dumped\n", "Bus error"},
+    "quotes and backslashes"                          => {"In src/app.cr:1:1\nError: expected \"a\\n\"\tnot 'é'\n", "src/app.cr:1:1: expected \"a\\n\"\tnot 'é'"},
   }.each do |kind, (output, error)|
     it "names the first error of #{kind}" do
       AgentHookStopLimitSpec.with_an_application do |app|
