@@ -135,9 +135,6 @@ describe "amber setup:agent" do
       File.read("AGENTS.md").scan(/amber-agent-loop:start/).size.should eq(1)
       first_instructions.should contain("# Existing Claude instructions")
       first_instructions.should contain("crystal-alpha spec")
-      repair = "If the first stop sends you back with compiler errors, the next stop ends the turn. After each repair, run `sh .amber/amber-agent-hook errors` from the app root."
-      first_instructions.should contain(repair)
-      File.read("AGENTS.md").should contain(repair)
       first_instructions.should contain("Before writing code that calls Grant, Amber, asset_pipeline, or Crystal standard library methods, list each method you will call and run `amber-lsp lookup 'Type.method'` (class method) or `amber-lsp lookup 'Type#method'` (instance method) for each one, adding `--verify` when the answer is unknown. Use exactly the signatures and return types it reports, and follow any card note it prints.")
       first_instructions.should contain("run `amber setup:agent` before editing")
       first_script.should contain("MAIN_FILE='src/custom_entry.cr'")

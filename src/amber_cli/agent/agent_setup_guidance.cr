@@ -30,7 +30,6 @@ module AmberCLI::Agent::AgentSetupGuidance
       `#{LIST_OF_COMMANDS[:format].rchop(" *")} FILE.cr`. For continuous builds, start
       `#{LIST_OF_COMMANDS[:watch].sub("__AMBER_MAIN__", main_file)}` once if needed.
       The hooks format and check edits, then type-check the app at Stop. In a web app that covers every Crystal file under src/.
-      If the first stop sends you back with compiler errors, the next stop ends the turn. After each repair, run `sh .amber/amber-agent-hook errors` from the app root.
       #{lookup_instruction}
       Each dependency's guides are in `.claude/skills/<shard>--*`. Read them before using that library.
       The SessionStart hook reports readiness. When setup is missing, stop and tell the user to run `#{LIST_OF_COMMANDS[:setup]}` before editing Crystal files.
