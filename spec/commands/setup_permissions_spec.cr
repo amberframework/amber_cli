@@ -249,7 +249,7 @@ describe AmberCLI::Agent::AgentPermissionChoices do
             %({})                                           => "#{Choices::FILE_PATH} cannot be read: Missing JSON attribute: allow; repair or delete it and try again.",
             %({"allow":null})                               => "#{Choices::FILE_PATH} cannot be read: Expected BeginArray but was Null at line 1, column 14; repair or delete it and try again.",
             %({"allow":["Bash)                              => "#{Choices::FILE_PATH} cannot be read: Unterminated string at line 1, column 16; repair or delete it and try again.",
-            ""                                              => "#{Choices::FILE_PATH} cannot be read: Unexpected token: <EOF> at line 1, column 1; repair or delete it and try again.",
+            ""                                              => "#{Choices::FILE_PATH} cannot be read: Expected BeginObject but was EOF at line 1, column 1; repair or delete it and try again.",
           }.each do |content, message|
             File.write(Choices::FILE_PATH, content)
             expect_raises(PermissionsError, message) { Choices.load(root) }
