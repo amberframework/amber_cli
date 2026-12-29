@@ -270,8 +270,10 @@ describe "amber setup:agent" do
       diagnostic_status.exit_code.should eq(2)
       diagnostic_errors.to_s.should contain("lsp violation")
 
-      failed = run_hook.call("stop", "{}", "1")
-      failed.should eq({2, "", "build failed\n"})
+      failed = run_hook.call("stop", %({"stop_hook_active":false}), "1")
+      failed[0].should eq(2)
+      failed[1].should eq("")
+      failed[2].should start_with("build failed\n\nRepair this now: ")
 
       run_hook.call("stop", "{}", "0").should eq({0, "", ""})
       File.read(log).should contain("compiler build --no-codegen --stdin-filename amber-agent-check.cr")
