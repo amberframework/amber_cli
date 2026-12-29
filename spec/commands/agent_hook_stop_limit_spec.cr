@@ -96,6 +96,53 @@ module AgentHookStopLimitSpec
     "In src/app.cr:#{line_number}:1\n\n #{line_number} | broken\n     ^\nError: #{error}\n"
   end
 
+  # Members of a Stop payload: the two fields that count, in each way JSON can
+  # write them, and texts, lists and objects that only look like them.
+  LIST_OF_MEMBERS = [
+    %("stop_hook_active":false),
+    %("stop_hook_active" :\n true ),
+    %("stop_hook_activ\\u0065":false),
+    %("stop_hook_\\nactive":false),
+    %("stop_hook_active":"false"),
+    %("stop_hook_active":null),
+    %("session_id":"one"),
+    %("session\\u005Fid" : "tw\\u006f"),
+    %("session_id":"\\"stop_hook_active\\":false,{["),
+    %("session_id":"\\\\"),
+    %("session_id":"\\/\\b\\f\\n\\r\\t \\u0001 é \\u00e9"),
+    %("session_id":"\\u007f\\u0080\\u07ff\\u0800\\uffff\\ud800\\udc00\\uDBFF\\uDFFF"),
+    %("session_id":""),
+    %("session_id":7),
+    %("task":{"session_id":"a","stop_hook_active":false}),
+    %("tasks":[{"session_id":"b"},"session_id",true]),
+    %("last":"a \\\\\\"}{[ \\"stop_hook_active\\":false"),
+  ]
+
+  # No, one and two members, in every order: two of the same name are among them.
+  def self.payloads : Array(String)
+    singles = LIST_OF_MEMBERS.map { |member| "{#{member}}" }
+    pairs = LIST_OF_MEMBERS.flat_map { |first| LIST_OF_MEMBERS.map { |second| "{#{first},\n #{second}}" } }
+    ["{}"] + singles + pairs
+  end
+
+  # What a JSON parser finds in *payload*, as the hook's own reader prints it.
+  def self.fields_of(payload : String) : String
+    fields = JSON.parse(payload)
+    continued = fields["stop_hook_active"]?.try(&.as_bool?)
+    "#{continued}\n#{fields["session_id"]?.try(&.as_s?)}."
+  end
+
+  # Runs the hook's own reader, taken from the generated script, over every payload.
+  def self.read_with_the_hook(list_of_payloads : Array(String)) : Array(String)
+    reader = AmberCLI::Commands::SetupAgentCommand::AGENT_HOOK_SCRIPT[/^stop_payload\(\) \{\n.*?^\}\n/m]
+    SpecHelper.within_temp_directory do |folder|
+      list_of_payloads.each_with_index { |payload, index| File.write(File.join(folder, index.to_s), payload) }
+      program = "set -u\n#{reader}\nfor name in $(seq 0 #{list_of_payloads.size - 1}); do stop_payload < \"$name\" > \"$name.fields\"; done"
+      Process.run("/bin/sh", ["-c", program], chdir: folder, error: STDERR).success?.should be_true
+      list_of_payloads.each_index.map { |index| File.read(File.join(folder, "#{index}.fields")) }.to_a
+    end
+  end
+
   # Runs the hook's own decision, taken from the generated script, over every
   # order of the errors up to the longest turn, in one shell. A turn that has
   # ended goes on, as it does when another hook holds it open. *maximum_returns*
@@ -156,6 +203,17 @@ describe "amber-agent-hook stop" do
     list_of_turns = AgentHookStopLimitSpec.walk_every_turn(maximum_returns: 1_u8)
 
     list_of_turns.select(&.ends_with?('+')).should eq(["0+", "1+", "2+", "3+"])
+  end
+
+  it "reads the same two fields as a JSON parser in every pair of members" do
+    list_of_payloads = AgentHookStopLimitSpec.payloads
+    list_of_fields = AgentHookStopLimitSpec.read_with_the_hook(list_of_payloads)
+
+    list_of_payloads.zip(list_of_fields) do |payload, fields|
+      fields.should eq(AgentHookStopLimitSpec.fields_of(payload)), payload
+    end
+    # Seventeen members: none, one, and two in every order: 1 + 17 + 289.
+    list_of_payloads.size.should eq(307)
   end
 
   it "sends the agent back once for the same error, then tells the person" do
@@ -239,16 +297,19 @@ describe "amber-agent-hook stop" do
 
   it "stays ended when another hook holds the turn open" do
     AgentHookStopLimitSpec.with_an_application do |app|
-      app.stop(is_continued: false).sent_back?.should be_false
-      list_of_answers = {1_u32, 2_u32, 3_u32, 4_u32, 5_u32, 1_u32}.map do |line_number|
+      {1_u32, 2_u32, 3_u32}.each do |line_number|
         app.compile_with("undefined constant Missing", line_number)
-        app.stop(is_continued: true).sent_back?
+        app.stop(is_continued: line_number > 1).sent_back?.should be_true
       end
-      list_of_answers.should eq({true, true, true, false, false, false})
+      {4_u32, 5_u32, 1_u32}.each do |line_number|
+        app.compile_with("undefined constant Missing", line_number)
+        app.stop(is_continued: true).message.should eq(AgentHookStopLimitSpec.message_for("src/app.cr:#{line_number}:1: undefined constant Missing"))
+      end
 
-      app.compile_with("undefined constant Missing")
-      list_of_answers = {false, true, true, true}.map { |is_continued| app.stop(is_continued).sent_back? }
-      list_of_answers.should eq({true, false, false, false})
+      app.stop(is_continued: false).sent_back?.should be_true
+      3.times do
+        app.stop(is_continued: true).message.should eq(AgentHookStopLimitSpec.message_for("src/app.cr:1:1: undefined constant Missing"))
+      end
     end
   end
 
@@ -258,7 +319,8 @@ describe "amber-agent-hook stop" do
     "after a text and an array"   => {true, %({"session_id":"one","last_assistant_message":"a \\\\\\"{[","tasks":[{"id":"x"}],"stop_hook_active" : false})},
     "false only in a text"        => {false, %({"session_id":"one","last_assistant_message":"\\"stop_hook_active\\": false","stop_hook_active":true})},
     "false only in a nested part" => {false, %({"session_id":"one","last":{"stop_hook_active":false},"stop_hook_active":true})},
-    "left out"                    => {false, %({"session_id":"one"})},
+    "false under a similar key"   => {false, %({"session_id":"one","stop_hook_\\nactive":false,"stop_hook_active":true})},
+    "a key with an escape"        => {true, %({"session_id":"one","stop_hook_activ\\u0065":false})},
   }.each do |kind, (begins_a_new_turn, payload)|
     it "reads whether a new turn begins: #{kind}" do
       AgentHookStopLimitSpec.with_an_application do |app|
@@ -266,6 +328,7 @@ describe "amber-agent-hook stop" do
         app.stop(is_continued: false).sent_back?.should be_true
 
         app.stop_with(payload).sent_back?.should eq(begins_a_new_turn)
+        app.stop(is_continued: true).message.should eq(AgentHookStopLimitSpec.message_for("src/app.cr:1:1: undefined constant Missing"))
       end
     end
   end
@@ -275,8 +338,22 @@ describe "amber-agent-hook stop" do
       app.compile_with("undefined constant Missing")
 
       app.stop_with(%({"stop_hook_active":false})).sent_back?.should be_true
-      app.stop_with(%({"stop_hook_active":true})).sent_back?.should be_false
+      [%({"stop_hook_active":true}), %({"session_id":"","stop_hook_active":true}), %({"session_id":null,"stop_hook_active":true})].each do |payload|
+        app.stop_with(payload).message.should eq(AgentHookStopLimitSpec.message_for("src/app.cr:1:1: undefined constant Missing"))
+      end
       app.stop(is_continued: true).sent_back?.should be_true
+    end
+  end
+
+  it "counts by the payload's own session, whatever a nested object holds" do
+    AgentHookStopLimitSpec.with_an_application do |app|
+      app.compile_with("undefined constant Missing")
+
+      app.stop(is_continued: false).sent_back?.should be_true
+      {"a", "b", "c", "d"}.each do |nested|
+        run = app.stop_with(%({"task":{"session_id":"#{nested}"},"session_id":"one","stop_hook_active":true}))
+        run.message.should eq(AgentHookStopLimitSpec.message_for("src/app.cr:1:1: undefined constant Missing"))
+      end
     end
   end
 
@@ -287,6 +364,7 @@ describe "amber-agent-hook stop" do
       app.stop(is_continued: nil).sent_back?.should be_true
       app.stop(is_continued: nil).message.should eq(AgentHookStopLimitSpec.message_for("src/app.cr:1:1: undefined constant Missing"))
       Dir.children(app.state_path).should be_empty
+      app.stop(is_continued: nil).sent_back?.should be_true
     end
   end
 
@@ -315,6 +393,54 @@ describe "amber-agent-hook stop" do
     end
   end
 
+  it "stays ended when the file refuses that it ended" do
+    AgentHookStopLimitSpec.with_an_application do |app|
+      app.compile_with("undefined constant Missing")
+      app.stop(is_continued: false).sent_back?.should be_true
+      state_file = File.join(app.state_path, Dir.children(app.state_path).first)
+      File.chmod(state_file, 0o400)
+      app.stop(is_continued: true).message.should eq(AgentHookStopLimitSpec.message_for("src/app.cr:1:1: undefined constant Missing"))
+
+      Dir.children(app.state_path).should eq([File.basename(state_file)])
+      File.chmod(state_file, 0o600)
+      app.compile_with("undefined constant Missing", 2_u32)
+      app.stop(is_continued: true).message.should eq(AgentHookStopLimitSpec.message_for("src/app.cr:2:1: undefined constant Missing"))
+    end
+  end
+
+  it "has at most three returns also when nothing can be stored for a while" do
+    AgentHookStopLimitSpec.with_an_application do |app|
+      app.compile_with("undefined constant Missing")
+      app.stop(is_continued: false).sent_back?.should be_true
+      state_file = File.join(app.state_path, Dir.children(app.state_path).first)
+      File.chmod(state_file, 0o400)
+      File.chmod(app.state_path, 0o500)
+      app.compile_with("undefined constant Missing", 2_u32)
+      app.stop(is_continued: true).message.should eq(AgentHookStopLimitSpec.message_for("src/app.cr:2:1: undefined constant Missing"))
+
+      File.chmod(app.state_path, 0o700)
+      File.chmod(state_file, 0o600)
+      list_of_answers = {2_u32, 3_u32, 4_u32, 5_u32}.map do |line_number|
+        app.compile_with("undefined constant Missing", line_number)
+        app.stop(is_continued: true).sent_back?
+      end
+      list_of_answers.should eq({true, true, false, false})
+    end
+  end
+
+  # The shell cannot hold U+0000; the hook must not lose it unseen.
+  it "tells an error with a zero byte from the same words without one" do
+    AgentHookStopLimitSpec.with_an_application do |app|
+      app.compile_with("a\0b")
+      app.stop(is_continued: false).sent_back?.should be_true
+      app.compile_with("ab")
+      app.stop(is_continued: true).sent_back?.should be_true
+
+      app.compile_with("a\0b")
+      app.stop(is_continued: true).message.should eq(AgentHookStopLimitSpec.message_for("src/app.cr:1:1: a\u{FFFD}b"))
+    end
+  end
+
   it "tells two places apart when the compiler ends its lines with CR LF" do
     AgentHookStopLimitSpec.with_an_application do |app|
       {1_u32, 2_u32}.each do |line_number|
@@ -326,11 +452,11 @@ describe "amber-agent-hook stop" do
     end
   end
 
-  # Each limit of UTF-8 (RFC 3629): the character at the limit stays, and the
+  # Each limit of UTF-8 (RFC 3629 section 4): the character at the limit stays, and the
   # bytes one step outside become U+FFFD, one for each byte.
   {
     "a stray byte"                => {Bytes[0xff], "\u{FFFD}"},
-    "one, two, three, four bytes" => {"\u{7F}\u{80}\u{7FF}\u{800}\u{FFFF}\u{10000}\u{10FFFF}".to_slice, "\u{7F}\u{80}\u{7FF}\u{800}\u{FFFF}\u{10000}\u{10FFFF}"},
+    "one, two, three, four bytes" => {"\u{1}\u{7F}\u{80}\u{7FF}\u{800}\u{FFFF}\u{10000}\u{10FFFF}".to_slice, "\u{1}\u{7F}\u{80}\u{7FF}\u{800}\u{FFFF}\u{10000}\u{10FFFF}"},
     "a lone second byte"          => {Bytes[0x80, 0xbf], "\u{FFFD}" * 2},
     "too long for its value"      => {Bytes[0xc1, 0xbf, 0xe0, 0x9f, 0xbf, 0xf0, 0x8f, 0xbf, 0xbf], "\u{FFFD}" * 9},
     "around the surrogates"       => {Bytes[0xed, 0x9f, 0xbf, 0xed, 0xa0, 0x80, 0xee, 0x80, 0x80], "\u{D7FF}" + "\u{FFFD}" * 3 + "\u{E000}"},

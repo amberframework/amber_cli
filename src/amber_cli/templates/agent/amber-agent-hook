@@ -8,6 +8,8 @@ HOOK_VERSION=__HOOK_VERSION__
 DEFAULT_MINIMUM_AMBER_LSP_VERSION=1.0.0
 MAXIMUM_RETURNS_IN_ONE_TURN=3
 TURN_ENDED='the turn ended'
+NEW_LINE='
+'
 MAIN_FILE='__AMBER_MAIN__'
 
 specified_compiler=$(printf '%s' "${CRYSTAL:-}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
@@ -630,25 +632,76 @@ TURN_HISTORY
   [ "$number_of_returns" -lt "$MAXIMUM_RETURNS_IN_ONE_TURN" ]
 }
 
-# What the agent program says about this stop: `true` after a hook held the turn
-# open, `false` at the first stop of a turn, nothing when it does not say. Only
-# the payload's own key counts, not one in a text or in a nested object.
-stop_hook_active() {
-  # Lines are joined with a space: the awk of macOS would also split at a line end.
+# Reads the two fields of the Stop payload that count, from the payload's own
+# object only: a text or a nested object that holds the same words is skipped.
+# The first line is `stop_hook_active`: `true` after a hook held the turn open,
+# `false` at the first stop of a turn, nothing when the program does not say.
+# The rest is the decoded `session_id` and a full stop, so no end is cut off.
+stop_payload() {
+  # The text is read from quote to quote, in one pass. A text that is no session
+  # is kept only up to its first escaped quote: neither key holds one.
   LC_ALL=C awk '
-    { document = document $0 " " }
-    END {
-      gsub(/\\./, "", document)
-      number_of_parts = split(document, parts, "\"")
-      for (i = 1; i <= number_of_parts; i += 2) {
-        if (depth == 1 && parts[i - 1] == "stop_hook_active" && parts[i] ~ /^[[:space:]]*:[[:space:]]*(true|false)/) {
-          print (parts[i] ~ /^[[:space:]]*:[[:space:]]*true/ ? "true" : "false")
-          exit
-        }
-        depth += gsub(/[{[]/, "", parts[i])
-        depth -= gsub(/[]}]/, "", parts[i])
-      }
+    BEGIN {
+      RS = "\""
+      for (i = 0; i < 16; i++) digit[substr("0123456789abcdef", i + 1, 1)] = i
+      plain["n"] = "\n"; plain["r"] = "\r"; plain["t"] = "\t"; plain["b"] = "\b"; plain["f"] = "\f"
     }
+    function code_unit(text,    k, value) {
+      for (k = 1; k <= 4; k++) value = value * 16 + digit[tolower(substr(text, k, 1))]
+      return value
+    }
+    # One character in UTF-8. No text holds U+0000 here: a byte outside UTF-8 stands for it.
+    function character(code) {
+      if (code == 0) return sprintf("%c", 255)
+      if (code < 128) return sprintf("%c", code)
+      if (code < 2048) return sprintf("%c%c", 192 + int(code / 64), 128 + code % 64)
+      if (code < 65536) return sprintf("%c%c%c", 224 + int(code / 4096), 128 + int(code / 64) % 64, 128 + code % 64)
+      return sprintf("%c%c%c%c", 240 + int(code / 262144), 128 + int(code / 4096) % 64, 128 + int(code / 64) % 64, 128 + code % 64)
+    }
+    function decoded(text,    at, code, kind, result) {
+      while ((at = index(text, "\\")) > 0) {
+        kind = substr(text, at + 1, 1)
+        result = result substr(text, 1, at - 1)
+        text = substr(text, at + 2)
+        if (kind != "u") { result = result (kind in plain ? plain[kind] : kind); continue }
+        code = code_unit(text)
+        text = substr(text, 5)
+        if (code >= 55296 && code < 56320 && text ~ /^\\u[dD][c-fC-F]/) {
+          code = 65536 + (code - 55296) * 1024 + code_unit(substr(text, 3)) - 56320
+          text = substr(text, 7)
+        }
+        result = result character(code)
+      }
+      return result text
+    }
+    in_text {
+      is_kept = depth == 1 && (is_session || text == "")
+      if (is_kept) text = text $0
+      match($0, /\\*$/)
+      # An odd number of backslashes: this quote belongs to the text.
+      if (RLENGTH % 2) { if (is_kept) text = text "\""; next }
+      in_text = 0
+      if (is_session) { session = decoded(text); is_session = 0 }
+      next
+    }
+    {
+      if (depth == 1 && $0 ~ /^[[:space:]]*:/) {
+        key = decoded(text)
+        if (key == "stop_hook_active") {
+          is_continued = ""
+          if ($0 ~ /^[[:space:]]*:[[:space:]]*true[[:space:]]*[,}]/) is_continued = "true"
+          if ($0 ~ /^[[:space:]]*:[[:space:]]*false[[:space:]]*[,}]/) is_continued = "false"
+        } else if (key == "session_id") {
+          session = ""
+          is_session = $0 ~ /^[[:space:]]*:[[:space:]]*$/
+        }
+      }
+      depth += gsub(/[{[]/, "")
+      depth -= gsub(/[]}]/, "")
+      in_text = 1
+      text = ""
+    }
+    END { printf "%s\n%s.", is_continued, session }
   '
 }
 
@@ -656,6 +709,15 @@ stop_hook_active() {
 stop_state_path() {
   stop_identity=$(printf '%s\n%s' "$project_root" "$1" | cksum | tr ' ' '-')
   printf '%s/amber-agent-stop-%s.errors\n' "${TMPDIR:-/tmp}" "$stop_identity"
+}
+
+# Remembers that this turn has ended. A history file that refuses the line is
+# replaced. When its folder refuses too, the errors remembered before still
+# count, so the turn has at most three returns whatever happens later.
+end_turn() {
+  printf '%s\n' "$TURN_ENDED" 2>/dev/null >> "$1" && return 0
+  replacement=$(mktemp "$1.XXXXXX" 2>/dev/null) || return 0
+  { printf '%s\n' "$TURN_ENDED" > "$replacement" && mv -f "$replacement" "$1"; } 2>/dev/null || rm -f "$replacement"
 }
 
 # Keep preflight and post-edit file detection on one payload parser.
@@ -827,19 +889,24 @@ AMBER_LOOKUP_GUIDANCE
     ;;
   stop)
     hook_input=$(cat)
-    session_id=$(printf '%s\n' "$hook_input" | json_string_value session_id -)
-    stop_state=$(stop_state_path "$session_id")
-    is_continued=$(printf '%s\n' "$hook_input" | stop_hook_active)
+    stop_fields=$(printf '%s\n' "$hook_input" | stop_payload)
+    is_continued=${stop_fields%%"$NEW_LINE"*}
+    stop_state=$(stop_state_path "${stop_fields#*"$NEW_LINE"}")
     # A stop that no hook held back begins a new count.
-    [ "$is_continued" != false ] || rm -f "$stop_state"
+    [ "$is_continued" != false ] || rm -f "$stop_state" 2>/dev/null
     # Keep the app's require order and let Crystal deduplicate already loaded files.
+    # The shell drops a zero byte, so it becomes a byte that is not UTF-8 either.
     output=$({
-      printf 'require "./%s"\n' "$MAIN_FILE"
-      if [ -d src ] && is_web_app; then printf '%s\n' 'require "./src/**"'; fi
-    } | "$compiler" build --no-codegen --stdin-filename amber-agent-check.cr 2>&1)
-    status=$?
+      {
+        printf 'require "./%s"\n' "$MAIN_FILE"
+        if [ -d src ] && is_web_app; then printf '%s\n' 'require "./src/**"'; fi
+      } | "$compiler" build --no-codegen --stdin-filename amber-agent-check.cr 2>&1
+      printf '\n%s' "$?"
+    } | LC_ALL=C tr '\000' '\377')
+    status=${output##*"$NEW_LINE"}
+    output=$(printf '%s' "${output%"$NEW_LINE"*}")
     if [ "$status" -eq 0 ]; then
-      rm -f "$stop_state"
+      rm -f "$stop_state" 2>/dev/null
       [ -z "$output" ] || printf '%s\n' "$output"
       exit 0
     fi
@@ -860,9 +927,9 @@ AMBER_LOOKUP_GUIDANCE
     # Another hook can still hold this turn open. The count then stays ended until
     # the next turn, which only a program that says `stop_hook_active` can announce.
     if [ "$is_continued" = true ]; then
-      printf '%s\n' "$TURN_ENDED" 2>/dev/null > "$stop_state"
+      end_turn "$stop_state"
     else
-      rm -f "$stop_state"
+      rm -f "$stop_state" 2>/dev/null
     fi
     printf '{"systemMessage":%s}\n' "$(printf '%s\n%s\n' "The app does not compile, and the agent did not repair it in this turn. The first error:" "$compile_error" | json_text)"
     ;;
