@@ -382,7 +382,8 @@ describe AmberCLI::Git::StartGitRepository do
 
           report.outcome.repository_unreadable?.should be_true
           report.message.should eq("Git could not tell whether the repository at #{parent_path} takes the app's files: #{words.to_s.strip}. Repair that repository, or run `git init` in #{project_path} for one of its own.")
-          words.to_s.should contain("/no/store/here")
+          # Git 2.41 names the missing store here, newer ones the file that points to it.
+          words.to_s.should start_with("fatal: ")
           Dir.exists?(File.join(project_path, ".git")).should be_false
         end
       end
