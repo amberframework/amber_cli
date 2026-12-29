@@ -306,15 +306,15 @@ describe AmberCLI::Commands::NewCommand do
   end
 
   describe "#execute" do
-    {"web" => ["--no-deps"], "native" => [] of String, "game" => [] of String}.each do |app_type, options|
-      it "gives a new #{app_type} app its own Git repository, with nothing committed" do
+    it "gives a new web, native or game app its own Git repository, with nothing committed" do
+      {"web" => ["--no-deps"], "native" => [] of String, "game" => [] of String}.each do |app_type, options|
         SpecHelper.within_temp_directory do |temp_dir|
           project_path = File.join(File.realpath(temp_dir), "my_app")
 
           AmberCLI::Commands::NewCommand.new("new").parse_and_execute([project_path, "--type=#{app_type}", "--skip-agent-setup"] + options)
 
-          StartGitRepositorySpec.repository_git_finds(project_path).should eq(project_path)
-          Process.run("git", ["rev-parse", "--verify", "HEAD"], chdir: project_path, output: :close, error: :close).success?.should be_false
+          StartGitRepositorySpec.repository_git_finds(project_path).should eq(project_path), app_type
+          Process.run("git", ["rev-parse", "--verify", "HEAD"], chdir: project_path, output: :close, error: :close).success?.should be_false, app_type
         end
       end
     end
@@ -398,18 +398,17 @@ describe AmberCLI::Commands::NewCommand do
     end
 
     context "just past the boundary: the app is refused" do
-      it "starts no repository in a folder that holds files" do
+      it "starts no repository in a folder whose name cannot be an app's" do
         SpecHelper.within_temp_directory do |temp_dir|
-          project_path = File.join(File.realpath(temp_dir), "my_app")
+          project_path = File.join(File.realpath(temp_dir), "9lives")
           Dir.mkdir(project_path)
-          File.write(File.join(project_path, "notes.txt"), "kept")
           command = RecordingNewCommand.new("new")
 
-          expect_raises(RecordingNewCommand::Refused, "already exists and is not empty") do
+          expect_raises(RecordingNewCommand::Refused, "starting with a letter") do
             command.parse_and_execute([project_path, "--type=web", "--no-deps"])
           end
 
-          Dir.children(project_path).should eq(["notes.txt"])
+          Dir.children(project_path).should be_empty
         end
       end
     end
