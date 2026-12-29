@@ -11,7 +11,8 @@ A model named with a vague word gets local names with `_record`: `amber generate
 scaffold Item` writes `item_record`. Files you generated earlier stay as they
 are; add the same types to them.
 `amber/action-return-type` accepts an action whose value is the document from
-`Amber::Schema::OpenAPI.generate`.
+`Amber::Schema::OpenAPI.generate`, unless the action is declared `: Nil` or
+`: Void` and so drops it.
 
 ## 2.0.34
 
