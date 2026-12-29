@@ -109,14 +109,19 @@ module AmberCLI::Agent
 
   # Writes the project-local Claude Code marketplace and Amber LSP plugin.
   class InstallClaudeAmberLSPPlugin
+    private MARKETPLACE_PATH     = ".amber/claude-marketplace/.claude-plugin/marketplace.json"
+    private PLUGIN_PATH          = ".amber/claude-marketplace/amber-lsp/.claude-plugin/plugin.json"
+    private SERVER_PATH          = ".amber/claude-marketplace/amber-lsp/.lsp.json"
+    private LIST_OF_PLUGIN_PATHS = [MARKETPLACE_PATH, PLUGIN_PATH, SERVER_PATH]
+
     # Takes the files of the project in the current folder.
     def initialize(@files : AgentSettingsFiles = AgentSettingsFiles.new(Dir.current))
     end
 
     # Raises `AgentPermissionsError` with the file and the reason when `#perform`
     # could not read or write one. Changes nothing.
-    def check : Nil
-      @files.check_places
+    def check(list_of_other_paths : Array(String) = [] of String) : Nil
+      @files.check_output_paths(LIST_OF_PLUGIN_PATHS + list_of_other_paths)
       existing_json, merged_json = merge_settings
       list_of_paths = @files.list_of_changed_paths(map_of_texts_by_path) << AgentSettingsFiles::LOCK_PATH
       list_of_paths << AgentSettingsFiles::SETTINGS_PATH if merged_json != existing_json
@@ -126,6 +131,7 @@ module AmberCLI::Agent
     # Writes the files that change and returns their paths. The settings are read
     # and written while no other command changes them.
     def perform : Array(String)
+      @files.check_output_paths(LIST_OF_PLUGIN_PATHS)
       list_of_updated_paths = @files.write_changed_texts(map_of_texts_by_path)
       @files.lock do
         existing_json, merged_json = merge_settings
@@ -144,9 +150,9 @@ module AmberCLI::Agent
 
     private def map_of_texts_by_path : Hash(String, String)
       {
-        ".amber/claude-marketplace/.claude-plugin/marketplace.json"      => marketplace_manifest.to_pretty_json + "\n",
-        ".amber/claude-marketplace/amber-lsp/.claude-plugin/plugin.json" => plugin_manifest.to_pretty_json + "\n",
-        ".amber/claude-marketplace/amber-lsp/.lsp.json"                  => lsp_server_settings.to_pretty_json + "\n",
+        MARKETPLACE_PATH => marketplace_manifest.to_pretty_json + "\n",
+        PLUGIN_PATH      => plugin_manifest.to_pretty_json + "\n",
+        SERVER_PATH      => lsp_server_settings.to_pretty_json + "\n",
       }
     end
 

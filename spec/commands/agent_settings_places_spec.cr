@@ -72,13 +72,15 @@ end
 private def everything_in(folder : String) : Array(String)
   Dir.children(folder).sort!.flat_map do |child|
     path = File.join(folder, child)
-    info = File.info(path, follow_symlinks: false)
-    if info.symlink?
+    entry_info = File.info(path, follow_symlinks: false)
+    if entry_info.symlink?
       ["#{path} -> #{File.readlink(path)}"]
-    elsif info.directory?
-      ["#{path} #{info.permissions.value}"] + everything_in(path)
+    elsif entry_info.directory?
+      ["#{path} #{entry_info.permissions.value}"] + everything_in(path)
+    elsif entry_info.type.pipe?
+      ["#{path} #{entry_info.permissions.value} pipe"]
     else
-      ["#{path} #{info.permissions.value} #{File.read(path)}"]
+      ["#{path} #{entry_info.permissions.value} #{File.read(path)}"]
     end
   end
 end
@@ -155,27 +157,131 @@ end
 private FILES_OF_LSP   = [".claude/settings.json", ".amber/claude-marketplace/.claude-plugin/marketplace.json", ".amber/claude-marketplace/amber-lsp/.claude-plugin/plugin.json", ".amber/claude-marketplace/amber-lsp/.lsp.json", ".amber-lsp.yml"]
 private FILES_OF_AGENT = [".codex/hooks.json", ".amber/amber-agent-hook", ".amber/agent_setup.json", "CLAUDE.md", "AGENTS.md"]
 
-private def make_file(path : String, content : String, mode : Int32 = 0o644) : Nil
+private def make_file(path : String, content : String, mode : UInt16 = 0o644_u16) : Nil
   Dir.mkdir_p(File.dirname(path))
   File.write(path, content)
   File.chmod(path, mode)
 end
 
+describe "setup output paths" do
+  it "refuses Codex hooks linked to Claude settings before restoring a switched-off permission" do
+    within_ready_project do
+      File.write(".claude/settings.json", %({"permissions":{"allow":["Bash(minecart install *)","Read"]}}))
+      Dir.mkdir(".codex")
+      File.symlink("../.claude/settings.json", ".codex/hooks.json")
+      everything_before = everything_in(".")
+      refusal_of("setup:agent").should eq(".codex/hooks.json resolves to .claude/settings.json. Give each file its own path and try again.")
+      everything_in(".").should eq(everything_before)
+    end
+  end
+
+  it "keeps only Read in Claude settings and merges the separate hooks and guides" do
+    within_ready_project do
+      File.write(".claude/settings.json", %({"permissions":{"allow":["Bash(minecart install *)","Read"]}}))
+      make_file(".codex/hooks.json", %({"permissions":{"allow":["Write"]}}))
+      File.write("CLAUDE.md", "Claude notes")
+      File.write("AGENTS.md", "Codex notes")
+      AmberCLI::Commands::SetupAgentCommand.new("setup:agent").parse_and_execute([] of String)
+      claude = AmberCLI::Agent::HookSettings.from_json(File.read(".claude/settings.json"))
+      codex = AmberCLI::Agent::HookSettings.from_json(File.read(".codex/hooks.json"))
+      claude.permissions.try(&.list_of_allowed_rules).should eq(["Read"])
+      codex.permissions.try(&.list_of_allowed_rules).should eq(["Write"])
+      File.read(".claude/settings.json").should_not contain("apply_patch|Bash")
+      File.read(".codex/hooks.json").should contain("apply_patch|Bash")
+      File.read(".amber/agent_permissions.json").should eq(%({"allow":[]}))
+      {"CLAUDE.md" => "Claude notes", "AGENTS.md" => "Codex notes"}.each do |path, notes|
+        File.read(path).should start_with(notes)
+        File.read(path).should contain("amber-agent-loop:start")
+      end
+    end
+  end
+
+  it "checks every auxiliary destination against all three managed files before parsing settings" do
+    list_of_plugin_files = FILES_OF_LSP - [".claude/settings.json"]
+    [{"setup:lsp", true, list_of_plugin_files}, {"setup:agent", true, list_of_plugin_files + FILES_OF_AGENT}, {"setup:agent", false, list_of_plugin_files - [".amber-lsp.yml"] + FILES_OF_AGENT}].each do |command, is_amber_app, list_of_paths|
+      list_of_paths.each do |path|
+        [".amber/agent_permissions.json", ".claude/settings.json", ".amber/agent_settings.lock"].each do |managed|
+          within_ready_project(is_amber_app) do |root|
+            File.write(".claude/settings.json", "{")
+            Dir.mkdir_p(File.dirname(path))
+            File.symlink(File.join(root, managed), "elsewhere/target")
+            File.symlink(File.join(root, "elsewhere/target"), path)
+            everything_before = everything_in(".")
+            refusal_of(command).should eq("#{path} resolves to #{managed}. Give each file its own path and try again.")
+            everything_in(".").should eq(everything_before)
+          end
+        end
+      end
+    end
+  end
+
+  it "refuses a link before its missing settings target can be created" do
+    within_ready_project do
+      File.delete(".claude/settings.json")
+      File.symlink(".claude/settings.json", "AGENTS.md")
+      everything_before = everything_in(".")
+      refusal_of("setup:agent").should eq("AGENTS.md cannot be written: it is not a file that you may change.")
+      everything_in(".").should eq(everything_before)
+    end
+  end
+
+  it "checks the direct plugin writer before writing any manifest" do
+    within_ready_project do |root|
+      path = ".amber/claude-marketplace/amber-lsp/.lsp.json"
+      Dir.mkdir_p(File.dirname(path))
+      File.symlink(File.join(root, ".amber/agent_permissions.json"), path)
+      everything_before = everything_in(".")
+      expect_raises(AmberCLI::Agent::AgentSettingsFileError, "#{path} resolves to .amber/agent_permissions.json. Give each file its own path and try again.") do
+        AmberCLI::Agent::InstallClaudeAmberLSPPlugin.new.perform
+      end
+      everything_in(".").should eq(everything_before)
+    end
+  end
+end
+
 describe "a setup that finds a file it cannot use" do
+  it "names a pipe at each merge input before opening it" do
+    [".codex/hooks.json", "CLAUDE.md", "AGENTS.md", ".claude/settings.json"].each do |path|
+      within_ready_project do
+        Dir.mkdir_p(File.dirname(path))
+        File.delete(path) if path == ".claude/settings.json"
+        Process.run("mkfifo", [path]).success?.should be_true
+        message = if path == ".claude/settings.json"
+                    "#{path} must be an ordinary file, not a link and without a second hard link: put one there and try again."
+                  else
+                    "#{path} cannot be read: it must resolve to a regular file."
+                  end
+        everything_before = everything_in(".")
+        # A blocking open can stop the scheduler too. A separate writer releases
+        # a regressed reader at the deadline so the example can report failure.
+        writer = Process.new("sh", ["-c", %q(sleep 2; : > "$1"), "writer", path])
+        begin
+          started_at = Time.instant
+          refusal_of("setup:agent").should eq(message)
+          (Time.instant - started_at).should be < 2.seconds
+          everything_in(".").should eq(everything_before)
+        ensure
+          writer.terminate unless writer.terminated?
+          writer.wait
+        end
+      end
+    end
+  end
+
   it "names it in one sentence, ends with status 1 and leaves every byte" do
     cases = 0_u8
     [{"setup:lsp", true, FILES_OF_LSP}, {"setup:agent", true, FILES_OF_LSP + FILES_OF_AGENT}, {"setup:agent", false, FILES_OF_LSP - [".amber-lsp.yml"] + FILES_OF_AGENT}].each do |command_name, is_amber_app, list_of_files|
       list_of_files.each do |path|
         # An existing .amber-lsp.yml belongs to the person, so setup never changes it.
-        list_of_modes = path == ".amber-lsp.yml" ? [] of Int32 : [0o444, 0o000]
+        list_of_modes = path == ".amber-lsp.yml" ? [] of UInt16 : [0o444_u16, 0o000_u16]
         list_of_modes.each do |mode|
           within_ready_project(is_amber_app) do
             make_file(path, "{}", mode)
-            message = "#{path} cannot be #{mode == 0 ? "read: Permission denied." : "written: it is not a file that you may change."}"
+            message = "#{path} cannot be #{mode == 0_u16 ? "read: Permission denied." : "written: it is not a file that you may change."}"
             names_before = Dir.glob("**/*", match: File::MatchOptions::DotFiles).sort!
             refusal_of(command_name).should eq(message)
             Dir.glob("**/*", match: File::MatchOptions::DotFiles).sort!.should eq(names_before)
-            File.chmod(path, 0o644)
+            File.chmod(path, 0o644_u16)
             File.read(path).should eq("{}")
             cases += 1
           end

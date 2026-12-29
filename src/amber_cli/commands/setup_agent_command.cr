@@ -22,6 +22,9 @@ module AmberCLI::Commands
     DOCUMENT_END              = Guidance::DOCUMENT_END
     HOOK_SCRIPT_PATH          = ".amber/amber-agent-hook"
     CODEX_HOOKS_PATH          = ".codex/hooks.json"
+    private SETUP_MANIFEST_PATH       = ".amber/agent_setup.json"
+    private LIST_OF_GUIDES            = ["CLAUDE.md", "AGENTS.md"]
+    private LIST_OF_OUTPUTS           = [CODEX_HOOKS_PATH, HOOK_SCRIPT_PATH, SETUP_MANIFEST_PATH] + LIST_OF_GUIDES
 
     def help_description : String
       "Set up the Claude Code and Codex agent loop for a Crystal project"
@@ -42,7 +45,7 @@ module AmberCLI::Commands
       agent_settings = AmberCLI::Agent::InstallAgentSettings.new(Dir.current, files)
       setup_lsp = SetupLSPCommand.new("setup:lsp") if Guidance.uses_amber_v2_stack?(Dir.current)
 
-      setup_lsp ? setup_lsp.check : claude_plugin.check
+      setup_lsp ? setup_lsp.check(LIST_OF_OUTPUTS) : claude_plugin.check(LIST_OF_OUTPUTS)
       agent_settings.check
       map_of_texts_by_path = build_map_of_texts_by_path(files, main_file)
       files.check_writable(files.list_of_changed_paths(map_of_texts_by_path))
@@ -93,11 +96,11 @@ module AmberCLI::Commands
       end
       section = Guidance.instructions(main_file, Guidance.required_lookup_instruction_for(Dir.current))
       map_of_texts_by_path = {
-        CODEX_HOOKS_PATH          => codex_hooks,
-        HOOK_SCRIPT_PATH          => hook_script(main_file),
-        ".amber/agent_setup.json" => setup_manifest,
+        CODEX_HOOKS_PATH    => codex_hooks,
+        HOOK_SCRIPT_PATH    => hook_script(main_file),
+        SETUP_MANIFEST_PATH => setup_manifest,
       }
-      ["CLAUDE.md", "AGENTS.md"].each do |path|
+      LIST_OF_GUIDES.each do |path|
         _, map_of_texts_by_path[path] = files.merge(path) { |content| merge_instructions(path, content, section) }
       end
       map_of_texts_by_path

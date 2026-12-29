@@ -115,8 +115,9 @@ switch them on for code you trust.
 `.claude/settings.json` is written from it. `.amber`, `.claude` and these files
 must be ordinary folders and files, not links. When a file cannot be read, or a
 place cannot be written, the message names it and nothing is saved. When only
-the last step fails, your choices are saved, and `amber setup:agent` finishes
-the work.
+the last step fails, your choices are saved. Fix the write error, run
+`amber setup:permissions` and press **Save**. The page loads your latest
+choices even if the project has no main file.
 
 You can also settle it in the chat. Tell your agent what you want, and it saves
 the choices with one command:

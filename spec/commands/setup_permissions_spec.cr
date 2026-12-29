@@ -116,7 +116,7 @@ private class CommandWithoutRoom < RecordPermissionsMessages
   end
 end
 
-private UNFINISHED_SAVE = "Your choices are saved in .amber/agent_permissions.json, but .claude/settings.json cannot be written: no space left. Repair that, then run amber setup:agent to finish."
+private UNFINISHED_SAVE = "Your choices are saved in .amber/agent_permissions.json, but .claude/settings.json cannot be written: no space left. Repair that, then run amber setup:permissions and press Save. The page loads your latest choices."
 
 private def send_save(address : String, body : String) : HTTP::Client::Response
   HTTP::Client.post(address, HTTP::Headers{"Origin" => address.rchop("/secret")}, body)
@@ -519,6 +519,40 @@ describe AmberCLI::Agent::SaveAgentPermissions do
 end
 
 describe AmberCLI::Agent::AgentSettingsFiles do
+  describe "#check_output_paths" do
+    it "accepts a separate file and leaves its content alone" do
+      within_project do |root|
+        Save.new(root, Choices.from_names(["tests"])).perform
+        File.write("AGENTS.md", "Mine")
+        Files.new(root).check_output_paths(["AGENTS.md"]).should be_nil
+        File.read("AGENTS.md").should eq("Mine")
+      end
+    end
+
+    context "at the boundary with a missing output and two names for one guide" do
+      it "accepts the guides and leaves the missing output absent" do
+        within_project do |root|
+          File.write("AGENTS.md", "Mine")
+          File.symlink("AGENTS.md", "CLAUDE.md")
+          Files.new(root).check_output_paths([".codex/hooks.json", "AGENTS.md", "CLAUDE.md"]).should be_nil
+          File.exists?(".codex").should be_false
+        end
+      end
+    end
+
+    context "just past the boundary with a guide that reaches settings through a linked folder" do
+      it "names both paths even when an earlier output is absent" do
+        within_project do |root|
+          Save.new(root, Choices.from_names(["tests"])).perform
+          File.symlink(".claude", "shared")
+          File.symlink("shared/settings.json", "CLAUDE.md")
+          problem = expect_raises(FileError) { Files.new(root).check_output_paths(["AGENTS.md", "CLAUDE.md"]) }
+          problem.message.should eq("CLAUDE.md resolves to .claude/settings.json. Give each file its own path and try again.")
+        end
+      end
+    end
+  end
+
   describe "#check_places" do
     it "accepts ordinary folders and files" do
       within_project do |root|
@@ -672,7 +706,7 @@ describe AmberCLI::Agent::AgentSettingsFiles do
       it "names the file and the reason" do
         within_project do |root|
           Dir.mkdir_p(".claude/settings.json")
-          expect_raises(FileError, ".claude/settings.json cannot be read: Is a directory.") { Files.new(root).merge(".claude/settings.json", &.itself) }
+          expect_raises(FileError, ".claude/settings.json cannot be read: it must resolve to a regular file.") { Files.new(root).merge(".claude/settings.json", &.itself) }
           expect_raises(FileError, "shard.yml cannot be read: Unexpected char 'a' at line 1, column 2.") { Files.new(root).merge("shard.yml") { |text| JSON.parse(text).to_json } }
         end
       end
@@ -1146,7 +1180,7 @@ describe AmberCLI::Agent::AgentPermissionsPage do
           page_address = address
           address.should match(/\Ahttp:\/\/127\.0\.0\.1:\d+\/secret\z/)
           # This client keeps its connection unless the page ends it.
-          opened = HTTP::Client.new(URI.parse(address)) { |client| client.get("/secret") }
+          opened = HTTP::Client.new(URI.parse(address), &.get("/secret"))
           opened.status_code.should eq(200)
           opened.headers["Connection"].should eq("close")
           opened.headers["Content-Type"].should eq("text/html; charset=utf-8")

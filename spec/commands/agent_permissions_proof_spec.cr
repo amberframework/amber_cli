@@ -1,3 +1,4 @@
+require "http/client"
 require "../amber_cli_spec"
 require "../../src/amber_cli/agent/agent_permissions_page"
 require "../../src/amber_cli/commands/setup_agent_command"
@@ -153,7 +154,8 @@ STEPS_OF_A_SAVE = [
 ]
 
 # A failing step finds this many staged files, which stay when they cannot be removed.
-STAGED_FILES_AT_EACH_STEP = [0, 0, 1, 1, 2, 2, 1, 0]
+STAGED_FILES_AT_EACH_STEP = [0_u8, 0_u8, 1_u8, 1_u8, 2_u8, 2_u8, 1_u8, 0_u8]
+private UNFINISHED_AT_LAST_RENAME = "Your choices are saved in .amber/agent_permissions.json, but .claude/settings.json cannot be written: no space left (step 6). Repair that, then run amber setup:permissions and press Save. The page loads your latest choices."
 
 private def content_of(path : String) : String?
   File.read(path) if File.exists?(path)
@@ -195,10 +197,32 @@ private class QuietSetupAgent < AmberCLI::Commands::SetupAgentCommand
   end
 end
 
+# Presses Save with exactly the switches the command loaded from disk.
+private class SaveOpeningChoices < AmberCLI::Commands::SetupPermissionsCommand
+  protected def open_in_browser(address : String) : Nil
+    html = HTTP::Client.get(address).body
+    html.should contain("home_garage")
+    list_of_names = html.scan(/name="allow" value="([a-z]+)"[^>]* checked>/).map(&.[1])
+    form = list_of_names.map { |choice| "allow=#{choice}" }.join('&')
+    response = HTTP::Client.post(address, HTTP::Headers{"Origin" => address.rpartition('/').first}, form)
+    response.status_code.should eq(200)
+  end
+
+  protected def info(message : String) : Nil
+  end
+
+  protected def success(message : String) : Nil
+  end
+
+  protected def stop_with_failure : Nil
+    fail "The recovery command failed"
+  end
+end
+
 # Runs the command that the message names, as it is written there.
 private def run_named_command(message : String) : Nil
-  message.should end_with("run amber setup:agent to finish.")
-  QuietSetupAgent.new("setup:agent").parse_and_execute([] of String)
+  message.should end_with("run amber setup:permissions and press Save. The page loads your latest choices.")
+  SaveOpeningChoices.new("setup:permissions", Dir.current, 5.seconds).parse_and_execute([] of String)
 end
 
 describe "every step of a save that can fail" do
@@ -208,7 +232,7 @@ describe "every step of a save that can fail" do
   list_of_new_choices = ["none", "tests", "all"].map { |names| AmberCLI::Agent::AgentPermissionChoices.from_option(names) }
 
   it "leaves both files as they were, or saves the choices and names the command that finishes" do
-    refused, unfinished, undisturbed = 0_u16, 0_u16, 0_u16
+    refused, unfinished, undisturbed = 0_u16, 0_u8, 0_u8
 
     list_of_earlier_choices.each do |choices_before|
       [nil, settings_of_the_owner].each do |settings_before|
@@ -230,7 +254,7 @@ describe "every step of a save that can fail" do
                 problem = problem_of { AmberCLI::Agent::SaveAgentPermissions.new(root, choices, files).perform }
                 files.list_of_steps.should eq(STEPS_OF_A_SAVE.first(step.to_i + 1))
                 list_of_leftovers = names_left_behind
-                list_of_leftovers.size.should eq(fails_to_remove ? STAGED_FILES_AT_EACH_STEP[step] : 0)
+                list_of_leftovers.size.should eq(fails_to_remove ? STAGED_FILES_AT_EACH_STEP[step] : 0_u8)
 
                 case step
                 when 0..5
@@ -240,19 +264,20 @@ describe "every step of a save that can fail" do
                   saved_files.should eq({choices_before, settings_before})
                   AmberCLI::Agent::SaveAgentPermissions.new(root, choices).perform
                   saved_files.should eq(files_at_the_end)
-                  refused += 1
+                  refused += 1_u16
                 when 6
-                  message = "Your choices are saved in .amber/agent_permissions.json, but .claude/settings.json cannot be written: no space left (step 6). Repair that, then run amber setup:agent to finish."
-                  problem.try(&.message).should eq(message)
+                  problem.try(&.message).should eq(UNFINISHED_AT_LAST_RENAME)
                   problem.should be_a(AmberCLI::Agent::UnfinishedSaveError)
                   saved_files.should eq({files_at_the_end[0], settings_before})
-                  run_named_command(message)
+                  run_named_command(problem.try(&.message) || fail "Missing recovery message")
+                  saved_files.should eq(files_at_the_end)
+                  QuietSetupAgent.new("setup:agent").execute
                   saved_files.should eq(files_after_setup)
-                  unfinished += 1
+                  unfinished += 1_u8
                 else
                   problem.should be_nil
                   saved_files.should eq(files_at_the_end)
-                  undisturbed += 1
+                  undisturbed += 1_u8
                 end
                 # A later command never touches a staged file that it did not make.
                 names_left_behind.should eq(list_of_leftovers)
@@ -264,8 +289,29 @@ describe "every step of a save that can fail" do
     end
 
     # 4 earlier choices x 2 settings x 3 new choices, each with and without a leftover: 48 for each step.
-    {refused, unfinished, undisturbed}.should eq({288_u16, 48_u16, 48_u16})
+    {refused, unfinished, undisturbed}.should eq({288_u16, 48_u8, 48_u8})
     puts "\nSaves with a failing step: #{refused} refused with both files unchanged, #{unfinished} finished by the named command, #{undisturbed} undisturbed"
+  end
+
+  it "finishes the latest choice without a main file when the person presses Save" do
+    SpecHelper.within_temp_directory do |root|
+      File.write("shard.yml", "name: home_garage\n")
+      tests = AmberCLI::Agent::AgentPermissionChoices.from_option("tests")
+      problem = expect_raises(AmberCLI::Agent::UnfinishedSaveError, UNFINISHED_AT_LAST_RENAME) do
+        AmberCLI::Agent::SaveAgentPermissions.new(root, tests, FilesWithCountedSteps.new(root, [6_u8])).perform
+      end
+      saved_files.should eq({tests.to_pretty_json + "\n", nil})
+      run_named_command(problem.message || fail "Missing recovery message")
+      saved_files.should eq({tests.to_pretty_json + "\n", AmberCLI::Agent::ApplyAgentPermissions.new("", tests).perform})
+
+      newer = AmberCLI::Agent::AgentPermissionChoices.from_option("none")
+      expect_raises(AmberCLI::Agent::UnfinishedSaveError, UNFINISHED_AT_LAST_RENAME) do
+        AmberCLI::Agent::SaveAgentPermissions.new(root, newer, FilesWithCountedSteps.new(root, [6_u8])).perform
+      end
+      saved_files.should eq({newer.to_pretty_json + "\n", AmberCLI::Agent::ApplyAgentPermissions.new("", tests).perform})
+      run_named_command(problem.message || fail "Missing recovery message")
+      saved_files.should eq({newer.to_pretty_json + "\n", AmberCLI::Agent::ApplyAgentPermissions.new("", newer).perform})
+    end
   end
 
   it "comes to the same end after any two failures in a row" do

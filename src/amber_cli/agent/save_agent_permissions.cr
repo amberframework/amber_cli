@@ -36,7 +36,7 @@ module AmberCLI::Agent
     private def put_settings_in_place : Nil
       @files.put_in_place(AgentSettingsFiles::SETTINGS_PATH)
     rescue ex : AgentSettingsFileError
-      raise UnfinishedSaveError.new("Your choices are saved in #{AgentSettingsFiles::CHOICES_PATH}, but #{ex.message} Repair that, then run amber setup:agent to finish.")
+      raise UnfinishedSaveError.new("Your choices are saved in #{AgentSettingsFiles::CHOICES_PATH}, but #{ex.message} Repair that, then run amber setup:permissions and press Save. The page loads your latest choices.")
     end
   end
 end

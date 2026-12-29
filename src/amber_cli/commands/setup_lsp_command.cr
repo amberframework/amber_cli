@@ -24,8 +24,8 @@ module AmberCLI::Commands
 
     # Raises `AgentPermissionsError` with the file and the reason when `#execute`
     # could not read or write one. Changes nothing.
-    def check : Nil
-      AmberCLI::Agent::InstallClaudeAmberLSPPlugin.new.check
+    def check(list_of_other_paths : Array(String) = [] of String) : Nil
+      AmberCLI::Agent::InstallClaudeAmberLSPPlugin.new.check(list_of_other_paths + [DEFAULT_CONFIG_PATH])
       unless File.exists?(DEFAULT_CONFIG_PATH)
         AmberCLI::Agent::AgentSettingsFiles.new(Dir.current).check_writable([DEFAULT_CONFIG_PATH])
       end

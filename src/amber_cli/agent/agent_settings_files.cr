@@ -13,9 +13,10 @@ module AmberCLI::Agent
     # Claude Code reads the entries from here.
     SETTINGS_PATH = ".claude/settings.json"
     LOCK_PATH     = ".amber/agent_settings.lock"
+    private MANAGED_PATHS = [CHOICES_PATH, SETTINGS_PATH, LOCK_PATH]
 
     # Readable for everyone and writable for its owner, as Git stores a file.
-    MODE_OF_A_NEW_FILE = 0o644
+    MODE_OF_A_NEW_FILE = 0o644_u16
 
     # The files that `#stage` wrote and `#put_in_place` has not moved: path => staged file.
     @map_of_staged_files_by_path : Hash(String, String) = {} of String => String
@@ -28,7 +29,7 @@ module AmberCLI::Agent
     # absent or ordinary ones of this project. A link or a second hard link would
     # let one of them stand for another file. The project folder may be a link.
     def check_places : Nil
-      [CHOICES_PATH, SETTINGS_PATH, LOCK_PATH].each do |path|
+      MANAGED_PATHS.each do |path|
         folder = File.dirname(path)
         folder_info = info_of(folder)
         next unless folder_info
@@ -39,6 +40,29 @@ module AmberCLI::Agent
         file_info = info_of(path)
         next if file_info.nil? || (file_info.file? && has_one_hard_link?(path))
         raise AgentSettingsFileError.new("#{path} must be an ordinary file, not a link and without a second hard link: put one there and try again.")
+      end
+    end
+
+    # Checks all destinations before any merge. A later write through a link
+    # could otherwise undo a settings rename. The two guides may share a file.
+    def check_output_paths(list_of_paths : Array(String)) : Nil
+      check_places
+      list_of_paths.each do |path|
+        place = full_path(path)
+        target = File.info?(place, follow_symlinks: true)
+        unless target
+          # A dangling link could become live when setup creates the settings.
+          if File.symlink?(place)
+            raise AgentSettingsFileError.new("#{path} cannot be written: it is not a file that you may change.")
+          end
+          next
+        end
+        MANAGED_PATHS.each do |managed_path|
+          managed = info_of(managed_path)
+          if managed && target.same_file?(managed)
+            raise AgentSettingsFileError.new("#{path} resolves to #{managed_path}. Give each file its own path and try again.")
+          end
+        end
       end
     end
 
@@ -108,7 +132,14 @@ module AmberCLI::Agent
     # `AgentSettingsFileError` with the file, the key and the reason.
     def merge(path : String, & : String -> String) : {String, String}
       naming(path, "read") do
-        existing_text = File.exists?(full_path(path)) ? File.read(full_path(path)) : ""
+        place = full_path(path)
+        existing_text = ""
+        if is_there?(place)
+          unless File.file?(place)
+            raise AgentSettingsFileError.new("#{path} cannot be read: it must resolve to a regular file.")
+          end
+          existing_text = File.read(place)
+        end
         {existing_text, yield existing_text}
       end
     rescue ex : JSON::ParseException
