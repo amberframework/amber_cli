@@ -15,26 +15,36 @@ private def with_stop_hook(& : ->) : Nil
     File.write("compiler", <<-SH, perm: 0o755)
       #!/bin/sh
       echo 'Error: printed by a macro'
-      printf '%s' "$DIAGNOSTIC" >&2
+      cat diagnostic >&2
       exit "$BUILD_EXIT"
       SH
     File.write("input", "")
+    File.write("diagnostic", "")
     list_of_files = Dir.glob("**/*", match: File::MatchOptions::All).sort
     yield
     Dir.glob("**/*", match: File::MatchOptions::All).sort.should eq(list_of_files)
   end
 end
 
-private def run_check(mode : String, payload : String = "", diagnostic : String = DIAGNOSTIC, status : UInt8 = 1_u8, compiler : String = "./compiler") : Tuple(UInt8, String, String)
+private def run_check(mode : String, payload : String = "", diagnostic : String = DIAGNOSTIC, status : UInt8 = 1_u8, compiler : String = "./compiler", tmpdir : String = "hook tmp") : Tuple(UInt8, String, String)
   output = IO::Memory.new
   errors = IO::Memory.new
-  environment = {"CRYSTAL" => compiler, "DIAGNOSTIC" => diagnostic, "BUILD_EXIT" => status.to_s}
+  Dir.mkdir("hook tmp")
+  environment = {"CRYSTAL" => compiler, "TMPDIR" => File.expand_path(tmpdir), "BUILD_EXIT" => status.to_s}
+  File.write("diagnostic", diagnostic)
   File.write("input", payload)
   File.open("input") do |input|
     result = Process.run("/bin/sh", [".amber/amber-agent-hook", mode], input: input, output: output, error: errors, env: environment)
+    Dir.children("hook tmp").should be_empty
+    Dir.delete("hook tmp")
     input.gets_to_end.should eq(payload) if mode == "errors"
     {result.exit_code.to_u8, output.to_s, errors.to_s}
   end
+end
+
+private def expect_report(diagnostic : String, separator : String) : Nil
+  run_check("stop", AgentHookMessages::FIRST_STOP, diagnostic).should eq({2_u8, "", "#{diagnostic}#{separator}#{AgentHookMessages::REPAIR}"})
+  run_check("errors", "", diagnostic).should eq({1_u8, "", diagnostic})
 end
 
 # What each program sent at the end of a turn (Claude Code 2.1.358, Codex 0.180.0),
@@ -117,6 +127,38 @@ describe "amber-agent-hook stop" do
 end
 
 describe "amber-agent-hook errors" do
+  it "keeps an embedded zero byte distinct from its absence" do
+    with_stop_hook do
+      expect_report("Error: a\0b\n", "\n")
+      expect_report("Error: ab\n", "\n")
+    end
+  end
+
+  it "treats a single zero byte as the entire diagnostic" do
+    with_stop_hook { expect_report("\0", "\n\n") }
+  end
+
+  it "preserves all 1,500,000 bytes without a final newline" do
+    with_stop_hook { expect_report("Error: " + "x" * 1_499_993, "\n\n") }
+  end
+
+  it "preserves all 1,500,000 bytes including the final newline" do
+    with_stop_hook { expect_report("Error: " + "x" * 1_499_992 + "\n", "\n") }
+  end
+
+  it "adds a newline to a short unterminated error only before the repair instructions" do
+    with_stop_hook { expect_report("Error: ab", "\n\n") }
+  end
+
+  it "names the missing temporary directory and exits with status 1" do
+    with_stop_hook do
+      missing = File.expand_path("hook tmp/missing")
+      failure = {1_u8, "", "Cannot create a temporary file in #{missing}.\n"}
+      run_check("stop", AgentHookMessages::FIRST_STOP, tmpdir: missing).should eq(failure)
+      run_check("errors", tmpdir: missing).should eq(failure)
+    end
+  end
+
   it "preserves an empty line after Error: and every following line" do
     with_stop_hook do
       diagnostic = "Error:\n\nError: instantiating Widget requires a key\ntrailer\n"

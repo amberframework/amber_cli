@@ -47,7 +47,7 @@ amber setup:agent
 amber doctor
 ```
 
-`amber new` runs `setup:agent` for you. Run it again after you upgrade Amber
+`amber new` runs `setup:agent` by default. Run it again after you upgrade Amber
 CLI, because it refreshes the generated files. It merges settings and refreshes the marked
 Agent loop section of each instruction file. Keep your own instructions outside
 those markers.
@@ -86,8 +86,18 @@ When `.gitignore` or `.git/info/exclude` hides `.claude` or `.codex`,
 |---|---|
 | Session start | The agent reads whether setup is ready, the `amber-lsp` version, and the instruction to look up methods first. |
 | Before a `.cr` edit | The edit is refused if `amber-lsp` is missing, older than the recorded minimum, or fails its checksum. The refusal tells the agent to ask you to run `amber setup:agent`. |
-| After a `.cr` edit | The hook formats the file and checks Amber rules where applicable. Warnings reach the agent as context so it can continue. Errors ask it to repair the edit. |
-| When the agent stops | If the app does not compile at the first stop, the check sends the agent back once that turn with the compiler's errors. If the app still does not compile at the next stop, the turn ends. The agent program shows one line with the command that prints the errors. `codex exec` leaves that line out, so run `sh .amber/amber-agent-hook errors` yourself from the app root. |
+| After a `.cr` edit | The hook formats the file and checks Amber rules where applicable. Formatter and `amber-lsp` warnings reach the agent as context. Errors ask it to repair the edit. |
+| When the agent stops | A successful build prints nothing, even when the compiler warns. If the first Stop build fails, the hook sends the agent back once with the compiler's errors. A failed build at a later stop ends the turn. The hook sends the agent program a command to print the current errors. |
+
+`codex exec` omits that message. To repeat the check yourself, run
+`sh .amber/amber-agent-hook errors` from the app root. It exits silently
+with status 0 on success. On failure it copies the compiler's standard
+error byte for byte and exits 1. If the compiler writes only whitespace
+or nothing, the hook reports the exit status instead.
+
+Both commands use one private temporary file for compiler diagnostics
+and remove it on exit. If the file cannot be created, the hook names the
+folder and exits 1 before starting the build.
 
 Stop and `errors` each run one `--no-codegen` build. In a web app (`type: web`
 in `.amber.yml`), the build loads the main file and then every Crystal file

@@ -769,23 +769,27 @@ AMBER_LOOKUP_GUIDANCE
   stop|errors)
     first_stop=no
     if [ "$1" = stop ] && is_first_stop_of_the_turn; then first_stop=yes; fi
-    # Capture only stderr. Appending the status preserves trailing newlines.
-    result=$(build_app 2>&1 >/dev/null; printf '.%s' "$?")
-    status=${result##*.}
+    # Shell variables cannot hold a diagnostic containing a zero byte.
+    report=$(mktemp "${TMPDIR:-/tmp}/amber-agent-errors.XXXXXX" 2>/dev/null) || {
+      printf 'Cannot create a temporary file in %s.\n' "${TMPDIR:-/tmp}" >&2
+      exit 1
+    }
+    trap 'rm -f "$report"' EXIT
+    trap 'exit 1' HUP INT TERM
+    build_app >/dev/null 2>"$report"
+    status=$?
     [ "$status" -ne 0 ] || exit 0
-    output=${result%.*}
-    newline='
-'
-    case "$output" in
-      *[![:space:]]*) ;;
-      *) output="The compiler stopped with status $status and no message.$newline" ;;
-    esac
+    if [ "$(LC_ALL=C tr -d '[:space:]' < "$report" | wc -c)" -eq 0 ]; then
+      printf 'The compiler stopped with status %s and no message.\n' "$status" > "$report"
+    fi
     if [ "$1" = errors ]; then
-      printf '%s' "$output" >&2
+      cat "$report" >&2
       exit 1
     fi
     if [ "$first_stop" = yes ]; then
-      printf '%s\n\n%s\n%s\n' "${output%"$newline"}" \
+      cat "$report" >&2
+      [ "$(tail -c 1 "$report" | wc -l)" -eq 1 ] || printf '\n' >&2
+      printf '\n%s\n%s\n' \
         'Repair this now: the next stop ends the turn. If you cannot repair it, say in your answer that the app does not compile and name the error that is left. After each repair, repeat this check from the app root until it prints nothing:' \
         'sh .amber/amber-agent-hook errors' >&2
       exit 2

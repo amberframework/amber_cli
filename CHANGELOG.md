@@ -4,11 +4,15 @@
 
 Run `amber setup:agent` once in each app to update its hooks.
 
-If the app does not compile at the first stop, the check sends the agent back
-once that turn with the compiler's errors. If the app still does not compile
-at the next stop, the turn ends and the agent program shows one line with
-the command that prints the errors. `codex exec` leaves that line out, so
-run `sh .amber/amber-agent-hook errors` yourself from the app root.
+If the first Stop build fails, the hook sends the agent back once with the
+compiler's errors. A failed build at a later stop ends the turn. The hook
+sends the agent program a command to repeat the check. `codex exec` omits
+that message, so run `sh .amber/amber-agent-hook errors` from the app root.
+
+Both commands preserve compiler errors in a private temporary file that
+the hook removes on exit. Successful builds print nothing, even when the
+compiler warns. Formatter and `amber-lsp` warnings still reach the agent
+after edits.
 
 ## 2.0.34
 
