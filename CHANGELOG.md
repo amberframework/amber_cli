@@ -1,5 +1,29 @@
 # Changelog
 
+## 2.0.35
+
+`amber routes` lists the routes written in `config/routes.cr` as plain declarations, and names, with its line, each piece of code it could not read. It leaves out by design, and says so: pipelines, `plug`, constants, `Amber.env.x?`, conditions of macros, and what a `require` of a shard brings in. The running app's table stays with `--check`: "to audit the application's real route table".
+
+Previously it left out a `resources "/..."` line, written without parentheses,
+whose filter list opens right after the controller and closes on the same line with
+something between the brackets, such as `only: [:index]`, which is what
+`amber generate scaffold` writes. It listed no `resources` call with parentheses or
+with a path that is not a string. It ignored a filter in any other form, such as
+`only: %i[index show]`, and listed all the actions. It also left the `namespace` out
+of the paths.
+
+A route with a part that only the running application can know has a note in the JSON
+output, and standard error names its line.
+
+A `config/routes.cr` that cannot be read ends `amber routes` with exit code 1 and
+the reason on standard error, so `amber routes --json` leaves standard output empty.
+So does one with a NUL byte or a `#<loc:...>` directive, which move or end the lines of
+Crystal's parser.
+
+Upgrade: code that requires `amber_cli` and used `current_scope`, `current_pipe` or
+`build_route` of `AmberCLI::Commands::RoutesCommand` calls `parse_routes` instead and
+reads the "Scope" and "Pipeline" of each row in `routes`.
+
 ## 2.0.34
 
 Run `amber setup:agent` again to refresh both agents' hooks and instructions.
