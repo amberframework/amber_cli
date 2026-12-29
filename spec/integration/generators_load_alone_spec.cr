@@ -7,8 +7,9 @@ describe "The generators that write a shard.lock" do
       SpecHelper.within_temp_directory do |temp_dir|
         entry_path = File.join(temp_dir, "entry.cr")
         generator_path = File.expand_path("../../src/amber_cli/generators/#{file_name}", __DIR__)
+        relative_path = Path["#{generator_path}.cr"].relative_to(File.realpath(temp_dir))
         # The compiler looks at LockedShard only because this line uses it.
-        File.write(entry_path, "require #{generator_path.inspect}\nputs AmberCLI::LockedShard.new(\"a\", \"b\", \"c\", \"d\").shard_name\n")
+        File.write(entry_path, "require #{relative_path.to_s.inspect}\nputs AmberCLI::LockedShard.new(\"a\", \"b\", \"c\", \"d\").shard_name\n")
 
         output = IO::Memory.new
         compiler = Process.find_executable("crystal-alpha") || "crystal"
