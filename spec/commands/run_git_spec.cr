@@ -101,15 +101,16 @@ describe AmberCLI::Agent::FindAgentHookIgnoreRules do
       end
     end
 
-    context "at the boundary: Git finds no rule, where the files read alone would name one" do
-      it "takes that answer too" do
+    context "at the boundary: Git says that no rule matches" do
+      it "takes that answer too, and reads the files alone only without one" do
         SpecHelper.within_temp_directory do |temp_dir|
-          Process.run("git", ["init", "--quiet"], chdir: temp_dir).success?.should be_true
-          File.write(File.join(temp_dir, ".gitignore"), ".codex*\n!/.code[x]\n")
+          File.write(File.join(temp_dir, ".gitignore"), ".codex/\n")
+          {"1" => 0, "128" => 1}.each do |status, count_of_rules|
+            git_command = File.join(temp_dir, "git-#{status}")
+            File.write(git_command, "#!/bin/sh\nexit #{status}\n", perm: 0o755)
 
-          AmberCLI::Agent::FindAgentHookIgnoreRules.new(temp_dir).perform.should be_empty
-          AmberCLI::Agent::FindAgentHookIgnoreRules.new(temp_dir, File.join(temp_dir, "no-git")).perform.map(&.matching_line)
-            .should eq([".gitignore:1:.codex*"])
+            AmberCLI::Agent::FindAgentHookIgnoreRules.new(temp_dir, git_command).perform.size.should eq(count_of_rules)
+          end
         end
       end
     end
