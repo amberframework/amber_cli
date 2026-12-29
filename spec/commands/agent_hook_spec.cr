@@ -4,6 +4,9 @@ require "../../src/amber_cli/commands/setup_agent_command"
 
 record AgentHookFixture, project_root : String, hook_path : String, lsp_path : String, lsp_log : String, environment : Hash(String, String)
 
+# What an agent program sends when a turn ends for the first time.
+private FIRST_STOP_PAYLOAD = %({"hook_event_name":"Stop","stop_hook_active":false})
+
 module AgentHookSpecHelper
   def self.create_ready_project(project_root : String, version : String = "1.0.0", coverage : String = "amber-lsp: covered no diagnostics", coverage_exit : String = "0") : AgentHookFixture
     Dir.mkdir_p("src")
@@ -557,9 +560,9 @@ describe "generated agent contracts" do
       Dir.mkdir_p("src/pricing")
       path = "src/pricing/parts price.cr"
       File.write(path, "class PartsPrice < Price\nend\n")
-      AgentHookSpecHelper.run_hook(fixture, "stop", "{}", environment)[0].should eq(0)
+      AgentHookSpecHelper.run_hook(fixture, "stop", FIRST_STOP_PAYLOAD, environment)[0].should eq(0)
       File.write(path, "class PartsPrice < MissingBaseClass\nend\n")
-      status, output, errors = AgentHookSpecHelper.run_hook(fixture, "stop", "{}", environment)
+      status, output, errors = AgentHookSpecHelper.run_hook(fixture, "stop", FIRST_STOP_PAYLOAD, environment)
       status.should eq(2)
       output.should eq("")
       errors.should contain(path)
@@ -582,10 +585,10 @@ describe "generated agent contracts" do
         environment = {"CRYSTAL" => compiler, "PATH" => ENV["PATH"]? || ""}
         File.write(".amber.yml", configuration) if configuration
         File.write("src/other_platform.cr", "class OtherPlatform < MissingBaseClass\nend\n")
-        AgentHookSpecHelper.run_hook(fixture, "stop", "{}", environment).should eq({0, "", ""})
+        AgentHookSpecHelper.run_hook(fixture, "stop", FIRST_STOP_PAYLOAD, environment).should eq({0, "", ""})
 
         File.write("src/app.cr", "require \"./other_platform\"\n")
-        status, output, errors = AgentHookSpecHelper.run_hook(fixture, "stop", "{}", environment)
+        status, output, errors = AgentHookSpecHelper.run_hook(fixture, "stop", FIRST_STOP_PAYLOAD, environment)
         {status, output}.should eq({2, ""})
         errors.should contain("undefined constant MissingBaseClass")
       end
@@ -600,7 +603,7 @@ describe "generated agent contracts" do
         environment = {"CRYSTAL" => compiler, "PATH" => ENV["PATH"]? || ""}
         File.write(".amber.yml", "app: hook_app\n#{line}\ndatabase: sqlite\n")
         File.write("src/unrequired.cr", "class Unrequired < MissingBaseClass\nend\n")
-        status, output, errors = AgentHookSpecHelper.run_hook(fixture, "stop", "{}", environment)
+        status, output, errors = AgentHookSpecHelper.run_hook(fixture, "stop", FIRST_STOP_PAYLOAD, environment)
         {status, output}.should eq({2, ""})
         errors.should contain("src/unrequired.cr")
         errors.should contain("undefined constant MissingBaseClass")
