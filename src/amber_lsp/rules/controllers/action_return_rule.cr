@@ -1,5 +1,3 @@
-require "./find_actions_answering_with_openapi_document"
-
 module AmberLSP::Rules::Controllers
   class ActionReturnRule < AmberLSP::Rules::BaseRule
     RESPONSE_METHODS   = ["render", "redirect_to", "redirect_back", "respond_with", "halt!"]
@@ -32,7 +30,6 @@ module AmberLSP::Rules::Controllers
 
       diagnostics = [] of Diagnostic
       lines = content.lines
-      set_of_openapi_action_lines = FindActionsAnsweringWithOpenAPIDocument.new(content).perform
 
       in_public_method = false
       method_name = ""
@@ -84,7 +81,7 @@ module AmberLSP::Rules::Controllers
           method_start_char = (method_match.begin(3) || 0).to_i32
           method_end_char = (method_match.end(3) || line.size).to_i32
           method_indent = indent
-          has_response_call = set_of_openapi_action_lines.includes?((line_number + 1).to_u32)
+          has_response_call = false
           next
         end
 

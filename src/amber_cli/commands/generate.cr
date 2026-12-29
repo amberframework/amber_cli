@@ -1,3 +1,4 @@
+require "compiler/crystal/syntax"
 require "../core/base_command"
 require "../config"
 require "../generators/exact_amount_field"
@@ -376,7 +377,7 @@ class #{class_name} < Amber::Jobs::Job
   def initialize
   end
 
-  # Does the job's work. The worker calls it once for each time the job is enqueued.
+  # Does the job's work. The worker calls it again when a failed job is retried.
   def perform : Nil
     # Implement your job logic here
   end
@@ -605,29 +606,55 @@ SCHEMA
         end.join("\n")
       end
 
+      valid_data = valid_data_entries.empty? ? "{} of String => JSON::Any" : "{\n#{valid_data_entries}\n    }"
+
       <<-SPEC
 require "../spec_helper"
 
 describe #{class_name}Schema do
   it "validates with valid data" do
-    data = {
-#{valid_data_entries}
-    }
+    data = #{valid_data}
     schema = #{class_name}Schema.new(data)
     result = schema.validate
     result.success?.should be_true
   end
 
-  it "fails validation when required fields are missing" do
-    data = {} of String => JSON::Any
-    schema = #{class_name}Schema.new(data)
-    result = schema.validate
-    # If you have required fields, this should fail:
-    # result.failure?.should be_true
-    result.should_not be_nil
-  end
+#{schema_boundary_example}
 end
 SPEC
+    end
+
+    # The generated example at the edge of what the schema accepts: data without
+    # its required fields, or, while nothing is required, the least it accepts.
+    private def schema_boundary_example : String
+      list_of_required_names = schema_fields.select(&.[2]).flat_map do |field_name, _, _|
+        amount_field = exact_amount_fields[field_name]?
+        amount_field && amount_field.has_a_currency_column? ? [field_name, amount_field.currency_column_name] : [field_name]
+      end
+
+      if !list_of_required_names.empty?
+        <<-EXAMPLE
+  it "names each required field that is missing" do
+    result = #{class_name}Schema.new({} of String => JSON::Any).validate
+    result.failure?.should be_true
+    result.errors.map(&.field).should eq(#{list_of_required_names})
+  end
+EXAMPLE
+      elsif schema_fields.empty?
+        <<-EXAMPLE
+  it "accepts any data while it declares no field" do
+    schema = #{class_name}Schema.new({"undeclared" => JSON::Any.new("sample")})
+    schema.validate.success?.should be_true
+  end
+EXAMPLE
+      else
+        <<-EXAMPLE
+  it "accepts data without its fields while none is required" do
+    schema = #{class_name}Schema.new({} of String => JSON::Any)
+    schema.validate.success?.should be_true
+  end
+EXAMPLE
+      end
     end
 
     # =========================================================================
@@ -724,17 +751,18 @@ private #{file_name.upcase}_LOBBY  = "#{file_name}:lobby"
 private #{file_name.upcase}_OFFICE = "#{file_name}:office"
 
 # Connects *count* clients and yields each one's socket with the bytes the server
-# sends it. Afterward these clients leave both topics and disconnect. Clients that
-# something else connected stay as they are.
+# sends it. Afterward these clients leave both topics and disconnect, also when a
+# later one failed to connect. Clients that something else connected stay as they are.
 private def with_#{file_name}_clients(count : UInt8, & : Array({#{class_name}Socket, IO::Memory}) -> Nil) : Nil
-  list_of_clients = Array({#{class_name}Socket, IO::Memory}).new(count.to_i) do
-    sent_bytes = IO::Memory.new
-    context = Amber::Testing::ContextBuilder.new.path("/#{file_name}").build
-    client_socket = #{class_name}Socket.new(HTTP::WebSocket.new(sent_bytes), context)
-    Amber::WebSockets::ClientSockets.add_client_socket(client_socket)
-    {client_socket, sent_bytes}
-  end
+  list_of_clients = [] of {#{class_name}Socket, IO::Memory}
   begin
+    count.times do
+      sent_bytes = IO::Memory.new
+      context = Amber::Testing::ContextBuilder.new.path("/#{file_name}").build
+      client_socket = #{class_name}Socket.new(HTTP::WebSocket.new(sent_bytes), context)
+      list_of_clients << {client_socket, sent_bytes}
+      Amber::WebSockets::ClientSockets.add_client_socket(client_socket)
+    end
     yield list_of_clients
   ensure
     list_of_clients.each do |client_socket, _|
@@ -750,8 +778,15 @@ private def send_#{file_name}_event(client_socket : #{class_name}Socket, event :
   client_socket.on_text_bytes({event: event, topic: topic}.to_json.to_slice)
 end
 
-private def in_#{file_name}_lobby?(client_socket : #{class_name}Socket) : Bool
-  Amber::WebSockets::ClientSockets.get_subscribers_for_topic(#{file_name.upcase}_LOBBY).values.any? do |subscriber|
+# The bytes that one client receives when the server sends it *text*.
+private def #{file_name}_frame(text : String) : Bytes
+  frame = IO::Memory.new
+  HTTP::WebSocket.new(frame).send(text)
+  frame.to_slice
+end
+
+private def in_#{file_name}_topic?(client_socket : #{class_name}Socket, topic : String) : Bool
+  Amber::WebSockets::ClientSockets.get_subscribers_for_topic(topic).values.any? do |subscriber|
     subscriber.connection_id == client_socket.connection_id
   end
 end
@@ -762,9 +797,9 @@ describe #{class_name}Channel do
     it "lets a client join the topic" do
       with_#{file_name}_clients(1_u8) do |list_of_clients|
         client_socket, _ = list_of_clients[0]
-        in_#{file_name}_lobby?(client_socket).should be_false
+        in_#{file_name}_topic?(client_socket, #{file_name.upcase}_LOBBY).should be_false
         send_#{file_name}_event(client_socket, "join", #{file_name.upcase}_LOBBY)
-        in_#{file_name}_lobby?(client_socket).should be_true
+        in_#{file_name}_topic?(client_socket, #{file_name.upcase}_LOBBY).should be_true
       end
     end
   end
@@ -775,9 +810,9 @@ describe #{class_name}Channel do
       with_#{file_name}_clients(1_u8) do |list_of_clients|
         client_socket, _ = list_of_clients[0]
         send_#{file_name}_event(client_socket, "join", #{file_name.upcase}_LOBBY)
-        in_#{file_name}_lobby?(client_socket).should be_true
+        in_#{file_name}_topic?(client_socket, #{file_name.upcase}_LOBBY).should be_true
         send_#{file_name}_event(client_socket, "leave", #{file_name.upcase}_LOBBY)
-        in_#{file_name}_lobby?(client_socket).should be_false
+        in_#{file_name}_topic?(client_socket, #{file_name.upcase}_LOBBY).should be_false
       end
     end
   end
@@ -786,11 +821,12 @@ describe #{class_name}Channel do
     it "sends the message to every client in the topic" do
       with_#{file_name}_clients(2_u8) do |list_of_clients|
         list_of_clients.each { |client_socket, _| send_#{file_name}_event(client_socket, "join", #{file_name.upcase}_LOBBY) }
+        list_of_clients.each { |_, sent_bytes| sent_bytes.clear }
         message = Amber::WebSockets::Message.new("message", #{file_name.upcase}_LOBBY, {"text" => "hello"})
 
         #{class_name}Channel.new("#{file_name}").handle_message(list_of_clients[0][0], message)
 
-        list_of_clients.each { |_, sent_bytes| sent_bytes.to_s.should contain(message.to_json) }
+        list_of_clients.each { |_, sent_bytes| sent_bytes.to_slice.should eq(#{file_name}_frame(message.to_json)) }
       end
     end
 
@@ -799,8 +835,9 @@ describe #{class_name}Channel do
         with_#{file_name}_clients(1_u8) do |list_of_clients|
           sender, bytes_to_sender = list_of_clients[0]
           send_#{file_name}_event(sender, "join", #{file_name.upcase}_LOBBY)
+          bytes_to_sender.clear
           #{class_name}Channel.new("#{file_name}").handle_message(sender, Amber::WebSockets::Message.new("ping", #{file_name.upcase}_LOBBY))
-          bytes_to_sender.to_s.should contain(%({"event":"ping","topic":"#{file_name}:lobby"}))
+          bytes_to_sender.to_slice.should eq(#{file_name}_frame(%({"event":"ping","topic":"#{file_name}:lobby"})))
         end
       end
     end
@@ -808,12 +845,16 @@ describe #{class_name}Channel do
     context "just past the boundary: a client in another topic" do
       it "sends that client nothing" do
         with_#{file_name}_clients(2_u8) do |list_of_clients|
-          sender, _ = list_of_clients[0]
+          sender, bytes_to_sender = list_of_clients[0]
           other_client, bytes_to_other_client = list_of_clients[1]
           send_#{file_name}_event(sender, "join", #{file_name.upcase}_LOBBY)
           send_#{file_name}_event(other_client, "join", #{file_name.upcase}_OFFICE)
+          in_#{file_name}_topic?(other_client, #{file_name.upcase}_OFFICE).should be_true
+          in_#{file_name}_topic?(other_client, #{file_name.upcase}_LOBBY).should be_false
+          list_of_clients.each { |_, sent_bytes| sent_bytes.clear }
           #{class_name}Channel.new("#{file_name}").handle_message(sender, Amber::WebSockets::Message.new("ping", #{file_name.upcase}_LOBBY))
-          bytes_to_other_client.to_s.should_not contain("ping")
+          bytes_to_sender.to_slice.should eq(#{file_name}_frame(%({"event":"ping","topic":"#{file_name}:lobby"})))
+          bytes_to_other_client.to_slice.should be_empty
         end
       end
     end
@@ -1889,6 +1930,7 @@ describe #{class_name} do
         #{variable_name}.email = "short@example.com"
         #{variable_name}.password = "p" * (#{class_name}::MINIMUM_PASSWORD_LENGTH - 1)
         #{variable_name}.save.should be_false
+        #{variable_name}.errors[:password].should eq(["is too short"])
       end
     end
   end
@@ -2458,12 +2500,17 @@ VIEW
       pluralize(name.underscore)
     end
 
-    # The local variable that holds one record. A model such as `Item` or `y`
-    # would give it a name that `amber-lsp check` reports as vague, so that
-    # record is an `item_record` or a `y_record`.
+    # The local variable that holds one record: `pet` for a `Pet`. A model such
+    # as `Item` or `Case` holds it in `item_record` or `case_record`.
     private def variable_name : String
-      list_of_names = [file_name, plural_name]
-      list_of_names.any? { |local_name| AmberLSP::Rules::Library::Support::VagueName.vague?(local_name) } ? "#{file_name}_record" : file_name
+      [file_name, plural_name].any? { |local_name| needs_record_suffix?(local_name) } ? "#{file_name}_record" : file_name
+    end
+
+    # Returns whether *local_name* is a Crystal keyword, most of which the
+    # compiler refuses as a variable, or a name `amber-lsp check` reports as vague.
+    private def needs_record_suffix?(local_name : String) : Bool
+      Crystal::Keyword.values.any? { |keyword| keyword.to_s == local_name } ||
+        AmberLSP::Rules::Library::Support::VagueName.vague?(local_name)
     end
 
     private def plural_variable_name : String

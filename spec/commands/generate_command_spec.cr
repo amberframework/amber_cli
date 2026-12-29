@@ -48,11 +48,51 @@ describe AmberCLI::Commands::GenerateCommand do
       "Item" => "item_record = Item.new",
       "y"    => "y_record = Y.new",
       "Re"   => "re_record = Re.new", # its plural, res, is the vague one
+      "Case" => "case_record = Case.new",
+      "Alia" => "alia_record = Alia.new", # its plural, alias, is the keyword
+      "Cast" => "cast = Cast.new",
     }.each do |name, assignment|
-      it "names the record of #{name} so that library/vague-internal-name accepts it" do
+      it "names the record of #{name} so that the compiler and library/vague-internal-name accept it" do
         SpecHelper.within_temp_directory do
           AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["model", name])
           File.read("spec/models/#{name.downcase}_spec.cr").should contain("    #{assignment}\n")
+        end
+      end
+    end
+
+    it "names the record of every Crystal keyword so that the parser reads a variable" do
+      list_of_keywords = Crystal::Keyword.values.map(&.to_s).reject(&.ends_with?('?'))
+      list_of_keywords.should contain("case")
+      SpecHelper.within_temp_directory do
+        list_of_keywords.each do |keyword|
+          model_name = keyword.camelcase
+          AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["model", model_name])
+          record_name = File.read("spec/models/#{keyword}_spec.cr")[/^ +(\w+) = #{model_name}\.new$/m, 1]
+          Crystal::Parser.parse("#{record_name} = 1").as(Crystal::Assign).target.should eq(Crystal::Var.new(record_name))
+          Crystal::Parser.parse("[1].each { |#{record_name}| #{record_name}.to_s }").should be_a(Crystal::Call)
+        end
+      end
+    end
+
+    it "names the list of an API's records so that library/vague-internal-name accepts it" do
+      SpecHelper.within_temp_directory do
+        AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["api", "Re"])
+        File.read("src/controllers/api/re_controller.cr").should contain("    re_records = Re.order(id: :desc).to_a\n")
+      end
+    end
+
+    {
+      [] of String                           => %(schema = EntrySchema.new({"undeclared" => JSON::Any.new("sample")})\n    schema.validate.success?.should be_true),
+      ["age:int32"]                          => %(schema = EntrySchema.new({} of String => JSON::Any)\n    schema.validate.success?.should be_true),
+      ["email:string:required", "age:int32"] => %(result.failure?.should be_true\n    result.errors.map(&.field).should eq(["email"])),
+      ["fee:money:required", "note:string"]  => %(result.failure?.should be_true\n    result.errors.map(&.field).should eq(["fee", "fee_currency"])),
+    }.each do |list_of_fields, assertion|
+      it "writes a schema spec that says what the fields #{list_of_fields} require" do
+        SpecHelper.within_temp_directory do
+          AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["schema", "Entry"] + list_of_fields)
+          schema_spec = File.read("spec/schemas/entry_schema_spec.cr")
+          schema_spec.should contain("    #{assertion}\n  end\n")
+          Crystal::Parser.parse(schema_spec).should be_a(Crystal::Expressions)
         end
       end
     end
@@ -748,6 +788,7 @@ describe AmberCLI::Commands::GenerateCommand do
       model.should contain(%(require "crypto/bcrypt/password"))
       model.should contain("column password_digest : String?")
       model.should contain("def password=(value : String)")
+      model.should contain("  MINIMUM_PASSWORD_LENGTH = 8\n")
       model.should contain("def self.authenticate(email : String?, password : String?) : User?")
       model.should contain("Crypto::Bcrypt::Password.create(value)")
 
@@ -799,6 +840,20 @@ describe AmberCLI::Commands::GenerateCommand do
       File.read("src/models/member.cr").should contain("class Member < Grant::Base")
       File.read("src/controllers/session_controller.cr").should contain("Member.authenticate(")
       File.exists?("src/models/user.cr").should be_false
+    end
+  end
+
+  it "gives an account named with a vague word a local name with _record and keeps its table and session key" do
+    SpecHelper.within_temp_directory do
+      File.write(".amber.yml", "template: ecr\ndatabase: sqlite\nmodel: grant\n")
+
+      AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["auth", "Item"])
+
+      File.read("src/models/item.cr").should contain("do |item_record|\n    plain_text = item_record.password\n")
+      File.read("src/models/item.cr").should contain("  table items\n")
+      %w[session registration].each do |controller|
+        File.read("src/controllers/#{controller}_controller.cr").should contain("      session[:item_id] = item_record.id.to_s\n")
+      end
     end
   end
 

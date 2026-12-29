@@ -1,5 +1,4 @@
 require "./spec_helper"
-require "../../src/amber_lsp/rules/controllers/action_return_rule"
 require "../../src/amber_lsp/rules/controllers/naming_rule"
 
 describe AmberLSP::Controller do
@@ -87,36 +86,6 @@ describe AmberLSP::Controller do
         changed_diagnostics = diagnostics_notifications[1]["params"]["diagnostics"].as_a
         changed_diagnostics.map { |diagnostic| diagnostic["code"].as_s }.should contain("amber/controller-naming")
         File.read(file_path).should eq(clean_content)
-      end
-    end
-
-    it "publishes nothing for an answer with the OpenAPI document and a warning once only a comment names it" do
-      with_tempdir do |project|
-        Dir.mkdir_p(File.join(project, "src/controllers"))
-        Dir.mkdir_p(File.join(project, "spec/controllers"))
-        File.write(File.join(project, "shard.yml"), "name: open_api_spec\ndependencies:\n  amber:\n    version: 2.0.0\n")
-        File.write(File.join(project, "spec/controllers/open_api_controller_spec.cr"), "# Controller specs.\n")
-        file_path = File.join(project, "src/controllers/open_api_controller.cr")
-        answering_content = "# Serves the API's document.\nclass OpenAPIController < ApplicationController\n  # Answers.\n  def show\n    Amber::Schema::OpenAPI.generate(title: \"Pets\", version: \"1\")\n  end\nend\n"
-        File.write(file_path, answering_content)
-        uri = "file://#{file_path}"
-
-        messages = [
-          {"jsonrpc" => "2.0", "id" => 1, "method" => "initialize", "params" => {"rootUri" => "file://#{project}"}},
-          {"jsonrpc" => "2.0", "method" => "initialized", "params" => {} of String => String},
-          {"jsonrpc" => "2.0", "method" => "textDocument/didOpen", "params" => {"textDocument" => {"uri" => uri, "text" => answering_content}}},
-          {"jsonrpc" => "2.0", "method" => "textDocument/didChange", "params" => {"textDocument" => {"uri" => uri, "version" => 2}, "contentChanges" => [{"text" => answering_content.sub("Amber::Schema", "nil # Amber::Schema")}]}},
-          {"jsonrpc" => "2.0", "id" => 2, "method" => "shutdown"},
-          {"jsonrpc" => "2.0", "method" => "exit"},
-        ]
-
-        AmberLSP::Rules::RuleRegistry.clear
-        AmberLSP::Rules::RuleRegistry.register(AmberLSP::Rules::Controllers::ActionReturnRule.new)
-        list_of_published_codes = run_lsp_session(messages).compact_map do |response|
-          next unless response["method"]?.try(&.as_s?) == "textDocument/publishDiagnostics"
-          response["params"]["diagnostics"].as_a.map { |diagnostic| diagnostic["code"].as_s }
-        end
-        list_of_published_codes.should eq([[] of String, ["amber/action-return-type"]])
       end
     end
 

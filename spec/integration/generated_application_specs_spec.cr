@@ -9,8 +9,11 @@ require "../amber_lsp/spec_helper"
 # it, migrate its test database and run its own spec suite, so the generators
 # and the framework cannot drift apart.
 module GeneratedApplicationSpecs
-  # How a run of the application's spec suite ended, and what it printed.
-  record SuiteResult, has_passed : Bool, output : String
+  # How a program ended and what it printed. The status is nil when a signal ended it.
+  record ProgramResult, exit_status : Int32?, output : String
+
+  # What `amber-lsp check` answers when it has nothing to report.
+  CLEAN_CHECK = ProgramResult.new(0, "0 issues (0 blocking, 0 advisory)\n")
 
   # The compiler that builds the generated application.
   def self.crystal_executable : String
@@ -56,26 +59,36 @@ module GeneratedApplicationSpecs
     File.write("config/routes.cr", routes.sub(anchor, anchor + list_of_routes.map { |route| "    #{route}\n" }.join))
   end
 
-  # What `amber-lsp check --all` prints for the application.
-  def self.check_report : String
+  # What `amber-lsp check --all` answers for the application.
+  def self.check_application : ProgramResult
     output = IO::Memory.new
-    AmberLSP::LibraryLint::RunLibraryLintCheck.new(["--all", "--root", Dir.current], output, output).perform
-    output.to_s
+    exit_status = AmberLSP::LibraryLint::RunLibraryLintCheck.new(["--all", "--root", Dir.current], output, output).perform
+    ProgramResult.new(exit_status, output.to_s)
   end
 
   # Compiles the application itself, without its specs.
-  def self.compile_application : SuiteResult
+  def self.compile_application : ProgramResult
     output = IO::Memory.new
     status = Process.run(crystal_executable, ["build", "--no-codegen", "--no-color", "src/generated_app.cr"], output: output, error: output)
-    SuiteResult.new(status.success?, output.to_s)
+    ProgramResult.new(status.exit_code?, output.to_s)
   end
 
   # Compiles and runs the spec files named by *list_of_spec_paths*.
-  def self.run_specs(list_of_spec_paths : Array(String)) : SuiteResult
+  def self.run_specs(list_of_spec_paths : Array(String)) : ProgramResult
     output = IO::Memory.new
     status = Process.run(crystal_executable, ["spec", "--no-color"] + list_of_spec_paths,
       env: {"AMBER_ENV" => "test"}, output: output, error: output)
-    SuiteResult.new(status.success?, output.to_s)
+    ProgramResult.new(status.exit_code?, output.to_s)
+  end
+
+  # Runs the spec files named by *list_of_spec_paths* and fails with what they
+  # printed unless they exit with 0 and *summary* is their one summary line.
+  def self.expect_specs_to_end_with(summary : String, list_of_spec_paths : Array(String)) : Nil
+    result = run_specs(list_of_spec_paths)
+    list_of_summaries = result.output.lines.select(/\A\d+ examples, /)
+    return if result.exit_status == 0 && list_of_summaries == [summary]
+
+    fail "expected exit status 0 and #{summary.inspect}, got #{result.exit_status.inspect} and #{list_of_summaries}:\n#{result.output}"
   end
 end
 
@@ -188,6 +201,39 @@ private VISITOR_SPEC = <<-CRYSTAL
   end
   CRYSTAL
 
+# Follows the generated channel spec in its file: the second of two clients fails
+# to connect, and the first one still has to be released.
+private FAILING_CLIENT_EXAMPLE = <<-CRYSTAL
+
+  module Amber::WebSockets::ClientSockets
+    class RegistrationError < Exception
+    end
+
+    # How many more clients this suite lets connect; nil lets every one connect.
+    class_property number_of_places_left : UInt8? = nil
+
+    def add_client_socket(client_socket)
+      if number_of_places = @@number_of_places_left
+        raise RegistrationError.new("this suite lets no more clients connect") if number_of_places.zero?
+        @@number_of_places_left = number_of_places - 1
+      end
+      previous_def
+    end
+  end
+
+  describe ChatChannel do
+    it "releases the first client when the second one fails to connect" do
+      Amber::WebSockets::ClientSockets.number_of_places_left = 1_u8
+      error = expect_raises(Amber::WebSockets::ClientSockets::RegistrationError) do
+        with_chat_clients(2_u8) { |_| fail "the second client connected" }
+      end
+      error.message.should eq("this suite lets no more clients connect")
+    ensure
+      Amber::WebSockets::ClientSockets.number_of_places_left = nil
+    end
+  end
+  CRYSTAL
+
 private def list_of_table_and_index_names : Array(String)
   DB.open("sqlite3:./db/generated_app_test.db") do |database|
     database.query_all("SELECT name FROM sqlite_master WHERE tbl_name = 'pets' AND sql IS NOT NULL ORDER BY name", as: String)
@@ -200,7 +246,7 @@ describe "A generated application" do
       application_path = File.join(temp_dir, "generated_app")
       AmberCLI::Commands::NewCommand.new("new").parse_and_execute([application_path, "--no-deps", "--skip-agent-setup"])
       Dir.cd(application_path) do
-        GeneratedApplicationSpecs.check_report.should eq("0 issues (0 blocking, 0 advisory)\n")
+        GeneratedApplicationSpecs.check_application.should eq(GeneratedApplicationSpecs::CLEAN_CHECK)
       end
     end
   end
@@ -215,11 +261,11 @@ describe "A generated application" do
         ["auth", "Member"],
         ["job", "SendDigest", "--queue=mailers"],
         ["mailer", "Digest", "--actions=welcome,notify"],
-        ["schema", "Signup", "email:string:required", "age:int32"],
+        ["schema", "Signup", "email:string:required", "age:int32", "fee:money:required"],
         ["channel", "Chat"],
         ["migration", "AddStatusToPets"],
       }.each { |list_of_arguments| GeneratedApplicationSpecs.generate(list_of_arguments) }
-      GeneratedApplicationSpecs.check_report.should eq("0 issues (0 blocking, 0 advisory)\n")
+      GeneratedApplicationSpecs.check_application.should eq(GeneratedApplicationSpecs::CLEAN_CHECK)
 
       GeneratedApplicationSpecs.add_web_routes([
         %(get "/pages", PagesController, :index),
@@ -228,11 +274,9 @@ describe "A generated application" do
       ])
       GeneratedApplicationSpecs.migrate_test_database
       application = GeneratedApplicationSpecs.compile_application
-      fail "the application did not compile:\n#{application.output}" unless application.has_passed
+      fail "the application did not compile:\n#{application.output}" unless application.exit_status == 0
 
-      result = GeneratedApplicationSpecs.run_specs(["spec"])
-      fail "the specs of the application did not pass:\n#{result.output}" unless result.has_passed
-      result.output.should contain("53 examples, 0 failures, 0 errors, 2 pending")
+      GeneratedApplicationSpecs.expect_specs_to_end_with("53 examples, 0 failures, 0 errors, 2 pending", ["spec"])
     end
   end
 
@@ -252,9 +296,7 @@ describe "A generated application" do
         %(get "/#{action}", AnswersController, :#{action})
       end)
 
-      result = GeneratedApplicationSpecs.run_specs(["spec/controllers/answers_controller_spec.cr"])
-      fail "an action did not compile or answer:\n#{result.output}" unless result.has_passed
-      result.output.should contain("1 examples, 0 failures, 0 errors, 0 pending")
+      GeneratedApplicationSpecs.expect_specs_to_end_with("1 examples, 0 failures, 0 errors, 0 pending", ["spec/controllers/answers_controller_spec.cr"])
     end
   end
 end
@@ -264,26 +306,25 @@ describe "The specs of a generated application" do
     GeneratedApplicationSpecs.within_new_application do
       GeneratedApplicationSpecs.generate(["channel", "Chat"])
       File.write("spec/channels/visitor_spec.cr", VISITOR_SPEC)
+      File.write("spec/channels/chat_channel_spec.cr", FAILING_CLIENT_EXAMPLE, mode: "a")
 
-      result = GeneratedApplicationSpecs.run_specs(["spec/channels"])
-      fail "the generated channel spec left something behind:\n#{result.output}" unless result.has_passed
-      result.output.should contain("6 examples, 0 failures, 0 errors, 0 pending")
+      GeneratedApplicationSpecs.expect_specs_to_end_with("7 examples, 0 failures, 0 errors, 0 pending", ["spec/channels"])
     end
   end
 
-  it "have no finding, compile and pass for a scaffold named Item, an API named y and a job named Data" do
+  it "have no finding, compile and pass for scaffolds named Item and Case, an API named y and a job named Data" do
     GeneratedApplicationSpecs.within_new_application do
       GeneratedApplicationSpecs.generate(["scaffold", "Item", "first_name:string"])
+      GeneratedApplicationSpecs.generate(["scaffold", "Case", "title:string"])
       GeneratedApplicationSpecs.generate(["api", "y", "first_name:string"])
       GeneratedApplicationSpecs.generate(["job", "Data"])
-      GeneratedApplicationSpecs.check_report.should eq("0 issues (0 blocking, 0 advisory)\n")
+      GeneratedApplicationSpecs.check_application.should eq(GeneratedApplicationSpecs::CLEAN_CHECK)
       File.read("src/controllers/item_controller.cr").should contain("item_record = Item.new")
+      File.read("src/controllers/case_controller.cr").should contain("case_record = Case.new")
       File.read("src/controllers/api/y_controller.cr").should contain("y_record = Y.new")
       GeneratedApplicationSpecs.migrate_test_database
 
-      result = GeneratedApplicationSpecs.run_specs(["spec"])
-      fail "the specs of a model with a vague name did not pass:\n#{result.output}" unless result.has_passed
-      result.output.should contain(" 0 failures, 0 errors")
+      GeneratedApplicationSpecs.expect_specs_to_end_with("0 examples, 0 failures, 0 errors, 0 pending", ["spec"])
     end
   end
 
@@ -293,9 +334,7 @@ describe "The specs of a generated application" do
       GeneratedApplicationSpecs.generate(["api", "y", "first_name:string"])
       GeneratedApplicationSpecs.migrate_test_database
 
-      result = GeneratedApplicationSpecs.run_specs(["spec/controllers"])
-      fail "the generated API specs did not pass:\n#{result.output}" unless result.has_passed
-      result.output.should contain("13 examples, 0 failures, 0 errors, 0 pending")
+      GeneratedApplicationSpecs.expect_specs_to_end_with("13 examples, 0 failures, 0 errors, 0 pending", ["spec/controllers"])
     end
   end
 
@@ -308,25 +347,23 @@ describe "The specs of a generated application" do
       GeneratedApplicationSpecs.migrate_test_database
       list_of_table_and_index_names.should eq(["index_pets_on_owner_id", "pets"])
 
-      result = GeneratedApplicationSpecs.run_specs(["spec/controllers/pet_controller_spec.cr", "spec/models"])
-      fail "the generated scaffold specs did not pass:\n#{result.output}" unless result.has_passed
-      result.output.should contain("14 examples, 0 failures, 0 errors, 0 pending")
+      GeneratedApplicationSpecs.expect_specs_to_end_with("14 examples, 0 failures, 0 errors, 0 pending", ["spec/controllers/pet_controller_spec.cr", "spec/models"])
 
       GeneratedApplicationSpecs.run_database_task("rollback")
       list_of_table_and_index_names.should eq([] of String)
     end
   end
 
-  it "compile and pass for an API, scaffold, and model without fields" do
+  it "compile and pass for an API, scaffold, model, and schema without fields" do
     GeneratedApplicationSpecs.within_new_application do
       GeneratedApplicationSpecs.generate(["api", "Ping"])
       GeneratedApplicationSpecs.generate(["model", "Stamp"])
       GeneratedApplicationSpecs.generate(["scaffold", "Marker"])
+      GeneratedApplicationSpecs.generate(["schema", "Empty"])
+      GeneratedApplicationSpecs.check_application.should eq(GeneratedApplicationSpecs::CLEAN_CHECK)
       GeneratedApplicationSpecs.migrate_test_database
 
-      result = GeneratedApplicationSpecs.run_specs(["spec/controllers", "spec/models"])
-      fail "the no-field generated specs did not pass:\n#{result.output}" unless result.has_passed
-      result.output.should contain("19 examples, 0 failures, 0 errors, 0 pending")
+      GeneratedApplicationSpecs.expect_specs_to_end_with("21 examples, 0 failures, 0 errors, 0 pending", ["spec/controllers", "spec/models", "spec/schemas"])
     end
   end
 
@@ -335,9 +372,7 @@ describe "The specs of a generated application" do
       GeneratedApplicationSpecs.generate(["api", "Contact", "email:email:required"])
       GeneratedApplicationSpecs.migrate_test_database
 
-      result = GeneratedApplicationSpecs.run_specs(["spec/controllers/api_contact_controller_spec.cr", "spec/models"])
-      fail "the email-only API specs did not pass:\n#{result.output}" unless result.has_passed
-      result.output.should contain("7 examples, 0 failures, 0 errors, 0 pending")
+      GeneratedApplicationSpecs.expect_specs_to_end_with("7 examples, 0 failures, 0 errors, 0 pending", ["spec/controllers/api_contact_controller_spec.cr", "spec/models"])
     end
   end
 
@@ -346,9 +381,7 @@ describe "The specs of a generated application" do
       GeneratedApplicationSpecs.generate(["scaffold", "Contact", "email:email"])
       GeneratedApplicationSpecs.migrate_test_database
 
-      result = GeneratedApplicationSpecs.run_specs(["spec/controllers/contact_controller_spec.cr", "spec/models"])
-      fail "the email scaffold specs did not pass:\n#{result.output}" unless result.has_passed
-      result.output.should contain("11 examples, 0 failures, 0 errors, 0 pending")
+      GeneratedApplicationSpecs.expect_specs_to_end_with("11 examples, 0 failures, 0 errors, 0 pending", ["spec/controllers/contact_controller_spec.cr", "spec/models"])
     end
   end
 end
