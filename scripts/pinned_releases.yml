@@ -6,7 +6,7 @@
 # `check` (run in CI) proves the Crystal constants and the app template agree.
 #
 # `pin: commit` releases are pinned by commit in a new app's shard.yml;
-# `pin: version` releases arrive through Amber and are locked by version.
+# `pin: version` releases arrive through Amber or Grant and are locked by version.
 # `crystal_module` is the module in src/amber_cli that carries the release.
 
 releases:
@@ -40,6 +40,11 @@ releases:
   pin: version
   crystal_module: MicaRelease
   tag: v0.10.6
+- name: db
+  repo: crystal-lang/crystal-db
+  pin: version
+  crystal_module: CrystalDbRelease
+  tag: v0.15.0
 
 # Files whose pins `write` moves: each recorded commit, tree and checksum, and
 # the version where it stands alone (2.0.0-beta.21, v0.42.1, 0.42.1+git...).
@@ -58,6 +63,7 @@ references:
 - spec/commands/new_command_spec.cr
 - spec/generators/native_app_spec.cr
 - spec/pinned_releases_spec.cr
+- spec/support/web_app_locks.cr
 - src/amber_cli/amber_release.cr
 - src/amber_cli/commands/generate.cr
 - src/amber_cli/commands/new_command.cr
@@ -65,4 +71,3 @@ references:
 - src/amber_cli/documentation.cr
 - src/amber_cli/pinned_releases.cr
 - src/amber_cli/templates/app/README.md.ecr
-- src/amber_cli/templates/app/shard.yml.ecr

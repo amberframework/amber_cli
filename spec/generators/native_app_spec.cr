@@ -1,6 +1,63 @@
 require "../amber_cli_spec"
 require "../../src/amber_cli/generators/native_app"
 
+# The whole lock a native app ships with.
+private NATIVE_LOCK = <<-LOCK
+  version: 2.0
+  shards:
+    amber:
+      git: https://github.com/amberframework/amber.git
+      version: 2.0.0-beta.26+git.commit.0ebea9c8314bcfc6a166840e43715888d6c68099
+      checksum: sha256-v2:03479f99679d7ba717e1ddedea386fdc7b82f8fe870c7aec8621b63caed0a4b4
+
+    asset_pipeline:
+      git: https://github.com/amberframework/asset_pipeline.git
+      version: 0.44.3+git.commit.8cf6749bfc6df133d0fcc646a37216141e97906d
+      checksum: sha256-v2:b1a8a42f52a0c13ab4dc0b2818be37726a70c1273221f900a851e2c0b121ca0a
+
+    beryl:
+      git: https://github.com/amberframework/beryl.git
+      version: 0.2.10
+      checksum: sha256-v2:f7edf663b1b7dc537e60662ff7aa039b1186d636ae974696dd90523a435b11ad
+
+    crystal-audio:
+      git: https://github.com/crimson-knight/crystal-audio.git
+      version: 0.1.0+git.commit.e99105e46a5d5793fe4fcc69c7e3cf3fc65c0966
+      checksum: sha256-v2:09bc387831f6d1aa463aae10000228606a2e86268dff9a97bcf3a49901c633b0
+
+    db:
+      git: https://github.com/crystal-lang/crystal-db.git
+      version: 0.15.0
+      checksum: sha256-v2:e7bed32e11b4d05384a5f2795808ac86682594a390c3c7b5a12d7e961f7b07f8
+
+    grant:
+      git: https://github.com/crimson-knight/grant.git
+      version: 0.32.5+git.commit.5e6e3dbd77194c699ac4da30b0fc57a4cb7dba4b
+      checksum: sha256-v2:785fdd77cc8b05ba3171326f577379a5acaa6c8caf0d41ed0c28faa84918239b
+
+    mica:
+      git: https://github.com/amberframework/mica.git
+      version: 0.10.6
+      checksum: sha256-v2:a4d4122ca665db1ee2a15699b2aba8134ac1e8b1e15720e0940b8bbb81d4e58d
+
+    mysql:
+      git: https://github.com/crimson-knight/crystal-mysql.git
+      version: 0.22.0+git.commit.ab5128bfe473618e9c86d6303fbf486d61430e8a
+      checksum: sha256-v2:c539936370710e91293f99442be2e5f0f8ed9370c4a998de683de0e44d20d35b
+
+    pg:
+      git: https://github.com/will/crystal-pg.git
+      version: 0.32.0+git.commit.c306b5876760f373c73d472769bc3cf296ed91ef
+      checksum: sha256-v2:831cfc37854e8d71700729d5263df6404677dfe0ab101aad812c098c6291b86b
+
+    sqlite3:
+      git: https://github.com/crystal-lang/crystal-sqlite3.git
+      version: 0.24.0+git.commit.91f6c13d8f1df08f2659dfce7261ec9c40666302
+      checksum: sha256-v2:a9ce0fcbdb63c08a80adf5dc1633994dce711b8bcd970d4315bb9afb679b5e55
+
+
+  LOCK
+
 describe AmberCLI::Generators::NativeApp do
   describe "#generate" do
     it "creates the full native app project structure" do
@@ -46,9 +103,7 @@ describe AmberCLI::Generators::NativeApp do
         shard_content.should contain("github: crimson-knight/grant")
         shard_content.should contain("commit: #{AmberCLI::GrantRelease::COMMIT} # v#{AmberCLI::GrantRelease::VERSION}")
         lock_content = File.read(File.join(project_path, "shard.lock"))
-        AmberCLI::Generators::NativeApp::LIST_OF_LOCKED_SHARDS.each do |shard|
-          lock_content.should contain("  #{shard.shard_name}:\n    git: #{shard.git}\n    version: #{shard.version}\n    checksum: #{shard.checksum}\n")
-        end
+        lock_content.should eq(NATIVE_LOCK)
 
         # Every dependency in shard.yml is pinned by a commit the lock records
         shard_content.scan(/^    commit: ([0-9a-f]{40})/m).size.should eq(7)
@@ -686,14 +741,14 @@ describe AmberCLI::Generators::NativeApp do
       end
     end
 
-    it "holds Beryl and Mica to their pins always, and crystal-mysql whenever shard.lock carries it" do
+    it "holds Beryl, db and Mica to their pins always, and crystal-mysql whenever shard.lock carries it" do
       SpecHelper.within_temp_directory do |temp_dir|
         project_path = File.join(temp_dir, "my_app")
         AmberCLI::Generators::NativeApp.new(project_path, "my_app").generate
 
-        # Minecart locks Beryl and Mica at their bare version, because Amber and
-        # crystal-mysql ask for them by version only.
-        list_of_shards_asked_for_by_version = ["beryl", "mica"]
+        # Minecart locks Beryl, db and Mica at their bare version, because Amber,
+        # Grant and crystal-mysql ask for them by version only.
+        list_of_shards_asked_for_by_version = ["beryl", "db", "mica"]
         lock_of = ->(list_of_releases : Array(AmberCLI::PinnedRelease)) do
           String.build do |lock|
             lock << "version: 2.0\nshards:\n"
@@ -740,7 +795,9 @@ describe AmberCLI::Generators::NativeApp do
 
         File.write(shard_yml_path, generated_shard_yml)
         File.write(lock_path, mysql_app_lock)
-        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_true
+        output = IO::Memory.new
+        Process.run("make", ["verify-lock"], chdir: project_path, output: output).success?.should be_true
+        output.to_s.should eq("shard.lock records the pinned Amber, Grant, asset_pipeline, Beryl, Mica and crystal-db releases (and crystal-mysql when it carries it)\n")
 
         File.write(lock_path, mysql_app_lock.sub(AmberCLI::CrystalMysqlRelease::CHECKSUM, "sha256-v2:#{"0" * 64}"))
         Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
@@ -762,6 +819,12 @@ describe AmberCLI::Generators::NativeApp do
         # Amber still brings Beryl and Mica, so the lock is held to both.
         File.write(lock_path, shared_release_lock.sub(AmberCLI::BerylRelease::CHECKSUM, "sha256-v2:#{"0" * 64}"))
         Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
+
+        # Grant still brings db.
+        File.write(lock_path, shared_release_lock.sub("    version: 0.15.0\n", "    version: 0.14.0\n"))
+        output = IO::Memory.new
+        Process.run("make", ["verify-lock"], chdir: project_path, output: output).success?.should be_false
+        output.to_s.should eq("shard.lock does not lock crystal-db at v0.15.0 (commit ec7b045b3e2cf5962c029bf676f238f812f40872)\n")
 
         list_of_releases_without_mica = AmberCLI::LIST_OF_PINNED_RELEASES.reject { |release| release.shard_name == "mica" }
         File.write(lock_path, lock_of.call(list_of_releases_without_mica))

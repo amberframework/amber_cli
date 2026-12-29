@@ -5,7 +5,7 @@
 # scripts/pinned_releases.yml, which names each release by its tag.
 #
 #   ruby scripts/pinned_releases.rb write    # at a release: resolve, record, rewrite, check
-#   ruby scripts/pinned_releases.rb check    # CI: the code and the template name the recorded pins
+#   ruby scripts/pinned_releases.rb check    # CI: the code names the recorded pins, the template names the code
 #   ruby scripts/pinned_releases.rb verify   # resolve again and compare, writing nothing
 #
 # `write` resolves each tag's commit (git ls-remote) and tree (a commit-only
@@ -81,7 +81,7 @@ class PinnedReleases
       list_of_problems.concat(problems_in_module(crystal, release, fields))
       next unless release.pin == 'commit'
 
-      line = "commit: #{fields['commit']}"
+      line = "commit: <%= AmberCLI::#{release.crystal_module}::COMMIT %>"
       list_of_problems << "#{TEMPLATE_PATH}: no `#{line}` for #{release.name}" unless template.include?(line)
     end
     raise Failure, list_of_problems.join("\n") unless list_of_problems.empty?

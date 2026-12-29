@@ -454,6 +454,18 @@ describe "amber doctor" do
       end
     end
 
+    it "warns that a locked shard is not installed, as after amber new --no-deps" do
+      SpecHelper.within_temp_directory do |project_root|
+        list_of_layers = [{"library", "mica", "unavailable", "Locked shard mica is not installed under lib/"}, {"stdlib", "crystal", "fresh", nil}] of Tuple(String, String, String, String?)
+        answer_json = DoctorCommandSpecHelper.lookup_answer_json("found", list_of_layers)
+        report = DoctorCommandSpecHelper.run_doctor_for_claude_ready_project(project_root, nil, answer_json)
+
+        report.exit_code.should eq(0)
+        report.to_s.should contain("[WARN] amber-lsp has no fresh API index for mica (unavailable);")
+        report.to_s.should contain(" mica: Locked shard mica is not installed under lib/.")
+      end
+    end
+
     it "fails when the standard library layer is stale" do
       SpecHelper.within_temp_directory do |project_root|
         list_of_layers = [{"stdlib", "crystal", "stale", "crystal-alpha docs failed"}] of Tuple(String, String, String, String?)

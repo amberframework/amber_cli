@@ -16,7 +16,8 @@ Homebrew formula pins Amber and Minecart source archives and checksums.
 2. Generate a web app and verify it pins the framework prerelease.
 3. Verify the generated app pins Grant `0.32.5` and Asset Pipeline `0.44.3`
    by commit, has a Minecart SHA-256 checksum for every dependency, and has
-   assistant files. Confirm SQLite uses Grant's own engine without `crystal-sqlite3`.
+   assistant files. Confirm that `minecart install --frozen` leaves the
+   generated `shard.lock` unchanged. Confirm SQLite uses Grant's own engine without `crystal-sqlite3`.
 4. On macOS, x86-64 Linux, and ARM64 Linux, run `minecart install --frozen`; run
    `amber assets build` and `amber assets check`; run app specs; build and start
    the app; then follow the manifest-rendered CSS, JavaScript, SVG, and favicon

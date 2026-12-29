@@ -18,6 +18,8 @@
 # supported list moves, with a locked entry for each shard that Amber itself
 # depends on), then the kit-toolchain `uses:` SHA in .github/workflows/ci.yml,
 # which CI checks against `KIT_COMMIT`.
+require "../locked_shard"
+
 module AmberCLI::Generators
   class GameApp
     # amberframework/amber_game_kit release v0.1.4 (signed tag).
@@ -35,24 +37,21 @@ module AmberCLI::Generators
     RELAY_AMBER_COMMIT  = "19ee27724652306fc28453f621a4110aaa3c56d1"
     RELAY_AMBER_VERSION = "2.0.0-beta.21"
 
-    # One entry of a shard.lock a generated game ships with.
-    record LockedShard, shard_name : String, git : String, version : String, checksum : String
-
     # The checksums are what Minecart 2025.11.25.10_7 recorded on 2026-12-12 for a
     # fresh `minecart install` of a root and a relay/ manifest pinned to these
     # commits (trust on first use, then checked against the kit's release
     # tarball; Amber's equals the one `amber new` writes for web apps, and
     # Beryl's and Mica's equal the kit's own relay lock); moving a pin means
     # re-recording its checksum the same way.
-    KIT_LOCKED_SHARD = LockedShard.new("amber_game_kit", "https://github.com/amberframework/amber_game_kit.git",
+    KIT_LOCKED_SHARD = AmberCLI::LockedShard.new("amber_game_kit", "https://github.com/amberframework/amber_game_kit.git",
       "#{KIT_VERSION}+git.commit.#{KIT_COMMIT}", "sha256-v2:65823fc52de60a6ff0b96c265fa42a74d630f717dee9fd12afbce35275c28ad0")
-    RELAY_AMBER_LOCKED_SHARD = LockedShard.new("amber", "https://github.com/amberframework/amber.git",
+    RELAY_AMBER_LOCKED_SHARD = AmberCLI::LockedShard.new("amber", "https://github.com/amberframework/amber.git",
       "#{RELAY_AMBER_VERSION}+git.commit.#{RELAY_AMBER_COMMIT}", "sha256-v2:953a523467bd9427ef1cb2545c6d2cc60b2cb5ddb6e12cf8ea4585af7f3203d2")
 
     # Amber 2.0.0-beta.21's own dependencies, at the versions its shard.yml pins.
-    RELAY_BERYL_LOCKED_SHARD = LockedShard.new("beryl", "https://github.com/amberframework/beryl.git",
+    RELAY_BERYL_LOCKED_SHARD = AmberCLI::LockedShard.new("beryl", "https://github.com/amberframework/beryl.git",
       "0.2.10", "sha256-v2:f7edf663b1b7dc537e60662ff7aa039b1186d636ae974696dd90523a435b11ad")
-    RELAY_MICA_LOCKED_SHARD = LockedShard.new("mica", "https://github.com/amberframework/mica.git",
+    RELAY_MICA_LOCKED_SHARD = AmberCLI::LockedShard.new("mica", "https://github.com/amberframework/mica.git",
       "0.10.3", "sha256-v2:ef02311320ba955b07f7f4bde4c606fe32ad48f66f3349fe5bed4c265bf32a79")
 
     # The root shard.lock pins only the kit; the relay's pins Amber, the kit and
@@ -367,18 +366,10 @@ module AmberCLI::Generators
         SHARD
     end
 
-    private def write_shard_lock(lock_path : String, list_of_locked_shards : Array(LockedShard)) : Nil
-      content = String.build do |lock|
-        lock << "version: 2.0\nshards:\n"
-        list_of_locked_shards.each_with_index do |shard, index|
-          lock << "\n" if index > 0
-          lock << "  #{shard.shard_name}:\n"
-          lock << "    git: #{shard.git}\n"
-          lock << "    version: #{shard.version}\n"
-          lock << "    checksum: #{shard.checksum}\n"
-        end
-      end
-      File.write(lock_path, content)
+    # A game's locks end without the blank line Minecart puts after the last
+    # entry, as they always have.
+    private def write_shard_lock(lock_path : String, list_of_locked_shards : Array(AmberCLI::LockedShard)) : Nil
+      File.write(lock_path, AmberCLI.shard_lock_content(list_of_locked_shards).chomp)
     end
 
     # The kit's config/deploy.json names the unit without its `.service` suffix, and

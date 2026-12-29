@@ -2,6 +2,7 @@ require "../core/base_command"
 require "../pinned_releases"
 require "../generators/native_app"
 require "../generators/game_app"
+require "../generators/web_app_dependency_plan"
 require "../generators/application_name"
 require "../generators/yaml_scalar"
 require "../static_assets"
@@ -338,7 +339,7 @@ module AmberCLI::Commands
 
       create_project_structure(full_path_name, project_name)
 
-      install_dependencies(full_path_name) unless should_skip_dependency_installation
+      install_dependencies(full_path_name) if dependency_plan.should_install_now
 
       # Encrypt production.yml by default
       if File.exists?(File.join(full_path_name, "config", "environments", "production.yml"))
@@ -352,7 +353,7 @@ module AmberCLI::Commands
       success "Successfully created #{project_name}!"
       puts ""
       info "To get started:"
-      NewCommand.list_of_getting_started_lines(application_name, should_skip_dependency_installation).each do |line|
+      NewCommand.list_of_getting_started_lines(application_name, dependency_plan).each do |line|
         info line
       end
       setup_project_agent_loop(full_path_name)
@@ -360,14 +361,11 @@ module AmberCLI::Commands
 
     # The commands `amber new` prints after "To get started:", ending with how
     # to make the production secret.
-    def self.list_of_getting_started_lines(application_name : String, dependencies_skipped : Bool) : Array(String)
+    # collar: none, it lists fixed commands and refuses nothing
+    def self.list_of_getting_started_lines(application_name : String, dependency_plan : Generators::WebAppDependencyPlan) : Array(String)
       list_of_lines = [] of String
       list_of_lines << "  cd #{application_name}" unless application_name == "."
-      if dependencies_skipped
-        list_of_lines << "  minecart install --strict-pinning"
-        list_of_lines << "  minecart assistant init"
-      end
-      list_of_lines << "  minecart install --frozen  # For later installs"
+      dependency_plan.list_of_next_commands.each { |command| list_of_lines << "  #{command}" }
       list_of_lines << "  crystal-alpha spec  # or crystal spec with Crystal 1.22.3 or later"
       list_of_lines << "  amber generate scaffold Pet name:string:required species:string:required"
       list_of_lines << "  amber database migrate"
@@ -395,16 +393,23 @@ module AmberCLI::Commands
       end
     end
 
+    # What this command writes and runs for a web app's dependencies.
+    private def dependency_plan : Generators::WebAppDependencyPlan
+      Generators::WebAppDependencyPlan.decide(database,
+        is_windows: {{ flag?(:win32) }},
+        should_skip_installation: should_skip_dependency_installation)
+    end
+
     private def install_dependencies(path : String)
       minecart = self.class.find_minecart_executable(->(command : String) { Process.find_executable(command) })
       unless minecart
         error "Minecart is required to create a checksum-verified Amber web app."
-        info "Install Minecart with Amber, then run 'minecart install --strict-pinning' in #{path}."
+        info "Install Minecart with Amber, then run '#{dependency_plan.install_command}' in #{path}."
         exit!(error: true)
       end
 
       info "Installing dependencies with Minecart..."
-      run_minecart(minecart, ["install", "--strict-pinning"], path)
+      run_minecart(minecart, dependency_plan.list_of_install_arguments, path)
       verify_minecart_lock(path)
 
       info "Installing Minecart assistant files..."
@@ -451,12 +456,12 @@ module AmberCLI::Commands
     # Describes what is wrong with the `shard.lock` of an application generated
     # for `database`, or returns nil when each dependency entry carries exactly
     # one checksum and every release in `list_of_pinned_releases_for(database)`
-    # (Amber, Grant, asset_pipeline, Beryl and Mica; crystal-mysql as well for
-    # `mysql`) is locked at its version and commit with its `sha256-v2:`
+    # (Amber, Grant, asset_pipeline, Beryl, Mica and crystal-db; crystal-mysql
+    # as well for `mysql`) is locked at its version and commit with its `sha256-v2:`
     # checksum, or with its `git-tree:` checksum from a Minecart older than
     # 2025.11.25.9. A release that every dependency asks for by version only
-    # (Beryl and Mica) is locked at its bare version, and its checksum is then
-    # the entry's only pin.
+    # (Beryl, Mica and crystal-db) is locked at its bare version, and its
+    # checksum is then the entry's only pin.
     def self.minecart_lock_problem(lock : String, database : String) : String?
       entries = lock_entries(lock)
       if entries.empty? || entries.values.any? { |entry_lines| entry_lines.count { |line| LOCK_CHECKSUM_LINE.matches?(line) } != 1 }
@@ -541,6 +546,7 @@ module AmberCLI::Commands
 
       # Create all project files
       create_shard_yml(path, name)
+      dependency_plan.write_shard_lock(path)
       create_amber_yml(path, name)
       create_readme(path, name)
       create_gitignore(path)
@@ -624,7 +630,7 @@ with Grant `#{GrantRelease::VERSION}`.
 ## Run it
 
 ```bash
-minecart install --frozen
+#{dependency_plan.list_of_readme_commands.join("\n")}
 amber assets build
 amber assets check
 crystal-alpha spec  # or crystal spec with Crystal 1.22.3 or later
@@ -633,11 +639,13 @@ amber database migrate
 amber watch
 ```
 
-`amber new` uses Minecart to write a `shard.lock` with `sha256-v2:` checksums and
-install `.claude/` assistant files. Commit the lock and `.minecart-policy.yml`.
-For later installs, use `minecart install --frozen`. If the project was created
-with `--no-deps`, first run `minecart install --strict-pinning` and
-`minecart assistant init`, then commit the lock.
+#{dependency_plan.readme_lock_note}
+If the project was created with `--no-deps`, first run
+`#{dependency_plan.install_command}` and `minecart assistant init`.
+Commit the lock and `.minecart-policy.yml`. For later installs, use
+`minecart install --frozen`.
+After you change `shard.yml`, run `minecart install` to record the change, and
+commit the lock again.
 
 Minecart also installs each dependency's assistant guides under `.claude/skills/`.
 
