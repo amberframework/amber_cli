@@ -26,11 +26,11 @@ private def with_stop_hook(& : ->) : Nil
   end
 end
 
-private def run_check(mode : String, payload : String = "", diagnostic : String = DIAGNOSTIC, status : UInt8 = 1_u8, compiler : String = "./compiler", tmpdir : String = "hook tmp") : Tuple(UInt8, String, String)
+private def run_check(mode : String, payload : String = "", diagnostic : String = DIAGNOSTIC, status : UInt8 = 1_u8, compiler : String = "./compiler", tmpdir : String? = File.expand_path("hook tmp")) : Tuple(UInt8, String, String)
   output = IO::Memory.new
   errors = IO::Memory.new
   Dir.mkdir("hook tmp")
-  environment = {"CRYSTAL" => compiler, "TMPDIR" => File.expand_path(tmpdir), "BUILD_EXIT" => status.to_s}
+  environment = {"CRYSTAL" => compiler, "TMPDIR" => tmpdir, "BUILD_EXIT" => status.to_s}
   File.write("diagnostic", diagnostic)
   File.write("input", payload)
   File.open("input") do |input|
@@ -178,6 +178,21 @@ describe "amber-agent-hook errors" do
   it "lists errors in the usage line" do
     with_stop_hook do
       run_check("unknown").should eq({2_u8, "", "Usage: amber-agent-hook check|session|pre|post|stop|errors\n"})
+    end
+  end
+
+  {"HUP", "INT", "TERM"}.each do |signal|
+    it "exits with status 1 and removes its file after #{signal}" do
+      with_stop_hook do
+        File.write("compiler", "#!/bin/sh\nkill -s #{signal} $PPID\n")
+        run_check("errors").should eq({1_u8, "", ""})
+      end
+    end
+  end
+
+  it "uses /tmp when TMPDIR is unset or empty" do
+    with_stop_hook do
+      {nil, ""}.each { |folder| run_check("errors", tmpdir: folder).should eq({1_u8, "", DIAGNOSTIC}) }
     end
   end
 end

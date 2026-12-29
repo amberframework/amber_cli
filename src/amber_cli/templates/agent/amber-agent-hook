@@ -770,8 +770,9 @@ AMBER_LOOKUP_GUIDANCE
     first_stop=no
     if [ "$1" = stop ] && is_first_stop_of_the_turn; then first_stop=yes; fi
     # Shell variables cannot hold a diagnostic containing a zero byte.
-    report=$(mktemp "${TMPDIR:-/tmp}/amber-agent-errors.XXXXXX" 2>/dev/null) || {
-      printf 'Cannot create a temporary file in %s.\n' "${TMPDIR:-/tmp}" >&2
+    temporary_folder=${TMPDIR:-/tmp}
+    report=$(mktemp "$temporary_folder/amber-agent-errors.XXXXXX" 2>/dev/null) || {
+      printf 'Cannot create a temporary file in %s.\n' "$temporary_folder" >&2
       exit 1
     }
     trap 'rm -f "$report"' EXIT
