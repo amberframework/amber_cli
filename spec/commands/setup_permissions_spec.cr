@@ -839,6 +839,16 @@ describe AmberCLI::Agent::InstallAgentSettings do
         end
       end
     end
+
+    context "just past the boundary with a read-only lock file while the settings need no change" do
+      it "names the lock file" do
+        within_project do |root|
+          AmberCLI::Agent::InstallAgentSettings.new(root).perform
+          File.chmod(Files::LOCK_PATH, 0o400)
+          expect_raises(FileError, ".amber/agent_settings.lock cannot be written: it is not a file that you may change.") { AmberCLI::Agent::InstallAgentSettings.new(root).check }
+        end
+      end
+    end
   end
 
   describe "#perform" do
@@ -852,10 +862,12 @@ describe AmberCLI::Agent::InstallAgentSettings do
     end
 
     context "at the boundary with nothing left to change" do
-      it "returns false" do
+      it "returns false and leaves the very same file in place" do
         within_project do |root|
           AmberCLI::Agent::InstallAgentSettings.new(root).perform
+          file_before = File.info(".claude/settings.json")
           AmberCLI::Agent::InstallAgentSettings.new(root).perform.should be_false
+          File.info(".claude/settings.json").same_file?(file_before).should be_true
         end
       end
     end
@@ -914,6 +926,16 @@ describe AmberCLI::Agent::InstallClaudeAmberLSPPlugin do
             File.chmod(path, 0o644)
             File.write(path, text)
           end
+        end
+      end
+    end
+
+    context "just past the boundary with a read-only lock file while the settings need no change" do
+      it "names the lock file" do
+        within_project do
+          AmberCLI::Agent::InstallClaudeAmberLSPPlugin.new.perform
+          File.chmod(Files::LOCK_PATH, 0o400)
+          expect_raises(FileError, ".amber/agent_settings.lock cannot be written: it is not a file that you may change.") { AmberCLI::Agent::InstallClaudeAmberLSPPlugin.new.check }
         end
       end
     end
