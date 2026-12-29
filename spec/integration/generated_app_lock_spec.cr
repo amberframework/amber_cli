@@ -36,6 +36,14 @@ end
 private GRANT_REFUSAL = "E: Outdated shard.lock (grant requirements changed). Please run shards update instead."
 
 {% if flag?(:linux) && flag?(:x86_64) %}
+  # What Minecart 2025.11.25.8 prints on the second install: it hashes a checkout
+  # its own way, so Beryl's recorded checksum never matches.
+  private OLDER_MINECART_REFUSAL = <<-TEXT
+    E: Checksum verification failed for beryl.
+      Expected: sha256-v2:f7edf663b1b7dc537e60662ff7aa039b1186d636ae974696dd90523a435b11ad
+      Got:      sha256:52b7a26a878c4b8d9f780b96f07c7c4c15b26e409d88fd73666431d2105eb047
+    TEXT
+
   # Puts the published Minecart *version* first on PATH once its archive has
   # the SHA-256 *archive_digest*.
   private def with_published_minecart(version : String, archive_digest : String, &)
