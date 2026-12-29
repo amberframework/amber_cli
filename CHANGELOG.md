@@ -19,6 +19,9 @@ The README and guides now name `crystal-alpha` in every command that needs it.
 Through 2.0.33, that check ran the app's entry file. If you used it, check
 your application and worker logs for work that started at lookup time.
 
+`amber --help`, `amber -h` and `amber help` now print the list of commands.
+Through 2.0.33, they answered `Unknown command` with exit code 1.
+
 `amber-lsp` reads a `.amber-lsp.yml` that holds only comments, or a setting
 without a value such as an empty `rules:`, like a file without that setting. It
 stopped with "Expected Array or Hash, not Nil", so no file was checked.
