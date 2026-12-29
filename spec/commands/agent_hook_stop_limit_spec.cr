@@ -200,7 +200,8 @@ describe "amber-agent-hook stop" do
     list_of_answers = AgentHookStopLimitSpec.first_stops_among(list_of_payloads)
 
     list_of_payloads.zip(list_of_answers) do |payload, is_first_stop|
-      has_a_key_with_a_backslash = payload.includes?(%("b\\\\":))
+      # Only a key of the payload itself counts; one inside the task does not.
+      has_a_key_with_a_backslash = payload.includes?(%("b\\\\":)) && !payload.includes?(%([{"b\\\\":))
       is_first_stop.should eq(AgentHookStopLimitSpec.says_false_once?(payload) && !has_a_key_with_a_backslash), payload.inspect
     end
     list_of_answers.size.should eq(1257)
