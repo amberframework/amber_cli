@@ -111,8 +111,8 @@ module AmberCLI::Commands
     TLS_KEY_EXCHANGE_GROUPS  = ["x25519", "secp256r1"]
     TLS_SESSION_TICKET_COUNT = 1
 
-    # What Codex does in an app without Git, tried with Codex 0.180.0: it looks for
-    # the project's hooks from the folder it starts in up to the Git repository's.
+    # What Codex does with no `.git` in the app or above it, tried with Codex 0.180.0:
+    # it looks for the project's hooks only in the folder it starts in.
     CODEX_WITHOUT_GIT = "Without Git, Codex runs Amber's checks only when you start it in the app's own folder, " \
                         "and `codex exec` also needs `--skip-git-repo-check`. `git init` lifts both limits."
 
@@ -122,7 +122,7 @@ module AmberCLI::Commands
     getter should_assume_yes : Bool = false
     getter should_skip_dependency_installation : Bool = false
     getter should_skip_agent_setup : Bool = false
-    getter should_skip_git : Bool = false
+    getter? should_skip_git : Bool = false
     getter should_serve_tls : Bool = false
     getter application_name : String = ""
 
@@ -202,7 +202,7 @@ module AmberCLI::Commands
       option_parser.separator ""
       option_parser.separator "Git:"
       option_parser.separator "  By default a new app gets its own Git repository when Git is installed and"
-      option_parser.separator "  no repository around the folder takes it in. Nothing is committed."
+      option_parser.separator "  no repository above it already takes the app's files. Nothing is committed."
       option_parser.separator ""
       option_parser.separator "Examples:"
       option_parser.separator "  amber new my_app"
@@ -400,13 +400,13 @@ module AmberCLI::Commands
     end
 
     private def start_git_repository(project_path : String) : Nil
-      report = AmberCLI::Git::StartGitRepository.new(project_path, is_wanted: !should_skip_git).perform
-      if report.outcome.in_a_repository? || report.outcome.skipped?
+      report = AmberCLI::Git::StartGitRepository.new(project_path, is_wanted: !should_skip_git?).perform
+      if report.outcome.as_wished?
         info report.message
       else
         warning report.message
       end
-      warning CODEX_WITHOUT_GIT unless report.outcome.in_a_repository? || should_skip_agent_setup
+      warning CODEX_WITHOUT_GIT unless report.has_a_git_folder? || should_skip_agent_setup
     end
 
     private def setup_project_agent_loop(project_path : String) : Nil
@@ -666,9 +666,9 @@ amber watch
 ```
 
 `amber new` uses Minecart to write a `shard.lock` with `sha256-v2:` checksums and
-install `.claude/` assistant files. It also starts a Git repository, unless the
-folder is already in one; the first commit is yours. Commit the lock and
-`.minecart-policy.yml`.
+install `.claude/` assistant files. It also starts a Git repository, unless one
+above the app already takes its files; the first commit is yours. Commit the lock
+and `.minecart-policy.yml`.
 For later installs, use `minecart install --frozen`. If the project was created
 with `--no-deps`, first run `minecart install --strict-pinning` and
 `minecart assistant init`, then commit the lock.

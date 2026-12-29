@@ -718,9 +718,15 @@ describe "agent command list" do
       command = AmberCLI::Commands::SetupAgentCommand.new("setup:agent")
       command.execute
       codex = File.read(".codex/hooks.json")
-      File.write(".codex/hooks.json", codex.gsub(" || pwd", ""))
-      command.execute
-      File.read(".codex/hooks.json").should eq(codex)
+      current_start = %(root=$PWD; while [ -n \\"$root\\" ] && [ ! -f \\"$root/.amber/amber-agent-hook\\" ]; do root=${root%/*}; done; exec)
+      codex.scan(current_start).size.should eq(4)
+      # Both forms that earlier versions wrote give way to today's, once each.
+      ["", " || pwd"].each do |fallback|
+        File.write(".codex/hooks.json", codex.gsub(current_start, "root=$(git rev-parse --show-toplevel 2>/dev/null#{fallback}) && exec"))
+        File.read(".codex/hooks.json").should_not eq(codex)
+        command.execute
+        File.read(".codex/hooks.json").should eq(codex)
+      end
       hook = File.read(".amber/amber-agent-hook")
       hook.should contain(AmberCLI::Agent::AgentSetupGuidance::LIST_OF_COMMANDS[:setup])
       hook.should contain(AmberCLI::Agent::AgentSetupGuidance::LOOKUP)

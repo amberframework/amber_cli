@@ -26,8 +26,9 @@ minecart install --frozen
 ```
 
 The command uses Minecart to install dependencies, write a checksummed
-`shard.lock`, and add `.claude/` assistant files unless `--no-deps` is passed. Inspect the
-contract before continuing:
+`shard.lock`, and add `.claude/` assistant files unless `--no-deps` is passed. When Git is
+installed it also starts a repository, unless one above the app already takes its files;
+`--skip-git` leaves that out. Inspect the contract before continuing:
 
 ```bash
 grep -A2 'amber:' shard.yml

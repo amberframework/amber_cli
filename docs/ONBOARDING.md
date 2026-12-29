@@ -54,8 +54,8 @@ amber doctor
 
 `amber new` pins every dependency, writes a `shard.lock` with SHA-256 checksums,
 installs the assistant guides and connects Claude Code and Codex to `amber-lsp`.
-When Git is installed it also starts a repository, unless the folder is already
-in one. Pass `--skip-git` to leave that out.
+When Git is installed it also starts a repository, unless one above the app already
+takes its files. Pass `--skip-git` to leave that out.
 SQLite is the default database, and it needs no server. Pass `-d pg` or `-d mysql`
 to choose another.
 
