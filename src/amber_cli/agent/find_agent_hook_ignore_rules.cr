@@ -13,6 +13,7 @@ module AmberCLI::Agent
     def initialize(@project_root : String, @git_command : String = "git", @time_limit : Time::Span = AmberCLI::Git::RunGit::TIME_LIMIT)
     end
 
+    # Returns each excluded settings path with its source, line number and pattern.
     def perform : Array(IgnoredAgentHookSetting)
       git_matches = read_git_matches
       return git_matches if git_matches
@@ -23,27 +24,25 @@ module AmberCLI::Agent
     private def read_git_matches : Array(IgnoredAgentHookSetting)?
       answer = AmberCLI::Git::RunGit.new(
         @project_root,
-        ["check-ignore", "-v", "--", *LIST_OF_SETTINGS_PATHS],
+        ["check-ignore", "-v", "-z", "--stdin"],
         @git_command,
         @time_limit,
+        input: "#{LIST_OF_SETTINGS_PATHS.join('\0')}\0",
       ).perform
       return [] of IgnoredAgentHookSetting if answer.exit_code == 1 && answer.output.empty?
-      return nil unless answer.ending.worked?
+      return unless answer.ending.worked?
 
-      answer.output.lines.compact_map do |result_line|
-        # Git prints FILE:LINE:PATTERN, a tab and the path. The pattern may hold a tab.
-        rule_line, _, matching_path = result_line.rpartition('\t')
+      # Only NUL separates fields reliably. A source path can contain a line feed or :1:!.
+      list_of_matches = [] of IgnoredAgentHookSetting
+      answer.output.split('\0').each_slice(4) do |fields|
+        next unless fields.size == 4
+        source, line_number, pattern, matching_path = fields
         next unless LIST_OF_SETTINGS_PATHS.includes?(matching_path)
-        next if keeps_the_file?(rule_line)
+        next if pattern.starts_with?('!')
 
-        IgnoredAgentHookSetting.new(matching_path, rule_line)
+        list_of_matches << IgnoredAgentHookSetting.new(matching_path, "#{source}:#{line_number}:#{pattern}")
       end
-    end
-
-    # Whether the pattern after the line number starts with `!`.
-    private def keeps_the_file?(rule_line : String) : Bool
-      line_number = rule_line.match(/:\d+:/)
-      !line_number.nil? && line_number.post_match.starts_with?('!')
+      list_of_matches
     end
 
     private def read_ignore_files : Array(IgnoredAgentHookSetting)

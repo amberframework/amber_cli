@@ -135,7 +135,7 @@ module AmberCLI::Git
     private def ask_about(place : Place) : Tuple(Inclusion, String, String?)
       return {Inclusion::NotTaken, "", nil} if place.nowhere?
 
-      listing = run_git(["ls-files", "--cached", "--others", "--exclude-standard", "--", "shard.yml"])
+      listing = run_git(["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "shard.yml"])
       top = listing.ending.worked? ? run_git(["rev-parse", "--show-prefix", "--show-toplevel"]) : listing
       return {Inclusion::GitMissing, "", nil} if top.ending.missing?
       return {Inclusion::Unreadable, top.words, nil} unless top.ending.worked?
@@ -146,7 +146,9 @@ module AmberCLI::Git
         return {Inclusion::NotTaken, "it reads a repository above instead", root_path}
       end
 
-      {listing.output.empty? ? Inclusion::NotTaken : Inclusion::Taken, "", root_path}
+      # The pathspec also finds indexed descendants of a former shard.yml directory.
+      takes_manifest = listing.output.split('\0').includes?("shard.yml")
+      {takes_manifest ? Inclusion::Taken : Inclusion::NotTaken, "", root_path}
     end
 
     private def run_git(list_of_arguments : Array(String)) : RunGit::Answer

@@ -260,11 +260,17 @@ module StartGitRepositorySpec
     when "GIT_CONFIG_PARAMETERS"                                    then {name => "'core.excludesfile=#{ignore_everything}'"}
     when "GIT_CONFIG_COUNT"                                         then {name => "1", "GIT_CONFIG_KEY_0" => "core.excludesfile", "GIT_CONFIG_VALUE_0" => ignore_everything}
     when "GIT_GRAFT_FILE", "GIT_SHALLOW_FILE"                       then {name => File.join(store_path, "shallow")}
-    when "GIT_IMPLICIT_WORK_TREE"                                   then {name => "0"}
-    when "GIT_NO_REPLACE_OBJECTS"                                   then {name => "1"}
-    when "GIT_REPLACE_REF_BASE"                                     then {name => "refs/other/"}
-    when "GIT_PREFIX", "GIT_INTERNAL_SUPER_PREFIX"                  then {name => "other/"}
-    else                                                                 raise ArgumentError.new("No other repository for #{name}")
+    else                                                                 settings_without_a_path(name)
+    end
+  end
+
+  private def self.settings_without_a_path(name : String) : Hash(String, String)
+    case name
+    when "GIT_IMPLICIT_WORK_TREE"                  then {name => "0"}
+    when "GIT_NO_REPLACE_OBJECTS"                  then {name => "1"}
+    when "GIT_REPLACE_REF_BASE"                    then {name => "refs/other/"}
+    when "GIT_PREFIX", "GIT_INTERNAL_SUPER_PREFIX" then {name => "other/"}
+    else                                                raise ArgumentError.new("No other repository for #{name}")
     end
   end
 
@@ -623,6 +629,37 @@ describe AmberCLI::Git::StartGitRepository do
           File.write(File.join(parent_path, ".gitignore"), "my_app/\n")
 
           StartGitRepositorySpec.expect_report(project_path, :started, StartGitRepositorySpec::STARTED, "a folder with content")
+        end
+      end
+
+      context "when the parent still tracks shard.yml/old after the folder becomes a file" do
+        {
+          "starts a repository for an ignored manifest" => {"my_app/\n", ["shard.yml/old"], false},
+          "keeps the parent when both names appear"     => {"", ["shard.yml", "shard.yml/old"], true},
+        }.each do |situation, (ignore_rules, list_of_paths, takes_manifest)|
+          it situation do
+            StartGitRepositorySpec.with_an_application do |project_path|
+              parent_path = File.dirname(project_path)
+              SpecHelper.git(parent_path, "init", "--quiet")
+              manifest = File.join(project_path, "shard.yml")
+              File.delete(manifest)
+              Dir.mkdir(manifest)
+              File.write(File.join(manifest, "old"), "old\n")
+              SpecHelper.git(parent_path, "add", "my_app/shard.yml/old")
+              File.rename(manifest, File.join(parent_path, "shared"))
+              File.write(manifest, "name: my_app\n")
+              File.write(File.join(parent_path, ".gitignore"), ignore_rules)
+
+              listing = SpecHelper.git(project_path, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "shard.yml")
+              listing.rchop('\0').split('\0').sort!.should eq(list_of_paths)
+              StartGitRepositorySpec.git_takes_shard_yml?(parent_path, project_path).should eq(takes_manifest)
+              if takes_manifest
+                StartGitRepositorySpec.expect_report(project_path, :already_in_a_repository, StartGitRepositorySpec.kept_message(parent_path), "nothing")
+              else
+                StartGitRepositorySpec.expect_report(project_path, :started, StartGitRepositorySpec::STARTED, "a folder with content")
+              end
+            end
+          end
         end
       end
     end

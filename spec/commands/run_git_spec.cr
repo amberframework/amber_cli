@@ -125,9 +125,10 @@ describe AmberCLI::Agent::FindAgentHookIgnoreRules do
           File.write(File.join(temp_dir, ".gitignore"), ".codex/\n")
           {"1" => [] of String, "128" => [".gitignore:1:.codex/"]}.each do |status, list_of_rules|
             git_command = File.join(temp_dir, "git-#{status}")
-            File.write(git_command, "#!/bin/sh\nexit #{status}\n", perm: 0o755)
+            File.write(git_command, "#!/bin/sh\ncat > paths\nexit #{status}\n", perm: 0o755)
 
             AmberCLI::Agent::FindAgentHookIgnoreRules.new(temp_dir, git_command).perform.map(&.matching_line).should eq(list_of_rules)
+            File.read(File.join(temp_dir, "paths")).should eq(".claude/settings.json\0.codex/hooks.json\0")
           end
         end
       end
@@ -156,6 +157,31 @@ describe AmberCLI::Agent::FindAgentHookIgnoreRules do
 
             found.to_h { |setting| {setting.path, setting.matching_line} }.should eq(expected)
             (AmberCLI::Agent::FindAgentHookIgnoreRules::LIST_OF_SETTINGS_PATHS - expected.keys).should eq(list_of_files_git_offers - [".gitignore"])
+          end
+        end
+      end
+
+      {
+        "reports an exclusion under a:1:!b" => {"a:1:!b", ".codex/\n", [".codex/hooks.json"], "a:1:!b/.gitignore:1:.codex/"},
+        "honors a negation under a:1:!b"    => {"a:1:!b", "*.json\n!my_app/.codex/hooks.json\n", [".claude/settings.json"], "a:1:!b/.gitignore:1:*.json"},
+        "keeps a line feed in the source"   => {"a\nb", "*.json\n", [".claude/settings.json", ".codex/hooks.json"], "a\nb/.gitignore:1:*.json"},
+      }.each do |situation, (folder, ignore_rules, list_of_ignored_paths, matching_line)|
+        it situation do
+          SpecHelper.within_temp_directory do |temp_dir|
+            SpecHelper.git(temp_dir, "init", "--quiet")
+            parent_path = File.join(temp_dir, folder)
+            project_path = File.join(parent_path, "my_app")
+            list_of_paths = AmberCLI::Agent::FindAgentHookIgnoreRules::LIST_OF_SETTINGS_PATHS
+            list_of_paths.each do |path|
+              Dir.mkdir_p(File.dirname(File.join(project_path, path)))
+              File.write(File.join(project_path, path), "{}\n")
+            end
+            File.write(File.join(parent_path, ".gitignore"), ignore_rules)
+
+            found = AmberCLI::Agent::FindAgentHookIgnoreRules.new(project_path).perform
+
+            found.should eq(list_of_ignored_paths.map { |path| AmberCLI::Agent::IgnoredAgentHookSetting.new(path, matching_line) })
+            SpecHelper.git(project_path, "ls-files", "--others", "--exclude-standard").lines.should eq(list_of_paths - list_of_ignored_paths)
           end
         end
       end

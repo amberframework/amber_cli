@@ -45,14 +45,20 @@ module AmberCLI::Git
     TIME_LIMIT = 30.seconds
 
     # *git_command* is the Git program, looked up on `PATH` when it is a bare name.
-    def initialize(@folder_path : String, @list_of_arguments : Array(String), @git_command : String = "git", @time_limit : Time::Span = TIME_LIMIT)
+    # *input* supplies standard input for commands that read paths from it.
+    def initialize(@folder_path : String, @list_of_arguments : Array(String), @git_command : String = "git", @time_limit : Time::Span = TIME_LIMIT, *, @input : String? = nil)
     end
 
     # Runs the command and says how it ended. A missing or stalled Git is an answer too.
     def perform : Answer
       output = IO::Memory.new
       errors = IO::Memory.new
-      process = Process.new(@git_command, @list_of_arguments, env: ENVIRONMENT, chdir: @folder_path, output: output, error: errors)
+      input = if content = @input
+                IO::Memory.new(content)
+              else
+                Process::Redirect::Close
+              end
+      process = Process.new(@git_command, @list_of_arguments, env: ENVIRONMENT, chdir: @folder_path, input: input, output: output, error: errors)
       finished = Channel(Process::Status).new(1)
       spawn { finished.send(process.wait) }
 
