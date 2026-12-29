@@ -105,7 +105,10 @@ class VisionRecipeTest < Minitest::Test
     workflow = YAML.load_file("#{ROOT}/.github/workflows/vision-gate.yml")
     steps = workflow.fetch("jobs").fetch("gate").fetch("steps")
     events = workflow["on"] || workflow.fetch(true)
-    assert_includes events.fetch("pull_request").fetch("paths"), "scripts/install_ci_compiler.rb"
+    paths = events.fetch("pull_request").fetch("paths")
+    %w[install_ci_compiler.rb release_macos.sh package_binaries.sh check_macos_minimum.rb macos_minimum].each do |name|
+      assert_includes paths, "scripts/#{name}"
+    end
     selector = steps.fetch(steps.index { |s| s["id"] == "recipe" })
     refute selector.key?("if")
     assert_includes selector.fetch("run"), 'ruby scripts/vision_gate/recipe.rb "$BASE_SHA"'

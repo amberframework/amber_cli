@@ -2,6 +2,7 @@
 
 require "digest"
 require "fileutils"
+require "json"
 require "minitest/autorun"
 require "open3"
 require "tmpdir"
@@ -52,6 +53,17 @@ class ReleaseMacTest < Minitest::Test
     end
     out, err, result = Open3.capture3(@env, "bash", PACKAGER, *args, chdir: ROOT)
     [result.exitstatus, out, err]
+  end
+
+  # An executable of @dir that adds its name and words to @dir/calls and then does BODY.
+  def recorder(name, body)
+    path = File.join(@dir, name)
+    File.write(path, "#!/bin/sh\nset -e\necho \"#{name} $*\" >>'#{@dir}/calls'\n#{body}")
+    File.chmod(0755, path)
+  end
+
+  def calls
+    File.readlines(File.join(@dir, "calls"), chomp: true)
   end
 
   def run_step(*args)
@@ -157,6 +169,43 @@ class ReleaseMacTest < Minitest::Test
     assert File.exist?(fetched)
   end
 
+  # The real collector is a download, so `shasum` answers with its two pins for the two
+  # stand-ins alone. Any other bytes keep their own digest and are refused.
+  def test_the_link_step_checks_the_collector_and_links_both_programs_for_the_minimum
+    collector = "4946f5bffaceac9224502320f941350ab5301293e876d947d57926468b880941"
+    library_pin = "0fec25d338466caa9c7c7de4cdc7475e40ae611f9ddcde9f4cf9d0ca8b7edeb8"
+    recorder("curl", "cp '#{@dir}/bottle.tar.gz' collector.tar.gz\n")
+    recorder("xcrun", "")
+    pins = write_pair(".o", mach_o(kind: 1), mach_o(kind: 1))
+    objects = "amber.o: macOS 15.0\namber-lsp.o: macOS 15.0\n"
+    download = "curl -fsSL --retry 3 --connect-timeout 30 --max-time 300 -H Authorization: Bearer QQ== " \
+               "https://ghcr.io/v2/homebrew/core/bdw-gc/blobs/sha256:#{collector} -o collector.tar.gz"
+    links = %w[amber amber-lsp].map do |tool|
+      "xcrun clang -arch arm64 -mmacosx-version-min=15.0 -Wl,-fatal_warnings -rdynamic -o #{tool} #{tool}.o libgc.a"
+    end
+    { 0 => [[0, "#{objects}libgc.a(gc.o): macOS 15.0\n", ""], [download, *links]],
+      1 => [[1, objects, "libgc.a: libgc.a(gc.o): macOS 15.0.1 exceeds 15.0\n"], [download]],
+      nil => [[1, objects, "checksum mismatch libgc.a\n"], [download]] }.each do |patch, (expected, expected_calls)|
+      member = mach_o(patch: patch.to_i, kind: 1)
+      library = "!<arch>\n#{'gc.o'.ljust(48)}#{member.bytesize.to_s.ljust(10)}`\n".b + member
+      folder = File.join(@dir, "bdw-gc/8.2.12/lib")
+      FileUtils.mkdir_p(folder)
+      File.binwrite(File.join(folder, "libgc.a"), library)
+      bottle = File.join(@dir, "bottle.tar.gz")
+      assert system("tar", "-czf", bottle, "-C", @dir, "bdw-gc/8.2.12/lib/libgc.a")
+      answers = { Digest::SHA256.file(bottle).hexdigest => collector }
+      answers[Digest::SHA256.hexdigest(library)] = library_pin if patch
+      File.write(File.join(@dir, "shasum"), "#!/usr/bin/env ruby\nrequire 'digest'\n" \
+        "abort 'expected -a 256' unless ARGV == %w[-a 256]\n" \
+        "sum = Digest::SHA256.hexdigest($stdin.binmode.read)\nputs \"\#{#{answers.inspect}.fetch(sum, sum)}  -\"\n")
+      File.chmod(0755, File.join(@dir, "shasum"))
+      FileUtils.rm_f(File.join(@dir, "calls"))
+      assert_equal expected, run_step("link", @dir, *pins)
+      # Apple's own Ruby asks xcrun for the SDK whenever it starts.
+      assert_equal expected_calls, calls - ["xcrun --sdk macosx --show-sdk-path"]
+    end
+  end
+
   def test_start_refuses_a_command_that_is_linked_or_not_executable
     program("sw_vers", "15.0")
     program("uname", "arm64")
@@ -227,8 +276,21 @@ class ReleaseMacTest < Minitest::Test
     end
   end
 
-  def test_the_object_build_runs_only_on_apple_silicon
-    script = File.join(ROOT, "scripts/build_release_binaries.sh")
+  # `tar` hands on every member, but the unpacked API card gains a line.
+  def test_the_packager_refuses_an_archive_with_another_api_card
+    write_pair("", mach_o, mach_o)
+    tar = `command -v tar`.chomp
+    File.write(File.join(@dir, "tar"), "#!/bin/sh\n#{tar} \"$@\" || exit 9\n" \
+      "[ \"$1\" != -xzf ] || echo changed >>\"$4/share/amber_cli/api/crystal.yml\"\n")
+    File.chmod(0755, File.join(@dir, "tar"))
+    output = File.join(@dir, "output")
+    status, out, = package("darwin-arm64", @dir, output)
+    assert_equal [1, "amber: macOS 15.0\namber-lsp: macOS 15.0\namber: OK\namber-lsp: OK\n"], [status, out.lines.first(4).join]
+    refute File.exist?(File.join(output, "amber_cli-darwin-arm64.tar.gz.sha256"))
+  end
+
+  # A folder with the released compiler's layout, holding two stand-ins that print a word.
+  def compiler_path
     keg = File.join(@dir, "agent-crystal/1.22.3-incremental-12")
     FileUtils.mkdir_p([File.join(keg, "bin"), File.join(keg, "libexec")])
     { "bin/crystal-alpha" => "crystal-alpha", "libexec/agent-crystal-bin" => "compiler" }.each do |path, words|
@@ -236,7 +298,36 @@ class ReleaseMacTest < Minitest::Test
       File.rename(File.join(@dir, "tool"), File.join(keg, path))
     end
     program("minecart", "installed")
-    env = {"PATH" => "#{keg}/bin:#{@env.fetch('PATH')}"}
+    "#{keg}/bin"
+  end
+
+  def test_the_object_build_compiles_both_programs_for_the_minimum_and_checks_each
+    path = "#{compiler_path}:#{@env.fetch('PATH')}"
+    File.write(File.join(@dir, "uname"), "#!/bin/sh\n[ \"$1\" = -m ] && echo arm64 || echo Darwin\n")
+    File.chmod(0755, File.join(@dir, "uname"))
+    output = File.join(@dir, "objects")
+    # The compiler runs under `time -l`, so this stand-in sees its words and writes the object.
+    recorder("time", "cp '#{@dir}/'\"$(basename \"$6\")\".ready \"$6.o\"\n")
+    builds = { "amber" => "amber_cli", "amber-lsp" => "amber_lsp" }.map do |tool, source|
+      "time -l crystal-alpha build src/#{source}.cr -o #{output}/#{tool} --release --error-on-warnings " \
+        "--release-units 8 --cross-compile --target=aarch64-apple-macosx15.0"
+    end
+    { [0, 0] => [0, ["amber.o: macOS 15.0", "amber-lsp.o: macOS 15.0"], "", builds],
+      [1, 0] => [1, [], "#{output}/amber.o: amber.o: macOS 15.0.1 exceeds 15.0\n", builds.first(1)],
+      [0, 1] => [1, ["amber.o: macOS 15.0"], "#{output}/amber-lsp.o: amber-lsp.o: macOS 15.0.1 exceeds 15.0\n", builds]
+    }.each do |patches, (status, checked, reason, expected_calls)|
+      write_pair(".ready", *patches.map { |patch| mach_o(patch: patch, kind: 1) })
+      FileUtils.rm_f(File.join(@dir, "calls"))
+      out, err, result = Open3.capture3({ "PATH" => path }, "bash", File.join(ROOT, "scripts/build_release_binaries.sh"),
+                                        output, "macos-objects", chdir: ROOT)
+      assert_equal [status, checked, reason], [result.exitstatus, out.lines(chomp: true).grep(/\.o: /), err]
+      assert_equal expected_calls, calls
+    end
+  end
+
+  def test_the_object_build_runs_only_on_apple_silicon
+    script = File.join(ROOT, "scripts/build_release_binaries.sh")
+    env = {"PATH" => "#{compiler_path}:#{@env.fetch('PATH')}"}
     { ["Darwin", "x86_64"] => "not a release target: Darwin x86_64\n",
       ["Linux", "x86_64"] => "expected Apple Silicon\n" }.each do |(system_name, machine), reason|
       File.write(File.join(@dir, "uname"), "#!/bin/sh\n[ \"$1\" = -m ] && echo #{machine} || echo #{system_name}\n")
@@ -401,6 +492,28 @@ class ReleaseMacTest < Minitest::Test
     assert_equal({ "contents" => "read" }, workflow["permissions"])
     # YAML reads the unquoted key `on` as true.
     assert_equal({ "types" => ["published"] }, workflow.fetch(true)["release"])
+  end
+
+  # SHA-256 of each job, and of everything outside the jobs, as YAML reads it: every name,
+  # setting and shell line, in order. The tests above say what the parts mean; this one
+  # notices a part they do not name. After a change to release.yml was read and is wanted,
+  # its new digest from the failure goes here.
+  WORKFLOW_DIGESTS = {
+    "outside the jobs" => "2432e5d284c118474d8923f7fa9bb897287aef7acedbc5cce80cba59e72f39fc",
+    "build" => "9573ecb44a85cdbb1cf67b9855d04956a00085d01a69fa9097207e40247a160b",
+    "macos-objects" => "97ac3dcc31bf8f7571a6ee723742e48366577aa09a72ae5821b674e81fab2e43",
+    "macos-link" => "5df4619c2393ad1339fe0addb07b04c57c7bfe4f596a6e3e936aa41e94bca1a0",
+    "macos-smoke" => "52d6f221ba31b6e9d93a0fd43091617e41173124097eb533384ffa9e54dc4de2",
+    "package-source" => "32c26fae2a32c4abc2191a35c671224061dd7cec601e8a368096f1991256744d",
+    "upload-assets" => "fdea4cce84e329c529b7a030a7912f5b7e8764303e80763cb91145c4e7a578d7"
+  }.freeze
+
+  def test_no_part_of_the_release_workflow_changes_unnoticed
+    outside = workflow.reject { |key, _| key == "jobs" }
+    parts = { "outside the jobs" => outside.to_a }.merge(workflow.fetch("jobs"))
+    actual = parts.transform_values { |part| Digest::SHA256.hexdigest(JSON.generate(part)) }
+    assert_equal WORKFLOW_DIGESTS, actual
+    assert_equal WORKFLOW_DIGESTS.keys, actual.keys
   end
 
   def test_the_jobs_hand_on_one_commit_and_the_digests

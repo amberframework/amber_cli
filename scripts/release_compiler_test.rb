@@ -90,6 +90,14 @@ class ReleaseCompilerTest < Minitest::Test
     end
   end
 
+  def test_the_local_build_refuses_another_version_than_shard_yml
+    File.write(File.join(@dir, "shard.yml"), "version: fixture.2\n")
+    File.write(File.join(@dir, "scripts/build_release_binaries.sh"), "echo built >&2\nexit 17\n")
+    out, err, status = run_release("build_release.sh", nil)
+    assert_equal [1, "", ""], [status.exitstatus, out, err]
+    refute File.exist?(File.join(@dir, ".luna"))
+  end
+
   def test_both_entry_points_refuse_a_wrong_keg
     wrapper = File.realpath(File.join(@dir, "crystal-alpha"))
     each_version do |input, expected|

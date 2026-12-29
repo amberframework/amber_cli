@@ -65,7 +65,7 @@ if [[ ${2:-} == macos-objects ]]; then
   for tool in amber amber-lsp; do
     source=amber_cli
     if [[ $tool == amber-lsp ]]; then source=amber_lsp; fi
-    /usr/bin/time -l "$compiler" build "src/$source.cr" -o "$output_dir/$tool" --release \
+    env time -l "$compiler" build "src/$source.cr" -o "$output_dir/$tool" --release \
       --error-on-warnings --release-units 8 --cross-compile --target="aarch64-apple-macosx$minimum"
     ruby scripts/check_macos_minimum.rb "$minimum" object "$output_dir/$tool.o"
   done
