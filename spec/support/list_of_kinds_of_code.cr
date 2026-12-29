@@ -173,10 +173,10 @@ LIST_OF_CODE_BY_NODE_CLASS = {
   "DoubleSplat"   => [{"shelve(**(\ndraw_shop\n))", [{1_u32, "`shelve`"}, {1_u32, "`draw_shop`"}, {2_u32, "`draw_shop`"}]}],
   "MagicConstant" => [{"def shelve(a = __LINE__)\nend", [{1_u32, "`def shelve`"}, {1_u32, "`__LINE__`"}]}],
   "Asm"           => [
-    {"asm(\"a\" :: \"b\"((\ndraw_shop\n)))", [{1_u32, %[`asm("a" :: "b"((`]}, {1_u32, %[`"b"((`]}, {2_u32, "`draw_shop`"}]},
-    {"asm(\"a\" :: \"b\"((\ndraw_shop\n)),\n\"c\"((\ndraw_shop\n)))", [{1_u32, %[`asm("a" :: "b"((`]}, {1_u32, %[`"b"((`]}, {2_u32, "`draw_shop`"}, {1_u32, %[`"c"((`]}, {5_u32, "`draw_shop`"}]},
+    {"asm(\"a\" :: \"b\"((\ndraw_shop\n)))", [{1_u32, "`asm(\"a\" :: \"b\"((`"}, {1_u32, "`\"b\"((`"}, {2_u32, "`draw_shop`"}]},
+    {"asm(\"a\" :: \"b\"((\ndraw_shop\n)),\n\"c\"((\ndraw_shop\n)))", [{1_u32, "`asm(\"a\" :: \"b\"((`"}, {1_u32, "`\"b\"((`"}, {2_u32, "`draw_shop`"}, {1_u32, "`\"c\"((`"}, {5_u32, "`draw_shop`"}]},
   ],
-  "AsmOperand" => [{"asm(\"a\" : \"=r\"(@a) : \"b\"((\ndraw_shop\n)))", [{1_u32, %[`asm("a" : "=r"(@a) : "b"((`]}, {1_u32, %(`"=r"(@a)`)}, {1_u32, "`@a`"}, {1_u32, %[`"b"((`]}, {2_u32, "`draw_shop`"}]}],
+  "AsmOperand" => [{"asm(\"a\" : \"=r\"(@a) : \"b\"((\ndraw_shop\n)))", [{1_u32, "`asm(\"a\" : \"=r\"(@a) : \"b\"((`"}, {1_u32, %(`"=r"(@a)`)}, {1_u32, "`@a`"}, {1_u32, "`\"b\"((`"}, {2_u32, "`draw_shop`"}]}],
 }
 
 # The classes the parser writes into no tree of a routes file, and why.
@@ -216,12 +216,19 @@ LIST_OF_CALLS_LEFT_OUT = %w[
 # A place that can hold an expression: its *template* has `CODE` where that
 # stands, and what is named in it beside the code, by the line of the template or
 # by the line *behind* the code.
-record PlaceForCode,
-  template : String,
-  list_of_remarks : Array(DeclaredRemark) = SILENT,
-  list_of_remarks_behind : Array(DeclaredRemark) = SILENT,
+struct PlaceForCode
+  getter template : String
+  getter list_of_remarks : Array(DeclaredRemark)
+  getter list_of_remarks_behind : Array(DeclaredRemark)
   # Whether `Shop.new` is an object handed to Amber here.
-  takes_an_object : Bool = false do
+  getter? takes_an_object : Bool
+
+  # Takes the template and the remarks on either side of its code.
+  def initialize(@template : String, @list_of_remarks : Array(DeclaredRemark) = SILENT,
+                 @list_of_remarks_behind : Array(DeclaredRemark) = SILENT, @takes_an_object : Bool = false) : Nil
+  end
+
+  # Inserts *code* into the template.
   def source_with(code : String) : String
     template.sub("CODE", code)
   end
@@ -230,7 +237,7 @@ record PlaceForCode,
   def remarks_with(code : String, list_of_remarks_of_code : Array(DeclaredRemark)) : Array(DeclaredRemark)
     line_count_before = template.partition("CODE").first.count('\n').to_u32
     line_count_through = line_count_before + code.count('\n') + 1
-    list_of_remarks_of_code = list_of_remarks_of_code - [{1_u32, "`new`"}] if takes_an_object && code.starts_with?("Shop.new")
+    list_of_remarks_of_code = list_of_remarks_of_code - [{1_u32, "`new`"}] if takes_an_object? && code.starts_with?("Shop.new")
     (list_of_remarks +
       list_of_remarks_of_code.map { |line_number, subject| {line_number + line_count_before, subject} } +
       list_of_remarks_behind.map { |line_number, subject| {line_number + line_count_through, subject} }).uniq

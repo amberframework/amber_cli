@@ -218,6 +218,63 @@ describe AmberCLI::Routes::ReadWrittenRoutes do
         end
       end
     end
+
+    it "recognizes only the settings variable outside, inside and twice inside macro code" do
+      [0_u8, 1_u8, 2_u8].each do |depth|
+        opening = "{% begin %}\n" * depth
+        closing = "{% end %}\n" * depth
+        place = PlaceForCode.new("Amber::Server.configure do |app|\n#{opening}CODE\n#{closing}end")
+        {
+          "app.port = 80"                 => SILENT,
+          "app = Shop.new\napp.port = 80" => [{1_u32, "`new`"}, {2_u32, "`port=`"}],
+          "shop.port = 80"                => [{1_u32, "`port=`"}, {1_u32, "`shop`"}],
+          "app().port = 80"               => [{1_u32, "`port=`"}, {1_u32, "`app`"}],
+        }.each do |code, declared|
+          source = place.source_with(code)
+          {source, difference(place.remarks_with(code, declared), list_of_remarks(source))}.should eq({source, nil})
+        end
+      end
+    end
+
+    it "forgets the enclosing settings name when nested macro code assigns it" do
+      source = <<-CRYSTAL
+        Amber::Server.configure do |settings|
+          settings.port = 80
+          {% begin %}
+            {% begin %}
+              settings.server.port = 80
+              settings = nil
+              settings.port = 81
+            {% end %}
+            settings.port = 82
+          {% end %}
+          settings.port = 83
+        end
+        CRYSTAL
+      declared = [{7_u32, "`port=`"}, {9_u32, "`port=`"}, {11_u32, "`port=`"}]
+      difference(declared, list_of_remarks(source)).should be_nil
+    end
+
+    it "passes only the current settings name to each new macro body" do
+      source = <<-CRYSTAL
+        Amber::Server.configure do |app|
+          Amber::Server.configure do |shop|
+            {% begin %}
+              shop.port = 80
+            {% end %}
+          end
+          {% begin %}
+            app.port = 81
+          {% end %}
+          app = nil
+          {% begin %}
+            app.port = 82
+          {% end %}
+        end
+        CRYSTAL
+      declared = [{12_u32, "`port=`"}, {12_u32, "`app`"}]
+      difference(declared, list_of_remarks(source)).should be_nil
+    end
   end
 
   describe "#visit_any" do
@@ -298,7 +355,7 @@ private def a_variable?(steps : Array(String), name : String) : Bool
       list_of_scopes[-1] = true
     end
   end
-  list_of_scopes.any?
+  list_of_scopes.includes?(true)
 end
 
 private def place_on(line_number : UInt32) : Crystal::Location

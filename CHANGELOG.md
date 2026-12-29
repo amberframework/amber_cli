@@ -4,7 +4,7 @@
 
 `amber routes` lists the routes written in `config/routes.cr` as plain declarations, and names, with its line, each piece of code it could not read. It leaves out by design, and says so: pipelines, `plug`, constants, `Amber.env.x?`, conditions of macros, and what a `require` of a shard brings in. The running app's table stays with `--check`: "to audit the application's real route table".
 
-Through 2.0.34 it left out a `resources "/..."` line, written without parentheses,
+Previously it left out a `resources "/..."` line, written without parentheses,
 whose filter list opens right after the controller and closes on the same line with
 something between the brackets, such as `only: [:index]`, which is what
 `amber generate scaffold` writes. It listed no `resources` call with parentheses or

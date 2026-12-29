@@ -239,7 +239,12 @@ module AmberCLI::Routes
     # A text nested past a limit is refused here, so macro code that is too deep
     # is not taken for code that is not Crystal.
     private def parse(source : String, first_line_number : UInt32, call_depth : UInt8, open_bracket_count : UInt8) : Crystal::ASTNode
-      node = BoundedParser.new(source, first_line_number, call_depth, open_bracket_count).parse
+      parser = BoundedParser.new(source, first_line_number, call_depth, open_bracket_count)
+      # A fresh parser for macro text would read the enclosing block variable as a call.
+      if settings_name = @list_of_settings_names.last?
+        parser.push_var_name(settings_name)
+      end
+      node = parser.parse
       if line_number = FindNestingPastLimit.new(node, MAXIMUM_TREE_DEPTH - @list_of_line_numbers.size).perform
         raise UnreadableRoutesFileError.new("line #{line_number}: nested more than #{MAXIMUM_TREE_DEPTH} levels deep")
       end
@@ -268,14 +273,14 @@ module AmberCLI::Routes
 
     {% for name in LIST_OF_SILENT_NODES %}
       # Draws nothing.
-      def visit(node : Crystal::{{name.id}}) : Bool
+      def visit(node : Crystal::{{ name.id }}) : Bool
         false
       end
     {% end %}
 
     {% for name in LIST_OF_NODES_READ_THROUGH %}
       # Draws what its children draw.
-      def visit(node : Crystal::{{name.id}}) : Bool
+      def visit(node : Crystal::{{ name.id }}) : Bool
         true
       end
     {% end %}
