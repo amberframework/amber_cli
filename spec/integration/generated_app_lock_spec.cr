@@ -92,7 +92,8 @@ private GRANT_REFUSAL = "E: Outdated shard.lock (grant requirements changed). Pl
         {"PATH" => "#{tools}:#{ENV["PATH"]}", "SHARDS_CACHE_PATH" => File.join(temp_dir, "cache")})
       app_files = {} of String => String?
       ["shard.lock", "shard.yml", ".claude/CLAUDE.md"].each do |file_name|
-        app_files[file_name] = File.read?(File.join(temp_dir, "locked_app", file_name))
+        file_path = File.join(temp_dir, "locked_app", file_name)
+        app_files[file_name] = File.exists?(file_path) ? File.read(file_path) : nil
       end
       return {exit_code, printed, app_files}
     end
@@ -111,7 +112,7 @@ private GRANT_REFUSAL = "E: Outdated shard.lock (grant requirements changed). Pl
       app_files[".claude/CLAUDE.md"].should_not be_nil
     end
 
-    it "is installed as written by 2025.11.25.11, the oldest one published as a program" do
+    it "is installed as written by 2025.11.25.11, the oldest accepted one published as a program" do
       exit_code, _, app_files = new_app_with_minecart("2025.11.25.11") do |tools|
         download_minecart("2025.11.25.11", "bc35bb9cc4aef720d9eef1971eaf5b601fdaf0b0838ae5ef9cad29edc68f3e89", tools)
       end
