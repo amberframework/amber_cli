@@ -378,7 +378,7 @@ describe AmberCLI::Commands::NewCommand do
             Dir.exists?(File.join(project_path, ".git")).should be_false
             command.list_of_notes.count("Skipped the Git repository (--skip-git).").should eq(1)
             command.list_of_notes.should_not contain(StartGitRepositorySpec::STARTED)
-            command.list_of_warnings.should be_empty
+            command.list_of_warnings.should eq(app_type == "native" ? ["Native application generation is a preview surface in this beta."] : [] of String)
           end
         end
       end
