@@ -1,0 +1,33 @@
+name: Fresh app check for the stop hook
+on:
+  push:
+    branches: [check/stop-hook-fresh-app]
+permissions:
+  contents: read
+jobs:
+  fresh:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: ruby scripts/install_ci_compiler.rb
+      - run: minecart install --frozen --skip-ai-docs
+      - run: crystal-alpha build src/amber_cli.cr -Dwithout_openssl --no-debug -o amber
+      - name: Break a fresh app and read the errors
+        shell: bash {0}
+        run: |
+          export CRYSTAL=crystal-alpha
+          mkdir fresh && cd fresh && ../amber new shop -y > new.txt 2>&1 || { tail -30 new.txt; exit 1; }
+          cd shop || exit 1
+          [ -d lib ] || minecart install > in.txt 2>&1
+          show() { echo "FRESH $1 exit $2"; sed 's/^/FRESH out: /' out.txt | head -40; sed 's/^/FRESH err: /' err.txt | head -60; }
+          sh .amber/amber-agent-hook errors > out.txt 2> err.txt; show "sound app, errors" $?
+          f=$(git ls-files src/controllers 2>/dev/null | grep home || find src/controllers -name 'home*'); echo "FRESH breaking $f"
+          printf '\nNoSuchThing.call\n' >> $f
+          sh .amber/amber-agent-hook errors > out.txt 2> err.txt; show "broken app, errors" $?
+          crystal-alpha build --no-codegen --no-color src/shop.cr > direct.txt 2>&1; echo "FRESH direct build exit $?"; sed 's/^/FRESH direct: /' direct.txt | head -30
+          echo '{"hook_event_name":"Stop","stop_hook_active":false}' | sh .amber/amber-agent-hook stop > out.txt 2> err.txt; show "broken app, first stop" $?
+          echo '{"hook_event_name":"Stop","stop_hook_active":true}' | sh .amber/amber-agent-hook stop > out.txt 2> err.txt; show "broken app, later stop" $?
+          
+          cp err.txt last.txt; sh .amber/amber-agent-hook errors > o1.txt 2> e1.txt; cmp e1.txt direct.txt && echo "FRESH errors equals the direct build byte for byte" || diff e1.txt direct.txt
+          
