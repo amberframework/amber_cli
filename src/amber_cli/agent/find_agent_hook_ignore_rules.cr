@@ -1,3 +1,5 @@
+require "../git/run_git"
+
 module AmberCLI::Agent
   record IgnoredAgentHookSetting, path : String, matching_line : String
 
@@ -5,7 +7,9 @@ module AmberCLI::Agent
   class FindAgentHookIgnoreRules
     LIST_OF_SETTINGS_PATHS = [".claude/settings.json", ".codex/hooks.json"]
 
-    def initialize(@project_root : String)
+    # *git_command* and *time_limit* are those of `AmberCLI::Git::RunGit`. When Git gives
+    # no answer, the project's own ignore files are read instead.
+    def initialize(@project_root : String, @git_command : String = "git", @time_limit : Time::Span = AmberCLI::Git::RunGit::TIME_LIMIT)
     end
 
     def perform : Array(IgnoredAgentHookSetting)
@@ -16,27 +20,22 @@ module AmberCLI::Agent
     end
 
     private def read_git_matches : Array(IgnoredAgentHookSetting)?
-      output = IO::Memory.new
-      errors = IO::Memory.new
-      status = Process.run(
-        "git",
+      answer = AmberCLI::Git::RunGit.new(
+        @project_root,
         ["check-ignore", "-v", "--no-index", "--", *LIST_OF_SETTINGS_PATHS],
-        chdir: @project_root,
-        output: output,
-        error: errors,
-      )
-      return [] of IgnoredAgentHookSetting if status.exit_code == 1 && output.to_s.empty?
-      return nil unless status.success?
+        @git_command,
+        @time_limit,
+      ).perform
+      return [] of IgnoredAgentHookSetting if answer.exit_code == 1 && answer.output.empty?
+      return nil unless answer.ending.worked?
 
-      output.to_s.lines.compact_map do |result_line|
+      answer.output.lines.compact_map do |result_line|
         list_of_line_fields = result_line.split('\t')
         next unless matching_path = list_of_line_fields.last?
         next unless LIST_OF_SETTINGS_PATHS.includes?(matching_path)
         rule_line = list_of_line_fields.first? || result_line
         IgnoredAgentHookSetting.new(matching_path, rule_line)
       end
-    rescue ex : File::NotFoundError
-      nil
     end
 
     private def read_ignore_files : Array(IgnoredAgentHookSetting)

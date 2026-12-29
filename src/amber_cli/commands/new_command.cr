@@ -255,7 +255,7 @@ module AmberCLI::Commands
       info "Native manifest: config/native.yml"
       info "Generator-owned Apple shell files: mobile/apple/generated/"
 
-      start_git_repository(full_path_name)
+      set_up_agents_and_git(full_path_name)
 
       success "Successfully created #{project_name}!"
       puts ""
@@ -273,7 +273,7 @@ module AmberCLI::Commands
       info "Test suite:"
       info "  ./mobile/run_all_tests.sh          # L1 + L2 tests"
       info "  ./mobile/run_all_tests.sh --e2e    # Full E2E tests"
-      setup_project_agent_loop(full_path_name)
+      show_doctor_summary(full_path_name)
     end
 
     # The options given that only a web app uses, as typed, so `--type game`
@@ -337,7 +337,7 @@ module AmberCLI::Commands
       info "Location: #{full_path_name}"
       generator.generate
 
-      start_git_repository(full_path_name)
+      set_up_agents_and_git(full_path_name)
 
       success "Successfully created #{generator.identity.snake_name}!"
       puts ""
@@ -347,7 +347,7 @@ module AmberCLI::Commands
       puts ""
       info "README.md says how to install the pinned toolchain, play with a friend,"
       info "change the rules, page, relay messages and budget, and run the 3-minute playtest."
-      setup_project_agent_loop(full_path_name)
+      show_doctor_summary(full_path_name)
     end
 
     private def execute_web(full_path_name : String, project_name : String)
@@ -369,7 +369,7 @@ module AmberCLI::Commands
         Dir.cd(cwd)
       end
 
-      start_git_repository(full_path_name)
+      set_up_agents_and_git(full_path_name)
 
       success "Successfully created #{project_name}!"
       puts ""
@@ -377,7 +377,7 @@ module AmberCLI::Commands
       NewCommand.list_of_getting_started_lines(application_name, should_skip_dependency_installation).each do |line|
         info line
       end
-      setup_project_agent_loop(full_path_name)
+      show_doctor_summary(full_path_name)
     end
 
     # The commands `amber new` prints after "To get started:", ending with how
@@ -399,6 +399,22 @@ module AmberCLI::Commands
       list_of_lines
     end
 
+    # Writes the last of the app's files before Git decides about them, and asks Git
+    # about the agents' settings once the app has its repository.
+    private def set_up_agents_and_git(project_path : String) : Nil
+      agent_setup = AmberCLI::Commands::SetupAgentCommand.new("setup:agent")
+      if should_skip_agent_setup
+        info "Skipped Claude Code and Codex setup (--skip-agent-setup)."
+      else
+        Dir.cd(project_path) { agent_setup.write_agent_files }
+      end
+
+      start_git_repository(project_path)
+      return if should_skip_agent_setup
+
+      Dir.cd(project_path) { agent_setup.list_of_ignore_rule_warnings }.each { |message| warning message }
+    end
+
     private def start_git_repository(project_path : String) : Nil
       report = AmberCLI::Git::StartGitRepository.new(project_path, is_wanted: !should_skip_git?).perform
       if report.outcome.as_wished?
@@ -409,21 +425,11 @@ module AmberCLI::Commands
       warning CODEX_WITHOUT_GIT unless report.has_a_git_folder? || should_skip_agent_setup
     end
 
-    private def setup_project_agent_loop(project_path : String) : Nil
-      previous_directory = Dir.current
-      Dir.cd(project_path)
-      begin
-        if should_skip_agent_setup
-          info "Skipped Claude Code and Codex setup (--skip-agent-setup)."
-        else
-          AmberCLI::Commands::SetupAgentCommand.new("setup:agent").execute
-        end
-
+    private def show_doctor_summary(project_path : String) : Nil
+      Dir.cd(project_path) do
         info ""
         info "Amber doctor summary:"
         puts AmberCLI::Commands::CheckAmberAgentSetupCommand.new("doctor").perform
-      ensure
-        Dir.cd(previous_directory)
       end
     end
 

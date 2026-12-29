@@ -5,7 +5,8 @@
 `amber new` starts a Git repository for a new web, native or game app, unless a
 repository above it already takes the app's files. It commits nothing. When Git is
 missing, fails or does not finish within 30 seconds, the app is still made and
-`amber new` says what to run. Pass `--skip-git` to leave Git out. An app with no
+`amber new` says what to run. A broken `.git` that is already in the app's folder
+stays as it is, with a warning. Pass `--skip-git` to leave Git out. An app with no
 repository around it gets a note on what Codex then needs.
 
 Codex runs the checks of an app that lies below another Git repository. Through

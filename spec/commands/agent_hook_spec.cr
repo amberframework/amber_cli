@@ -727,6 +727,24 @@ describe "agent command list" do
         command.execute
         File.read(".codex/hooks.json").should eq(codex)
       end
+      # A command of the person's own stays, also when it begins with a generated one.
+      AmberCLI::Agent::MergeAgentHooksIntoSettings::LIST_OF_EARLIER_CODEX_PREFIXES.each do |prefix|
+        earlier = AmberCLI::Agent::HookSettings.from_json(codex)
+        events = earlier.agent_hook_events || raise "Missing Codex events"
+        generated = events.list_of_pre_tool_use_hook_groups.first.list_of_hooks.first
+        current_command = generated.command
+        generated.command = "#{prefix}pre'"
+        own_command = "#{prefix}pre' && echo done"
+        events.list_of_pre_tool_use_hook_groups.first.list_of_hooks << AmberCLI::Agent::HookHandler.new("command", own_command)
+        File.write(".codex/hooks.json", earlier.to_pretty_json)
+        2.times do
+          command.execute
+          refreshed = AmberCLI::Agent::HookSettings.from_json(File.read(".codex/hooks.json"))
+          events = refreshed.agent_hook_events || raise "Missing Codex events"
+          events.list_of_pre_tool_use_hook_groups.flat_map(&.list_of_hooks).map(&.command).should eq([own_command, current_command])
+        end
+      end
+      File.write(".codex/hooks.json", codex)
       hook = File.read(".amber/amber-agent-hook")
       hook.should contain(AmberCLI::Agent::AgentSetupGuidance::LIST_OF_COMMANDS[:setup])
       hook.should contain(AmberCLI::Agent::AgentSetupGuidance::LOOKUP)

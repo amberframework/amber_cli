@@ -58,8 +58,12 @@ Then trust the project once in each agent:
   Project hooks and the bundled `amber-lsp` plugin load only in trusted
   folders.
 - **Codex** loads trusted project hooks. Open the app root and review
-  `.codex/hooks.json`. The commands resolve the Git root when available and
-  otherwise use the session directory. Review changed hooks again after an upgrade.
+  `.codex/hooks.json`. Codex looks for that file from the folder where you
+  start it up to the top of the Git repository; without a repository, only in
+  that folder. Each command in the file then runs the nearest
+  `.amber/amber-agent-hook`, from the current folder upward, so an app inside a
+  larger repository runs its own checks. Review changed hooks again after an
+  upgrade.
 
 `amber doctor` reports both trust states, and it ends with exit 0 when
 everything is ready.
