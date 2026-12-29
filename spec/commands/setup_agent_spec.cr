@@ -1,4 +1,5 @@
 require "../amber_cli_spec"
+require "../support/agent_hook_messages"
 require "../../src/amber_cli/commands/setup_agent_command"
 
 class RecordSetupAgentMessages < AmberCLI::Commands::SetupAgentCommand
@@ -134,6 +135,9 @@ describe "amber setup:agent" do
       File.read("AGENTS.md").scan(/amber-agent-loop:start/).size.should eq(1)
       first_instructions.should contain("# Existing Claude instructions")
       first_instructions.should contain("crystal-alpha spec")
+      repair = "If the first stop sends you back with compiler errors, the next stop ends the turn. After each repair, run `sh .amber/amber-agent-hook errors` from the app root."
+      first_instructions.should contain(repair)
+      File.read("AGENTS.md").should contain(repair)
       first_instructions.should contain("Before writing code that calls Grant, Amber, asset_pipeline, or Crystal standard library methods, list each method you will call and run `amber-lsp lookup 'Type.method'` (class method) or `amber-lsp lookup 'Type#method'` (instance method) for each one, adding `--verify` when the answer is unknown. Use exactly the signatures and return types it reports, and follow any card note it prints.")
       first_instructions.should contain("run `amber setup:agent` before editing")
       first_script.should contain("MAIN_FILE='src/custom_entry.cr'")
@@ -270,12 +274,10 @@ describe "amber setup:agent" do
       diagnostic_status.exit_code.should eq(2)
       diagnostic_errors.to_s.should contain("lsp violation")
 
-      failed = run_hook.call("stop", %({"stop_hook_active":false}), "1")
-      failed[0].should eq(2)
-      failed[1].should eq("")
-      failed[2].should start_with("build failed\n\nRepair this now: ")
-
-      run_hook.call("stop", "{}", "0").should eq({0, "", ""})
+      failed = run_hook.call("stop", AgentHookMessages::FIRST_STOP, "1")
+      failed.should eq({2_u8, "", "build failed\n\n#{AgentHookMessages::REPAIR}"})
+      run_hook.call("errors", "", "1").should eq({1_u8, "", "build failed\n"})
+      run_hook.call("stop", "{}", "0").should eq({0_u8, "", ""})
       File.read(log).should contain("compiler build --no-codegen --stdin-filename amber-agent-check.cr")
       run_hook.call("pre", "{}", "2")[0].should eq(0)
 
@@ -287,8 +289,9 @@ describe "amber setup:agent" do
       ensure
         ENV["CRYSTAL"] = inherited_compiler
       end
-      stock_result[0].should eq(0)
-      stock_result[2].should contain("fast rebuilds need crystal-alpha")
+      stock_result.should eq({0_u8, "", ""})
+      run_hook.call("errors", "", "0").should eq({0_u8, "", ""})
+      run_hook.call("pre", "{}", "0").should eq({0_u8, "", "amber-agent-hook: fast rebuilds need crystal-alpha; using stock crystal\n"})
 
       override_compiler = File.join(tools, "custom-alpha")
       File.write(override_compiler, "#!/bin/sh\nprintf 'override %s\\n' \"$*\" >> \"$TEST_COMMAND_LOG\"\n")

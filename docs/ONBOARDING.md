@@ -131,7 +131,13 @@ amber-lsp lookup 'String#split'
 The generated hooks introduce the rules, format Crystal edits and return each
 warning to the assistant. Errors ask for a repair. At Stop, one compiler pass
 checks the entry file. In a web app it also checks every Crystal file under
-`src/`, including new files the app has yet to require. Run `crystal-alpha spec` for tests. See the
+`src/`, including new files the app has yet to require. If the app fails to
+compile at the first stop, the hook sends the assistant back once with the
+compiler's errors. If the next check fails, the turn ends and the agent program
+shows a command to print the errors. `codex exec` omits that line, so run
+`sh .amber/amber-agent-hook errors` from the app root.
+
+Run `crystal-alpha spec` for tests. See the
 [agent guide](guides/ai-assistants.md) for command permissions and optional
 continuous builds. Each dependency's guides are in `.claude/skills/`.
 

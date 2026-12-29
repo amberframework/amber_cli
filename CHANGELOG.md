@@ -2,10 +2,13 @@
 
 ## 2.0.35
 
-Run `amber setup:agent` again in each app to get this end-of-turn check. Stop
-sends the agent back once in a turn; if the app still does not compile then, you
-read the first error. Through 2.0.34 Stop had no limit, so an agent that could
-not repair an error could go on until you interrupted it.
+Run `amber setup:agent` once in each app to update its hooks.
+
+If the app does not compile at the first stop, the check sends the agent back
+once that turn with the compiler's errors. If the app still does not compile
+at the next stop, the turn ends and the agent program shows one line with
+the command that prints the errors. `codex exec` leaves that line out, so
+run `sh .amber/amber-agent-hook errors` yourself from the app root.
 
 ## 2.0.34
 

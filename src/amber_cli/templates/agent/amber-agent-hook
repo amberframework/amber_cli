@@ -15,7 +15,10 @@ elif command -v crystal-alpha >/dev/null 2>&1; then
   compiler=crystal-alpha
 elif command -v crystal >/dev/null 2>&1; then
   compiler=crystal
-  echo 'amber-agent-hook: fast rebuilds need crystal-alpha; using stock crystal' >&2
+  case "${1:-}" in
+    stop|errors) ;;
+    *) echo 'amber-agent-hook: fast rebuilds need crystal-alpha; using stock crystal' >&2 ;;
+  esac
 else
   compiler=''
 fi
@@ -556,116 +559,44 @@ is_web_app() {
   [ -f .amber.yml ] && grep -Eq "^type:[[:space:]]*[\"']?web[\"']?[[:space:]]*(#.*)?\$" .amber.yml
 }
 
-# Turns the text it reads into one JSON string. JSON is UTF-8, so each byte that
-# belongs to no UTF-8 character becomes the replacement character, U+FFFD.
-json_text() {
+# Both agents read one PostToolUse object. Plain stdout is only a log.
+post_context() {
   LC_ALL=C awk '
     BEGIN {
-      for (i = 1; i < 256; i++) byte[sprintf("%c", i)] = i
       for (i = 1; i < 32; i++) escape[sprintf("%c", i)] = sprintf("\\u%04x", i)
       escape["\""] = "\\\""
       escape["\\"] = "\\\\"
-      printf "\""
-    }
-    # The number of bytes in the character at this place, 0 when it is not UTF-8.
-    function character_size(at,    first, second, size, k, next_byte) {
-      first = byte[substr($0, at, 1)]
-      if (first < 128) return 1
-      if (first < 194 || first > 244) return 0
-      size = first < 224 ? 2 : first < 240 ? 3 : 4
-      for (k = 1; k < size; k++) {
-        next_byte = byte[substr($0, at + k, 1)] + 0
-        if (next_byte < 128 || next_byte > 191) return 0
-      }
-      second = byte[substr($0, at + 1, 1)]
-      if (first == 224 && second < 160 || first == 237 && second > 159) return 0
-      if (first == 240 && second < 144 || first == 244 && second > 143) return 0
-      return size
+      printf "{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":\""
     }
     NR > 1 { printf "\\n" }
     {
-      for (i = 1; i <= length($0); i += size > 0 ? size : 1) {
-        size = character_size(i)
-        c = substr($0, i, size)
-        printf "%s", (size == 0 ? "\\ufffd" : c in escape ? escape[c] : c)
+      for (i = 1; i <= length($0); i++) {
+        c = substr($0, i, 1)
+        printf "%s", (c in escape ? escape[c] : c)
       }
     }
-    END { print "\"" }
+    END { print "\"}}" }
   '
 }
 
-# Both agents read one PostToolUse object. Plain stdout is only a log.
-post_context() {
-  printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":%s}}\n' "$(json_text)"
-}
-
-# The place and the text of the first compile error, on one line.
-first_compile_error() {
-  LC_ALL=C awk '
-    { sub(/\r$/, "") }
-    /^[[:space:]]*$/ { next }
-    first_line == "" { first_line = $0 }
-    /^(Code in|In) .*:[0-9]+:[0-9]+$/ { place = $0; sub(/^(Code in|In) /, "", place) }
-    # A macro inside a macro has no place of its own, only the place of its definition.
-    place == "" && /^Called macro defined in .*:[0-9]+:[0-9]+$/ { place = $0; sub(/^Called macro defined in /, "", place) }
-    # The place of a warning says nothing about the error after it.
-    /^Warning: / { place = "" }
-    is_text_next { text = $0 }
-    /^Error:[[:space:]]*$/ { is_text_next = 1; next }
-    # With --error-trace these lines lead to the error; they are not the error.
-    # When nothing follows them, the last of them is the error after all.
-    /^Error: (instantiating|while requiring) / {
-      last_step = (place == "" ? "" : place ": ") substr($0, 8)
-      place = ""
-      next
-    }
-    /^Error: / { text = substr($0, 8) }
-    text != "" { print (place == "" ? "" : place ": ") text; exit }
-    END { if (text == "") print (last_step == "" ? first_line : last_step) }
-  '
-}
-
-# Succeeds when the Stop payload it reads says `"stop_hook_active": false`: the
-# agent stops for the first time in this turn. After a hook held the turn open,
-# the agent program says `true`. The payload must be one whole JSON object that
-# has this key once, with exactly this value. The same words in a text or in a
-# nested object do not count. In every other case the turn ends, also for a key
-# with a backslash and for more than 100 levels of lists and objects.
+# Both agents send this flag once. Inside a JSON string every quote is
+# backslash-escaped, so a message cannot contain the literal quoted key.
 is_first_stop_of_the_turn() {
-  # `shape` is the payload without its texts: a quote and one letter stand for
-  # each text or value. k: the text "stop_hook_active", e: a text with a
-  # backslash, s: another text, f: false, v: another value.
-  # awk can end a line at a zero byte; byte 1 stands for it, which JSON allows nowhere.
-  { LC_ALL=C tr '\000' '\001'; echo; } | LC_ALL=C awk '
-    BEGIN { RS = "\"" }
-    in_text {
-      if (index($0, "\\")) has_a_backslash = 1
-      if ($0 ~ /[\001-\037]/) has_a_control_byte = 1
-      # After an odd number of backslashes this quote belongs to the text.
-      match($0, /[^\\]\\*$/)
-      if ((RSTART ? RLENGTH - 1 : length($0)) % 2) next
-      shape = shape "\"" (has_a_backslash ? "e" : $0 == "stop_hook_active" ? "k" : "s")
-      in_text = 0
-      next
-    }
-    {
-      gsub(/false/, "\"f")
-      gsub(/true|null|-?(0|[1-9][0-9]*)([.][0-9]+)?([eE][-+]?[0-9]+)?/, "\"v")
-      gsub(/[ \t\r\n]+/, "")
-      shape = shape $0
-      in_text = 1
-      has_a_backslash = 0
-    }
-    END {
-      members = substr(shape, 2, length(shape) - 2)
-      # Each pass puts one value in the place of the innermost lists and objects.
-      for (level = 1; level < 100; level++)
-        if (!gsub(/[[]("[a-z](,"[a-z])*)?[]]|[{]("[kes]:"[a-z](,"[kes]:"[a-z])*)?[}]/, "\"v", members)) break
-      is_an_object = shape ~ /^[{].*[}]$/ && members ~ /^"[kes]:"[a-z](,"[kes]:"[a-z])*$/
-      is_false = members ~ /"k:"f/
-      exit !(is_an_object && !has_a_control_byte && is_false && gsub(/"k:/, "", members) == 1 && members !~ /"e:/)
-    }
-  '
+  LC_ALL=C tr '\n\r\t' '   ' |
+    grep -v '"stop_hook_active" *: *true' |
+    grep -Eq '"stop_hook_active" *: *false([ ,}]|$)'
+}
+
+build_app() {
+  if ! command -v "$compiler" >/dev/null 2>&1; then
+    printf 'Compiler not found: %s\n' "${compiler:-crystal-alpha}" >&2
+    return 127
+  fi
+  # Keep the app's require order and let Crystal deduplicate already loaded files.
+  {
+    printf 'require "./%s"\n' "$MAIN_FILE"
+    if [ -d src ] && is_web_app; then printf '%s\n' 'require "./src/**"'; fi
+  } | "$compiler" build --no-codegen --stdin-filename amber-agent-check.cr
 }
 
 # Keep preflight and post-edit file detection on one payload parser.
@@ -835,33 +766,34 @@ AMBER_LOOKUP_GUIDANCE
     fi
     [ -z "$feedback" ] || printf '%s\n' "$feedback" | post_context
     ;;
-  stop)
-    is_first_stop=no
-    if is_first_stop_of_the_turn; then is_first_stop=yes; fi
-    # Keep the app's require order and let Crystal deduplicate already loaded files.
-    # The compiler writes its errors to stderr; what a macro prints is no error.
-    output=$({
-      printf 'require "./%s"\n' "$MAIN_FILE"
-      if [ -d src ] && is_web_app; then printf '%s\n' 'require "./src/**"'; fi
-    } | "$compiler" build --no-codegen --stdin-filename amber-agent-check.cr 2>&1 >/dev/null)
-    status=$?
+  stop|errors)
+    first_stop=no
+    if [ "$1" = stop ] && is_first_stop_of_the_turn; then first_stop=yes; fi
+    # Capture only stderr. Appending the status preserves trailing newlines.
+    result=$(build_app 2>&1 >/dev/null; printf '.%s' "$?")
+    status=${result##*.}
     [ "$status" -ne 0 ] || exit 0
+    output=${result%.*}
+    newline='
+'
     case "$output" in
       *[![:space:]]*) ;;
-      *) output="The compiler stopped with status $status and no message." ;;
+      *) output="The compiler stopped with status $status and no message.$newline" ;;
     esac
-    # Once in a turn the agent goes back to work. Without this limit an agent that
-    # cannot repair the error would go on until a person interrupts it.
-    if [ "$is_first_stop" = yes ]; then
-      printf '%s\n\n%s\n%s\n' "$output" \
-        'Repair this now: the next stop ends the turn. If you cannot repair it, end your answer with the place and the text of the error that is left. After each repair, repeat this check from the app root until it names no error:' \
-        'sh .amber/amber-agent-hook stop < /dev/null' >&2
+    if [ "$1" = errors ]; then
+      printf '%s' "$output" >&2
+      exit 1
+    fi
+    if [ "$first_stop" = yes ]; then
+      printf '%s\n\n%s\n%s\n' "${output%"$newline"}" \
+        'Repair this now: the next stop ends the turn. If you cannot repair it, say in your answer that the app does not compile and name the error that is left. After each repair, repeat this check from the app root until it prints nothing:' \
+        'sh .amber/amber-agent-hook errors' >&2
       exit 2
     fi
-    printf '{"systemMessage":%s}\n' "$(printf 'The app does not compile. The first error:\n%s\n' "$(printf '%s\n' "$output" | first_compile_error)" | json_text)"
+    echo '{"systemMessage":"The app does not compile. To read the errors, run this in the app: sh .amber/amber-agent-hook errors"}'
     ;;
   *)
-    echo 'Usage: amber-agent-hook check|session|pre|post|stop' >&2
+    echo 'Usage: amber-agent-hook check|session|pre|post|stop|errors' >&2
     exit 2
     ;;
 esac
