@@ -114,6 +114,7 @@ describe "amber setup:agent" do
 
       command = RecordSetupAgentMessages.new("setup:agent")
       command.execute
+      command.list_of_info_messages.count("Updated: .claude/settings.json").should eq(1)
       first_claude = File.read(".claude/settings.json")
       first_codex = File.read(".codex/hooks.json")
       first_instructions = File.read("CLAUDE.md")

@@ -1021,6 +1021,7 @@ describe AmberCLI::Agent::AgentPermissionsPage do
           post("allow=tests", origin: "null") => PageAnswer.new(:forbidden, only_this_page),
           post("allow=tests", origin: nil) => PageAnswer.new(:forbidden, only_this_page),
           HTTP::Request.new("PUT", "/secret", HTTP::Headers{"Host" => HOST}) => PageAnswer.new(:method_not_allowed, "This page only opens and saves."),
+          HTTP::Request.new("HEAD", "/secret", HTTP::Headers{"Host" => HOST}) => PageAnswer.new(:method_not_allowed, "This page only opens and saves."),
           post("allow=tests&".ljust(1025, '&')) => PageAnswer.new(:payload_too_large, "The page sent more than 1024 bytes."),
           cut_off => PageAnswer.new(:bad_request, "The choices did not arrive in full."),
           without_a_size => PageAnswer.new(:bad_request, "The choices did not arrive in full."),
@@ -1042,6 +1043,7 @@ describe AmberCLI::Agent::AgentPermissionsPage do
       html.should contain("<title>home_garage: what may your agent do without asking?</title>")
       html.should contain("<span>Install libraries</span><code>minecart install *</code>")
       html.scan(" checked>").size.should eq(4)
+      html.should contain(%(data-rule="Bash(crystal-alpha spec *)"))
       html.should contain(%(data-all="on">Turn all seven on</button>))
       html.should contain(%(data-all="off">Turn all seven off</button>))
       html.should contain("Save manages these exact entries in <code>.claude/settings.json</code>, and the three that <code>amber setup:agent</code> adds there, even when a person typed them.")
@@ -1143,8 +1145,11 @@ describe AmberCLI::Agent::AgentPermissionsPage do
         choices = page(root).run(10.seconds) do |address|
           page_address = address
           address.should match(/\Ahttp:\/\/127\.0\.0\.1:\d+\/secret\z/)
-          opened = HTTP::Client.get(address)
+          # This client keeps its connection unless the page ends it.
+          opened = HTTP::Client.new(URI.parse(address)) { |client| client.get("/secret") }
           opened.status_code.should eq(200)
+          opened.headers["Connection"].should eq("close")
+          opened.headers["Content-Type"].should eq("text/html; charset=utf-8")
           opened.headers["Cache-Control"].should eq("no-store")
           opened.headers["Referrer-Policy"].should eq("same-origin")
           opened.headers["X-Content-Type-Options"].should eq("nosniff")
