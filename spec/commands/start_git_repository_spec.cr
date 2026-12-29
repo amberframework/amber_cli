@@ -685,7 +685,13 @@ describe AmberCLI::Git::StartGitRepository do
       end
 
       it "gives Git's words about a repository of another owner: above the app, its own, and a new one" do
-        other_owner = {"GIT_TEST_ASSUME_DIFFERENT_OWNER" => "1"}
+        # GitHub's runners trust every folder in the system settings (`safe.directory = *`), so
+        # Git reads neither the system's nor the person's settings here.
+        other_owner = {
+          "GIT_TEST_ASSUME_DIFFERENT_OWNER" => "1",
+          "GIT_CONFIG_NOSYSTEM"             => "1",
+          "GIT_CONFIG_GLOBAL"               => File::NULL,
+        }
         {"above", "own", "new"}.each do |repository|
           StartGitRepositorySpec.with_an_application do |project_path|
             parent_path = File.dirname(project_path)
