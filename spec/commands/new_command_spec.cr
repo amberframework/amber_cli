@@ -1,5 +1,45 @@
 require "../amber_cli_spec"
+require "../support/stopping_new_command"
+require "../support/web_app_locks"
 require "../../src/amber_cli/commands/new_command"
+
+# Creates locked_app in the current folder with *list_of_options*.
+private def create_web_app(list_of_options : Array(String)) : StoppingNewCommand
+  command = StoppingNewCommand.new("new")
+  command.parse_and_execute(["locked_app", "--type=web", "--skip-agent-setup"] + list_of_options)
+  command
+end
+
+private def with_path(path : String, &)
+  previous_path = ENV["PATH"]?
+  ENV["PATH"] = path
+  begin
+    yield
+  ensure
+    ENV["PATH"] = previous_path
+  end
+end
+
+# Puts a `minecart` first on PATH that records its arguments and the lock it
+# was given, runs *shell_lines* for `install`, and writes the assistant file.
+private def with_stand_in_minecart(temp_dir : String, shell_lines : String, &)
+  tools = File.join(temp_dir, "tools")
+  recorded_commands_path = File.join(temp_dir, "recorded_commands")
+  Dir.mkdir(tools)
+  stand_in = File.join(tools, "minecart")
+  File.write(stand_in, <<-SHELL)
+    #!/bin/sh
+    echo "$*" >> '#{recorded_commands_path}'
+    if [ "$1" = install ]; then
+      cp shard.lock '#{File.join(temp_dir, "lock_at_install")}'
+      #{shell_lines}
+    else
+      mkdir -p .claude && echo guide > .claude/CLAUDE.md
+    fi
+    SHELL
+  File.chmod(stand_in, 0o755)
+  with_path("#{tools}:#{ENV["PATH"]?}") { yield recorded_commands_path }
+end
 
 describe AmberCLI::Commands::NewCommand do
   describe ".find_minecart_executable" do
@@ -63,9 +103,17 @@ describe AmberCLI::Commands::NewCommand do
       checksum: #{AmberCLI::MicaRelease::CHECKSUM}
   LOCK
 
-    pinned_entries = [amber_lock_entry, grant_lock_entry, asset_pipeline_lock_entry, beryl_lock_entry, mica_lock_entry].join("\n")
+    # Grant asks for db by version only.
+    db_lock_entry = <<-LOCK
+    db:
+      git: https://github.com/crystal-lang/crystal-db.git
+      version: #{AmberCLI::CrystalDbRelease::VERSION}
+      checksum: #{AmberCLI::CrystalDbRelease::CHECKSUM}
+  LOCK
 
-    it "accepts a lock with Amber, Grant, asset_pipeline, Beryl and Mica at their pinned releases and checksums" do
+    pinned_entries = [amber_lock_entry, grant_lock_entry, asset_pipeline_lock_entry, beryl_lock_entry, mica_lock_entry, db_lock_entry].join("\n")
+
+    it "accepts a lock with Amber, Grant, asset_pipeline, Beryl, Mica and db at their pinned releases and checksums" do
       lock = "version: 2.0\nshards:\n#{pinned_entries}\n"
       AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "sqlite").should be_nil
     end
@@ -77,6 +125,7 @@ describe AmberCLI::Commands::NewCommand do
         .sub(AmberCLI::AssetPipelineRelease::CHECKSUM, "git-tree:#{AmberCLI::AssetPipelineRelease::TREE}")
         .sub(AmberCLI::BerylRelease::CHECKSUM, "git-tree:#{AmberCLI::BerylRelease::TREE}")
         .sub(AmberCLI::MicaRelease::CHECKSUM, "git-tree:#{AmberCLI::MicaRelease::TREE}")
+        .sub(AmberCLI::CrystalDbRelease::CHECKSUM, "git-tree:#{AmberCLI::CrystalDbRelease::TREE}")
       lock = "version: 2.0\nshards:\n#{older_entries}\n"
       AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "sqlite").should be_nil
     end
@@ -132,6 +181,16 @@ describe AmberCLI::Commands::NewCommand do
       AmberCLI::Commands::NewCommand.minecart_lock_problem("version: 2.0\nshards:\n#{without_beryl}\n", "sqlite").should eq("Minecart did not lock Beryl")
       without_mica = [amber_lock_entry, grant_lock_entry, asset_pipeline_lock_entry, beryl_lock_entry].join("\n")
       AmberCLI::Commands::NewCommand.minecart_lock_problem("version: 2.0\nshards:\n#{without_mica}\n", "pg").should eq("Minecart did not lock Mica")
+    end
+
+    it "rejects a lock that leaves out db, or holds another version of it" do
+      without_db = [amber_lock_entry, grant_lock_entry, asset_pipeline_lock_entry, beryl_lock_entry, mica_lock_entry].join("\n")
+      AmberCLI::Commands::NewCommand.minecart_lock_problem("version: 2.0\nshards:\n#{without_db}\n", "sqlite").should eq("Minecart did not lock crystal-db")
+      other_version = "version: 2.0\nshards:\n#{pinned_entries.sub("version: 0.15.0\n", "version: 0.14.0\n")}\n"
+      AmberCLI::Commands::NewCommand.minecart_lock_problem(other_version, "sqlite")
+        .should eq("Minecart locked crystal-db at a revision other than v0.15.0 " \
+                   "(commit ec7b045b3e2cf5962c029bf676f238f812f40872, " \
+                   "checksum sha256-v2:e7bed32e11b4d05384a5f2795808ac86682594a390c3c7b5a12d7e961f7b07f8)")
     end
 
     it "rejects a lock with asset_pipeline at another commit" do
@@ -397,7 +456,11 @@ describe AmberCLI::Commands::NewCommand do
         shard.should_not contain("crystal-pg")
         shard.should_not contain("slang")
 
-        File.exists?(File.join(destination, "shard.lock")).should be_false
+        {% if flag?(:win32) %}
+          File.exists?(File.join(destination, "shard.lock")).should be_false
+        {% else %}
+          File.read(File.join(destination, "shard.lock")).should eq(WebAppLocks::SHARED)
+        {% end %}
         policy = File.read(File.join(destination, ".minecart-policy.yml"))
         policy.should contain("require_exact: true")
         readme = File.read(File.join(destination, "README.md"))
@@ -585,12 +648,129 @@ describe AmberCLI::Commands::NewCommand do
     end
 
     it "ends its getting-started lines with how to make the production secret" do
-      list_of_lines = AmberCLI::Commands::NewCommand.list_of_getting_started_lines("my_app", false)
+      plan = AmberCLI::Generators::WebAppDependencyPlan.decide("sqlite", is_windows: false, should_skip_installation: false)
+      list_of_lines = AmberCLI::Commands::NewCommand.list_of_getting_started_lines("my_app", plan)
       list_of_lines.first.should eq("  cd my_app")
       list_of_lines.should contain("  crystal-alpha spec  # or crystal spec with Crystal 1.22.3 or later")
       list_of_lines.last.should contain("AMBER_SERVER_SECRET_KEY_BASE")
       list_of_lines.last.should contain("openssl rand -hex 32")
     end
+
+    {% unless flag?(:win32) %}
+      describe "the shard.lock a web app ships with" do
+        %w[sqlite pg mysql].each do |database|
+          it "locks a #{database} app to the commits its shard.yml pins, ready for minecart install --frozen" do
+            SpecHelper.within_temp_directory do |temp_dir|
+              command = create_web_app(["--no-deps", "-d", database])
+              app = File.join(temp_dir, "locked_app")
+
+              lock = File.read(File.join(app, "shard.lock"))
+              lock.should eq(WebAppLocks.for(database))
+              locked_shards = YAML.parse(lock)["shards"].as_h
+              pinned_shards = YAML.parse(File.read(File.join(app, "shard.yml")))["dependencies"].as_h
+              locked_commits = {} of String => String
+              locked_shards.each do |shard_name, entry|
+                version = entry["version"].as_s
+                locked_commits[shard_name.as_s] = version.split("+git.commit.").last if version.includes?("+git.commit.")
+              end
+              pinned_shards.map { |shard_name, pin| {shard_name.as_s, pin["commit"].as_s} }.to_h.should eq(locked_commits)
+              pinned_shards.each do |shard_name, pin|
+                locked_shards[shard_name]["git"].as_s.should eq("https://github.com/#{pin["github"].as_s}.git")
+              end
+
+              command.list_of_information.skip_while { |line| line != "To get started:" }[1, 4].should eq([
+                "  cd locked_app",
+                "  minecart install --frozen",
+                "  minecart assistant init",
+                "  crystal-alpha spec  # or crystal spec with Crystal 1.22.3 or later",
+              ])
+              readme = File.read(File.join(app, "README.md"))
+              readme.should contain("`amber new` writes a `shard.lock` with `sha256-v2:` checksums, installs exactly\n" \
+                                    "what it records, and installs `.claude/` assistant files.")
+              readme.should contain("with `--no-deps`, first run `minecart install --frozen` and\n`minecart assistant init`")
+              readme.should contain("After you change `shard.yml`, run `minecart install`")
+            end
+          end
+        end
+
+        it "installs with minecart install --frozen from that lock, then writes the assistant files" do
+          SpecHelper.within_temp_directory do |temp_dir|
+            with_stand_in_minecart(temp_dir, "") do |recorded_commands_path|
+              command = create_web_app([] of String)
+
+              File.read(recorded_commands_path).should eq("install --frozen\nassistant init\n")
+              File.read(File.join(temp_dir, "lock_at_install")).should eq(WebAppLocks::SHARED)
+              command.list_of_errors.should be_empty
+              command.list_of_information.skip_while { |line| line != "To get started:" }[1, 2].should eq([
+                "  cd locked_app",
+                "  minecart install --frozen  # For later installs",
+              ])
+            end
+          end
+        end
+
+        it "keeps the project files and stops when Minecart refuses the lock" do
+          SpecHelper.within_temp_directory do |temp_dir|
+            with_stand_in_minecart(temp_dir, "exit 1") do
+              command = StoppingNewCommand.new("new")
+
+              expect_raises(StoppingNewCommand::Stopped, "exit 1") do
+                command.parse_and_execute(["locked_app", "--type=web", "--skip-agent-setup"])
+              end
+              command.list_of_errors.should eq(["Minecart install --frozen failed; the project files were kept."])
+              File.read(File.join(temp_dir, "locked_app", "shard.lock")).should eq(WebAppLocks::SHARED)
+            end
+          end
+        end
+
+        it "still checks the lock after the install" do
+          SpecHelper.within_temp_directory do |temp_dir|
+            with_stand_in_minecart(temp_dir, "sed 's/version: 0.15.0/version: 0.14.0/' shard.lock > changed && mv changed shard.lock") do
+              command = StoppingNewCommand.new("new")
+
+              expect_raises(StoppingNewCommand::Stopped, "exit 1") do
+                command.parse_and_execute(["locked_app", "--type=web", "--skip-agent-setup"])
+              end
+              command.list_of_errors.should eq([
+                "Minecart locked crystal-db at a revision other than v0.15.0 " \
+                "(commit ec7b045b3e2cf5962c029bf676f238f812f40872, " \
+                "checksum sha256-v2:e7bed32e11b4d05384a5f2795808ac86682594a390c3c7b5a12d7e961f7b07f8); " \
+                "the project files were kept.",
+              ])
+            end
+          end
+        end
+
+        it "names the frozen install when Minecart is not installed" do
+          SpecHelper.within_temp_directory do |temp_dir|
+            command = StoppingNewCommand.new("new")
+            with_path(File.join(temp_dir, "no_tools")) do
+              expect_raises(StoppingNewCommand::Stopped, "exit 1") do
+                command.parse_and_execute(["locked_app", "--type=web", "--skip-agent-setup"])
+              end
+            end
+            command.list_of_errors.should eq(["Minecart is required to create a checksum-verified Amber web app."])
+            command.list_of_information.last.should eq(
+              "Install Minecart with Amber, then run 'minecart install --frozen' in #{File.join(Dir.current, "locked_app")}.")
+          end
+        end
+
+        it "replaces a shard.lock that amber new . finds, as it replaces shard.yml" do
+          SpecHelper.within_temp_directory do |temp_dir|
+            app = File.join(temp_dir, "existing_app")
+            Dir.mkdir(app)
+            File.write(File.join(app, "shard.yml"), "name: before\n")
+            File.write(File.join(app, "shard.lock"), "version: 2.0\nshards: {}\n")
+            Dir.cd(app) do
+              StoppingNewCommand.new("new").parse_and_execute([".", "--type=web", "--no-deps", "--skip-agent-setup"])
+            end
+
+            YAML.parse(File.read(File.join(app, "shard.yml")))["name"].as_s.should eq("existing_app")
+            File.read(File.join(app, "shard.lock")).should eq(WebAppLocks::SHARED)
+          end
+        end
+      end
+    {% end %}
 
     it "keeps the encryption key out of version control" do
       SpecHelper.within_temp_directory do |temp_dir|

@@ -2,9 +2,9 @@ require "./spec_helper"
 
 describe "AmberCLI pinned releases" do
   describe ".list_of_pinned_releases_for" do
-    it "holds a SQLite or pg app to Amber, Grant, asset_pipeline, Beryl and Mica" do
+    it "holds a SQLite or pg app to Amber, Grant, asset_pipeline, Beryl, Mica and db" do
       ["sqlite", "pg"].each do |database|
-        AmberCLI.list_of_pinned_releases_for(database).map(&.shard_name).should eq(["amber", "grant", "asset_pipeline", "beryl", "mica"])
+        AmberCLI.list_of_pinned_releases_for(database).map(&.shard_name).should eq(["amber", "grant", "asset_pipeline", "beryl", "mica", "db"])
       end
     end
 
@@ -19,18 +19,39 @@ describe "AmberCLI pinned releases" do
     end
 
     it "raises for a database amber new does not generate" do
-      expect_raises(AmberCLI::UnknownDatabaseError, "No pinned releases for database 'oracle'") do
+      error = expect_raises(AmberCLI::UnknownDatabaseError) do
         AmberCLI.list_of_pinned_releases_for("oracle")
       end
+      error.message.should eq("No pinned releases for database 'oracle' (expected pg, mysql or sqlite)")
     end
 
     it "adds crystal-mysql for a MySQL app" do
       AmberCLI.list_of_pinned_releases_for("mysql").map(&.shard_name)
-        .should eq(["amber", "grant", "asset_pipeline", "beryl", "mica", "mysql"])
+        .should eq(["amber", "grant", "asset_pipeline", "beryl", "mica", "db", "mysql"])
     end
   end
 
-  # The CLI depends on every pinned release except Amber, with Mica
+  describe "PinnedRelease" do
+    # collar: none, it copies a release's own fields and refuses nothing
+    describe "#locked_shard" do
+      it "locks a release the app pins by commit at its commit" do
+        grant = AmberCLI.list_of_pinned_releases_for("sqlite").find! { |release| release.shard_name == "grant" }
+
+        grant.locked_shard.should eq(AmberCLI::LockedShard.new("grant", "https://github.com/crimson-knight/grant.git",
+          "0.32.5+git.commit.5e6e3dbd77194c699ac4da30b0fc57a4cb7dba4b",
+          "sha256-v2:785fdd77cc8b05ba3171326f577379a5acaa6c8caf0d41ed0c28faa84918239b"))
+      end
+
+      it "locks a release that arrives through another shard at its bare version" do
+        beryl = AmberCLI.list_of_pinned_releases_for("sqlite").find! { |release| release.shard_name == "beryl" }
+
+        beryl.locked_shard.should eq(AmberCLI::LockedShard.new("beryl", "https://github.com/amberframework/beryl.git",
+          "0.2.10", "sha256-v2:f7edf663b1b7dc537e60662ff7aa039b1186d636ae974696dd90523a435b11ad"))
+      end
+    end
+  end
+
+  # The CLI depends on every pinned release except Amber, with Mica and db
   # through Grant, at the same release, and its own shard.lock records each
   # one by its git tree, which Minecart verified when it installed the CLI's
   # dependencies. A COMMIT or VERSION moved without its TREE (or the reverse)

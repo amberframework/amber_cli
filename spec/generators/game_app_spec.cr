@@ -1,6 +1,42 @@
 require "../amber_cli_spec"
 require "../../src/amber_cli/generators/game_app"
 
+# The whole locks a game ships with, its root's and its relay's.
+private ROOT_LOCK = <<-LOCK
+  version: 2.0
+  shards:
+    amber_game_kit:
+      git: https://github.com/amberframework/amber_game_kit.git
+      version: 0.1.4+git.commit.f7cd5ad71704b80fdeb1710dc3247d9177ca1695
+      checksum: sha256-v2:65823fc52de60a6ff0b96c265fa42a74d630f717dee9fd12afbce35275c28ad0
+
+  LOCK
+
+private RELAY_LOCK = <<-LOCK
+  version: 2.0
+  shards:
+    amber:
+      git: https://github.com/amberframework/amber.git
+      version: 2.0.0-beta.21+git.commit.19ee27724652306fc28453f621a4110aaa3c56d1
+      checksum: sha256-v2:953a523467bd9427ef1cb2545c6d2cc60b2cb5ddb6e12cf8ea4585af7f3203d2
+
+    amber_game_kit:
+      git: https://github.com/amberframework/amber_game_kit.git
+      version: 0.1.4+git.commit.f7cd5ad71704b80fdeb1710dc3247d9177ca1695
+      checksum: sha256-v2:65823fc52de60a6ff0b96c265fa42a74d630f717dee9fd12afbce35275c28ad0
+
+    beryl:
+      git: https://github.com/amberframework/beryl.git
+      version: 0.2.10
+      checksum: sha256-v2:f7edf663b1b7dc537e60662ff7aa039b1186d636ae974696dd90523a435b11ad
+
+    mica:
+      git: https://github.com/amberframework/mica.git
+      version: 0.10.3
+      checksum: sha256-v2:ef02311320ba955b07f7f4bde4c606fe32ad48f66f3349fe5bed4c265bf32a79
+
+  LOCK
+
 private def generate_game(temp_dir : String, project_name : String = "space_race") : String
   project_path = File.join(temp_dir, project_name)
   AmberCLI::Generators::GameApp.new(project_path, project_name).generate
@@ -110,6 +146,8 @@ describe AmberCLI::Generators::GameApp do
         root_lock_path = File.join(project_path, "shard.lock")
         relay_lock_path = File.join(project_path, "relay/shard.lock")
 
+        File.read(root_lock_path).should eq(ROOT_LOCK)
+        File.read(relay_lock_path).should eq(RELAY_LOCK)
         locked_kit_commit(root_lock_path).should eq(AmberCLI::Generators::GameApp::KIT_COMMIT)
         locked_kit_commit(relay_lock_path).should eq(AmberCLI::Generators::GameApp::KIT_COMMIT)
         {root_lock_path, relay_lock_path}.each do |lock_path|
