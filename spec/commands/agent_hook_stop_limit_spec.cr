@@ -216,6 +216,14 @@ describe "amber-agent-hook stop" do
     list_of_payloads.size.should eq(307)
   end
 
+  it "reads a message of 1.6 MB with 300,000 escaped quotes in well under ten seconds" do
+    payload = {last_assistant_message: %(say "hi" ) * 150_000, session_id: "one", stop_hook_active: true}.to_json
+    list_of_fields = [] of String
+    # In one pass it takes a fraction of a second; keeping the whole message takes over half a minute.
+    Time.measure { list_of_fields = AgentHookStopLimitSpec.read_with_the_hook([payload]) }.should be < 10.seconds
+    list_of_fields.should eq(["true\none."])
+  end
+
   it "sends the agent back once for the same error, then tells the person" do
     AgentHookStopLimitSpec.with_an_application do |app|
       app.compile_with("undefined method 'nope' for Int32")

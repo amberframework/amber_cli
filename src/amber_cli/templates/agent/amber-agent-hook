@@ -675,7 +675,7 @@ stop_payload() {
       return result text
     }
     in_text {
-      is_kept = depth == 1 && (is_session || text == "")
+      is_kept = is_session || text == ""
       if (is_kept) text = text $0
       match($0, /\\*$/)
       # An odd number of backslashes: this quote belongs to the text.
