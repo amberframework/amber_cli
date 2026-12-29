@@ -54,20 +54,23 @@ module AmberLSP
       end
     end
 
+    # Reads the settings in *yaml_content*. A setting without a value acts like a
+    # setting that is not there, so a file of comments gives the defaults.
     def self.parse(yaml_content : String) : Configuration
       yaml = YAML.parse(yaml_content)
+      return Configuration.new if yaml.raw.nil?
 
       rule_configs = Hash(String, RuleConfig).new
-      if rules_node = yaml["rules"]?
+      if rules_node = setting(yaml, "rules")
         rules_node.as_h.each do |key, value|
           enabled = true
           severity = nil
 
-          if value_hash = value.as_h?
-            if enabled_val = value_hash["enabled"]?
+          if value.as_h?
+            if enabled_val = setting(value, "enabled")
               enabled = enabled_val.as_bool
             end
-            if severity_val = value_hash["severity"]?
+            if severity_val = setting(value, "severity")
               severity = parse_severity(severity_val.as_s)
             end
           end
@@ -77,34 +80,34 @@ module AmberLSP
       end
 
       exclude_patterns = DEFAULT_EXCLUDE_PATTERNS.dup
-      if exclude_node = yaml["exclude"]?
+      if exclude_node = setting(yaml, "exclude")
         exclude_patterns = exclude_node.as_a.map(&.as_s)
       end
 
       custom_rules = [] of CustomRuleConfig
-      if custom_rules_node = yaml["custom_rules"]?
+      if custom_rules_node = setting(yaml, "custom_rules")
         custom_rules_node.as_a.each do |rule_node|
-          rule_hash = rule_node.as_h
-          next unless rule_hash["id"]? && rule_hash["pattern"]?
+          rule = YAML::Any.new(rule_node.as_h) # refuses an entry that is not a mapping
+          id = setting(rule, "id")
+          pattern = setting(rule, "pattern")
+          next unless id && pattern
 
-          id = rule_hash["id"].as_s
-          description = rule_hash["description"]?.try(&.as_s) || ""
-          severity = rule_hash["severity"]?.try(&.as_s) || "warning"
-          pattern = rule_hash["pattern"].as_s
-          message = rule_hash["message"]?.try(&.as_s) || ""
-          negate = rule_hash["negate"]?.try(&.as_bool) || false
+          description = setting(rule, "description").try(&.as_s) || ""
+          severity = setting(rule, "severity").try(&.as_s) || "warning"
+          message = setting(rule, "message").try(&.as_s) || ""
+          negate = setting(rule, "negate").try(&.as_bool) || false
 
           applies_to = ["src/**"]
-          if applies_node = rule_hash["applies_to"]?
+          if applies_node = setting(rule, "applies_to")
             applies_to = applies_node.as_a.map(&.as_s)
           end
 
           custom_rules << CustomRuleConfig.new(
-            id: id,
+            id: id.as_s,
             description: description,
             severity: severity,
             applies_to: applies_to,
-            pattern: pattern,
+            pattern: pattern.as_s,
             message: message,
             negate: negate,
           )
@@ -136,6 +139,13 @@ module AmberLSP
 
     def excluded?(file_path : String) : Bool
       @exclude_patterns.any? { |pattern| file_path.includes?(pattern) }
+    end
+
+    # The value of *name* in the mapping *node*, or nil when *name* is missing or
+    # has no value, as in `rules:` with only comments below it.
+    private def self.setting(node : YAML::Any, name : String) : YAML::Any?
+      value = node[name]?
+      value unless value.nil? || value.raw.nil?
     end
 
     private def self.parse_severity(value : String) : Rules::Severity?
