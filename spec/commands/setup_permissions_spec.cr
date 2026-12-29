@@ -317,7 +317,7 @@ describe AmberCLI::Agent::ClaudePermissions do
 
     context "just past the boundary with null" do
       it "raises instead of taking it for an empty list" do
-        expect_raises(JSON::SerializableError, "Expected BeginArray but was Null") { AmberCLI::Agent::ClaudePermissions.from_json(%({"allow":null})) }
+        expect_raises(JSON::SerializableError, "Expected BeginArray but was Null") { AmberCLI::Agent::ClaudePermissions.from_json(%({"allow":null})).list_of_allowed_rules }
       end
     end
   end

@@ -36,8 +36,8 @@ module AmberCLI::Agent
           raise AgentSettingsFileError.new("#{folder} must be an ordinary folder, not a link: put one there and try again.")
         end
 
-        info = info_of(path)
-        next if info.nil? || (info.file? && has_one_hard_link?(path))
+        file_info = info_of(path)
+        next if file_info.nil? || (file_info.file? && has_one_hard_link?(path))
         raise AgentSettingsFileError.new("#{path} must be an ordinary file, not a link and without a second hard link: put one there and try again.")
       end
     end

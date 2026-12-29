@@ -91,19 +91,17 @@ module AmberCLI::Agent
     end
 
     # Returns the entries in the order of the file, none when the key is missing.
+    # Raises `JSON::SerializableError` when the file holds `null` instead of a list.
     def list_of_allowed_rules : Array(String)
+      if @list_of_allowed_rules.nil? && @list_of_allowed_rules_present
+        raise JSON::SerializableError.new("Expected BeginArray but was Null", self.class.to_s, "permissions.allow", 0, 0, nil)
+      end
       @list_of_allowed_rules || [] of String
     end
 
     # Replaces the entries.
     def list_of_allowed_rules=(list_of_allowed_rules : Array(String)) : Array(String)
       @list_of_allowed_rules = list_of_allowed_rules
-    end
-
-    protected def after_initialize
-      if @list_of_allowed_rules.nil? && @list_of_allowed_rules_present
-        raise JSON::SerializableError.new("Expected BeginArray but was Null", self.class.to_s, "allow", 0, 0, nil)
-      end
     end
   end
 
