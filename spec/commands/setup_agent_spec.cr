@@ -620,6 +620,47 @@ describe AmberCLI::Commands::SetupAgentCommand do
       end
     end
 
+    it "starts an empty guide with the first byte of the instructions" do
+      SpecHelper.within_temp_directory do
+        File.write("shard.yml", "name: lib_app\ntargets:\n  app:\n    main: main.cr\n")
+        File.write("main.cr", "")
+        File.write("AGENTS.md", "")
+
+        AmberCLI::Commands::SetupAgentCommand.new("setup:agent").execute
+
+        instructions = AmberCLI::Agent::AgentSetupGuidance.instructions("main.cr", AmberCLI::Agent::AgentSetupGuidance::PLAIN_CRYSTAL_REQUIRED_LOOKUP_INSTRUCTION)
+        File.read("AGENTS.md").should eq(instructions)
+      end
+    end
+
+    it "refuses a target without main even when the shard has a matching source file" do
+      SpecHelper.within_temp_directory do
+        Dir.mkdir("src")
+        File.write("src/lib_app.cr", "")
+        File.write("shard.yml", "name: lib_app\ntargets:\n  app: {}\n")
+
+        command = AmberCLI::Commands::SetupAgentCommand.new("setup:agent")
+        error = expect_raises(ArgumentError) { command.execute }
+        error.message.should eq("shard.yml must declare an existing targets.<name>.main or src/<name>.cr Crystal file")
+        Dir.children(".").sort.should eq(["shard.yml", "src"])
+      end
+    end
+
+    it "refuses a target that points to an existing file above the project" do
+      SpecHelper.within_temp_directory do
+        File.write("outside.cr", "")
+        Dir.mkdir("app")
+        Dir.cd("app") do
+          File.write("shard.yml", "name: lib_app\ntargets:\n  app:\n    main: ../outside.cr\n")
+
+          command = AmberCLI::Commands::SetupAgentCommand.new("setup:agent")
+          error = expect_raises(ArgumentError) { command.execute }
+          error.message.should eq("shard.yml must declare an existing targets.<name>.main or src/<name>.cr Crystal file")
+          Dir.children(".").should eq(["shard.yml"])
+        end
+      end
+    end
+
     context "at the boundary with only a shard name" do
       it "uses the matching source file" do
         SpecHelper.within_temp_directory do

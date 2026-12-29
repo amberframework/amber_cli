@@ -245,6 +245,15 @@ describe "a setup that finds a file it cannot use" do
     end
   end
 
+  it "refuses a guide with only the end marker before writing anything" do
+    within_ready_project do
+      File.write("AGENTS.md", "<!-- amber-agent-loop:end -->\n")
+      everything_before = everything_in(".")
+      refusal_of("setup:agent").should eq("Incomplete Amber agent loop marker in AGENTS.md: restore or remove <!-- amber-agent-loop:start --> and <!-- amber-agent-loop:end -->.")
+      everything_in(".").should eq(everything_before)
+    end
+  end
+
   it "accepts read-only files that need no change" do
     within_ready_project(is_amber_app: true) do
       AmberCLI::Commands::SetupAgentCommand.new("setup:agent").execute

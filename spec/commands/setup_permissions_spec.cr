@@ -122,6 +122,12 @@ private def send_save(address : String, body : String) : HTTP::Client::Response
   HTTP::Client.post(address, HTTP::Headers{"Origin" => address.rchop("/secret")}, body)
 end
 
+private def send_save_allowing_disconnect(address : String) : Nil
+  send_save(address, "allow=tests")
+rescue IO::Error
+  # The page can close before the browser receives the reply.
+end
+
 private def within_project(&)
   SpecHelper.within_temp_directory do |root|
     File.write("shard.yml", "name: home_garage\n")
@@ -1202,7 +1208,7 @@ describe AmberCLI::Agent::AgentPermissionsPage do
         within_project do |root|
           page = PageWithSlowSave.new(root, "home_garage", Choices.at_first, "secret")
           choices = page.run(1.millisecond) do |address|
-            spawn { send_save(address, "allow=tests") rescue IO::Error }
+            spawn(name: "save during timeout") { send_save_allowing_disconnect(address) }
             receive_soon(page.started)
             spawn { sleep 50.milliseconds; page.may_finish.send(nil) }
           end
@@ -1217,7 +1223,7 @@ describe AmberCLI::Agent::AgentPermissionsPage do
         within_project do |root|
           started_at = Time.instant
           choices = PageWithLostAnswer.new(root, "home_garage", Choices.at_first, "secret").run(10.seconds) do |address|
-            spawn { send_save(address, "allow=tests") rescue IO::Error }
+            spawn(name: "save before disconnect") { send_save_allowing_disconnect(address) }
           end
           choices.try(&.list_of_allowed_rules).should eq(["Bash(crystal-alpha spec *)"])
           (Time.instant - started_at).should be < 5.seconds
@@ -1411,6 +1417,18 @@ describe AmberCLI::Commands::SetupPermissionsCommand do
         expect_raises(StoppedWithFailure, "status 1") { command.parse_and_execute(["--no-open"]) }
         command.list_of_opened_addresses.should be_empty
         command.list_of_messages.first.should start_with("Choose on this page, then press Save:\n  http://127.0.0.1:")
+      end
+    end
+
+    it "ends with status 1 and the read error when shard.yml is unreadable" do
+      within_project do
+        path = File.join(Dir.current, "shard.yml")
+        File.chmod(path, 0o000)
+        read_error = expect_raises(File::AccessDeniedError) { File.read(path) }
+        failed_messages(["--list"]).should eq(["Error: shard.yml cannot be read: #{read_error.message}"])
+        File.chmod(path, 0o644)
+        File.read(path).should eq("name: home_garage\n")
+        Dir.children(".").should eq(["shard.yml"])
       end
     end
 
