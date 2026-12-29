@@ -1,5 +1,5 @@
 <%- is_saved = answer.status.ok? && !answer.choices.nil? -%>
-<%- shows_switches = !is_saved && !answer.status.forbidden? && !answer.status.not_found? && !answer.status.method_not_allowed? && !answer.status.conflict? -%>
+<%- shows_switches = !answer.status.forbidden? && !answer.status.not_found? && !answer.status.method_not_allowed? && !answer.status.conflict? -%>
 <!DOCTYPE html>
 <html lang="en">
 <head>

@@ -42,6 +42,15 @@ private class RecordPermissionsMessages < AmberCLI::Commands::SetupPermissionsCo
   end
 end
 
+# Receives from *channel*, or raises after 5 seconds, so that broken code fails
+# an example instead of stopping the whole run.
+private def receive_soon(channel : Channel(T)) : T forall T
+  select
+  when value = channel.receive then value
+  when timeout(5.seconds) then raise "nothing arrived within 5 seconds"
+  end
+end
+
 # Waits in the middle of a save until the example lets it go on.
 private class PageWithSlowSave < Page
   getter arrivals : Channel(Nil) = Channel(Nil).new(2)
@@ -55,7 +64,7 @@ private class PageWithSlowSave < Page
 
   protected def save_choices(choices : Choices) : Nil
     started.send(nil)
-    may_finish.receive
+    receive_soon(may_finish)
     super
   end
 end
@@ -609,16 +618,16 @@ describe AmberCLI::Agent::AgentPermissionsPage do
           answers = Channel({Int32, String}).new(2)
           choices = page.run(10.seconds) do |address|
             {"tests", "install"}.each { |name| spawn { answers.send({send_save(address, "allow=#{name}").status_code, name}) } }
-            2.times { page.arrivals.receive }
+            2.times { receive_soon(page.arrivals) }
             page.may_finish.send(nil)
           end
-          first_answer = answers.receive
+          first_answer = receive_soon(answers)
           first_answer[0].should eq(200)
           choices.should eq(page.close)
           saved_allow_list.should eq(Choices.from_names([first_answer[1]]).list_of_allowed_rules)
           choices.try(&.list_of_allowed_rules).should eq(saved_allow_list)
           Choices.load(root).list_of_allowed_rules.should eq(saved_allow_list)
-          page.started.receive
+          receive_soon(page.started)
           select
           when page.started.receive then fail "Two saves wrote files"
           else
@@ -633,7 +642,7 @@ describe AmberCLI::Agent::AgentPermissionsPage do
           page = PageWithSlowSave.new(root, "home_garage", Choices.at_first, "secret")
           choices = page.run(1.millisecond) do |address|
             spawn { send_save(address, "allow=tests") rescue IO::Error }
-            page.started.receive
+            receive_soon(page.started)
             spawn { sleep 50.milliseconds; page.may_finish.send(nil) }
           end
           choices.try(&.list_of_allowed_rules).should eq(["Bash(crystal-alpha spec *)"])
@@ -661,13 +670,13 @@ describe AmberCLI::Agent::AgentPermissionsPage do
           Dir.mkdir(".claude")
           File.write(".claude/settings.json", "{")
           choices = page(root).run(10.seconds) do |address|
-            headers = HTTP::Headers{"Origin" => address.rchop("/secret")}
-            failed = HTTP::Client.post(address, headers, "allow=install")
+            HTTP::Client.get(address).status_code.should eq(200)
+            failed = send_save(address, "allow=install")
             failed.status_code.should eq(500)
             failed.body.scan(/value="([a-z]+)"[^>]* checked>/).map(&.[1]).should eq(["install"])
             failed.body.should contain(".claude/settings.json cannot be read")
             File.write(".claude/settings.json", "{}")
-            HTTP::Client.post(address, headers, "allow=tests").status_code.should eq(200)
+            spawn { sleep 50.milliseconds; send_save(address, "allow=tests") rescue IO::Error }
           end
           choices.try(&.list_of_allowed_rules).should eq(["Bash(crystal-alpha spec *)"])
         end
@@ -675,9 +684,11 @@ describe AmberCLI::Agent::AgentPermissionsPage do
     end
 
     context "just past the boundary when nobody saves in time" do
-      it "returns nil and leaves the project as it was" do
+      it "returns nil at once and leaves the project as it was" do
         within_project do |root|
+          started_at = Time.instant
           page(root).run(20.milliseconds) { |address| HTTP::Client.get(address) }.should be_nil
+          (Time.instant - started_at).should be < 2.seconds
           Dir.children(root).should eq(["shard.yml"])
         end
       end
