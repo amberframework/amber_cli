@@ -31,11 +31,27 @@ describe AmberCLI::Generators::GameApp do
           config/performance_budget.json config/tooling.json config/deploy.json
           relay/shard.yml relay/shard.lock relay/src/relay.cr relay/config/routes.cr
           relay/config/initializers/game_kit.cr relay/spec/relay_spec.cr
-          tooling/first_run.rb tooling/playtest_steps.rb tooling/soak_bot.rb
+          tooling/first_run.rb tooling/playtest_steps.rb tooling/room_floor.rb tooling/soak_bot.rb
+          web/js/party_copy_sending.js web/js/save_notes.js
           config/mac_app.json src/space_race_mac.cr mac/space_race/play_space_race_on_mac.cr spec/mac/spec_helper.cr
         ].each do |relative_path|
           File.exists?(File.join(project_path, relative_path)).should be_true, "missing #{relative_path}"
         end
+      end
+    end
+
+    it "writes the kit's files, the added files, the manifests and the locks, and no other file" do
+      SpecHelper.within_temp_directory do |temp_dir|
+        project_path = generate_game(temp_dir)
+        list_of_expected_paths = (AmberCLI::Generators::GameApp::LIST_OF_SAMPLE_GAME_PATHS +
+                                  AmberCLI::Generators::GameApp::LIST_OF_ADDED_PATHS +
+                                  %w[shard.yml shard.lock relay/shard.yml relay/shard.lock])
+          .map(&.gsub("sample_game", "space_race").gsub("sample-game", "space-race"))
+        list_of_written_paths = list_of_files_outside_lib(project_path).map(&.lchop("#{project_path}/"))
+
+        list_of_written_paths.sort.should eq(list_of_expected_paths.sort)
+        list_of_written_paths.size.should eq(49)
+        list_of_written_paths.should contain("relay/public/robots.txt")
       end
     end
 
@@ -300,8 +316,10 @@ describe AmberCLI::Generators::GameApp do
       end
     end
   end
+end
 
-  describe "GameIdentity.from_project_name" do
+describe AmberCLI::Generators::GameApp::GameIdentity do
+  describe ".from_project_name" do
     it "answers every spelling for a dashed or Pascal-case name" do
       {"space-race", "SpaceRace", "space_race"}.each do |project_name|
         identity = AmberCLI::Generators::GameApp::GameIdentity.from_project_name(project_name)
@@ -366,6 +384,26 @@ describe AmberCLI::Generators::GameApp do
       end
     end
 
+    context "at the boundary: a name one letter away from a script of the kit" do
+      it "is accepted" do
+        AmberCLI::Generators::GameApp::GameIdentity.from_project_name("save_note").snake_name.should eq("save_note")
+      end
+    end
+
+    context "just past the boundary: the name of a script of the kit" do
+      it "refuses a name that one of the game's own scripts carries, naming the file" do
+        {"own_use_tally", "party_copy_sending", "save_notes"}.each do |project_name|
+          expected_message = "'#{project_name}' cannot name a game: two of the game's files would both be " \
+                             "web/js/#{project_name}.js; pick another name such as #{project_name}_game"
+          expect_raises(AmberCLI::Generators::GameApp::InvalidGameName, /\A#{Regex.escape(expected_message)}\z/) do
+            AmberCLI::Generators::GameApp::GameIdentity.from_project_name(project_name)
+          end
+          AmberCLI::Generators::GameApp::GameIdentity.from_project_name("#{project_name}_game")
+            .snake_name.should eq("#{project_name}_game")
+        end
+      end
+    end
+
     it "accepts names of amber_cli's own shards, which the game never loads" do
       {"sentry" => "Sentry", "components" => "Components", "grant" => "Grant", "asset_pipeline" => "AssetPipeline"}.each do |project_name, pascal_name|
         AmberCLI::Generators::GameApp::GameIdentity.from_project_name(project_name).pascal_name.should eq(pascal_name)
@@ -391,6 +429,39 @@ describe AmberCLI::Generators::GameApp do
       identity = AmberCLI::Generators::GameApp::GameIdentity.from_project_name("space_race")
 
       identity.replacements.should be(identity.replacements)
+    end
+  end
+
+  describe "#path_written_twice" do
+    it "names the file that the game's main script and the kit's script would share" do
+      AmberCLI::Generators::GameApp::GameIdentity.new("save_notes").path_written_twice.should eq("web/js/save_notes.js")
+    end
+
+    context "at the boundary: a name that shares only a part with a script of the kit" do
+      it "answers nil" do
+        {"save_note", "save_notes2", "save_notes_game", "notes"}.each do |snake_name|
+          AmberCLI::Generators::GameApp::GameIdentity.new(snake_name).path_written_twice.should be_nil
+        end
+      end
+    end
+
+    context "just past the boundary: every name under which two files of the game would share a path" do
+      it "finds each of them, and there are three" do
+        list_of_paths = AmberCLI::Generators::GameApp::LIST_OF_SAMPLE_GAME_PATHS +
+                        AmberCLI::Generators::GameApp::LIST_OF_ADDED_PATHS
+        list_of_renamed_paths, list_of_kept_paths = list_of_paths.partition(&.matches?(/sample[_-]game/))
+        list_of_names = list_of_renamed_paths.flat_map do |renamed_path|
+          pattern = /\A#{renamed_path.split(/sample[_-]game/).join("([a-z0-9_-]+)") { |part| Regex.escape(part) }}\z/
+          list_of_kept_paths.compact_map(&.match(pattern)).map(&.[1])
+        end
+
+        list_of_names.uniq.sort!.should eq(["own_use_tally", "party_copy_sending", "save_notes"])
+        list_of_names.each do |snake_name|
+          identity = AmberCLI::Generators::GameApp::GameIdentity.new(snake_name)
+          identity.path_written_twice.should_not be_nil
+          identity.path_written_twice.should eq("web/js/#{snake_name}.js")
+        end
+      end
     end
   end
 end

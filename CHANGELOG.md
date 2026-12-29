@@ -2,6 +2,9 @@
 
 ## 2.0.34
 
+The Apple Silicon download runs on macOS 15.0 and newer. In the 2.0.33 download,
+`amber` and `amber-lsp` both declared macOS 26.7 as their minimum.
+
 Run `amber setup:agent` again to refresh both agents' hooks and instructions.
 Claude Code and Codex receive warnings after edits and repair requests on errors.
 Stop checks every Crystal file under `src/` of a web app in one pass. The guide uses the
@@ -11,6 +14,12 @@ recommended commands. Codex hooks also run from the app root before Git setup.
 `amber-lsp lookup --verify` now checks return types without starting the app.
 Through 2.0.33, that check ran the app's entry file. If you used it, check
 your application and worker logs for work that started at lookup time.
+
+New games (`amber new my_game --type game`) use Amber Game Kit 0.1.5. Its toolchain
+steps work again after Homebrew moves past a library version the kit locks.
+A game cannot be called `own_use_tally`, `party_copy_sending` or `save_notes`:
+each is a script of the kit, and the game's main script would need the same path.
+`amber new` names the file and proposes another name.
 
 `amber --help`, `amber -h` and `amber help` now print the list of commands.
 Through 2.0.33, they answered `Unknown command` with exit code 1.

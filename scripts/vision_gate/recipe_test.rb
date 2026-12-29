@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "minitest/autorun"
+require "json"
 require "tmpdir"
 require "open3"
 require "fileutils"
@@ -16,9 +17,10 @@ class VisionRecipeTest < Minitest::Test
     Dir.mktmpdir do |root|
       bin = File.join(root, "agent-crystal/fixture/bin")
       FileUtils.mkdir_p(bin)
-      {"crystal-alpha" => 'echo "$CRYSTAL_OPTS $*" >> trace',
+      record = "ruby -rjson -e 'puts JSON.generate(ARGV)' --"
+      {"crystal-alpha" => %(#{record} "$CRYSTAL_OPTS" "$@" >> trace),
        "uname" => 'if [ "$1" = -s ]; then echo Darwin; else echo arm64; fi',
-       "minecart" => 'echo "$*" > install'}.each do |name, body|
+       "minecart" => %(#{record} "$@" > install)}.each do |name, body|
         File.write("#{bin}/#{name}", "#!/bin/sh\n#{body}\n")
         File.chmod(0755, "#{bin}/#{name}")
       end
@@ -30,12 +32,14 @@ class VisionRecipeTest < Minitest::Test
         out, status = Open3.capture2e(env, "bash", "#{ROOT}/scripts/build_release_binaries.sh",
                                      "bin", *[mode].compact, chdir: root)
         assert status.success?, out
-        suffix = event == PR && mode == "ordinary" ? " --no-debug" : " --release"
-        assert_equal ["--mcpu apple-m1 build src/amber_cli.cr -o bin/amber#{suffix}",
-                      "--mcpu apple-m1 build src/amber_lsp.cr -o bin/amber-lsp#{suffix}"],
-                     File.readlines("#{root}/trace").map(&:chomp).grep(/ build /), "both binaries honor the PR decision"
-        assert_equal "install --frozen --production --skip-ai-docs --skip-postinstall --skip-executables\n",
-                     File.read("#{root}/install")
+        flag = event == PR && mode == "ordinary" ? "--no-debug" : "--release"
+        # The first word is CRYSTAL_OPTS, the others are the arguments.
+        assert_equal [["--mcpu apple-m1", "--version"],
+                      ["--mcpu apple-m1", "build", "src/amber_cli.cr", "-o", "bin/amber", flag],
+                      ["--mcpu apple-m1", "build", "src/amber_lsp.cr", "-o", "bin/amber-lsp", flag]],
+                     File.readlines("#{root}/trace").map { |line| JSON.parse(line) }, "both binaries honor the PR decision"
+        assert_equal %w[install --frozen --production --skip-ai-docs --skip-postinstall --skip-executables],
+                     JSON.parse(File.read("#{root}/install"))
       end
     end
   end
@@ -105,7 +109,10 @@ class VisionRecipeTest < Minitest::Test
     workflow = YAML.load_file("#{ROOT}/.github/workflows/vision-gate.yml")
     steps = workflow.fetch("jobs").fetch("gate").fetch("steps")
     events = workflow["on"] || workflow.fetch(true)
-    assert_includes events.fetch("pull_request").fetch("paths"), "scripts/install_ci_compiler.rb"
+    paths = events.fetch("pull_request").fetch("paths")
+    %w[install_ci_compiler.rb release_macos.sh package_binaries.sh check_macos_minimum.rb macos_minimum].each do |name|
+      assert_includes paths, "scripts/#{name}"
+    end
     selector = steps.fetch(steps.index { |s| s["id"] == "recipe" })
     refute selector.key?("if")
     assert_includes selector.fetch("run"), 'ruby scripts/vision_gate/recipe.rb "$BASE_SHA"'
@@ -135,11 +142,12 @@ class VisionRecipeTest < Minitest::Test
     groups = VisionRecipe::INPUTS
     expected_inputs = %w[
       shard.yml shard.lock scripts/build_release_binaries.sh scripts/build_release.sh
+      scripts/release_macos.sh scripts/package_binaries.sh scripts/check_macos_minimum.rb scripts/macos_minimum
       scripts/install_released_crystal_alpha.sh scripts/install_pinned_minecart.sh
       scripts/install_ci_compiler.rb scripts/install_archives.sh scripts/homebrew_pinned.sh scripts/vision_gate/install_homebrew_amber_cli.sh
       scripts/vision_gate/recipe.rb .github/workflows/release.yml .github/workflows/vision-gate.yml
     ]
-    assert_equal expected_inputs.sort, groups.sort, "all thirteen recipe inputs participate"
+    assert_equal expected_inputs.sort, groups.sort, "all release recipe inputs participate"
     [PR, "pull_request_target", "release", "workflow_dispatch", "push", "", nil].each do |event|
       [nil, [], [""], ["src/a.cr", ""]].each do |paths|
         assert_equal "release", VisionRecipe.mode(event, paths), "unknown diff keeps optimization"

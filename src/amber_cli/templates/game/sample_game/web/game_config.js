@@ -4,8 +4,10 @@ export const GAME_CONFIG = Object.freeze({
   // The prefix AmberGameKit::Bridge.export_rules was given in src/sample_game_wasm.cr.
   rulesPrefix: "sample",
   wasmPath: "wasm/sample_game.wasm",
-  // localStorage keys for this phone's player id and the save it hosts.
-  saveKeys: Object.freeze({ playerId: "sample_game.player_id", saveId: "sample_game.save_id" }),
+  // localStorage keys for this phone's player id and the save it hosts, and
+  // the sessionStorage key that marks a save opened from a file across the
+  // reload that hosts it.
+  saveKeys: Object.freeze({ playerId: "sample_game.player_id", saveId: "sample_game.save_id", openedFromFile: "sample_game.opened_from_file" }),
   // KeyboardEvent.code -> [{ action, value }]; replaces the kit's defaults code by code.
   keyboardBindings: Object.freeze({}),
   // action -> { source }; replaces the kit's gamepad defaults action by action.

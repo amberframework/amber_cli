@@ -38,3 +38,6 @@ allowed_text:
   # The SQLite upgrade steps belong to this release across future bumps.
   - {path: README.md, text: '[check your databases before restarting](docs/releases/2.0.31.md)'}
   - {path: docs/ONBOARDING.md, text: '[SQLite upgrade steps](releases/2.0.31.md)'}
+  # Lookups changed in this release, whatever the current one is.
+  - {path: docs/guides/ai-assistants.md, text: 'Starting with 2.0.34, both checks stop'}
+  - {path: docs/guides/ai-assistants.md, text: '[2.0.34 release note](../releases/2.0.34.md)'}

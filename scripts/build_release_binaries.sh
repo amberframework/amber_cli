@@ -16,7 +16,7 @@
 # Requires crystal-alpha (agent-crystal COMPILER_VERSION, default
 # 1.22.3-incremental-12) and minecart (MINECART, default `minecart` on PATH).
 #
-# usage: build_release_binaries.sh OUTPUT_DIR [ordinary|release]
+# usage: build_release_binaries.sh OUTPUT_DIR [ordinary|release|macos-objects]
 set -euo pipefail
 
 output_dir="${1:?usage: build_release_binaries.sh OUTPUT_DIR}"
@@ -58,6 +58,18 @@ echo "compiler=$compiler CRYSTAL_OPTS=$CRYSTAL_OPTS CRYSTAL_PATH=${CRYSTAL_PATH:
 optimization=--release
 if [[ "${GITHUB_EVENT_NAME:-}" == pull_request && "${2:-}" == ordinary ]]; then
   optimization=--no-debug
+fi
+if [[ ${2:-} == macos-objects ]]; then
+  [[ $(uname -s)/$(uname -m) == Darwin/arm64 ]] || { echo "expected Apple Silicon" >&2; exit 1; }
+  minimum=$(cat scripts/macos_minimum)
+  for tool in amber amber-lsp; do
+    source=amber_cli
+    if [[ $tool == amber-lsp ]]; then source=amber_lsp; fi
+    env time -l "$compiler" build "src/$source.cr" -o "$output_dir/$tool" --release \
+      --error-on-warnings --release-units 8 --cross-compile --target="aarch64-apple-macosx$minimum"
+    ruby scripts/check_macos_minimum.rb "$minimum" object "$output_dir/$tool.o"
+  done
+  exit 0
 fi
 "$compiler" build src/amber_cli.cr -o "$output_dir/amber" "$optimization"
 "$compiler" build src/amber_lsp.cr -o "$output_dir/amber-lsp" "$optimization"

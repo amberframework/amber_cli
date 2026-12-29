@@ -898,7 +898,8 @@ describe "amber new --type game" do
 
   it "refuses a name the game cannot carry and writes nothing" do
     SpecHelper.within_temp_directory do |temp_dir|
-      {"2fast" => /cannot name a game/, "time" => /Time is already a top-level Crystal type/}.each do |project_name, message|
+      {"2fast" => /cannot name a game/, "time" => /Time is already a top-level Crystal type/,
+       "save_notes" => /two of the game's files would both be web\/js\/save_notes\.js; pick another name such as save_notes_game/}.each do |project_name, message|
         target = File.join(temp_dir, project_name)
 
         expect_raises(RefusalRecordingNewCommand::Refused, message) do

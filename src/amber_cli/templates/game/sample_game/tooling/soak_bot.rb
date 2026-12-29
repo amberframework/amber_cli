@@ -5,12 +5,29 @@
 # It walks with the arrow keys, taps the floor and flips the lamp; each
 # minute it proves the walker still moves, the Invite panel still opens and
 # closes, and a tap on Use still reaches the rules.
+require_relative "room_floor"
+
 class SampleGameSoakBot < AmberGameKit::Tooling::SoakBot
   LIST_OF_ARROWS = [%w[ArrowRight ArrowRight], %w[ArrowDown ArrowDown], %w[ArrowLeft ArrowLeft], %w[ArrowUp ArrowUp]].freeze
   LIST_OF_FLOOR_TILES = [[2, 2], [9, 2], [9, 7], [2, 7], [6, 6]].freeze
   TILE = 16
-  # The room's open floor in world pixels; check_move walks toward its middle.
-  ROOM_MIDDLE = { "x" => 96.0, "y" => 100.0 }.freeze
+  # check_move holds an arrow this long; at 64 world px a second the walker
+  # covers 25.6 px, so the way must be open for that and one slow frame more.
+  MOVE_HOLD_SECONDS = 0.4
+  OPEN_WORLD_PX_NEEDED = 32
+  # A walker that moved this little did not walk.
+  STUCK_WORLD_PX = 4
+  # Time for a walk a tap started to finish: the longest crosses the room in under 4 s.
+  REST_SECONDS = 10
+  # Counts the page's frames in window.soakFrameCount.
+  FRAME_COUNTER_SCRIPT = <<~JS.freeze
+    (() => {
+      if (window.soakFrameCount !== undefined) return;
+      window.soakFrameCount = 0;
+      const count = () => { window.soakFrameCount += 1; requestAnimationFrame(count); };
+      requestAnimationFrame(count);
+    })()
+  JS
 
   def initialize(soak)
     super
@@ -43,14 +60,31 @@ class SampleGameSoakBot < AmberGameKit::Tooling::SoakBot
     sleep 0.4
   end
 
+  # Walks from where the walker really stands, with the arrow that has the
+  # most open floor ahead, so a wall never ends the hold early. The walker must
+  # move that way: a page that no longer hears the keys fails even when an
+  # earlier tap still walks it somewhere else.
   def check_move
-    before = phone.eval("sampleGame.feet")
-    return failed("the page has no walker") unless before
-    code, key_name = before["x"] < ROOM_MIDDLE["x"] ? %w[ArrowRight ArrowRight] : %w[ArrowLeft ArrowLeft]
-    phone.hold_key(code, key_name, 0.4)
-    after = phone.eval("sampleGame.feet")
-    distance = Math.hypot(after["x"] - before["x"], after["y"] - before["y"])
-    distance > 4 ? { "ok" => true, "moved_world_px" => distance.round(1) } : failed("the walker moved #{distance.round(1)} world px on a 0.4 s #{code}")
+    from = feet_at_rest
+    return failed("the page has no walker") unless from
+    return failed("the walker was still walking #{REST_SECONDS} s after the last input") if from == :walking
+    arrow = room_floor.most_open_arrow(from["x"], from["y"])
+    open_world_px = room_floor.open_distance(from["x"], from["y"], arrow)
+    details = { "arrow" => arrow, "from" => from, "open_world_px" => open_world_px, "wall_ahead" => room_floor.wall_ahead(from["x"], from["y"], arrow) }
+    return failed("the walker stands where no arrow has #{OPEN_WORLD_PX_NEEDED} open world px ahead", details) if open_world_px < OPEN_WORLD_PX_NEEDED
+    phone.eval(FRAME_COUNTER_SCRIPT)
+    frames_before = phone.eval("window.soakFrameCount")
+    phone.hold_key(arrow, arrow, MOVE_HOLD_SECONDS)
+    to = phone.eval("sampleGame.feet")
+    frames_after = phone.eval("window.soakFrameCount")
+    details = details.merge("to" => to, "frames" => frames_after && frames_after - frames_before)
+    # A page that reloaded has no frame count, and no walker until it is ready.
+    return failed("the page lost its walker or reloaded during a #{MOVE_HOLD_SECONDS} s #{arrow}", details) unless to && frames_after
+    step_x, step_y = SampleGameRoomFloor::STEP_BY_ARROW.fetch(arrow)
+    moved = (to["x"] - from["x"]) * step_x + (to["y"] - from["y"]) * step_y
+    details = details.merge("moved_world_px" => moved.round(1))
+    return { "ok" => true }.merge(details) if moved > STUCK_WORLD_PX
+    failed("the walker moved #{moved.round(1)} world px on a #{MOVE_HOLD_SECONDS} s #{arrow} with #{open_world_px} px open ahead", details)
   end
 
   def check_panel_tap
@@ -95,8 +129,31 @@ class SampleGameSoakBot < AmberGameKit::Tooling::SoakBot
 
   private
 
-  def failed(reason)
-    { "ok" => false, "reason" => reason }
+  def failed(reason, details = {})
+    { "ok" => false, "reason" => reason }.merge(details)
+  end
+
+  def room_floor
+    @room_floor ||= SampleGameRoomFloor.new
+  end
+
+  # The feet once two reads 0.2 s apart agree; nil without a walker, :walking
+  # when they never do.
+  def feet_at_rest
+    last = phone.eval("sampleGame.feet")
+    (REST_SECONDS / 0.2).round.times do
+      return nil unless last
+      pause(0.2)
+      now = phone.eval("sampleGame.feet")
+      return now if now == last
+      last = now
+    end
+    :walking
+  end
+
+  # The specs answer it without waiting.
+  def pause(seconds)
+    sleep seconds
   end
 
   def poll(seconds)
