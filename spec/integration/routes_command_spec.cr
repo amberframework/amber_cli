@@ -134,6 +134,30 @@ describe "amber routes" do
       errors.should contain("Error: Could not read config/routes.cr, line 2: more than 100 brackets are open")
     end
 
+    {"" => "", "{% if true %}" => "{% end %}"}.each do |opening, closing|
+      it "keeps to the limits on brackets and calls after #{opening.inspect}" do
+        {
+          "#{"(" * 100}1#{")" * 100}" => nil,
+          "#{"(" * 101}1#{")" * 101}" => "more than 100 brackets are open",
+          "#{"a " * 118}1"            => nil,
+          "#{"a " * 126}1"            => "nested more than 120 levels deep",
+          "#{"a " * 127}1"            => "syntax nesting too deep (exceeds 127)",
+        }.each do |code, message|
+          exit_code, output, errors = run_amber_routes("#{opening}\n#{code}\n#{closing}")
+          if message
+            {exit_code, output, errors}.should eq({1, "", "Error: Could not read config/routes.cr, line 2: #{message}\n"})
+          else
+            {exit_code, output}.should eq({0, "[]\n"})
+          end
+        end
+      end
+    end
+
+    it "ends with 1 and the line of a byte that is not UTF-8" do
+      exit_code, output, errors = run_amber_routes("routes :web do\n  # \xFF\nend")
+      {exit_code, output, errors}.should eq({1, "", "Error: Could not read config/routes.cr, line 2: a byte is not UTF-8\n"})
+    end
+
     it "ends with 1 and an empty output outside an application, and for a folder in place of the file" do
       exit_code, output, errors = run_amber_routes(nil)
       {exit_code, output}.should eq({1, ""})
