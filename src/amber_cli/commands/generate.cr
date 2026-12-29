@@ -619,14 +619,13 @@ describe #{class_name}Schema do
     result.success?.should be_true
   end
 
-#{schema_boundary_example}
+#{schema_boundary_example(valid_data)}
 end
 SPEC
     end
 
-    # The generated example at the edge of what the schema accepts: data without
-    # its required fields, or, while nothing is required, the least it accepts.
-    private def schema_boundary_example : String
+    # Tests required fields together and one at a time, or the least the schema accepts.
+    private def schema_boundary_example(valid_data : String) : String
       list_of_required_names = schema_fields.select(&.[2]).flat_map do |field_name, _, _|
         amount_field = exact_amount_fields[field_name]?
         amount_field && amount_field.has_a_currency_column? ? [field_name, amount_field.currency_column_name] : [field_name]
@@ -638,6 +637,16 @@ SPEC
     result = #{class_name}Schema.new({} of String => JSON::Any).validate
     result.failure?.should be_true
     result.errors.map(&.field).should eq(#{list_of_required_names})
+  end
+
+  #{list_of_required_names}.each do |missing_field|
+    it "rejects valid data missing only \#{missing_field}" do
+      data = #{valid_data.gsub("\n", "\n  ")}
+      data.delete(missing_field).should_not be_nil
+      result = #{class_name}Schema.new(data).validate
+      result.failure?.should be_true
+      result.errors.map(&.field).should eq([missing_field])
+    end
   end
 EXAMPLE
       elsif schema_fields.empty?
