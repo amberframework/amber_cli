@@ -110,8 +110,9 @@ module AmberCLI::Agent
     CLAUDE_COMMAND_PREFIX = %("$CLAUDE_PROJECT_DIR"/.amber/amber-agent-hook )
 
     # Runs the hook of the nearest app, from the current folder upward. The app may
-    # lie below another Git repository, or in none.
-    CODEX_COMMAND_PREFIX = %(sh -c 'root=$PWD; while [ -n "$root" ] && [ ! -f "$root/.amber/amber-agent-hook" ]; do root=${root%/*}; done; exec "$root/.amber/amber-agent-hook" )
+    # lie below another Git repository, or in none. The walk ends where a step leaves
+    # the folder as it was, as in `C:/`.
+    CODEX_COMMAND_PREFIX = %(sh -c 'root=$PWD; while [ -n "$root" ] && [ ! -f "$root/.amber/amber-agent-hook" ]; do [ "$root" = "${root%/*}" ] && break; root=${root%/*}; done; exec "$root/.amber/amber-agent-hook" )
 
     # What `amber setup:agent` wrote for Codex before: it took the folder of the Git
     # repository for the app's. Setup replaces both forms.

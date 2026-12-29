@@ -174,7 +174,7 @@ generated_hook_commands_are_current() {
     }
     function expected_command(mode) {
       if (platform == "claude") return "\"$CLAUDE_PROJECT_DIR\"/.amber/amber-agent-hook " mode
-      return "sh -c '\''root=$PWD; while [ -n \"$root\" ] && [ ! -f \"$root/.amber/amber-agent-hook\" ]; do root=${root%/*}; done; exec \"$root/.amber/amber-agent-hook\" " mode "'\''"
+      return "sh -c '\''root=$PWD; while [ -n \"$root\" ] && [ ! -f \"$root/.amber/amber-agent-hook\" ]; do [ \"$root\" = \"${root%/*}\" ] && break; root=${root%/*}; done; exec \"$root/.amber/amber-agent-hook\" " mode "'\''"
     }
     { document = document $0 "\n" }
     END {

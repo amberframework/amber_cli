@@ -68,7 +68,7 @@ describe "amber setup:agent" do
 
     %w[session pre post stop].each do |mode|
       claude.should contain("\\\"$CLAUDE_PROJECT_DIR\\\"/.amber/amber-agent-hook #{mode}")
-      codex.should contain("sh -c 'root=$PWD; while [ -n \\\"$root\\\" ] && [ ! -f \\\"$root/.amber/amber-agent-hook\\\" ]; do root=${root%/*}; done; exec \\\"$root/.amber/amber-agent-hook\\\" #{mode}'")
+      codex.should contain("sh -c 'root=$PWD; while [ -n \\\"$root\\\" ] && [ ! -f \\\"$root/.amber/amber-agent-hook\\\" ]; do [ \\\"$root\\\" = \\\"${root%/*}\\\" ] && break; root=${root%/*}; done; exec \\\"$root/.amber/amber-agent-hook\\\" #{mode}'")
     end
   end
 
@@ -128,7 +128,7 @@ describe "amber setup:agent" do
       first_claude.should contain("Bash(git pull *)")
       first_claude.should contain(".amber/amber-agent-hook session")
       first_codex.should contain("keep this")
-      first_codex.scan("root=$PWD; while").size.should eq(4)
+      first_codex.scan("root=$PWD; while").size.should eq(4_u8)
       first_codex.should contain(%("apply_patch|Bash"))
       File.read("CLAUDE.md").should eq(first_instructions)
       File.read("AGENTS.md").scan(/amber-agent-loop:start/).size.should eq(1)
@@ -494,7 +494,7 @@ describe AmberCLI::Agent::MergeAgentHooksIntoSettings do
             hook_path = File.join(project_path, ".amber", "amber-agent-hook")
             File.write(hook_path, "#!/bin/sh\nprintf '%s ' \"$0\" \"$@\"\n", perm: 0o755)
             if repository
-              Process.run("git", ["init", "--quiet"], chdir: repository == "outer" ? outer_path : project_path).success?.should be_true
+              SpecHelper.git(repository == "outer" ? outer_path : project_path, "init", "--quiet")
               File.write(File.join(outer_path, ".gitignore"), ignore_rule)
             end
             output = IO::Memory.new
@@ -528,6 +528,19 @@ describe AmberCLI::Agent::MergeAgentHooksIntoSettings do
           # `sh` answers 126 on macOS and 127 on Linux when `exec` finds no program.
           [126, 127].should contain(status.exit_code)
           errors.to_s.should contain("/.amber/amber-agent-hook")
+        end
+      end
+
+      # `C:/x` is how a shell on Windows may write its folder: no step up ends at "".
+      it "fails visibly for Codex when the last step up leaves the folder as it was" do
+        SpecHelper.within_temp_directory do |temp_dir|
+          command = AmberCLI::Agent::MergeAgentHooksIntoSettings.generated_command_for("pre", false)
+          command.should contain("root=$PWD;")
+
+          answer = AmberCLI::Git::RunGit.new(temp_dir, ["-c", command.sub("root=$PWD;", "root=C:/x;")], "sh", 20.seconds).perform
+
+          [126, 127].should contain(answer.exit_code)
+          answer.words.should contain("C:/.amber/amber-agent-hook")
         end
       end
 
@@ -710,11 +723,11 @@ describe AmberCLI::Commands::SetupAgentCommand do
 
     context "at the boundary: Git would ignore what it writes" do
       it "leaves that to the warnings, which name each settings file" do
-        SpecHelper.within_temp_directory do
+        SpecHelper.within_temp_directory do |temp_dir|
           Dir.mkdir("src")
           File.write("shard.yml", "name: my_app\n")
           File.write("src/my_app.cr", "")
-          Process.run("git", ["init", "--quiet"]).success?.should be_true
+          SpecHelper.git(temp_dir, "init", "--quiet")
           File.write(".gitignore", ".codex/\n")
           command = AmberCLI::Commands::SetupAgentCommand.new("setup:agent")
 

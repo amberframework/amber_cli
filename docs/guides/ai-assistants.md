@@ -47,7 +47,10 @@ amber setup:agent
 amber doctor
 ```
 
-`amber new` runs `setup:agent` for you. Run it again after you upgrade Amber
+`amber new` runs `setup:agent` for you. From 2.0.35 on, it also starts a Git repository
+when Git is installed, unless a repository above the app tracks its `shard.yml` or would
+let you add it. When Git fails, a warning says what to run, unless `--skip-git` is given;
+that option starts no repository. Run `amber setup:agent` again after you upgrade Amber
 CLI, because it refreshes the generated files. It merges settings and refreshes the marked
 Agent loop section of each instruction file. Keep your own instructions outside
 those markers.

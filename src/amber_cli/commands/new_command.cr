@@ -201,8 +201,10 @@ module AmberCLI::Commands
       option_parser.separator "          a performance budget and a 3-minute playtest."
       option_parser.separator ""
       option_parser.separator "Git:"
-      option_parser.separator "  By default a new app gets its own Git repository when Git is installed and"
-      option_parser.separator "  no repository above it already takes the app's files. Nothing is committed."
+      option_parser.separator "  By default a new app gets its own Git repository when Git is installed,"
+      option_parser.separator "  unless a repository above it tracks the app's shard.yml or would let you"
+      option_parser.separator "  add it. Nothing is committed. When Git fails, a warning says what to run,"
+      option_parser.separator "  unless --skip-git is given."
       option_parser.separator ""
       option_parser.separator "Examples:"
       option_parser.separator "  amber new my_app"
@@ -399,8 +401,8 @@ module AmberCLI::Commands
       list_of_lines
     end
 
-    # Writes the last of the app's files before Git decides about them, and asks Git
-    # about the agents' settings once the app has its repository.
+    # Writes the agents' files, starts the repository, and asks Git about the agents'
+    # settings once the app has its repository.
     private def set_up_agents_and_git(project_path : String) : Nil
       agent_setup = AmberCLI::Commands::SetupAgentCommand.new("setup:agent")
       if should_skip_agent_setup
@@ -672,9 +674,10 @@ amber watch
 ```
 
 `amber new` uses Minecart to write a `shard.lock` with `sha256-v2:` checksums and
-install `.claude/` assistant files. It also starts a Git repository, unless one
-above the app already takes its files; the first commit is yours. Commit the lock
-and `.minecart-policy.yml`.
+install `.claude/` assistant files. It also starts a Git repository when Git is
+installed, unless a repository above the app tracks its `shard.yml` or would let you
+add it, or `--skip-git` is given. The first commit is yours. Commit the lock and
+`.minecart-policy.yml`.
 For later installs, use `minecart install --frozen`. If the project was created
 with `--no-deps`, first run `minecart install --strict-pinning` and
 `minecart assistant init`, then commit the lock.

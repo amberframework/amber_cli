@@ -675,7 +675,7 @@ describe "generated agent contracts" do
       before = run.call(root)
       before[0].should eq(0)
       before[1].should contain("Amber agent setup is OK.")
-      Process.run("git", ["init", "-q"]).success?.should be_true
+      SpecHelper.git(Dir.current, "init", "-q")
       run.call("src").should eq(before)
       File.chmod(fixture.hook_path, 0o644)
       missing = run.call("src")
@@ -718,8 +718,8 @@ describe "agent command list" do
       command = AmberCLI::Commands::SetupAgentCommand.new("setup:agent")
       command.execute
       codex = File.read(".codex/hooks.json")
-      current_start = %(root=$PWD; while [ -n \\"$root\\" ] && [ ! -f \\"$root/.amber/amber-agent-hook\\" ]; do root=${root%/*}; done; exec)
-      codex.scan(current_start).size.should eq(4)
+      current_start = %(root=$PWD; while [ -n \\"$root\\" ] && [ ! -f \\"$root/.amber/amber-agent-hook\\" ]; do [ \\"$root\\" = \\"${root%/*}\\" ] && break; root=${root%/*}; done; exec)
+      codex.scan(current_start).size.should eq(4_u8)
       # Both forms that earlier versions wrote give way to today's, once each.
       ["", " || pwd"].each do |fallback|
         File.write(".codex/hooks.json", codex.gsub(current_start, "root=$(git rev-parse --show-toplevel 2>/dev/null#{fallback}) && exec"))

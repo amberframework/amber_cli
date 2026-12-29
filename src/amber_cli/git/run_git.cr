@@ -61,7 +61,8 @@ module AmberCLI::Git
         ending = status.success? ? Ending::Worked : Ending::Failed
         Answer.new(ending, output.to_s, errors.to_s.strip, status.exit_code?)
       when timeout(@time_limit)
-        process.terminate(graceful: false)
+        # Git may be gone while a program that it started still holds its output.
+        process.terminate(graceful: false) if process.exists?
         Answer.new(Ending::Failed, words: "it did not finish within #{@time_limit.total_seconds.to_u32} s and was ended")
       end
     rescue File::NotFoundError

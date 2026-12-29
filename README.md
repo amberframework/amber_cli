@@ -123,9 +123,9 @@ to generate the app without the agent files. With `--no-deps`, the first Minecar
 install and assistant setup are deliberately deferred; run `minecart install
 --strict-pinning` and `minecart assistant init` before frozen installs.
 
-When Git is installed, `amber new` also starts a Git repository, unless a
-repository above the app already takes its files. The first commit is yours, from
-the app's folder:
+From 2.0.35 on, `amber new` also starts a Git repository when Git is installed,
+unless a repository above the app tracks its `shard.yml` or would let you add it.
+The first commit is yours, from the app's folder:
 
 ```bash
 git add -- .
@@ -133,9 +133,12 @@ git status
 git commit -m "New Amber app" -- .
 ```
 
-Pass `--skip-git` to leave Git out. With no repository around the app, Codex runs
-Amber's checks only when you start it in the app's own folder, and `codex exec`
-needs `--skip-git-repo-check`.
+Pass `--skip-git` to start none. When Git is missing, fails or cannot read a
+repository, the app is still made, and a warning says what to run unless
+`--skip-git` is given. Amber checks neither history nor objects of a repository;
+`git fsck` does. With no `.git` in the app's folder or above it, Codex runs Amber's
+checks only when you start it in the app's own folder, and `codex exec` needs
+`--skip-git-repo-check`.
 
 TLS is opt-in: a generated app links no OpenSSL. Pass `--tls` when the app
 serves HTTPS itself (`server.ssl`) or sends mail over SMTP STARTTLS; it adds

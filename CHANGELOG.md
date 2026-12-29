@@ -2,19 +2,27 @@
 
 ## 2.0.35
 
-`amber new` starts a Git repository for a new web, native or game app, unless a
-repository above it already takes the app's files. It commits nothing. When Git is
-missing, fails or does not finish within 30 seconds, the app is still made and
-`amber new` says what to run. A broken `.git` that is already in the app's folder
-stays as it is, with a warning. Pass `--skip-git` to leave Git out. An app with no
-repository around it gets a note on what Codex then needs.
+`amber new` starts a Git repository for a new web, native or game app when Git is
+installed, unless a repository above the app tracks its `shard.yml` or would let you
+add it. It commits nothing. When a call of Git fails or does not finish within 30
+seconds, or Git is missing, the app is still made, and a warning says what to run
+unless `--skip-git` is given. A `.git` that is already in the app's folder stays as
+it is; when Git cannot read it, a warning says so unless `--skip-git` is given. Amber
+checks neither history nor objects of a repository; `git fsck` does. Pass
+`--skip-git` to start none. An app with no `.git` in its folder or above it gets a
+warning on what Codex then needs, unless `--skip-agent-setup` is given.
+
+`amber setup:agent`, `amber new` and `amber doctor` no longer report an agent settings
+file that Git tracks already or that an ignore rule with `!` keeps. A wrong option is
+named once: `Error: Invalid option: --skip-gits`.
 
 Codex runs the checks of an app that lies below another Git repository. Through
 2.0.34 it looked for them in that repository's folder and failed. Run
 `amber setup:agent` in the app, then trust `.codex/hooks.json` in Codex again: the
 command in that file is a new one.
 
-The README and guides now name `crystal-alpha` in every command that needs it.
+The README and guides now name `crystal-alpha` in the commands that build, test or
+format an app.
 
 ## 2.0.34
 

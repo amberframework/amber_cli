@@ -3,7 +3,8 @@ require "../git/run_git"
 module AmberCLI::Agent
   record IgnoredAgentHookSetting, path : String, matching_line : String
 
-  # Finds ignore rules that keep an agent hook settings file out of Git worktrees.
+  # Finds ignore rules that keep an agent hook settings file out of Git worktrees. A
+  # file that Git tracks already, or that a rule with `!` keeps, is in them.
   class FindAgentHookIgnoreRules
     LIST_OF_SETTINGS_PATHS = [".claude/settings.json", ".codex/hooks.json"]
 
@@ -22,7 +23,7 @@ module AmberCLI::Agent
     private def read_git_matches : Array(IgnoredAgentHookSetting)?
       answer = AmberCLI::Git::RunGit.new(
         @project_root,
-        ["check-ignore", "-v", "--no-index", "--", *LIST_OF_SETTINGS_PATHS],
+        ["check-ignore", "-v", "--", *LIST_OF_SETTINGS_PATHS],
         @git_command,
         @time_limit,
       ).perform
@@ -30,12 +31,19 @@ module AmberCLI::Agent
       return nil unless answer.ending.worked?
 
       answer.output.lines.compact_map do |result_line|
-        list_of_line_fields = result_line.split('\t')
-        next unless matching_path = list_of_line_fields.last?
+        # Git prints FILE:LINE:PATTERN, a tab and the path. The pattern may hold a tab.
+        rule_line, _, matching_path = result_line.rpartition('\t')
         next unless LIST_OF_SETTINGS_PATHS.includes?(matching_path)
-        rule_line = list_of_line_fields.first? || result_line
+        next if keeps_the_file?(rule_line)
+
         IgnoredAgentHookSetting.new(matching_path, rule_line)
       end
+    end
+
+    # Whether the pattern after the line number starts with `!`.
+    private def keeps_the_file?(rule_line : String) : Bool
+      line_number = rule_line.match(/:\d+:/)
+      !line_number.nil? && line_number.post_match.starts_with?('!')
     end
 
     private def read_ignore_files : Array(IgnoredAgentHookSetting)

@@ -27,7 +27,7 @@ describe AmberCLI::Git::RunGit do
   end
 
   it "clears every name that the installed Git calls local to a repository" do
-    list_of_names = `git rev-parse --local-env-vars`.lines
+    list_of_names = SpecHelper.git(Dir.current, "rev-parse", "--local-env-vars").lines
     list_of_names.should contain("GIT_INDEX_FILE")
 
     (list_of_names - AmberCLI::Git::RunGit::ENVIRONMENT.keys).should be_empty
@@ -76,6 +76,22 @@ describe AmberCLI::Git::RunGit do
         end
       end
 
+      it "answers at the time limit when Git has gone and a program it started still holds its output" do
+        SpecHelper.within_temp_directory do |temp_dir|
+          leaving_git = File.join(temp_dir, "leaving-git")
+          File.write(leaving_git, "#!/bin/sh\necho $$ > #{File.join(temp_dir, "process-id")}\nsleep 60 &\necho $! > #{File.join(temp_dir, "child-id")}\n", perm: 0o755)
+          started_at = Time.instant
+
+          answer = AmberCLI::Git::RunGit.new(temp_dir, ["status"], leaving_git, 2.seconds).perform
+
+          (2.seconds..20.seconds).should contain(Time.instant - started_at)
+          answer.should eq(AmberCLI::Git::RunGit::Answer.new(:failed, words: "it did not finish within 2 s and was ended"))
+          RunGitSpec.was_ended?(temp_dir).should be_true
+        ensure
+          Process.signal(:kill, File.read(File.join(temp_dir, "child-id")).strip.to_i64) if temp_dir
+        end
+      end
+
       it "answers without a status" do
         SpecHelper.within_temp_directory do |temp_dir|
           ended_git = File.join(temp_dir, "ended-git")
@@ -95,7 +111,7 @@ describe AmberCLI::Agent::FindAgentHookIgnoreRules do
       SpecHelper.within_temp_directory do |temp_dir|
         project_path = File.join(temp_dir, "my_app")
         Dir.mkdir(project_path)
-        Process.run("git", ["init", "--quiet"], chdir: project_path).success?.should be_true
+        SpecHelper.git(project_path, "init", "--quiet")
         File.write(File.join(project_path, ".git", "info", "exclude"), "*.json\n")
 
         AmberCLI::Agent::FindAgentHookIgnoreRules.new(project_path).perform.map(&.matching_line)
@@ -107,12 +123,53 @@ describe AmberCLI::Agent::FindAgentHookIgnoreRules do
       it "takes that answer too, and reads the files alone only without one" do
         SpecHelper.within_temp_directory do |temp_dir|
           File.write(File.join(temp_dir, ".gitignore"), ".codex/\n")
-          {"1" => 0, "128" => 1}.each do |status, count_of_rules|
+          {"1" => [] of String, "128" => [".gitignore:1:.codex/"]}.each do |status, list_of_rules|
             git_command = File.join(temp_dir, "git-#{status}")
             File.write(git_command, "#!/bin/sh\nexit #{status}\n", perm: 0o755)
 
-            AmberCLI::Agent::FindAgentHookIgnoreRules.new(temp_dir, git_command).perform.size.should eq(count_of_rules)
+            AmberCLI::Agent::FindAgentHookIgnoreRules.new(temp_dir, git_command).perform.map(&.matching_line).should eq(list_of_rules)
           end
+        end
+      end
+    end
+
+    context "at the boundary: the last rule that matches a settings file" do
+      # Each situation: the ignore rules, and the settings files that they keep out.
+      {
+        "a rule with `!` keeps one of the two files" => {"*.json\n!.codex/hooks.json\n", {".claude/settings.json" => ".gitignore:1:*.json"}},
+        "a rule with `!` keeps both files"           => {"*.json\n!*.json\n", {} of String => String},
+        "a later rule takes the `!` back"            => {"!*.json\n*.json\n", {".claude/settings.json" => ".gitignore:2:*.json", ".codex/hooks.json" => ".gitignore:2:*.json"}},
+        "a tab stands in the pattern"                => {".codex/h[\to]*\n", {".codex/hooks.json" => ".gitignore:1:.codex/h[\to]*"}},
+        "a `!` stands later in the pattern"          => {".codex/*[!:1:!]json\n.codex/h*\n.claude/s[!:1:!]*\n", {".claude/settings.json" => ".gitignore:3:.claude/s[!:1:!]*", ".codex/hooks.json" => ".gitignore:2:.codex/h*"}},
+      }.each do |situation, (ignore_rules, expected)|
+        it "agrees with Git when #{situation}" do
+          SpecHelper.within_temp_directory do |temp_dir|
+            SpecHelper.git(temp_dir, "init", "--quiet")
+            File.write(File.join(temp_dir, ".gitignore"), ignore_rules)
+            AmberCLI::Agent::FindAgentHookIgnoreRules::LIST_OF_SETTINGS_PATHS.each do |path|
+              Dir.mkdir_p(File.dirname(File.join(temp_dir, path)))
+              File.write(File.join(temp_dir, path), "{}\n")
+            end
+            list_of_files_git_offers = SpecHelper.git(temp_dir, "ls-files", "--others", "--exclude-standard").lines
+
+            found = AmberCLI::Agent::FindAgentHookIgnoreRules.new(temp_dir).perform
+
+            found.to_h { |setting| {setting.path, setting.matching_line} }.should eq(expected)
+            (AmberCLI::Agent::FindAgentHookIgnoreRules::LIST_OF_SETTINGS_PATHS - expected.keys).should eq(list_of_files_git_offers - [".gitignore"])
+          end
+        end
+      end
+
+      it "gives no warning for a file that Git tracks already" do
+        SpecHelper.within_temp_directory do |temp_dir|
+          SpecHelper.git(temp_dir, "init", "--quiet")
+          Dir.mkdir(File.join(temp_dir, ".codex"))
+          File.write(File.join(temp_dir, ".codex", "hooks.json"), "{}\n")
+          SpecHelper.git(temp_dir, "add", ".codex/hooks.json")
+          File.write(File.join(temp_dir, ".gitignore"), "*.json\n")
+
+          AmberCLI::Agent::FindAgentHookIgnoreRules.new(temp_dir).perform
+            .should eq([AmberCLI::Agent::IgnoredAgentHookSetting.new(".claude/settings.json", ".gitignore:1:*.json")])
         end
       end
     end

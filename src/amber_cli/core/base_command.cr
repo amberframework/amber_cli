@@ -40,7 +40,7 @@ module AmberCLI::Core
       validate_arguments
       execute
     rescue ex : OptionParser::InvalidOption
-      error "Invalid option: #{ex.message}"
+      error ex.message.to_s
       puts option_parser
       exit(1)
     end

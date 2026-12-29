@@ -9,6 +9,11 @@ class RecordingNewCommand < AmberCLI::Commands::NewCommand
   getter list_of_notes = [] of String
   getter list_of_warnings = [] of String
 
+  # Every note that names a Git repository.
+  def list_of_notes_on_git : Array(String)
+    list_of_notes.select(&.includes?("Git repository"))
+  end
+
   protected def info(message : String)
     list_of_notes << message
   end
@@ -62,33 +67,35 @@ module StartGitRepositorySpec
     TakesThem
     IgnoresTheFolder
     IgnoresEveryFile
-    IgnoresAllButOneOrdinaryFile
+    IgnoresAllButShardYml
     IgnoresAllButOneAgentFile
-    TracksAPresentFile
+    IgnoresYmlFiles
+    TracksShardYml
     TracksADeletedFile
-    TracksADeletedAndAPresentFile
+    TracksShardYmlAndADeletedFile
 
     def ignore_rules : String
       case self
-      in .takes_them?                                                                                                  then ""
-      in .ignores_every_file?                                                                                          then "**/my_app/*\n"
-      in .ignores_all_but_one_ordinary_file?                                                                           then "**/my_app/*\n!**/my_app/shard.yml\n"
-      in .ignores_all_but_one_agent_file?                                                                              then "**/my_app/*\n!**/my_app/AGENTS.md\n"
-      in .ignores_the_folder?, .tracks_a_present_file?, .tracks_a_deleted_file?, .tracks_a_deleted_and_a_present_file? then "my_app/\n"
+      in .takes_them?                                                                                             then ""
+      in .ignores_every_file?                                                                                     then "**/my_app/*\n"
+      in .ignores_all_but_shard_yml?                                                                              then "**/my_app/*\n!**/my_app/shard.yml\n"
+      in .ignores_all_but_one_agent_file?                                                                         then "**/my_app/*\n!**/my_app/AGENTS.md\n"
+      in .ignores_yml_files?                                                                                      then "*.yml\n"
+      in .ignores_the_folder?, .tracks_shard_yml?, .tracks_a_deleted_file?, .tracks_shard_yml_and_a_deleted_file? then "my_app/\n"
       end
     end
 
     def list_of_tracked_paths : Array(String)
       list_of_paths = [] of String
-      list_of_paths << "shard.yml" if tracks_a_present_file? || tracks_a_deleted_and_a_present_file?
-      list_of_paths << "old.md" if tracks_a_deleted_file? || tracks_a_deleted_and_a_present_file?
+      list_of_paths << "shard.yml" if tracks_shard_yml? || tracks_shard_yml_and_a_deleted_file?
+      list_of_paths << "old.md" if tracks_a_deleted_file? || tracks_shard_yml_and_a_deleted_file?
       list_of_paths
     end
 
-    def takes_a_file?(has_agent_files : Bool) : Bool
-      return has_agent_files if ignores_all_but_one_agent_file?
-
-      takes_them? || ignores_all_but_one_ordinary_file? || tracks_a_present_file? || tracks_a_deleted_and_a_present_file?
+    # The promise, written by hand: the app is part of the repository when that one
+    # tracks its `shard.yml` or would let you add it.
+    def takes_the_app? : Bool
+      takes_them? || ignores_all_but_shard_yml? || tracks_shard_yml? || tracks_shard_yml_and_a_deleted_file?
     end
   end
 
@@ -116,37 +123,67 @@ module StartGitRepositorySpec
     end
   end
 
-  def self.git(folder_path : String, *arguments : String) : Nil
-    Process.run("git", arguments, chdir: folder_path, output: :close, error: :close).success?.should be_true
-  end
-
   # The folder Git itself says the application's files belong to.
-  def self.repository_git_finds(project_path : String) : String?
-    answer = IO::Memory.new
-    status = Process.run("git", ["rev-parse", "--show-toplevel"], chdir: project_path, output: answer, error: :close)
-    status.success? ? answer.to_s.strip : nil
+  def self.repository_git_finds(project_path : String) : String
+    SpecHelper.git(project_path, "rev-parse", "--show-toplevel").chomp
   end
 
-  # Whether an ordinary `git add` in the application's folder would find a file.
-  def self.git_offers_a_file?(project_path : String) : Bool
-    answer = IO::Memory.new
-    status = Process.run("git", ["status", "--porcelain", "--untracked-files=all", "--", "."], chdir: project_path, output: answer, error: :close)
-    status.success? && !answer.empty?
-  end
-
-  # Git's own answer, taken from a throwaway copy of the repository above: which files of
-  # the application does it hold after an ordinary `git add`?
-  def self.git_takes_a_file?(repository_path : String, project_path : String) : Bool
+  # Git's own answer, taken from a throwaway copy of the repository above: does it hold
+  # the application's `shard.yml` after an ordinary `git add`?
+  def self.git_takes_shard_yml?(repository_path : String, project_path : String) : Bool
     copy_path = "#{repository_path}-copy"
     Process.run("cp", ["-R", repository_path, copy_path]).success?.should be_true
     application_path = Path[project_path].relative_to(repository_path).to_s
     FileUtils.rm_rf(File.join(copy_path, application_path, ".git"))
-    answer = IO::Memory.new
-    # `git add` ends with status 1 when a rule ignores the whole folder.
-    Process.run("git", ["add", "-A", "--", application_path], chdir: copy_path, output: :close, error: :close)
-    Process.run("git", ["ls-files", "-z", "--", application_path], chdir: copy_path, output: answer, error: :close).success?.should be_true
+    SpecHelper.git(copy_path, "add", "--all")
+    list_of_files = SpecHelper.git(copy_path, "ls-files", "--", File.join(application_path, "shard.yml"))
     FileUtils.rm_rf(copy_path)
-    !answer.empty?
+    !list_of_files.empty?
+  end
+
+  # What stands under the name `.git` in the application's folder.
+  def self.marker_in(project_path : String) : String
+    marker_path = File.join(project_path, ".git")
+    details = File.info?(marker_path, follow_symlinks: false)
+    return "nothing" unless details
+    return "a link to #{File.readlink(marker_path)}" if details.symlink?
+    return File.read(marker_path) if details.file?
+
+    Dir.children(marker_path).empty? ? "an empty folder" : "a folder with content"
+  end
+
+  # Runs Amber in the application's folder and compares all that a person sees of it:
+  # the outcome, the message and the application's `.git` afterward.
+  def self.expect_report(project_path : String, outcome : Outcome, message : String, marker : String, git_command : String = "git") : Nil
+    report = StartGitRepository.new(project_path, git_command: git_command).perform
+
+    report.message.should eq(message)
+    report.outcome.should eq(outcome)
+    marker_in(project_path).should eq(marker)
+    report.has_a_git_folder?.should be_true
+  end
+
+  def self.kept_message(repository_path : String) : String
+    "The app is in the Git repository at #{repository_path}, so no new one was started."
+  end
+
+  def self.unreadable_above_message(repository_path : String, project_path : String, words : String) : String
+    "Git could not tell whether the repository at #{repository_path} takes the app's files: #{words}. Repair that repository, or run `git init` in #{project_path} for one of its own."
+  end
+
+  # A repository with one commit, which a worktree or a submodule needs.
+  def self.make_repository_with_a_commit(repository_path : String) : Nil
+    Dir.mkdir_p(repository_path)
+    SpecHelper.git(repository_path, "init", "--quiet")
+    SpecHelper.git(repository_path, "-c", "user.name=Spec", "-c", "user.email=spec@example.com", "commit", "--quiet", "--allow-empty", "--message=first")
+  end
+
+  # The application's folder in another place, with its `shard.yml`.
+  def self.make_application_in(folder_path : String) : String
+    project_path = File.join(folder_path, "my_app")
+    Dir.mkdir_p(project_path)
+    File.write(File.join(project_path, "shard.yml"), "name: my_app\n")
+    project_path
   end
 
   def self.folder_of(marker : Marker, project_path : String) : String?
@@ -166,12 +203,12 @@ module StartGitRepositorySpec
       return
     end
 
-    git(repository_path, "init", "--quiet")
+    SpecHelper.git(repository_path, "init", "--quiet")
     rule.list_of_tracked_paths.each do |file_path|
       full_path = File.join(project_path, file_path)
       is_deleted = !File.exists?(full_path)
       File.write(full_path, "old\n") if is_deleted
-      git(repository_path, "add", full_path)
+      SpecHelper.git(repository_path, "add", full_path)
       File.delete(full_path) if is_deleted
     end
     File.write(File.join(repository_path, ".gitignore"), rule.ignore_rules) unless marker.own?
@@ -196,19 +233,17 @@ module StartGitRepositorySpec
   end
 
   # What Git itself says about a repository that it cannot read.
-  def self.words_of_git(project_path : String) : String
-    words = IO::Memory.new
-    Process.run("git", ["status"], chdir: project_path, output: :close, error: words).success?.should be_false
-    words.to_s.strip.tap(&.should(start_with("fatal: ")))
+  def self.words_of_git(project_path : String, settings : Hash(String, String) = {} of String => String) : String
+    SpecHelper.refusal_of_git(project_path, "status", settings: settings)
   end
 
   # A second repository with an index and a rule of its own, for settings that point to it.
   def self.make_other_repository(project_path : String) : String
     other_path = File.join(File.dirname(File.dirname(File.dirname(project_path))), "other")
     Dir.mkdir(other_path)
-    git(other_path, "init", "--quiet")
+    SpecHelper.git(other_path, "init", "--quiet")
     File.write(File.join(other_path, "every-file"), "*\n")
-    git(other_path, "add", "every-file")
+    SpecHelper.git(other_path, "add", "every-file")
     other_path
   end
 
@@ -262,9 +297,9 @@ module StartGitRepositorySpec
   end
 
   # The promise in plain words, for a real repository and a real Git program.
-  def self.expected_outcome(marker : Marker, git_takes_a_file : Bool, wanted : Bool, program : GitProgram) : Outcome
+  def self.expected_outcome(marker : Marker, git_takes_the_app : Bool, wanted : Bool, program : GitProgram) : Outcome
     is_read = program.answers_questions? && (marker.own? || marker.readable_above?)
-    return Outcome::AlreadyInARepository if is_read && (marker.own? || git_takes_a_file)
+    return Outcome::AlreadyInARepository if is_read && (marker.own? || git_takes_the_app)
     return Outcome::Skipped unless wanted
     return Outcome::GitMissing if program.missing?
     return Outcome::RepositoryUnreadable unless is_read || marker.nowhere?
@@ -275,12 +310,12 @@ module StartGitRepositorySpec
   def self.expected_message(outcome : Outcome, repository_path : String?, project_path : String, words : String) : String
     case outcome
     in .started?                 then STARTED
-    in .already_in_a_repository? then "The app is in the Git repository at #{repository_path}, so no new one was started."
+    in .already_in_a_repository? then kept_message(repository_path.to_s)
     in .skipped?                 then "Skipped the Git repository (--skip-git)."
     in .repository_unreadable?
       return own_unreadable_message(project_path, words) if repository_path == project_path
 
-      "Git could not tell whether the repository at #{repository_path} takes the app's files: #{words}. Repair that repository, or run `git init` in #{project_path} for one of its own."
+      unreadable_above_message(repository_path.to_s, project_path, words)
     in .git_missing? then missing_message(repository_path, project_path)
     in .git_failed?  then "Git could not start a repository: #{words}. Run `git init` in #{project_path}."
     end
@@ -341,7 +376,7 @@ describe AmberCLI::Git::StartGitRepository do
           end
         end
       end
-      count.should eq(96)
+      count.should eq(96_u8)
     end
 
     context "at the boundary: `git init` has not run yet" do
@@ -367,68 +402,68 @@ describe AmberCLI::Git::StartGitRepository do
         report.outcome.should eq(AmberCLI::Git::StartGitRepository::Outcome::Started)
         report.message.should eq(StartGitRepositorySpec::STARTED)
         StartGitRepositorySpec.repository_git_finds(project_path).should eq(project_path)
-        Process.run("git", ["rev-parse", "--verify", "HEAD"], chdir: project_path, output: :close, error: :close).success?.should be_false
-        Process.run("git", ["diff", "--cached", "--quiet"], chdir: project_path).success?.should be_true
+        SpecHelper.git(project_path, "for-each-ref").should eq("")
+        SpecHelper.git(project_path, "ls-files").should eq("")
       end
     end
 
-    it "does what the rules promise and what Git itself takes, for every repository, file rule, agent setting, wish and Git program" do
+    # Folders with real repositories, times Git programs, times the wish. Two of the five
+    # programs ask the real Git; the other three are stand-ins that never answer.
+    it "does what the rules promise and what Git itself takes, for every repository, file rule, Git program and wish" do
       count = 0_u16
-      count_of_fixtures = 0_u8
+      count_of_folders = 0_u8
       StartGitRepositorySpec::Marker.each do |marker|
         # A repository that Git cannot read, or that is not above the app, has no file rule.
         list_of_rules = marker.readable_above? ? StartGitRepositorySpec::Rule.values : [StartGitRepositorySpec::Rule::TakesThem]
         list_of_rules.each do |rule|
-          (marker.readable_above? ? [true, false] : [true]).each do |has_agent_files|
-            StartGitRepositorySpec.with_an_application do |project_path|
-              count_of_fixtures += 1
-              StartGitRepositorySpec.write_agent_files(project_path) if has_agent_files
-              StartGitRepositorySpec.make_repository(marker, rule, project_path)
-              repository_path = StartGitRepositorySpec.folder_of(marker, project_path)
-              fixture = "#{marker}, #{rule}, agent files: #{has_agent_files}"
-              git_takes_a_file = false
-              if marker.readable_above? && repository_path
-                git_takes_a_file = StartGitRepositorySpec.git_takes_a_file?(repository_path, project_path)
-                git_takes_a_file.should eq(rule.takes_a_file?(has_agent_files)), fixture
-              end
-              is_broken = marker.own_broken? || marker.parent_broken? || marker.parent_store_deleted?
-              words_of_git = is_broken ? StartGitRepositorySpec.words_of_git(project_path) : ""
-              contents = StartGitRepositorySpec.contents_of(project_path)
+          StartGitRepositorySpec.with_an_application do |project_path|
+            count_of_folders += 1
+            StartGitRepositorySpec.write_agent_files(project_path)
+            StartGitRepositorySpec.make_repository(marker, rule, project_path)
+            repository_path = StartGitRepositorySpec.folder_of(marker, project_path)
+            folder = "#{marker}, #{rule}"
+            git_takes_the_app = false
+            if marker.readable_above? && repository_path
+              git_takes_the_app = StartGitRepositorySpec.git_takes_shard_yml?(repository_path, project_path)
+              git_takes_the_app.should eq(rule.takes_the_app?), folder
+            end
+            is_broken = marker.own_broken? || marker.parent_broken? || marker.parent_store_deleted?
+            words_of_git = is_broken ? StartGitRepositorySpec.words_of_git(project_path) : ""
+            contents = StartGitRepositorySpec.contents_of(project_path)
 
-              StartGitRepositorySpec::GitProgram.each do |program|
-                {true, false}.each do |wanted|
-                  command = StartGitRepositorySpec.command_for(program, project_path)
-                  expected = StartGitRepositorySpec.expected_outcome(marker, git_takes_a_file, wanted, program)
-                  time_limit = program.sleeps? ? 100.milliseconds : 20.seconds
+            StartGitRepositorySpec::GitProgram.each do |program|
+              {true, false}.each do |wanted|
+                command = StartGitRepositorySpec.command_for(program, project_path)
+                expected = StartGitRepositorySpec.expected_outcome(marker, git_takes_the_app, wanted, program)
+                time_limit = program.sleeps? ? 100.milliseconds : 20.seconds
 
-                  report = AmberCLI::Git::StartGitRepository.new(project_path, wanted, command, time_limit).perform
+                report = AmberCLI::Git::StartGitRepository.new(project_path, wanted, command, time_limit).perform
 
-                  situation = "#{fixture}, wanted: #{wanted}, Git #{program}: #{report}"
-                  report.outcome.should eq(expected), situation
-                  words = case program
-                          when .sleeps?        then "it did not finish within 0 s and was ended"
-                          when .works?         then words_of_git
-                          when .fails_at_init? then is_broken ? words_of_git : "fatal: disk is full"
-                          else                      "fatal: disk is full"
-                          end
-                  report.message.should eq(StartGitRepositorySpec.expected_message(expected, repository_path, project_path, words)), situation
-                  report.has_a_git_folder?.should eq(expected.started? || !marker.nowhere?), situation
-                  StartGitRepositorySpec.contents_of(project_path).should eq(contents), situation
-                  Dir.exists?(File.join(project_path, ".git")).should eq(expected.started? || marker.own?), situation
-                  if expected.started?
-                    StartGitRepositorySpec.repository_git_finds(project_path).should eq(project_path), situation
-                    StartGitRepositorySpec.git_offers_a_file?(project_path).should be_true, situation
-                    FileUtils.rm_rf(File.join(project_path, ".git"))
-                  end
-                  count += 1
+                situation = "#{folder}, wanted: #{wanted}, Git #{program}: #{report}"
+                report.outcome.should eq(expected), situation
+                words = case program
+                        when .sleeps?        then "it did not finish within 0 s and was ended"
+                        when .works?         then words_of_git
+                        when .fails_at_init? then is_broken ? words_of_git : "fatal: disk is full"
+                        else                      "fatal: disk is full"
+                        end
+                report.message.should eq(StartGitRepositorySpec.expected_message(expected, repository_path, project_path, words)), situation
+                report.has_a_git_folder?.should eq(expected.started? || !marker.nowhere?), situation
+                StartGitRepositorySpec.contents_of(project_path).should eq(contents), situation
+                Dir.exists?(File.join(project_path, ".git")).should eq(expected.started? || marker.own?), situation
+                if expected.started?
+                  StartGitRepositorySpec.repository_git_finds(project_path).should eq(project_path), situation
+                  SpecHelper.git(project_path, "status", "--porcelain", "--", "shard.yml").should eq("?? shard.yml\n"), situation
+                  FileUtils.rm_rf(File.join(project_path, ".git"))
                 end
+                count += 1
               end
             end
           end
         end
       end
-      count_of_fixtures.should eq(37)
-      count.should eq(370)
+      count_of_folders.should eq(23_u8)
+      count.should eq(230_u16)
     end
 
     it "decides the same when a cleared setting points at another repository, and leaves that one alone" do
@@ -438,15 +473,15 @@ describe AmberCLI::Git::StartGitRepository do
         {StartGitRepositorySpec::Marker::Own, StartGitRepositorySpec::Rule::TakesThem},
         {StartGitRepositorySpec::Marker::Parent, StartGitRepositorySpec::Rule::TakesThem},
         {StartGitRepositorySpec::Marker::Parent, StartGitRepositorySpec::Rule::IgnoresTheFolder},
-        {StartGitRepositorySpec::Marker::Parent, StartGitRepositorySpec::Rule::TracksAPresentFile},
+        {StartGitRepositorySpec::Marker::Parent, StartGitRepositorySpec::Rule::TracksShardYml},
       }.each do |marker, rule|
         StartGitRepositorySpec.with_an_application do |project_path|
           StartGitRepositorySpec.make_repository(marker, rule, project_path)
           other_path = StartGitRepositorySpec.make_other_repository(project_path)
           other_contents = StartGitRepositorySpec.contents_of(File.join(other_path, ".git"))
           repository_path = StartGitRepositorySpec.folder_of(marker, project_path)
-          git_takes_a_file = marker.parent? && !repository_path.nil? && StartGitRepositorySpec.git_takes_a_file?(repository_path, project_path)
-          expected = StartGitRepositorySpec.expected_outcome(marker, git_takes_a_file, true, :works)
+          git_takes_the_app = marker.parent? && !repository_path.nil? && StartGitRepositorySpec.git_takes_shard_yml?(repository_path, project_path)
+          expected = StartGitRepositorySpec.expected_outcome(marker, git_takes_the_app, true, :works)
 
           AmberCLI::Git::RunGit::ENVIRONMENT.each_key do |name|
             StartGitRepositorySpec.with_environment(StartGitRepositorySpec.settings_for(name, other_path)) do
@@ -461,46 +496,13 @@ describe AmberCLI::Git::StartGitRepository do
           end
         end
       end
-      count.should eq(80)
-    end
-
-    it "agrees with Git about a file, a link and a folder that one ignore rule leaves" do
-      # Each situation: the name in the app that the parent takes or tracks, how it is made, and whether the parent takes it.
-      {
-        {"a link to nowhere", "link", "", true},
-        {"a name that Git quotes", "caf\u{e9}\nmenu.md", "text", true},
-        {"a folder where the parent tracks a file", "docs", nil, false},
-      }.each do |situation, name, text, is_taken|
-        StartGitRepositorySpec.with_an_application do |project_path|
-          parent_path = File.dirname(project_path)
-          full_path = File.join(project_path, name)
-          StartGitRepositorySpec.git(parent_path, "init", "--quiet")
-          if text.nil?
-            File.write(full_path, "text")
-            StartGitRepositorySpec.git(parent_path, "add", full_path)
-            File.delete(full_path)
-            Dir.mkdir(full_path)
-            File.write(File.join(full_path, "guide.md"), "text")
-          elsif text.empty?
-            File.symlink("/no/file/here", full_path)
-          else
-            File.write(full_path, text)
-          end
-          File.write(File.join(parent_path, ".gitignore"), is_taken ? "my_app/*\n!my_app/#{name[0, 3]}*\n" : "my_app/\n")
-          StartGitRepositorySpec.git_takes_a_file?(parent_path, project_path).should eq(is_taken), situation
-
-          report = AmberCLI::Git::StartGitRepository.new(project_path).perform
-
-          report.outcome.already_in_a_repository?.should eq(is_taken), situation
-          report.outcome.started?.should eq(!is_taken), situation
-        end
-      end
+      count.should eq(80_u8)
     end
 
     context "at the boundary: the app's folder is the repository itself, or a file stands for `.git`" do
       it "leaves the app's own repository and its history as they are" do
         StartGitRepositorySpec.with_an_application do |project_path|
-          StartGitRepositorySpec.git(project_path, "init", "--quiet", "--initial-branch=kept")
+          SpecHelper.git(project_path, "init", "--quiet", "--initial-branch=kept")
 
           AmberCLI::Git::StartGitRepository.new(project_path).perform.outcome.already_in_a_repository?.should be_true
 
@@ -511,24 +513,24 @@ describe AmberCLI::Git::StartGitRepository do
       it "takes the `.git` file of a worktree or submodule for a repository" do
         StartGitRepositorySpec.with_an_application do |project_path|
           parent_path = File.dirname(project_path)
-          StartGitRepositorySpec.git(parent_path, "init", "--quiet", "--separate-git-dir=#{File.join(File.dirname(File.dirname(project_path)), "store")}")
+          SpecHelper.git(parent_path, "init", "--quiet", "--separate-git-dir=#{File.join(File.dirname(File.dirname(project_path)), "store")}")
           File.file?(File.join(parent_path, ".git")).should be_true
 
           report = AmberCLI::Git::StartGitRepository.new(project_path).perform
 
-          report.message.should eq("The app is in the Git repository at #{parent_path}, so no new one was started.")
+          report.message.should eq(StartGitRepositorySpec.kept_message(parent_path))
         end
       end
 
       it "takes the nearest of two repositories around the app" do
         StartGitRepositorySpec.with_an_application do |project_path|
           parent_path = File.dirname(project_path)
-          StartGitRepositorySpec.git(File.dirname(parent_path), "init", "--quiet")
-          StartGitRepositorySpec.git(parent_path, "init", "--quiet")
+          SpecHelper.git(File.dirname(parent_path), "init", "--quiet")
+          SpecHelper.git(parent_path, "init", "--quiet")
 
           report = AmberCLI::Git::StartGitRepository.new(project_path).perform
 
-          report.message.should eq("The app is in the Git repository at #{parent_path}, so no new one was started.")
+          report.message.should eq(StartGitRepositorySpec.kept_message(parent_path))
         end
       end
 
@@ -536,11 +538,202 @@ describe AmberCLI::Git::StartGitRepository do
         StartGitRepositorySpec.with_an_application do |project_path|
           link_path = File.join(File.dirname(File.dirname(File.dirname(project_path))), "link")
           File.symlink(project_path, link_path)
-          StartGitRepositorySpec.git(File.dirname(project_path), "init", "--quiet")
+          SpecHelper.git(File.dirname(project_path), "init", "--quiet")
 
           report = AmberCLI::Git::StartGitRepository.new(link_path).perform
 
-          report.message.should eq("The app is in the Git repository at #{File.dirname(project_path)}, so no new one was started.")
+          report.message.should eq(StartGitRepositorySpec.kept_message(File.dirname(project_path)))
+        end
+      end
+    end
+
+    context "at the boundary: Git reads the repository, and Amber names the folder that Git names" do
+      it "keeps the app's own repository also when it ignores `shard.yml`" do
+        StartGitRepositorySpec.with_an_application do |project_path|
+          SpecHelper.git(project_path, "init", "--quiet")
+          File.write(File.join(project_path, ".gitignore"), "*.yml\n")
+
+          StartGitRepositorySpec.expect_report(project_path, :already_in_a_repository, StartGitRepositorySpec.kept_message(project_path), "a folder with content")
+        end
+      end
+
+      it "keeps the app in a repository that ignores its folder and tracks its `shard.yml`" do
+        StartGitRepositorySpec.with_an_application do |project_path|
+          StartGitRepositorySpec.make_repository(:parent, :tracks_shard_yml, project_path)
+
+          StartGitRepositorySpec.expect_report(project_path, :already_in_a_repository, StartGitRepositorySpec.kept_message(File.dirname(project_path)), "nothing")
+        end
+      end
+
+      it "names the outer repository when an empty `.git` stands between it and the app" do
+        StartGitRepositorySpec.with_an_application do |project_path|
+          outer_path = File.dirname(File.dirname(project_path))
+          SpecHelper.git(outer_path, "init", "--quiet")
+          Dir.mkdir(File.join(outer_path, "parent", ".git"))
+
+          StartGitRepositorySpec.expect_report(project_path, :already_in_a_repository, StartGitRepositorySpec.kept_message(outer_path), "nothing")
+        end
+      end
+
+      it "starts one when that outer repository ignores the app" do
+        StartGitRepositorySpec.with_an_application do |project_path|
+          StartGitRepositorySpec.make_repository(:grandparent, :ignores_the_folder, project_path)
+          Dir.mkdir(File.join(File.dirname(project_path), ".git"))
+
+          StartGitRepositorySpec.expect_report(project_path, :started, StartGitRepositorySpec::STARTED, "a folder with content")
+        end
+      end
+
+      it "names the linked worktree around the app" do
+        StartGitRepositorySpec.with_an_application do |other_path|
+          grandparent_path = File.dirname(File.dirname(other_path))
+          main_path = File.join(grandparent_path, "main")
+          worktree_path = File.join(grandparent_path, "worktree")
+          StartGitRepositorySpec.make_repository_with_a_commit(main_path)
+          SpecHelper.git(main_path, "worktree", "add", "--quiet", worktree_path)
+          project_path = StartGitRepositorySpec.make_application_in(worktree_path)
+
+          StartGitRepositorySpec.expect_report(project_path, :already_in_a_repository, StartGitRepositorySpec.kept_message(worktree_path), "nothing")
+        end
+      end
+
+      it "names the submodule around the app" do
+        StartGitRepositorySpec.with_an_application do |other_path|
+          grandparent_path = File.dirname(File.dirname(other_path))
+          library_path = File.join(grandparent_path, "library")
+          outer_path = File.join(grandparent_path, "outer")
+          StartGitRepositorySpec.make_repository_with_a_commit(library_path)
+          StartGitRepositorySpec.make_repository_with_a_commit(outer_path)
+          SpecHelper.git(outer_path, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", library_path, "module")
+          project_path = StartGitRepositorySpec.make_application_in(File.join(outer_path, "module"))
+
+          StartGitRepositorySpec.expect_report(project_path, :already_in_a_repository, StartGitRepositorySpec.kept_message(File.join(outer_path, "module")), "nothing")
+        end
+      end
+
+      it "starts one when the parent only tracks a file in a folder that has become a link" do
+        StartGitRepositorySpec.with_an_application do |project_path|
+          parent_path = File.dirname(project_path)
+          SpecHelper.git(parent_path, "init", "--quiet")
+          Dir.mkdir(File.join(project_path, "docs"))
+          File.write(File.join(project_path, "docs", "old.md"), "old\n")
+          SpecHelper.git(parent_path, "add", "my_app/docs/old.md")
+          File.rename(File.join(project_path, "docs"), File.join(parent_path, "shared"))
+          File.symlink("../shared", File.join(project_path, "docs"))
+          File.write(File.join(parent_path, ".gitignore"), "my_app/\n")
+
+          StartGitRepositorySpec.expect_report(project_path, :started, StartGitRepositorySpec::STARTED, "a folder with content")
+        end
+      end
+    end
+
+    context "just past the boundary: Git cannot read the repository, and everything stays as it is" do
+      it "gives Git's words about the app's own index when that is damaged" do
+        StartGitRepositorySpec.with_an_application do |project_path|
+          SpecHelper.git(project_path, "init", "--quiet")
+          index_path = File.join(project_path, ".git", "index")
+          File.write(index_path, "x")
+          words = StartGitRepositorySpec.words_of_git(project_path)
+          words.should end_with("index file smaller than expected")
+
+          StartGitRepositorySpec.expect_report(project_path, :repository_unreadable, StartGitRepositorySpec.own_unreadable_message(project_path, words), "a folder with content")
+          File.read(index_path).should eq("x")
+        end
+      end
+
+      it "gives Git's words about the index above when that is damaged" do
+        StartGitRepositorySpec.with_an_application do |project_path|
+          parent_path = File.dirname(project_path)
+          SpecHelper.git(parent_path, "init", "--quiet")
+          File.write(File.join(parent_path, ".git", "index"), "x")
+          words = StartGitRepositorySpec.words_of_git(project_path)
+          words.should end_with("index file smaller than expected")
+
+          StartGitRepositorySpec.expect_report(project_path, :repository_unreadable, StartGitRepositorySpec.unreadable_above_message(parent_path, project_path, words), "nothing")
+        end
+      end
+
+      it "gives Git's words when Git lists the file and then cannot name the repository" do
+        StartGitRepositorySpec.with_an_application do |project_path|
+          parent_path = File.dirname(project_path)
+          SpecHelper.git(parent_path, "init", "--quiet")
+          failing_git = StartGitRepositorySpec.script(project_path, %([ "$1" = rev-parse ] || exec git "$@"\necho 'fatal: disk is full' >&2; exit 128))
+
+          StartGitRepositorySpec.expect_report(project_path, :repository_unreadable, StartGitRepositorySpec.unreadable_above_message(parent_path, project_path, "fatal: disk is full"), "nothing", failing_git)
+        end
+      end
+
+      it "keeps a `.git` link to nowhere in the app, and creates nothing where it points" do
+        StartGitRepositorySpec.with_an_application do |project_path|
+          File.symlink("../gone", File.join(project_path, ".git"))
+          words = StartGitRepositorySpec.words_of_git(project_path)
+
+          StartGitRepositorySpec.expect_report(project_path, :repository_unreadable, StartGitRepositorySpec.own_unreadable_message(project_path, words), "a link to ../gone")
+          File.exists?(File.join(File.dirname(project_path), "gone")).should be_false
+        end
+      end
+
+      it "keeps a `.git` link to nowhere above the app" do
+        StartGitRepositorySpec.with_an_application do |project_path|
+          parent_path = File.dirname(project_path)
+          File.symlink("../gone", File.join(parent_path, ".git"))
+          words = StartGitRepositorySpec.words_of_git(project_path)
+
+          StartGitRepositorySpec.expect_report(project_path, :repository_unreadable, StartGitRepositorySpec.unreadable_above_message(parent_path, project_path, words), "nothing")
+          StartGitRepositorySpec.marker_in(parent_path).should eq("a link to ../gone")
+        end
+      end
+
+      it "gives Git's words about a repository of another owner: above the app, its own, and a new one" do
+        other_owner = {"GIT_TEST_ASSUME_DIFFERENT_OWNER" => "1"}
+        {"above", "own", "new"}.each do |repository|
+          StartGitRepositorySpec.with_an_application do |project_path|
+            parent_path = File.dirname(project_path)
+            SpecHelper.git(repository == "above" ? parent_path : project_path, "init", "--quiet")
+            words = StartGitRepositorySpec.words_of_git(project_path, other_owner)
+            words.should start_with("fatal: detected dubious ownership in repository at ")
+            FileUtils.rm_rf(File.join(project_path, ".git")) if repository == "new"
+
+            StartGitRepositorySpec.with_environment(other_owner) do
+              if repository == "above"
+                StartGitRepositorySpec.expect_report(project_path, :repository_unreadable, StartGitRepositorySpec.unreadable_above_message(parent_path, project_path, words), "nothing")
+              else
+                StartGitRepositorySpec.expect_report(project_path, :repository_unreadable, StartGitRepositorySpec.own_unreadable_message(project_path, words), "a folder with content")
+              end
+            end
+          end
+        end
+      end
+
+      it "gives Git's words when a template leaves a new repository that Git cannot read" do
+        StartGitRepositorySpec.with_an_application do |project_path|
+          template_path = File.join(File.dirname(project_path), "template")
+          Dir.mkdir(template_path)
+          File.write(File.join(template_path, "index"), "x")
+          template = {"GIT_TEMPLATE_DIR" => template_path}
+          SpecHelper.git(project_path, "init", "--quiet", settings: template)
+          words = StartGitRepositorySpec.words_of_git(project_path)
+          FileUtils.rm_rf(File.join(project_path, ".git"))
+
+          StartGitRepositorySpec.with_environment(template) do
+            StartGitRepositorySpec.expect_report(project_path, :repository_unreadable, StartGitRepositorySpec.own_unreadable_message(project_path, words), "a folder with content")
+          end
+        end
+      end
+
+      it "gives Git's words when `git init` refuses its settings, and tells of the `.git` that Git leaves" do
+        StartGitRepositorySpec.with_an_application do |project_path|
+          settings_path = File.join(File.dirname(project_path), "settings")
+          File.write(settings_path, "[init]\n\tdefaultBranch = bad..name\n")
+          settings = {"GIT_CONFIG_GLOBAL" => settings_path}
+          words = SpecHelper.refusal_of_git(project_path, "init", "--quiet", settings: settings)
+          left_by_git = StartGitRepositorySpec.marker_in(project_path)
+          left_by_git.should eq("a folder with content")
+          FileUtils.rm_rf(File.join(project_path, ".git"))
+
+          StartGitRepositorySpec.with_environment(settings) do
+            StartGitRepositorySpec.expect_report(project_path, :git_failed, "Git could not start a repository: #{words}. Run `git init` in #{project_path}.", left_by_git)
+          end
         end
       end
     end
@@ -570,7 +763,7 @@ describe AmberCLI::Git::StartGitRepository do
 
       it "keeps the app's own emptied `.git` folder when Git passes over it to a repository above" do
         StartGitRepositorySpec.with_an_application do |project_path|
-          StartGitRepositorySpec.git(File.dirname(project_path), "init", "--quiet")
+          SpecHelper.git(File.dirname(project_path), "init", "--quiet")
           Dir.mkdir(File.join(project_path, ".git"))
 
           report = AmberCLI::Git::StartGitRepository.new(project_path).perform
@@ -600,7 +793,7 @@ describe AmberCLI::Git::StartGitRepository do
         it "ends #{call} and reports it" do
           StartGitRepositorySpec.with_an_application do |project_path|
             parent_path = File.dirname(project_path)
-            StartGitRepositorySpec.git(parent_path, "init", "--quiet") if is_below_a_repository
+            SpecHelper.git(parent_path, "init", "--quiet") if is_below_a_repository
             process_id_path = File.join(parent_path, "process-id")
             stalled_git = StartGitRepositorySpec.script(project_path, "echo $$ > #{process_id_path}\nexec sleep 60")
 
@@ -653,7 +846,7 @@ describe AmberCLI::Git::StartGitRepository::Report do
       it "is true with --skip-git" do
         StartGitRepositorySpec.with_an_application do |project_path|
           parent_path = File.dirname(project_path)
-          StartGitRepositorySpec.git(parent_path, "init", "--quiet")
+          SpecHelper.git(parent_path, "init", "--quiet")
           File.write(File.join(parent_path, ".gitignore"), "my_app/\n")
 
           AmberCLI::Git::StartGitRepository.new(project_path, is_wanted: false).perform.has_a_git_folder?.should be_true
@@ -679,7 +872,8 @@ describe AmberCLI::Commands::NewCommand do
 
       help.should contain("--skip-git")
       help.should contain("Don't start a Git repository (started by default when Git is installed)")
-      help.should contain("By default a new app gets its own Git repository when Git is installed")
+      help.should contain("By default a new app gets its own Git repository when Git is installed,")
+      help.should contain("unless a repository above it tracks the app's shard.yml or would let you")
     end
 
     context "at the boundary: the option itself" do
@@ -713,7 +907,7 @@ describe AmberCLI::Commands::NewCommand do
           AmberCLI::Commands::NewCommand.new("new").parse_and_execute([project_path, "--type=#{app_type}", "--skip-agent-setup"] + options)
 
           StartGitRepositorySpec.repository_git_finds(project_path).should eq(project_path), app_type
-          Process.run("git", ["rev-parse", "--verify", "HEAD"], chdir: project_path, output: :close, error: :close).success?.should be_false, app_type
+          SpecHelper.git(project_path, "for-each-ref").should eq(""), app_type
         end
       end
     end
@@ -732,7 +926,7 @@ describe AmberCLI::Commands::NewCommand do
           end
 
           missing = "Git was not found, so the app has no repository. Install Git, then run `git init` in #{project_path}."
-          command.list_of_notes.count(StartGitRepositorySpec::STARTED).should eq(git_is_installed ? 1 : 0)
+          command.list_of_notes_on_git.should eq(git_is_installed ? [StartGitRepositorySpec::STARTED] : [] of String)
           command.list_of_warnings.should eq(git_is_installed ? [] of String : [missing])
           File.exists?(File.join(project_path, "config", "routes.cr")).should be_true
         end
@@ -759,7 +953,7 @@ describe AmberCLI::Commands::NewCommand do
           real_path = File.realpath(temp_dir)
           project_path = File.join(real_path, "my_app")
           if is_below_a_repository
-            StartGitRepositorySpec.git(real_path, "init", "--quiet")
+            SpecHelper.git(real_path, "init", "--quiet")
             File.write(File.join(real_path, ".gitignore"), "my_app/\n")
           end
           command = RecordingNewCommand.new("new")
@@ -784,28 +978,28 @@ describe AmberCLI::Commands::NewCommand do
       end
     end
 
-    # The parent takes only a file that the agent setup writes last.
+    # Each kind of app writes the `shard.yml` that Git is asked about.
     {"web" => ["--no-deps"], "native" => [] of String, "game" => [] of String}.each do |app_type, options|
       {"my_app" => "a new folder", "." => "the current folder"}.each do |name, place|
-        {true => "with", false => "without"}.each do |has_agent_files, description|
-          it "agrees with Git about a finished #{app_type} app in #{place} #{description} agent files" do
+        {"shard.yml" => true, "AGENTS.md" => false}.each do |taken_file, is_taken|
+          it "agrees with Git about a finished #{app_type} app in #{place} when the parent takes only #{taken_file}" do
             SpecHelper.within_temp_directory do |temp_dir|
               parent_path = File.join(File.realpath(temp_dir), "parent")
               project_path = File.join(parent_path, "my_app")
               Dir.mkdir_p(name == "." ? project_path : parent_path)
-              StartGitRepositorySpec.git(parent_path, "init", "--quiet")
-              File.write(File.join(parent_path, ".gitignore"), "my_app/*\n!my_app/AGENTS.md\n")
+              SpecHelper.git(parent_path, "init", "--quiet")
+              File.write(File.join(parent_path, ".gitignore"), "my_app/*\n!my_app/#{taken_file}\n")
               command = RecordingNewCommand.new("new")
 
               Dir.cd(name == "." ? project_path : parent_path) do
-                command.parse_and_execute([name, "--type=#{app_type}"] + options + (has_agent_files ? [] of String : ["--skip-agent-setup"]))
+                command.parse_and_execute([name, "--type=#{app_type}"] + options)
               end
 
-              File.exists?(File.join(project_path, "AGENTS.md")).should eq(has_agent_files)
-              StartGitRepositorySpec.git_takes_a_file?(parent_path, project_path).should eq(has_agent_files)
-              Dir.exists?(File.join(project_path, ".git")).should eq(!has_agent_files)
-              command.list_of_notes.count(StartGitRepositorySpec::STARTED).should eq(has_agent_files ? 0 : 1)
-              command.list_of_notes.count("The app is in the Git repository at #{parent_path}, so no new one was started.").should eq(has_agent_files ? 1 : 0)
+              File.file?(File.join(project_path, "shard.yml")).should be_true
+              File.file?(File.join(project_path, "AGENTS.md")).should be_true
+              StartGitRepositorySpec.git_takes_shard_yml?(parent_path, project_path).should eq(is_taken)
+              command.list_of_notes_on_git.should eq([is_taken ? StartGitRepositorySpec.kept_message(parent_path) : StartGitRepositorySpec::STARTED])
+              Dir.exists?(File.join(project_path, ".git")).should eq(!is_taken)
             end
           end
         end
@@ -848,8 +1042,7 @@ describe AmberCLI::Commands::NewCommand do
             command.parse_and_execute([project_path, "--type=#{app_type}", "--skip-agent-setup", "--skip-git"] + options)
 
             Dir.exists?(File.join(project_path, ".git")).should be_false
-            command.list_of_notes.count("Skipped the Git repository (--skip-git).").should eq(1)
-            command.list_of_notes.should_not contain(StartGitRepositorySpec::STARTED)
+            command.list_of_notes_on_git.should eq(["Skipped the Git repository (--skip-git)."])
             command.list_of_warnings.should eq(app_type == "native" ? ["Native application generation is a preview surface in this beta."] : [] of String)
           end
         end
@@ -857,7 +1050,7 @@ describe AmberCLI::Commands::NewCommand do
 
       it "keeps quiet about Codex's limits when --skip-git meets a repository around the app" do
         SpecHelper.within_temp_directory do |temp_dir|
-          StartGitRepositorySpec.git(temp_dir, "init", "--quiet")
+          SpecHelper.git(temp_dir, "init", "--quiet")
           command = RecordingNewCommand.new("new")
 
           command.parse_and_execute([File.join(temp_dir, "my_app"), "--type=web", "--no-deps", "--skip-git"])
