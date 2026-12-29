@@ -334,7 +334,7 @@ describe "amber-agent-hook stop" do
     "a lone second byte"          => {Bytes[0x80, 0xbf], "\u{FFFD}" * 2},
     "too long for its value"      => {Bytes[0xc1, 0xbf, 0xe0, 0x9f, 0xbf, 0xf0, 0x8f, 0xbf, 0xbf], "\u{FFFD}" * 9},
     "around the surrogates"       => {Bytes[0xed, 0x9f, 0xbf, 0xed, 0xa0, 0x80, 0xee, 0x80, 0x80], "\u{D7FF}" + "\u{FFFD}" * 3 + "\u{E000}"},
-    "past the last character"     => {Bytes[0xf4, 0x90, 0x80, 0x80, 0xf5, 0x80], "\u{FFFD}" * 6},
+    "past the last character"     => {Bytes[0xf4, 0x90, 0x80, 0x80, 0xf5, 0x80, 0x80, 0x80], "\u{FFFD}" * 8},
     "cut off or broken"           => {Bytes[0xe2, 0x82, 0x41, 0xc3, 0xc3, 0xa9, 0xe2, 0x82], "\u{FFFD}" * 2 + "A" + "\u{FFFD}" + "é" + "\u{FFFD}" * 2},
   }.each do |kind, (bytes, readable)|
     it "writes a message that is valid UTF-8 for #{kind}" do
