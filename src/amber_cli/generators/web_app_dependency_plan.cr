@@ -10,7 +10,10 @@ module AmberCLI::Generators
     shard_lock : String?,
     list_of_install_arguments : Array(String),
     should_install_now : Bool,
-    list_of_next_commands : Array(String) do
+    list_of_next_commands : Array(String)
+
+  # The one decision about a web app's dependencies.
+  struct WebAppDependencyPlan
     # Decides from the chosen *database* (`pg`, `mysql` or `sqlite`), the
     # platform and `--no-deps`. Raises `UnknownDatabaseError` for any other
     # database.

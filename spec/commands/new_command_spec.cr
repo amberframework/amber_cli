@@ -426,6 +426,18 @@ describe AmberCLI::Commands::NewCommand do
     end
   end
 
+  # collar: none, it lists fixed commands and refuses nothing
+  describe ".list_of_getting_started_lines" do
+    it "ends its getting-started lines with how to make the production secret" do
+      plan = AmberCLI::Generators::WebAppDependencyPlan.decide("sqlite", is_windows: false, should_skip_installation: false)
+      list_of_lines = AmberCLI::Commands::NewCommand.list_of_getting_started_lines("my_app", plan)
+      list_of_lines.first.should eq("  cd my_app")
+      list_of_lines.should contain("  crystal-alpha spec  # or crystal spec with Crystal 1.22.3 or later")
+      list_of_lines.last.should contain("AMBER_SERVER_SECRET_KEY_BASE")
+      list_of_lines.last.should contain("openssl rand -hex 32")
+    end
+  end
+
   describe "#execute" do
     it "creates the supported web template at an absolute path" do
       SpecHelper.within_temp_directory do |temp_dir|
@@ -647,17 +659,8 @@ describe AmberCLI::Commands::NewCommand do
       end
     end
 
-    it "ends its getting-started lines with how to make the production secret" do
-      plan = AmberCLI::Generators::WebAppDependencyPlan.decide("sqlite", is_windows: false, should_skip_installation: false)
-      list_of_lines = AmberCLI::Commands::NewCommand.list_of_getting_started_lines("my_app", plan)
-      list_of_lines.first.should eq("  cd my_app")
-      list_of_lines.should contain("  crystal-alpha spec  # or crystal spec with Crystal 1.22.3 or later")
-      list_of_lines.last.should contain("AMBER_SERVER_SECRET_KEY_BASE")
-      list_of_lines.last.should contain("openssl rand -hex 32")
-    end
-
     {% unless flag?(:win32) %}
-      describe "the shard.lock a web app ships with" do
+      context "at the boundary: the shard.lock a web app ships with" do
         %w[sqlite pg mysql].each do |database|
           it "locks a #{database} app to the commits its shard.yml pins, ready for minecart install --frozen" do
             SpecHelper.within_temp_directory do |temp_dir|
@@ -709,6 +712,23 @@ describe AmberCLI::Commands::NewCommand do
           end
         end
 
+        it "replaces a shard.lock that amber new . finds, as it replaces shard.yml" do
+          SpecHelper.within_temp_directory do |temp_dir|
+            app = File.join(temp_dir, "existing_app")
+            Dir.mkdir(app)
+            File.write(File.join(app, "shard.yml"), "name: before\n")
+            File.write(File.join(app, "shard.lock"), "version: 2.0\nshards: {}\n")
+            Dir.cd(app) do
+              StoppingNewCommand.new("new").parse_and_execute([".", "--type=web", "--no-deps", "--skip-agent-setup"])
+            end
+
+            YAML.parse(File.read(File.join(app, "shard.yml")))["name"].as_s.should eq("existing_app")
+            File.read(File.join(app, "shard.lock")).should eq(WebAppLocks::SHARED)
+          end
+        end
+      end
+
+      context "just past the boundary: an install that Minecart refuses, changes or cannot start" do
         it "keeps the project files and stops when Minecart refuses the lock" do
           SpecHelper.within_temp_directory do |temp_dir|
             with_stand_in_minecart(temp_dir, "exit 1") do
@@ -752,21 +772,6 @@ describe AmberCLI::Commands::NewCommand do
             command.list_of_errors.should eq(["Minecart is required to create a checksum-verified Amber web app."])
             command.list_of_information.last.should eq(
               "Install Minecart with Amber, then run 'minecart install --frozen' in #{File.join(Dir.current, "locked_app")}.")
-          end
-        end
-
-        it "replaces a shard.lock that amber new . finds, as it replaces shard.yml" do
-          SpecHelper.within_temp_directory do |temp_dir|
-            app = File.join(temp_dir, "existing_app")
-            Dir.mkdir(app)
-            File.write(File.join(app, "shard.yml"), "name: before\n")
-            File.write(File.join(app, "shard.lock"), "version: 2.0\nshards: {}\n")
-            Dir.cd(app) do
-              StoppingNewCommand.new("new").parse_and_execute([".", "--type=web", "--no-deps", "--skip-agent-setup"])
-            end
-
-            YAML.parse(File.read(File.join(app, "shard.yml")))["name"].as_s.should eq("existing_app")
-            File.read(File.join(app, "shard.lock")).should eq(WebAppLocks::SHARED)
           end
         end
       end
