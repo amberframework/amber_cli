@@ -16,7 +16,8 @@ module AmberCLI::Routes
   # What only the running application can know is never guessed. A route with
   # such a part is listed with a note, and a line that may draw routes of its
   # own is named in `#list_of_unread_lines`: a call that is neither the routing
-  # DSL nor configuration, a macro, and a file that is required.
+  # DSL nor configuration, with a block or without, a macro, macro code that is
+  # not Crystal as it stands, and a file that is required.
   #
   # ```
   # reading = AmberCLI::Routes::ReadWrittenRoutes.new(File.read("config/routes.cr"))
@@ -71,15 +72,72 @@ module AmberCLI::Routes
     LIST_OF_SERVER_READERS = %w[settings router handler instance pubsub_adapter all_routes]
 
     # Crystal's parser with an end to how deeply it calls itself: a block in a
-    # block, a call in a call. crystal-alpha's own parser stops at the same depth;
+    # block, a call in a call. crystal-alpha's own parser stops one call later;
     # that of a stock Crystal runs out of stack below 1,000 blocks.
+    #
+    # It counts open brackets as it meets them, so a bracket in a comment, a
+    # string, a character or a regular expression is none.
     private class BoundedParser < Crystal::Parser
-      MAXIMUM_CALL_DEPTH = 128_u8
+      MAXIMUM_CALL_DEPTH = 127_u8
 
       @call_depth = 0_u8
+      @open_bracket_count = 0_u8
+      # The end of the last piece counted, in bytes: the parser looks ahead and
+      # comes back, and meets the same bracket twice.
+      @counted_position = 0_u32
+
+      # Takes *source*, whose first line is line *first_line_number* of the file.
+      def initialize(source : String, first_line_number : UInt32) : Nil
+        super(source)
+        self.line_number = first_line_number.to_i32
+      end
+
+      # Reads the next piece of code and counts it when it is a bracket.
+      def next_token : Crystal::Token
+        super.tap { |token| count_bracket(token) }
+      end
+
+      # Reads the next piece of a string and counts it when it is `#{`.
+      def next_string_token(delimiter_state : Crystal::Token::DelimiterState) : Crystal::Token
+        super.tap { |token| count_bracket(token) }
+      end
+
+      # Reads the code up to the next macro tag and answers it as one piece with
+      # the text and the line it has in the file. Its brackets are counted when
+      # that text is read.
+      def parse_macro_body(start_location : Crystal::Location, macro_state : Crystal::Token::MacroState = Crystal::Token::MacroState.default) : {Crystal::ASTNode, Crystal::Location?}
+        start_position = current_pos
+        start_line_number = @line_number
+        open_bracket_count = @open_bracket_count
+        _, end_location = super
+        @open_bracket_count = open_bracket_count
+        text = string_range(start_position).rpartition("{%").first
+        {Crystal::MacroLiteral.new(text).at(Crystal::Location.new(@filename, start_line_number, 1)), end_location}
+      end
+
+      private def count_bracket(token : Crystal::Token) : Nil
+        return if current_pos <= @counted_position
+
+        @counted_position = current_pos.to_u32
+        case token.type
+        when .op_lparen?, .op_lsquare?, .op_lcurly?, .interpolation_start?
+          open_brackets(1_u8, token)
+        when .op_lcurly_lcurly?
+          open_brackets(2_u8, token)
+        when .op_rparen?, .op_rsquare?, .op_rcurly?
+          @open_bracket_count -= 1 if @open_bracket_count > 0
+        end
+      end
+
+      private def open_brackets(count : UInt8, token : Crystal::Token) : Nil
+        @open_bracket_count += count
+        return if @open_bracket_count <= MAXIMUM_BRACKET_DEPTH
+
+        ::raise UnreadableRoutesFileError.new("line #{token.line_number}: more than #{MAXIMUM_BRACKET_DEPTH} brackets are open")
+      end
 
       # Parses one expression, and every expression inside it by calling itself.
-      def parse_op_assign(allow_ops = true, allow_suffix = true)
+      def parse_op_assign(allow_ops : Bool = true, allow_suffix : Bool = true) : Crystal::ASTNode
         if @call_depth == MAXIMUM_CALL_DEPTH
           ::raise Crystal::SyntaxException.new("syntax nesting too deep (exceeds #{MAXIMUM_CALL_DEPTH})", @token.line_number, @token.column_number, @filename)
         end
@@ -106,52 +164,29 @@ module AmberCLI::Routes
     # The name `configure do |app|` gives the settings.
     @settings_name : String? = nil
     @list_of_notes = [] of String
-    # Added to the line numbers of source taken out of macro code.
-    @line_offset = 0_u32
 
     # Takes the text of a routes file.
     def initialize(@source : String) : Nil
     end
 
     # Reads every declaration. Raises `UnreadableRoutesFileError` for a text
-    # that is not Crystal or is nested too deeply.
+    # that is not Crystal, is not UTF-8 or is nested too deeply.
     def perform : Nil
-      parse(@source).accept(self)
+      parse(@source, 1_u32).accept(self)
     rescue ex : Crystal::SyntaxException
       raise UnreadableRoutesFileError.new("line #{ex.line_number}: #{ex.message.to_s.lines.first?}")
+    rescue InvalidByteSequenceError
+      line_number = @source.each_line.index!(&.valid_encoding?.!) + 1
+      raise UnreadableRoutesFileError.new("line #{line_number}: a byte is not UTF-8")
     end
 
-    private def parse(source : String) : Crystal::ASTNode
-      if line_number = line_nested_too_deeply(source)
-        raise UnreadableRoutesFileError.new("line #{@line_offset + line_number}: more than #{MAXIMUM_BRACKET_DEPTH} brackets are open")
-      end
-      node = BoundedParser.new(source).parse
+    # Parses *source*, whose first line is line *first_line_number* of the file.
+    private def parse(source : String, first_line_number : UInt32) : Crystal::ASTNode
+      node = BoundedParser.new(source, first_line_number).parse
       if line_number = FindNestingPastLimit.new(node, MAXIMUM_TREE_DEPTH).perform
-        raise UnreadableRoutesFileError.new("line #{@line_offset + line_number}: nested more than #{MAXIMUM_TREE_DEPTH} levels deep")
+        raise UnreadableRoutesFileError.new("line #{line_number}: nested more than #{MAXIMUM_TREE_DEPTH} levels deep")
       end
       node
-    end
-
-    # Counts the brackets of every line that is not a comment, in strings too: a
-    # routes file comes nowhere near the limit either way.
-    private def line_nested_too_deeply(source : String) : UInt32?
-      depth = 0_u8
-      line_number = 0_u32
-      source.each_line do |line|
-        line_number += 1
-        next if line.lstrip.starts_with?('#')
-
-        line.each_char do |char|
-          case char
-          when '(', '[', '{'
-            return line_number if depth == MAXIMUM_BRACKET_DEPTH
-            depth += 1
-          when ')', ']', '}'
-            depth -= 1 if depth > 0
-          end
-        end
-      end
-      nil
     end
 
     # Looks for routes inside every other part of the file.
@@ -214,18 +249,33 @@ module AmberCLI::Routes
       false
     end
 
-    # Reads both branches of `{% if %}` and notes the condition with every route.
+    # Reads both branches of `{% if %}`, in the order of the file, and notes the
+    # condition with every route. The parser swaps the branches of `{% unless %}`.
     def visit(node : Crystal::MacroIf) : Bool
+      first_branch, second_branch = node.is_unless? ? {node.else, node.then} : {node.then, node.else}
       with_note(INSIDE_A_CONDITION) do
-        read_macro_code(node, node.then)
-        read_macro_code(node, node.else)
+        read_macro_code(first_branch)
+        read_macro_code(second_branch)
       end
       false
     end
 
     # Reads the body of `{% for %}` once and notes the loop with every route.
     def visit(node : Crystal::MacroFor) : Bool
-      with_note(INSIDE_A_LOOP) { read_macro_code(node, node.body) }
+      with_note(INSIDE_A_LOOP) { read_macro_code(node.body) }
+      false
+    end
+
+    # Reads the code of `{% verbatim do %}` as it stands.
+    def visit(node : Crystal::MacroVerbatim) : Bool
+      read_macro_code(node.exp)
+      false
+    end
+
+    # Names `{{ ... }}` where a declaration stands: it may write routes.
+    # `{% ... %}` writes nothing.
+    def visit(node : Crystal::MacroExpression) : Bool
+      leave_unread(node, "macro code") if node.output? && (@is_inside_routes || !@is_inside_a_setup)
       false
     end
 
@@ -297,21 +347,26 @@ module AmberCLI::Routes
       @scope = outer_scope
     end
 
+    # Reads the block of *call*, and names one that is written elsewhere.
     private def read_block(call : Crystal::Call) : Nil
-      call.block.try(&.body.accept(self))
+      if block = call.block
+        block.body.accept(self)
+      elsif call.block_arg
+        leave_unread(call, "the block of `#{call.name}`")
+      end
     end
 
-    # A call that Amber's DSL does not have. Without a block it may be a macro or
-    # a method of the application that draws routes.
+    # A call that Amber's DSL does not have. It may be a macro or a method of the
+    # application that draws routes, whether or not it takes a block.
     private def read_unknown_call(call : Crystal::Call) : Nil
-      leave_unread(call, "`#{call.name}`") if call.block.nil? && (@is_inside_routes || !(@is_inside_a_setup || configures?(call)))
+      leave_unread(call, "`#{call.name}`") if @is_inside_routes || !(@is_inside_a_setup || configures?(call))
       read_unknown_block(call)
     end
 
     # Whether *call*, outside a routes block, reads or changes a setting or a
     # pipeline: `settings.port = 80`, `app.session.merge!(...)`, `handler.plug(...)`.
     private def configures?(call : Crystal::Call) : Bool
-      return true if call.name.ends_with?('=')
+      return true if call.name.ends_with?('=') || opens_the_configuration?(call)
 
       receiver = call.obj
       return LIST_OF_SERVER_READERS.includes?(call.name) if receiver.nil? || receiver.is_a?(Crystal::Path)
@@ -323,12 +378,20 @@ module AmberCLI::Routes
       receiver.is_a?(Crystal::Var) && receiver.name == @settings_name
     end
 
-    # `Amber::Server.configure` runs its block once, and any other call may run
-    # its block often or never.
-    private def read_unknown_block(call : Crystal::Call) : Nil
-      return with_note(INSIDE_A_BLOCK) { read_block(call) } unless call.name == "configure"
+    # Whether *call* is `Amber::Server.configure do ... end`, which runs its
+    # block once and stands around the routes blocks.
+    private def opens_the_configuration?(call : Crystal::Call) : Bool
+      call.name == "configure" && !call.block.nil? && !@is_inside_routes
+    end
 
-      call.block.try(&.args.first?).try { |argument| @settings_name = argument.name }
+    # Any call but the configuration may run its block often or never.
+    private def read_unknown_block(call : Crystal::Call) : Nil
+      return unless block = call.block
+      return with_note(INSIDE_A_BLOCK) { read_block(call) } unless opens_the_configuration?(call)
+
+      if argument = block.args.first?
+        @settings_name = argument.name
+      end
       read_block(call)
     end
 
@@ -491,23 +554,17 @@ module AmberCLI::Routes
     end
 
     # The text between two macro tags is read when it is Crystal as it stands.
-    private def read_macro_code(node : Crystal::ASTNode, body : Crystal::ASTNode) : Nil
-      list_of_parts = body.is_a?(Crystal::Expressions) ? body.expressions : [body]
-      source = list_of_parts.join { |part| part.is_a?(Crystal::MacroLiteral) ? part.value : part.to_s }
-      outer_line_offset = @line_offset
-      begin
-        @line_offset = line_of(node) - 1
-        parse(source).accept(self)
-      rescue Crystal::SyntaxException
-        @line_offset = outer_line_offset
-        leave_unread(node, "macro code")
-      ensure
-        @line_offset = outer_line_offset
-      end
+    # The branch of an `{% elsif %}` is a condition of its own.
+    private def read_macro_code(body : Crystal::ASTNode) : Nil
+      return body.accept(self) unless body.is_a?(Crystal::MacroLiteral)
+
+      parse(body.value, line_of(body)).accept(self)
+    rescue Crystal::SyntaxException
+      leave_unread(body, "macro code")
     end
 
     private def line_of(node : Crystal::ASTNode) : UInt32
-      @line_offset + (node.location.try(&.line_number) || 1).to_u32
+      (node.location.try(&.line_number) || 1).to_u32
     end
   end
 end
