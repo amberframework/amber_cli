@@ -4,6 +4,8 @@ require "../agent/install_claude_amber_lsp_plugin"
 module AmberCLI::Commands
   # Registers the Amber LSP plugin in a project's Claude Code marketplace.
   class SetupLSPCommand < AmberCLI::Core::BaseCommand
+    DEFAULT_CONFIG_PATH = ".amber-lsp.yml"
+
     def help_description : String
       <<-HELP
       Set up the Amber LSP plugin for Claude Code
@@ -20,17 +22,32 @@ module AmberCLI::Commands
     def setup_command_options
     end
 
-    def execute
+    # Raises `AgentPermissionsError` with the file and the reason when `#execute`
+    # could not read or write one. Changes nothing.
+    def check : Nil
+      AmberCLI::Agent::InstallClaudeAmberLSPPlugin.new.check
+      unless File.exists?(DEFAULT_CONFIG_PATH)
+        AmberCLI::Agent::AgentSettingsFiles.new(Dir.current).check_writable([DEFAULT_CONFIG_PATH])
+      end
+    end
+
+    # Writes the plugin, its registration and a first configuration. Ends the
+    # program with status 1 when a file cannot be read or written.
+    def execute : Nil
+      check
       info "Setting up the Amber LSP Claude plugin..."
       list_of_updated_paths = AmberCLI::Agent::InstallClaudeAmberLSPPlugin.new.perform
       list_of_updated_paths.each { |path| info "Updated: #{path}" }
       create_default_config
       success "Amber LSP plugin setup complete."
       info "Run `amber setup:agent` to install Claude Code and Codex hooks."
+    rescue ex : AmberCLI::Agent::AgentPermissionsError
+      error ex.message.to_s
+      exit!(error: true)
     end
 
     private def create_default_config : Nil
-      path = ".amber-lsp.yml"
+      path = DEFAULT_CONFIG_PATH
       if File.exists?(path)
         warning "Skipped (exists): #{path} — remove it first to regenerate"
         return

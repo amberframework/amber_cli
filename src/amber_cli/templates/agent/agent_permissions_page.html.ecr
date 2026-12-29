@@ -48,8 +48,8 @@ pre{margin:0;padding:16px 18px;overflow-x:auto;white-space:pre}
 <div class="columns">
 <div class="file"><b><%= AgentPermissionChoices::FILE_PATH %></b><pre tabindex="0"><%= HTML.escape(shown_choices.to_pretty_json) %></pre></div>
 <aside>
-<p><strong>For your next app:</strong> copy this file into it and run <code>amber setup:permissions</code> there, then press Save.</p>
-<p><strong>To change your mind:</strong> run the same command here.</p>
+<p><strong>For your next app:</strong> copy this file into it and run <code>amber setup:agent</code> there.</p>
+<p><strong>To change your mind:</strong> run <code>amber setup:permissions</code> here again.</p>
 </aside>
 </div>
 <%- elsif shows_switches -%>
@@ -60,7 +60,7 @@ pre{margin:0;padding:16px 18px;overflow-x:auto;white-space:pre}
 <%- end -%>
 <form method="post" class="columns">
 <div>
-<div class="presets" hidden><button type="button" data-all="on">Allow all seven</button><button type="button" data-all="off">Always ask me</button></div>
+<div class="presets" hidden><button type="button" data-all="on">Turn all seven on</button><button type="button" data-all="off">Turn all seven off</button></div>
 <ul>
 <%- LIST_OF_AGENT_PERMISSIONS.each do |permission| -%>
 <li><label><input type="checkbox" role="switch" name="allow" value="<%= permission.choice_name %>" data-rule="<%= HTML.escape(permission.rule) %>"<%= " checked" if shown_choices.allows?(permission) %>><span><%= HTML.escape(permission.label) %></span><code><%= HTML.escape(permission.command) %></code></label></li>
@@ -71,7 +71,8 @@ pre{margin:0;padding:16px 18px;overflow-x:auto;white-space:pre}
 <aside>
 <div class="file" id="preview" hidden><b><%= AgentPermissionChoices::FILE_PATH %></b><pre tabindex="0"></pre></div>
 <p>Building, testing and changing the database run your project&rsquo;s own code.</p>
-<p>Your own entries in <code>.claude/settings.json</code> stay, and still count. So does the mode you run Claude Code in: some modes ask less.</p>
+<p>Save manages these exact entries in <code>.claude/settings.json</code>, and the three that <code>amber setup:agent</code> adds there, even when a person typed them.</p>
+<p>Other entries still count. So does the mode you run Claude Code in: some modes ask less.</p>
 <p>Codex keeps its own settings. These switches don&rsquo;t change them.</p>
 </aside>
 </form>

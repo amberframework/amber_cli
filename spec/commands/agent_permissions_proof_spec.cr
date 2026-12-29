@@ -11,26 +11,20 @@ SWITCHES_AS_PROMISED = {
   "format"   => "Bash(crystal-alpha tool format *)",
   "tests"    => "Bash(crystal-alpha spec *)",
   "generate" => "Bash(amber generate *)",
-  "migrate"  => "Bash(amber database migrate *)",
+  "migrate"  => "Bash(amber database migrate)",
   "install"  => "Bash(minecart install *)",
 }
 
 # The owner's entries stand close to those of the switches.
 ENTRIES_OF_THE_OWNER = [
   "Read", "Bash(crystal-alpha *)", "Bash(crystal-alpha spec spec/a_spec.cr)", "Bash(crystal-alpha watch src/a.cr --run)",
-  "Bash(amber setup:agent *)", "Bash(minecart install)", "Bash(crystal-alpha watch src/worker.cr)", "Bash(crystal-alpha watch src/worker+dev.cr)",
+  "Bash(amber setup:agent)", "Bash(minecart install)", "Bash(crystal-alpha watch src/home_garage.cr)", "Bash(amber database migrate status)",
 ]
 
 MAIN_FILE = "src/home_garage.cr"
 
-# `amber setup:agent` added this one before the main file changed.
-EARLIER_WATCH_ENTRY = "Bash(crystal-alpha watch src/first_name.cr)"
-
-# `amber setup:agent` writes these five today.
-ENTRIES_OF_SETUP_AGENT = [
-  "Bash(amber-lsp lookup *)", "Bash(crystal-alpha tool format *)", "Bash(crystal-alpha watch src/home_garage.cr)",
-  "Bash(crystal-alpha spec)", "Bash(amber setup:agent)",
-]
+# `amber setup:agent` adds these three while nobody has chosen.
+ENTRIES_OF_SETUP_AGENT = ["Bash(amber-lsp lookup *)", "Bash(crystal-alpha tool format *)", "Bash(crystal-alpha spec)"]
 
 private def names_in_state(state : UInt8) : Array(String)
   SWITCHES_AS_PROMISED.keys.each_with_index.select { |_, position| state.bit(position) == 1 }.map(&.first).to_a
@@ -47,16 +41,16 @@ describe "every choice of the seven switches" do
     kinds_of_settings = [
       {"", [] of String},
       { {permissions: {allow: ENTRIES_OF_THE_OWNER, deny: ["Bash(git push *)"], ask: ["Bash(git pull *)"]}, model: "opus", hooks: {Stop: [{hooks: [] of String}]}}.to_json, ENTRIES_OF_THE_OWNER },
-      { {permissions: {allow: [EARLIER_WATCH_ENTRY] + ENTRIES_OF_SETUP_AGENT}}.to_json, [] of String },
+      { {permissions: {allow: ENTRIES_OF_SETUP_AGENT}}.to_json, [] of String },
     ]
-    list_of_choices = (0_u8..127_u8).map { |state| choices_in_state(state).recording([EARLIER_WATCH_ENTRY]) }
+    list_of_choices = (0_u8..127_u8).map { |state| choices_in_state(state) }
 
     kinds_of_settings.each do |settings_json, owner_entries|
       other_settings = settings_json.empty? ? nil : without_allow(settings_json)
       list_of_choices.each do |choices_before|
-        settings_before = AmberCLI::Agent::ApplyAgentPermissions.new(settings_json, choices_before, MAIN_FILE).perform
+        settings_before = AmberCLI::Agent::ApplyAgentPermissions.new(settings_json, choices_before).perform
         (0_u8..127_u8).each do |state|
-          settings_after = AmberCLI::Agent::ApplyAgentPermissions.new(settings_before, list_of_choices[state], MAIN_FILE).perform
+          settings_after = AmberCLI::Agent::ApplyAgentPermissions.new(settings_before, list_of_choices[state]).perform
           entries_after = JSON.parse(settings_after)["permissions"]["allow"].as_a.map(&.as_s)
           entries_after.should eq(owner_entries + names_in_state(state).map { |name| SWITCHES_AS_PROMISED[name] })
           without_allow(settings_after).should eq(other_settings) if other_settings
@@ -85,7 +79,7 @@ describe "every choice of the seven switches" do
 
         expected_rules = names_in_state(state).map { |name| SWITCHES_AS_PROMISED[name] }
         File.read(".amber/agent_permissions.json").should eq({allow: expected_rules}.to_pretty_json + "\n")
-        AmberCLI::Agent::AgentPermissionChoices.load(root).list_of_allowed_rules.should eq(expected_rules)
+        AmberCLI::Agent::AgentPermissionChoices.load(root).try(&.list_of_allowed_rules).should eq(expected_rules)
       end
     end
   end
@@ -113,18 +107,23 @@ private class FilesWithCountedSteps < AmberCLI::Agent::AgentSettingsFiles
     end
   end
 
-  protected def write_file(place : String, content : String) : Nil
+  protected def start_file(place : String) : String
+    count("start", place) { }
+    super
+  end
+
+  protected def write_file(staged_file : String, content : String) : Nil
     # A full disk leaves the first half.
-    count(content.empty? ? "start" : "write", place) { super(place, content[0, content.size // 2]) }
+    count("write", staged_file) { super(staged_file, content[0, content.size // 2]) }
     super
   end
 
-  protected def rename_file(from : String, to : String) : Nil
-    count("rename to", to) { }
+  protected def rename_file(staged_file : String, place : String) : Nil
+    count("rename to", place) { }
     super
   end
 
-  protected def delete_file(place : String) : Nil
+  protected def delete_file(staged_file : String) : Nil
     raise IO::Error.new("still in use") if @fails_to_remove
     super
   end
@@ -138,7 +137,8 @@ private class FilesWithCountedSteps < AmberCLI::Agent::AgentSettingsFiles
 
   private def count(action : String, place : String, & : ->) : Nil
     position = list_of_steps.size.to_u8
-    list_of_steps << "#{action} #{File.basename(place).sub(".#{Process.pid}", "")}"
+    # A staged file has a name of its own after the one of its place.
+    list_of_steps << "#{action} #{File.basename(place).sub(/\.json\..+/, ".json")}"
     before_step.call(position)
     return unless position.in?(@list_of_failing_steps)
     yield
@@ -147,10 +147,13 @@ private class FilesWithCountedSteps < AmberCLI::Agent::AgentSettingsFiles
 end
 
 STEPS_OF_A_SAVE = [
-  "lock agent_settings.lock", "start agent_permissions.json.new", "start settings.json.new",
-  "write agent_permissions.json.new", "rename to agent_permissions.json",
-  "write settings.json.new", "rename to settings.json",
+  "lock agent_settings.lock",
+  "start agent_permissions.json", "write agent_permissions.json", "start settings.json", "write settings.json",
+  "rename to agent_permissions.json", "rename to settings.json",
 ]
+
+# A failing step finds this many staged files, which stay when they cannot be removed.
+STAGED_FILES_AT_EACH_STEP = [0, 0, 1, 1, 2, 2, 1, 0]
 
 private def content_of(path : String) : String?
   File.read(path) if File.exists?(path)
@@ -183,26 +186,39 @@ rescue ex : AmberCLI::Agent::AgentPermissionsError
   ex
 end
 
-# Runs the command that *problem* names, exactly as it is written there.
-private def run_named_command(problem : AmberCLI::Agent::UnfinishedSaveError) : Nil
-  names = problem.message.to_s.match!(/run amber setup:permissions --allow ([a-z,]+) to finish\.\z/)[1]
-  AmberCLI::Commands::SetupPermissionsCommand.new("setup:permissions").parse_and_execute(["--allow", names])
+# Keeps the messages of a setup out of the output of the examples.
+private class QuietSetupAgent < AmberCLI::Commands::SetupAgentCommand
+  protected def info(message : String)
+  end
+
+  protected def success(message : String)
+  end
+end
+
+# Runs the command that the message names, as it is written there.
+private def run_named_command(message : String) : Nil
+  message.should end_with("run amber setup:agent to finish.")
+  QuietSetupAgent.new("setup:agent").parse_and_execute([] of String)
 end
 
 describe "every step of a save that can fail" do
   settings_of_the_owner = %({"model":"opus","permissions":{"allow":["Read","Bash(minecart install *)","Bash(crystal-alpha watch src/first_name.cr)"]}})
-  saved_all = AmberCLI::Agent::AgentPermissionChoices.from_option("all").recording([EARLIER_WATCH_ENTRY]).to_pretty_json
+  saved_all = AmberCLI::Agent::AgentPermissionChoices.from_option("all").to_pretty_json
   list_of_earlier_choices = [nil, %({"allow":[]}), %({"allow":["Bash(minecart install *)"]}), saved_all]
   list_of_new_choices = ["none", "tests", "all"].map { |names| AmberCLI::Agent::AgentPermissionChoices.from_option(names) }
 
   it "leaves both files as they were, or saves the choices and names the command that finishes" do
-    refused, unfinished, undisturbed = 0_u8, 0_u8, 0_u8
+    refused, unfinished, undisturbed = 0_u16, 0_u16, 0_u16
 
     list_of_earlier_choices.each do |choices_before|
       [nil, settings_of_the_owner].each do |settings_before|
         list_of_new_choices.each do |choices|
           files_at_the_end = within_project_with(choices_before, settings_before) do |root|
             AmberCLI::Agent::SaveAgentPermissions.new(root, choices).perform
+            saved_files
+          end
+          files_after_setup = within_project_with(files_at_the_end[0], files_at_the_end[1]) do
+            QuietSetupAgent.new("setup:agent").execute
             saved_files
           end
 
@@ -213,27 +229,33 @@ describe "every step of a save that can fail" do
                 files = FilesWithCountedSteps.new(root, [step], fails_to_remove)
                 problem = problem_of { AmberCLI::Agent::SaveAgentPermissions.new(root, choices, files).perform }
                 files.list_of_steps.should eq(STEPS_OF_A_SAVE.first(step.to_i + 1))
-                names_left_behind.should be_empty unless fails_to_remove
+                list_of_leftovers = names_left_behind
+                list_of_leftovers.size.should eq(fails_to_remove ? STAGED_FILES_AT_EACH_STEP[step] : 0)
 
                 case step
-                when 0..4
+                when 0..5
                   path, action = {".amber/agent_settings.lock", "locked"} if step == 0
-                  path ||= step == 2 ? ".claude/settings.json" : ".amber/agent_permissions.json"
+                  path ||= step.in?(3, 4) ? ".claude/settings.json" : ".amber/agent_permissions.json"
                   problem.try(&.message).should eq("#{path} cannot be #{action || "written"}: no space left (step #{step}). Nothing was saved.")
                   saved_files.should eq({choices_before, settings_before})
                   AmberCLI::Agent::SaveAgentPermissions.new(root, choices).perform
+                  saved_files.should eq(files_at_the_end)
                   refused += 1
-                when 5, 6
-                  problem.try(&.message).should eq("Your choices are saved in .amber/agent_permissions.json, but .claude/settings.json cannot be written: no space left (step #{step}). Repair that, then run amber setup:permissions --allow #{choices.to_option} to finish.")
+                when 6
+                  message = "Your choices are saved in .amber/agent_permissions.json, but .claude/settings.json cannot be written: no space left (step 6). Repair that, then run amber setup:agent to finish."
+                  problem.try(&.message).should eq(message)
+                  problem.should be_a(AmberCLI::Agent::UnfinishedSaveError)
                   saved_files.should eq({files_at_the_end[0], settings_before})
-                  run_named_command(problem.as(AmberCLI::Agent::UnfinishedSaveError))
+                  run_named_command(message)
+                  saved_files.should eq(files_after_setup)
                   unfinished += 1
                 else
                   problem.should be_nil
+                  saved_files.should eq(files_at_the_end)
                   undisturbed += 1
                 end
-                saved_files.should eq(files_at_the_end)
-                names_left_behind.should be_empty
+                # A later command never touches a staged file that it did not make.
+                names_left_behind.should eq(list_of_leftovers)
               end
             end
           end
@@ -242,7 +264,7 @@ describe "every step of a save that can fail" do
     end
 
     # 4 earlier choices x 2 settings x 3 new choices, each with and without a leftover: 48 for each step.
-    {refused, unfinished, undisturbed}.should eq({240_u8, 96_u8, 48_u8})
+    {refused, unfinished, undisturbed}.should eq({288_u16, 48_u16, 48_u16})
     puts "\nSaves with a failing step: #{refused} refused with both files unchanged, #{unfinished} finished by the named command, #{undisturbed} undisturbed"
   end
 
@@ -263,7 +285,7 @@ describe "every step of a save that can fail" do
           problem_of { AmberCLI::Agent::SaveAgentPermissions.new(root, choices, files).perform }.should_not be_nil
         end
         # The choices are the old ones or the new ones, never a part or a mix.
-        saved_files[0].should eq(steps.max > 4 ? files_at_the_end[0] : choices_before)
+        saved_files[0].should eq(steps.max == 6 ? files_at_the_end[0] : choices_before)
         saved_files[1].should eq(settings_of_the_owner)
         AmberCLI::Agent::SaveAgentPermissions.new(root, choices).perform
         saved_files.should eq(files_at_the_end)
@@ -278,23 +300,24 @@ describe "every step of a save that can fail" do
   it "lets a second amber setup:agent finish one that stopped" do
     list_of_starts = [
       {nil, nil},
-      { %({"watch_entries_of_setup":["#{EARLIER_WATCH_ENTRY}"]}), settings_of_the_owner },
+      {nil, settings_of_the_owner},
       { %({"allow":["Bash(minecart install *)"]}), settings_of_the_owner },
     ]
     stopped, undisturbed = 0_u8, 0_u8
 
     list_of_starts.each do |choices_before, settings_before|
       files_at_the_end = within_project_with(choices_before, settings_before) do |root|
-        AmberCLI::Agent::InstallAgentSettings.new(root, MAIN_FILE).perform
-        {saved_files, content_of(".codex/hooks.json")}
+        AmberCLI::Agent::InstallAgentSettings.new(root).perform
+        saved_files
       end
       step = 0_u8
       loop do
         is_stopped = within_project_with(choices_before, settings_before) do |root|
-          problem = problem_of { AmberCLI::Agent::InstallAgentSettings.new(root, MAIN_FILE, FilesWithCountedSteps.new(root, [step])).perform }
-          problem.message.to_s.should end_with("no space left (step #{step}). Repair that, then run amber setup:agent again.") if problem
-          AmberCLI::Agent::InstallAgentSettings.new(root, MAIN_FILE).perform if problem
-          {saved_files, content_of(".codex/hooks.json")}.should eq(files_at_the_end)
+          problem = problem_of { AmberCLI::Agent::InstallAgentSettings.new(root, FilesWithCountedSteps.new(root, [step])).perform }
+          problem.message.to_s.should end_with(" cannot be #{step == 0 ? "locked" : "written"}: no space left (step #{step}).") if problem
+          saved_files.should eq({choices_before, settings_before}) if problem
+          AmberCLI::Agent::InstallAgentSettings.new(root).perform if problem
+          saved_files.should eq(files_at_the_end)
           names_left_behind.should be_empty
           !problem.nil?
         end
@@ -304,8 +327,8 @@ describe "every step of a save that can fail" do
       end
     end
 
-    # A lock and three steps for each file: three files without a choice, two after one.
-    {stopped, undisturbed}.should eq({27_u8, 3_u8})
+    # The lock and the three steps of the settings, for each of the three starts.
+    {stopped, undisturbed}.should eq({12_u8, 3_u8})
     puts "\nSetups with a failing step: #{stopped} finished by a second run, #{undisturbed} undisturbed"
   end
 end
@@ -315,7 +338,7 @@ private alias Writer = Proc(String, FilesWithCountedSteps, Nil)
 private WRITERS = {
   "saves all"  => Writer.new { |root, files| AmberCLI::Agent::SaveAgentPermissions.new(root, AmberCLI::Agent::AgentPermissionChoices.from_option("all"), files).perform },
   "saves none" => Writer.new { |root, files| AmberCLI::Agent::SaveAgentPermissions.new(root, AmberCLI::Agent::AgentPermissionChoices.from_option("none"), files).perform },
-  "sets up"    => Writer.new { |root, files| AmberCLI::Agent::InstallAgentSettings.new(root, MAIN_FILE, files).perform },
+  "sets up"    => Writer.new { |root, files| AmberCLI::Agent::InstallAgentSettings.new(root, files).perform },
   "adds lsp"   => Writer.new { |_root, files| AmberCLI::Agent::InstallClaudeAmberLSPPlugin.new(files).perform },
 }
 
@@ -402,8 +425,8 @@ describe "two commands at the same time" do
       gone_wrong += 1 unless list_of_problems.empty? && list_of_good_ends.includes?(files)
     end
 
-    # 7, 7, 10 and 4 steps, each against four commands.
-    {waited, went_first}.should eq({96_u8, 16_u8})
+    # 7, 7, 4 and 4 steps, each against four commands.
+    {waited, went_first}.should eq({72_u8, 16_u8})
     gone_wrong.should be > 0
     puts "\nTwo commands at once: #{waited} waited for the lock, #{went_first} went first, 0 went wrong; without the lock #{gone_wrong} of 6 went wrong"
   end

@@ -71,8 +71,7 @@ Commit these so every clone and every `git worktree` gets the same setup:
 | File | Purpose |
 |---|---|
 | `.amber/agent_setup.json` | The amber_cli version and the minimum `amber-lsp` version this setup expects |
-| `.amber/agent_permissions.json` | What Claude Code may do without asking, once you have [chosen](#choose-what-claude-code-may-do-without-asking), and the watch entry that `setup:agent` added |
-| `.amber/agent_settings.lock` | An empty file; the commands that change these settings take turns with it |
+| `.amber/agent_permissions.json` | What Claude Code may do without asking, once you have [chosen](#choose-what-claude-code-may-do-without-asking) |
 | `.amber/amber-agent-hook` | The POSIX shell hook that Claude Code and Codex both call |
 | `.amber/claude-marketplace/` | A project-local Claude plugin that registers `amber-lsp` as the Crystal language server |
 | `.claude/settings.json` | Claude Code hooks, command permissions and the plugin marketplace entry |
@@ -99,25 +98,25 @@ is off. Its other modes, such as auto, may ask less:
 | `format` | Tidy the code | `crystal-alpha tool format *` | Yes |
 | `tests` | Run your tests | `crystal-alpha spec *` | Yes |
 | `generate` | Create new files with Amber | `amber generate *` | No |
-| `migrate` | Change your database | `amber database migrate *` | No |
+| `migrate` | Change your database | `amber database migrate` | No |
 | `install` | Install libraries | `minecart install *` | No |
 
 Nothing changes until you press Save. The page then writes your choices to
 `.amber/agent_permissions.json` and to `permissions.allow` in
-`.claude/settings.json`. Your own entries there stay, and still count: with
+`.claude/settings.json`. Save manages the exact entries of the seven switches
+and the three that `amber setup:agent` adds (`Bash(amber-lsp lookup *)`,
+`Bash(crystal-alpha tool format *)` and `Bash(crystal-alpha spec)`), even when a
+person typed them. Every other entry stays as it is and still counts: with
 `Bash(crystal-alpha *)` of your own, Claude Code runs your tests whatever the
-switch says. The page replaces only the entries of its switches and the five
-that `amber setup:agent` writes, such as `Bash(crystal-alpha watch src/app.cr)`
-for the main file of your app. When the main file changes, the entry for the
-earlier one goes too. Building, testing and migrating run your
-project's own code, so switch them on for code you trust.
+switch says. Building, testing and migrating run your project's own code, so
+switch them on for code you trust.
 
 `.amber/agent_permissions.json` is the one that counts, and
-`.claude/settings.json` is written from it. When a file cannot be read, or a
-place cannot be written, the page names it before anything changes. When only
-the settings fail after that, your choices are saved, and the message gives the
-one command that finishes the work, such as
-`amber setup:permissions --allow lookup,tests`.
+`.claude/settings.json` is written from it. `.amber`, `.claude` and these files
+must be ordinary folders and files, not links. When a file cannot be read, or a
+place cannot be written, the message names it and nothing is saved. When only
+the last step fails, your choices are saved, and `amber setup:agent` finishes
+the work.
 
 You can also settle it in the chat. Tell your agent what you want, and it saves
 the choices with one command:
@@ -149,9 +148,12 @@ Use `crystal-alpha spec` to run tests. For optional continuous builds, run
 `crystal-alpha watch src/my_app.cr` with your app's entry file. Stop works
 independently of that process.
 
-Until you choose with `amber setup:permissions`, Claude settings allow those
-exact commands for the generated target and `amber setup:agent`. Only `amber-lsp lookup` and `crystal-alpha tool format`
-take variable arguments. Existing user rules still apply. Codex keeps command
+Until you choose with `amber setup:permissions`, `amber setup:agent` lets Claude
+Code look up methods, format code and run `crystal-alpha spec` without asking.
+Only `amber-lsp lookup` and `crystal-alpha tool format` take variable arguments.
+Claude Code asks before `crystal-alpha watch` and `amber setup:agent`. Entries
+that an earlier version added for those two stay until you remove them from
+`.claude/settings.json`. Existing user rules still apply. Codex keeps command
 approval separate from its project hooks.
 
 Both [Claude Code](https://code.claude.com/docs/en/hooks) and

@@ -65,7 +65,11 @@ module AmberCLI::Commands
       if unknown_argument = remaining_arguments.first?
         raise PermissionsError.new("Unknown argument #{unknown_argument}. Write names after --allow, such as --allow lookup,tests.")
       end
+      if @shows_list && @allow_option
+        raise PermissionsError.new("Use --allow to save or --list to look, not both.")
+      end
       project_name = read_project_name
+      AmberCLI::Agent::AgentSettingsFiles.new(@project_root).check_places
 
       if names = @allow_option
         choices = Choices.from_option(names)
@@ -102,7 +106,7 @@ module AmberCLI::Commands
 
     # Makes the page with the saved choices, or with those a project starts with.
     protected def new_page(project_name : String) : AmberCLI::Agent::AgentPermissionsPage
-      AmberCLI::Agent::AgentPermissionsPage.new(@project_root, project_name, Choices.load(@project_root))
+      AmberCLI::Agent::AgentPermissionsPage.new(@project_root, project_name, Choices.load(@project_root) || Choices.at_first)
     end
 
     private def read_project_name : String
@@ -130,20 +134,20 @@ module AmberCLI::Commands
     end
 
     private def report_saved(choices : Choices) : Nil
-      success "Saved in #{Choices::FILE_PATH} and #{AmberCLI::Agent::AgentSettingsFiles::SETTINGS_PATH}."
+      success "Saved in #{Choices::FILE_PATH} and #{AmberCLI::Agent::AgentSettingsFiles::SETTINGS_PATH}. The switches are now:"
       show_switches(choices)
     end
 
     private def show_list : Nil
       choices = Choices.load(@project_root)
-      info choices.chosen? ? "Chosen for this project:" : "Nothing is chosen yet. The page starts with:"
-      show_switches(choices)
+      info choices ? "Chosen for this project:" : "Nothing is chosen yet. The page starts with:"
+      show_switches(choices || Choices.at_first)
     end
 
     private def show_switches(choices : Choices) : Nil
       AmberCLI::Agent::LIST_OF_AGENT_PERMISSIONS.each do |permission|
-        state = choices.allows?(permission) ? "allowed" : "asks"
-        info "  #{state.ljust(9)}#{permission.choice_name.ljust(10)}#{permission.command}"
+        state = choices.allows?(permission) ? "on" : "off"
+        info "  #{state.ljust(5)}#{permission.choice_name.ljust(10)}#{permission.command}"
       end
     end
   end

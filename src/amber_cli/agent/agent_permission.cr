@@ -18,7 +18,7 @@ module AmberCLI::Agent
     AgentPermission.new("format", "Tidy the code", "crystal-alpha tool format *", true),
     AgentPermission.new("tests", "Run your tests", "crystal-alpha spec *", true),
     AgentPermission.new("generate", "Create new files with Amber", "amber generate *", false),
-    AgentPermission.new("migrate", "Change your database", "amber database migrate *", false),
+    AgentPermission.new("migrate", "Change your database", "amber database migrate", false),
     AgentPermission.new("install", "Install libraries", "minecart install *", false),
   ]
 end

@@ -510,23 +510,24 @@ describe AmberCLI::Agent::MergeAgentHooksIntoSettings do
   end
 
   describe "#perform" do
-    it "binds watch to the declared target" do
-      settings = AmberCLI::Agent::MergeAgentHooksIntoSettings.new("", true, "bin/custom.cr").perform
-      settings.should contain("Bash(crystal-alpha watch bin/custom.cr)")
+    it "leaves the entries of a person as they are" do
+      existing = %({"permissions":{"allow":["Bash(crystal-alpha spec)"]}})
+      settings = AmberCLI::Agent::MergeAgentHooksIntoSettings.new(existing, true).perform
+      JSON.parse(settings)["permissions"].should eq(JSON.parse(%({"allow":["Bash(crystal-alpha spec)"]})))
     end
 
-    context "at the boundary with one existing matching rule" do
-      it "keeps a single copy across refreshes" do
-        existing = %({"permissions":{"allow":["Bash(crystal-alpha spec)"]}})
-        settings = AmberCLI::Agent::MergeAgentHooksIntoSettings.new(existing, true, "src/app.cr").perform
-        settings.scan("Bash(crystal-alpha spec)").size.should eq(1)
+    context "at the boundary with a marketplace that has no path" do
+      it "writes it back as it was read" do
+        shop = %({"source":{"source":"github","repo":"acme/tools"}})
+        settings = AmberCLI::Agent::MergeAgentHooksIntoSettings.new(%({"extraKnownMarketplaces":{"shop":#{shop}}}), true).perform
+        JSON.parse(settings)["extraKnownMarketplaces"]["shop"].should eq(JSON.parse(shop))
       end
     end
 
     context "just past the boundary with malformed settings" do
       it "refuses to overwrite a non-array allow list" do
-        settings = AmberCLI::Agent::MergeAgentHooksIntoSettings.new(%({"permissions":{"allow":false}}), true, "src/app.cr")
-        expect_raises(JSON::ParseException, /allow/) { settings.perform }
+        settings = AmberCLI::Agent::MergeAgentHooksIntoSettings.new(%({"permissions":{"allow":false}}), true)
+        expect_raises(JSON::ParseException, "Expected BeginArray but was Bool at line 1, column 25") { settings.perform }
       end
     end
   end
