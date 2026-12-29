@@ -525,7 +525,8 @@ describe AmberCLI::Agent::MergeAgentHooksIntoSettings do
 
           status = Process.run("sh", ["-c", command], chdir: temp_dir, error: errors)
 
-          status.exit_code.should eq(127)
+          # `sh` answers 126 on macOS and 127 on Linux when `exec` finds no program.
+          [126, 127].should contain(status.exit_code)
           errors.to_s.should contain("/.amber/amber-agent-hook")
         end
       end

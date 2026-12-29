@@ -55,8 +55,8 @@ module StartGitRepositorySpec
       case self
       in .none?               then ""
       in .the_folder?         then "my_app/\n"
-      in .every_file?         then "my_app/*\n"
-      in .every_file_but_one? then "my_app/*\n!my_app/shard.yml\n"
+      in .every_file?         then "**/my_app/*\n"
+      in .every_file_but_one? then "**/my_app/*\n!**/my_app/shard.yml\n"
       end
     end
 
