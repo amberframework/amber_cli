@@ -29,6 +29,12 @@ describe AmberCLI::Routes::FindNestingPastLimit do
           AmberCLI::Routes::FindNestingPastLimit.new(call_without_a_place(level_count), 255_u8).perform.should be_nil
         end
       end
+
+      it "counts the annotations of a parameter one level below it" do
+        parameter_with_an_annotation = Crystal::Parser.parse("\ndef shop(\n@[A] shelf)\nend")
+        AmberCLI::Routes::FindNestingPastLimit.new(parameter_with_an_annotation, 4_u8).perform.should be_nil
+        AmberCLI::Routes::FindNestingPastLimit.new(parameter_with_an_annotation, 3_u8).perform.should eq(3)
+      end
     end
 
     context "just past the boundary" do

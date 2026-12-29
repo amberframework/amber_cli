@@ -107,13 +107,24 @@ private def nested_in_brackets(parenthesis_count : UInt8, opening : String, clos
   "\n#{opening}#{"(" * parenthesis_count}1#{")" * parenthesis_count}#{closing}"
 end
 
+private def remarks_on_line_2(list_of_names : Array(String)) : Array(String)
+  list_of_names.map { |name| "line 2: `#{name}` was not read; any routes it draws are missing" }
+end
+
 describe AmberCLI::Routes::ReadWrittenRoutes do
   describe "#visit" do
     it "is compared with the Amber that new applications get, one time for each form" do
       # On a new Amber: ruby scripts/probe_written_routes.rb APPLICATION
       WRITTEN_FORMS.amber_commit.should eq(AmberCLI::AmberRelease::COMMIT)
-      WRITTEN_FORMS.forms.size.should eq(210)
+      WRITTEN_FORMS.forms.size.should eq(218)
       WRITTEN_FORMS.forms.map(&.source).tally.select { |_, count| count > 1 }.should be_empty
+    end
+
+    it "is compared with one outcome for each form: the routes Amber draws, or what the compiler says" do
+      WRITTEN_FORMS.forms.each do |form|
+        list_of_outcomes = [("routes" if form.routes), form.compiler_error.try(&.[0, 7])].compact
+        {form.source, list_of_outcomes}.should eq({form.source, form.routes ? ["routes"] : ["Error: "]})
+      end
     end
 
     WRITTEN_FORMS.forms.each do |form|
@@ -124,7 +135,7 @@ describe AmberCLI::Routes::ReadWrittenRoutes do
 
     it "agrees with Amber on every form it reads completely" do
       list_of_complete_forms = WRITTEN_FORMS.forms.select { |form| form.routes && form.reads_as.complete? }
-      list_of_complete_forms.size.should eq(154)
+      list_of_complete_forms.size.should eq(157)
       list_of_complete_forms.each do |form|
         # Amber keeps neither pipeline nor scope for a socket.
         list_of_read_routes = form.reads_as.rows.try &.map { |row| {row[0], row[1], row[2], row[3]} + (row[0] == "websocket" ? {"", ""} : {row[4], row[5]}) }
@@ -133,8 +144,9 @@ describe AmberCLI::Routes::ReadWrittenRoutes do
       end
     end
 
-    it "is held to routes that Amber answers" do
-      WRITTEN_FORMS.forms.compact_map(&.routes).flatten.all?(&.[6]).should be_true
+    it "is held to routes that Amber answers, but for one that stands behind another on its path" do
+      list_of_silent_routes = WRITTEN_FORMS.forms.flat_map { |form| (form.routes || [] of WrittenForm::DrawnRoute).reject(&.[6]).map { |route| {form.source, route[2]} } }
+      list_of_silent_routes.should eq([{"get \"/a\", PetController, :index\nget \"/a\", ToyController, :show", "ToyController"}])
     end
 
     it "gives every form that Amber refuses or draws otherwise a note, a remark or an error" do
@@ -333,7 +345,10 @@ describe AmberCLI::Routes::ReadWrittenRoutes do
 
       it "takes configure and draw for Amber's on Amber's own objects only" do
         reading = read("Shop.configure { true }\nShop.draw(:web) { true }\nServer.configure { true }\nconfigure { true }\nshop.router.draw(:web) { true }\nAmber::Server.configure(1) { true }\nAmber::Server.draw { true }\nrouter(1).draw(:web) { true }\n::router.draw(:web) { true }\nAmber::Server.configure(shop: 1) { true }")
-        reading.list_of_unread_lines.map(&.split(':').first).uniq!.should eq((1..10).map { |line_number| "line #{line_number}" })
+        reading.list_of_unread_lines.should eq([
+          {1, "configure"}, {2, "draw"}, {3, "configure"}, {4, "configure"}, {5, "draw"}, {5, "router"}, {5, "shop"}, {6, "configure"}, {7, "draw"},
+          {8, "draw"}, {8, "router"}, {9, "draw"}, {9, "router"}, {10, "configure"},
+        ].map { |line_number, name| "line #{line_number}: `#{name}` was not read; any routes it draws are missing" })
         read("::Amber::Server.configure { true }\nrouter.draw(:web) { true }").list_of_unread_lines.should be_empty
       end
 
@@ -348,28 +363,71 @@ describe AmberCLI::Routes::ReadWrittenRoutes do
           "Amber::Server.configure do\napp = SHOP\nCODE\nend",
         ].each do |source|
           {"app.port = 1" => "port=", "app.session[:a] = 1" => "[]="}.each do |code, name|
-            line_number = source.lines.index!("CODE") + 1
+            line_number = source.lines.index!("CODE").to_u32 + 1
             read(source.sub("CODE", code)).list_of_unread_lines.should contain("line #{line_number}: `#{name}` was not read; any routes it draws are missing")
           end
         end
       end
 
       it "takes only what writes a setting for one" do
-        ["app.install_shop", "app.shop.port = 1", "app.server(1).port = 1", "app.server { true }.port = 1", "app == 1", "app.server >= 1", "app.port == 1", "app.port >= 1", "app.port != 1", "app[1]", "shop.port = 1", "settings.port = 1", "app.port += 1"].each do |code|
-          read("Amber::Server.configure do |app|\n#{code}\nend").list_of_unread_lines.first?.to_s.should start_with("line 2: ")
+        {
+          "app.install_shop"              => %w[install_shop],
+          "app.shop.port = 1"             => %w[port= shop],
+          "app.server(1).port = 1"        => %w[port= server],
+          "app.server { true }.port = 1"  => %w[port= server],
+          "app == 1"                      => %w[==],
+          "app.server >= 1"               => %w[>= server],
+          "app.port == 1"                 => %w[== port],
+          "app.port >= 1"                 => %w[>= port],
+          "app.port != 1"                 => %w[!= port],
+          "app[1]"                        => %w([]),
+          "shop.port = 1"                 => %w[port= shop],
+          "settings.port = 1"             => %w[port= settings],
+          "app.port += 1"                 => ["app.port += 1", "port"],
+          "app.port = shop(Shop.new)"     => %w[shop new],
+          "app.port = Shop.new(Shop.new)" => %w[new],
+          "app.session[Shop.new] = 1"     => %w[new],
+        }.each do |code, list_of_names|
+          {code, read("Amber::Server.configure do |app|\n#{code}\nend").list_of_unread_lines}.should eq({code, remarks_on_line_2(list_of_names)})
         end
       end
 
       it "takes only a question to Amber.env and an object handed to Amber for harmless" do
-        [
-          "Amber.env.production", "Amber.env(1).production?", "Shop.env.production?", "Amber.env.production? { true }", "Amber.production?",
-          "Shop.new", "get \"/a\", PetController, Shop.new", "pipeline(:web) { plug Shop.new { true } }", "pipeline(:web) { plug shop.new }",
-          "pipeline(:web) { plug Shop.build }", "pipeline(:web) { plug SHOP, Shop.new }", "plug Shop.new", "get \"/a\", A, :b, {\"a\" => A}, Shop.new",
-          "pipeline(:web) { plug Shop.new(&SHOP) }", "pipeline(:web) { }; plug SHOP", "constraint(Shop.new) { Shop.new }",
-        ].each do |code|
-          {code, read("\n#{code}").list_of_unread_lines.first?.to_s[0, 8]}.should eq({code, "line 2: "})
+        {
+          "Amber.env.production"                                  => %w[production env],
+          "Amber.env(1).production?"                              => %w[production? env],
+          "Shop.env.production?"                                  => %w[production? env],
+          "Amber.env.production? { true }"                        => %w[production? env],
+          "Amber.production?"                                     => %w[production?],
+          "Shop.new"                                              => %w[new],
+          %(get "/a", PetController, Shop.new)                    => %w[new],
+          "pipeline(:web) { plug Shop.new { true } }"             => %w[new],
+          "pipeline(:web) { plug shop.new }"                      => %w[new shop],
+          "pipeline(:web) { plug Shop.build }"                    => %w[build],
+          "pipeline(:web) { plug SHOP, Shop.new }"                => %w[new],
+          "plug Shop.new"                                         => %w[plug new],
+          %(get "/a", A, :b, {"a" => A}, Shop.new)                => %w[new],
+          "pipeline(:web) { plug Shop.new(&SHOP) }"               => %w[new],
+          "pipeline(:web) { }; plug SHOP"                         => %w[plug],
+          "constraint(Shop.new) { Shop.new }"                     => %w[new],
+          "pipeline(:web) { plug Shop.new(Shop.new) }"            => %w[new],
+          "pipeline(:web) { plug Shop.new(a: Shop.new) }"         => %w[new],
+          "pipeline(:web) { plug shop(Shop.new) }"                => %w[shop new],
+          "pipeline(:web) { plug shop { Shop.new } }"             => %w[shop new],
+          "pipeline(:web) { plug((Shop.new; Shop.new)) }"         => %w[new],
+          "constraint(shop(Shop.new)) { }"                        => %w[shop new],
+          %(get "/a", A, :b, {Shop.new => 1})                     => %w[new],
+          %(get "/a", A, :b, {"a" => shop(Shop.new)})             => %w[shop new],
+          %(get "/a", A, :b, {"a" => 1} of typeof(Shop.new) => B) => %w[typeof(Shop.new) new],
+          %(get "/a", A, :b, Shop{"a" => Shop.new})               => %w[new],
+          %(resources "/a", A, only: {"a" => Shop.new})           => %w[new],
+        }.each do |code, list_of_names|
+          {code, read("\n#{code}").list_of_unread_lines}.should eq({code, remarks_on_line_2(list_of_names)})
         end
-        read("pipeline(:web) { plug Shop.new(Shop.new) }\nconstraint(A.new) { }\nget \"/a\", A, :b, {\"a\" => A.new}\nresources \"/a\", A, constraints: {\"a\" => A.new}").list_of_unread_lines.should be_empty
+        [
+          "pipeline(:web) { plug Shop.new }", "pipeline(:web) { plug((Shop.new)) }", "constraint(A.new) { }", %(get "/a", A, :b, {"a" => A.new}),
+          %(resources "/a", A, constraints: {"a" => A.new}), "Amber::Server.configure do |app|\napp.port = Shop.new\napp.session[1] = (Shop.new)\nend",
+        ].each { |code| {code, read(code).list_of_unread_lines}.should eq({code, [] of String}) }
       end
 
       it "names a call that only looks like one of the routing DSL, and reads what stands beside and inside it" do
@@ -519,6 +577,35 @@ describe AmberCLI::Routes::ReadWrittenRoutes do
     end
 
     context "just past the boundary" do
+      {"a NUL byte" => {"\0", "a NUL byte ends the code"}, "a #<loc:...> directive" => {"#<loc:\"config/routes.cr\",90,1>", "a #<loc:...> directive moves the line numbers"}}.each do |name, (text, message)|
+        it "refuses #{name} by the line it stands on, wherever that is" do
+          route = %(get "/a", PetController, :index)
+          {
+            "#{text}\n#{route}"                                      => 1,
+            "#{route}\n#{text}"                                      => 2,
+            "\r\n\r\n#{route}\r\n#{text}#{route}"                    => 4,
+            "#{route}\n{% if A %}\n{% else %}\n\n#{text}\n{% end %}" => 5,
+          }.each do |source, line_number|
+            expect_raises(AmberCLI::Routes::UnreadableRoutesFileError, /\Aline #{line_number}: #{Regex.escape(message)}\z/) { read(source) }
+          end
+        end
+      end
+
+      it "reads the text of a directive in a comment and in a string like any other" do
+        reading = read(%(# a #<loc:push>\nget "/a#<loc:pop>", PetController, :index\ndraw_shop))
+        reading.list_of_routes.map { |route| {route.uri_pattern, route.line_number} }.should eq([{"/a#<loc:pop>", 2}])
+        reading.list_of_unread_lines.should eq(["line 3: `draw_shop` was not read; any routes it draws are missing"])
+      end
+
+      it "counts the brackets and calls around macro code with those in it" do
+        brackets = ->(count : UInt8) { "\n#{"(" * 50}{% if A %}\n#{"(" * count}1#{")" * count}\n{% end %}#{")" * 50}" }
+        read(brackets.call(50_u8)).list_of_unread_lines.should be_empty
+        expect_raises(AmberCLI::Routes::UnreadableRoutesFileError, "line 3: more than 100 brackets are open") { read(brackets.call(51_u8)) }
+        calls = ->(count : UInt8) { "#{"if a\n" * 50}{% if A %}\n#{"a " * count}1\n{% end %}#{"\nend" * 50}" }
+        expect_raises(AmberCLI::Routes::UnreadableRoutesFileError, "line 52: nested more than 120 levels deep") { read(calls.call(76_u8)) }
+        expect_raises(AmberCLI::Routes::UnreadableRoutesFileError, "line 52: syntax nesting too deep (exceeds 127)") { read(calls.call(77_u8)) }
+      end
+
       it "refuses one open bracket more in a line that also has a comment and a string" do
         expect_raises(AmberCLI::Routes::UnreadableRoutesFileError, "line 2: more than 100 brackets are open") do
           read("\n#{"(" * 101}\")\"#{")" * 101} # )")

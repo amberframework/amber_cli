@@ -15,10 +15,15 @@ end
 
 struct WrittenForm
   include JSON::Serializable
+
+  # Verb, path, controller, action, pipeline, scope, and whether Amber answers
+  # a request for that path with this route.
+  alias DrawnRoute = Tuple(String, String, String, String, String, String, Bool)
+
   getter group : String
   getter source : String
   getter reads_as : WrittenFormReading
-  getter routes : Array(Tuple(String, String, String, String, String, String, Bool))?
+  getter routes : Array(DrawnRoute)?
   getter compiler_error : String?
 end
 

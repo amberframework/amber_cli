@@ -153,6 +153,13 @@ describe "amber routes" do
       end
     end
 
+    it "ends with 1 and the line of code that moves or ends the parser's lines" do
+      {"\0" => "a NUL byte ends the code", "#<loc:push>" => "a #<loc:...> directive moves the line numbers"}.each do |text, message|
+        exit_code, output, errors = run_amber_routes("get \"/\", HomeController, :index\n\n#{text}\ndraw_shop")
+        {exit_code, output, errors}.should eq({1, "", "Error: Could not read config/routes.cr, line 3: #{message}\n"})
+      end
+    end
+
     it "ends with 1 and the line of a byte that is not UTF-8" do
       exit_code, output, errors = run_amber_routes("routes :web do\n  # \xFF\nend")
       {exit_code, output, errors}.should eq({1, "", "Error: Could not read config/routes.cr, line 2: a byte is not UTF-8\n"})

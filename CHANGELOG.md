@@ -2,20 +2,23 @@
 
 ## 2.0.35
 
-`amber routes` now lists every route that `config/routes.cr` declares. Through
-2.0.34, it left out each `resources` line with a filter in brackets right after the
-controller, such as `only: [:index]` or `except: [:destroy]`, which is what
-`amber generate scaffold` writes. It ignored a filter in any other form, such as
-`only: %i[index show]` or an `only:` that follows `constraints:`, and listed all
-the actions. It also left the `namespace` out of the paths.
+`amber routes` lists the routes written in `config/routes.cr` as plain declarations, and names, with its line, each piece of code it could not read. It leaves out by design, and says so: pipelines, `plug`, constants, `Amber.env.x?`, conditions of macros, and what a `require` of a shard brings in. The running app's table stays with `--check`: "to audit the application's real route table".
 
-When a part can only be known by the running application, the route has a note in the
-JSON output. Standard error names the line of each such route, and each line with a
-call or other code that is neither a route nor a setting, since it may draw routes of
-its own. Use `amber routes --check` for the routes the application really draws.
+Through 2.0.34 it left out a `resources "/..."` line, written without parentheses,
+whose filter list opens right after the controller and closes on the same line with
+something between the brackets, such as `only: [:index]`, which is what
+`amber generate scaffold` writes. It listed no `resources` call with parentheses or
+with a path that is not a string. It ignored a filter in any other form, such as
+`only: %i[index show]`, and listed all the actions. It also left the `namespace` out
+of the paths.
+
+A route with a part that only the running application can know has a note in the JSON
+output, and standard error names its line.
 
 A `config/routes.cr` that cannot be read ends `amber routes` with exit code 1 and
 the reason on standard error, so `amber routes --json` leaves standard output empty.
+So does one with a NUL byte or a `#<loc:...>` directive, which move or end the lines of
+Crystal's parser.
 
 Upgrade: code that requires `amber_cli` and used `current_scope`, `current_pipe` or
 `build_route` of `AmberCLI::Commands::RoutesCommand` calls `parse_routes` instead and

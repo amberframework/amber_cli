@@ -111,7 +111,8 @@ PREAMBLE = <<~CRYSTAL
             next if drawn.drawn_as_companion?
             route = drawn.route
             answered_path = "\#{route.scope}\#{route.resource}".squeeze('/')
-            is_answered = router.match(route.verb, answered_path.gsub(/:\\w+/, "1")).found?
+            answer = router.match(route.verb, answered_path.gsub(/\\/:\\w+/, "/1")).payload?
+            is_answered = !answer.nil? && {answer.verb, answer.controller, answer.action} == {route.verb, route.controller, route.action}
             [route.verb.downcase, "\#{route.scope}\#{route.resource}", route.controller, route.action.to_s, route.valve.to_s, route.scope.to_s, is_answered].to_json(json)
           end
           router.socket_routes.zip(Amber::WebSockets::Server.list_of_socket_types) do |route, socket_type|
@@ -148,6 +149,17 @@ def program(list_of_forms)
   "#{PREAMBLE}\ntext = JSON.build do |json|\njson.array do\n#{body.join}end\nend\nFile.write(ARGV[0], text)\n"
 end
 
+# What the compiler says against the form at *index*, or nil when it takes it.
+# A compiler that was stopped says nothing about the form, and ends the probe.
+def compiler_error_of(index, output, status)
+  return if status.success?
+
+  diagnostic = output[/^Error: .*/]
+  raise "the compiler was interrupted at form #{index}: #{output.lines.last}" unless diagnostic && status.exitstatus == 1
+
+  diagnostic
+end
+
 return unless $PROGRAM_NAME == __FILE__ # Its spec requires the file.
 
 abort "usage: probe_written_routes.rb PATH_OF_A_GENERATED_APP" unless ARGV.size == 1
@@ -167,7 +179,9 @@ Dir.mktmpdir("written-routes") do |work|
         file = File.join(work, "form_#{form[0]}.cr")
         File.write(file, program([form]))
         output, status = Open3.capture2e(COMPILER, "build", "--no-codegen", "--no-color", file, chdir: app)
-        errors[form[0]] = output[/Error: .*/] || output.lines.last(2).join unless status.success?
+        if (error = compiler_error_of(form[0], output, status))
+          errors[form[0]] = error
+        end
         print "."
       end
     end

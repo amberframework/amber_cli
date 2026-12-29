@@ -27,7 +27,7 @@ module AmberCLI::Routes
 
         @depth = waiting_node.depth + 1
         @line_number = waiting_node.line_number
-        waiting_node.node.accept_children(self)
+        keep_children_of(waiting_node.node)
       end
     end
 
@@ -37,6 +37,13 @@ module AmberCLI::Routes
       line_number = node.location.try(&.line_number.to_u32) || @line_number
       @list_of_waiting_nodes << WaitingNode.new(node, @depth, line_number)
       false
+    end
+
+    # The annotations of a parameter stand inside it, and `Crystal::Arg` does not
+    # count them among its children.
+    private def keep_children_of(node : Crystal::ASTNode) : Nil
+      node.accept_children(self)
+      node.parsed_annotations.try(&.each(&.accept(self))) if node.is_a?(Crystal::Arg)
     end
   end
 end
