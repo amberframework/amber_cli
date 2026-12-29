@@ -44,6 +44,7 @@ module AmberLSP::Rules::Controllers
     end
 
     # Returns to the method around this one.
+    # :nodoc:
     # collar: none, `#perform` walks through it and its specs cover every form
     def end_visit(node : Crystal::Def) : Nil
       @list_of_enclosing_methods.pop
@@ -65,12 +66,14 @@ module AmberLSP::Rules::Controllers
       true
     end
 
+    # collar: none, `#perform` walks through it and its specs cover every form
     private def add(method : Crystal::Def) : Nil
       line_number = method.location.try(&.line_number)
       @list_of_line_numbers << line_number if line_number
     end
 
     # Whether the last value of *node*, or of one of its branches, is the document.
+    # collar: none, `#perform` walks through it and its specs cover every form
     private def ends_with_document?(node : Crystal::ASTNode) : Bool
       case node
       when Crystal::Expressions
@@ -89,12 +92,14 @@ module AmberLSP::Rules::Controllers
       end
     end
 
+    # collar: none, `#perform` walks through it and its specs cover every form
     private def branches_end_with_document?(list_of_branches : Array(Crystal::ASTNode), last_branch : Crystal::ASTNode?) : Bool
       return true if last_branch && ends_with_document?(last_branch)
 
       list_of_branches.any? { |branch| ends_with_document?(branch) }
     end
 
+    # collar: none, `#perform` walks through it and its specs cover every form
     private def document?(node : Crystal::Call) : Bool
       receiver = node.obj.as?(Crystal::Path)
       return false unless receiver

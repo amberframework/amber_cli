@@ -35,7 +35,6 @@ module AmberLSP::Rules::Library::Support
     end
 
     # Starts the local and argument scopes for a method definition.
-    # collar: none, vague_name_spec covers which names it reports
     def visit(node : Crystal::Def) : Bool
       start_scope
       node.args.each do |argument_node|
@@ -59,7 +58,6 @@ module AmberLSP::Rules::Library::Support
     end
 
     # Starts a local scope and checks its block parameters.
-    # collar: none, vague_name_spec covers which names it reports
     def visit(node : Crystal::Block) : Bool
       start_scope
       node.args.each do |argument_node|
@@ -75,7 +73,6 @@ module AmberLSP::Rules::Library::Support
     end
 
     # Collects a vague local assignment target once per scope.
-    # collar: none, vague_name_spec covers which names it reports
     def visit(node : Crystal::Assign) : Bool
       if local_variable = node.target.as?(Crystal::Var)
         record_local_variable(local_variable)
@@ -99,6 +96,7 @@ module AmberLSP::Rules::Library::Support
       end
     end
 
+    # collar: none, vague_name_spec covers which names it reports
     private def record_local_variable(local_variable : Crystal::Var) : Nil
       local_name = local_variable.name
       return unless VagueName.vague?(local_name)
@@ -112,6 +110,7 @@ module AmberLSP::Rules::Library::Support
       list_of_findings << {local_variable, local_name}
     end
 
+    # collar: none, vague_name_spec covers which names it reports
     private def record_vague_name(node : Crystal::ASTNode, name : String) : Nil
       return unless VagueName.vague?(name)
 
