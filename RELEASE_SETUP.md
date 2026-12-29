@@ -74,8 +74,8 @@ finds the version typed by hand in a guide; `docs/ONBOARDING.md` names none, bec
 it installs whatever the tap releases.
 
 To move the releases `amber new` pins (Amber, Grant, asset_pipeline,
-crystal-mysql, and the Beryl and Mica Amber brings in), change only their
-`tag:` in [`scripts/pinned_releases.yml`](scripts/pinned_releases.yml), then run:
+crystal-mysql, the Beryl and Mica Amber brings in, and the crystal-db Grant
+brings in), change only their `tag:` in [`scripts/pinned_releases.yml`](scripts/pinned_releases.yml), then run:
 
 ```bash
 ruby scripts/pinned_releases.rb write
@@ -83,7 +83,9 @@ ruby scripts/pinned_releases.rb write
 
 It resolves each commit and tree with git and each checksum with `minecart lock`,
 records them in `scripts/pinned_releases.lock.yml`, and rewrites the files the
-source lists. CI runs `ruby scripts/pinned_releases.rb check`; `verify` resolves
+source lists. A new web app's `shard.lock` is written from these releases, so a
+dependency that Amber or Grant adds needs its own entry there. CI runs
+`ruby scripts/pinned_releases.rb check`; `verify` resolves
 the tags again and compares without writing.
 
 ### 2. Run the local release build
