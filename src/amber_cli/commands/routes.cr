@@ -89,11 +89,16 @@ module AmberCLI::Commands
       end
       report_what_was_not_read
     rescue ex : AmberCLI::Routes::UnreadableRoutesFileError
-      error "Could not read config/routes.cr, #{ex.message}"
-      exit!(error: true)
-    rescue
-      error "Not valid project root directory."
-      info "Run `amber routes` in project root directory."
+      end_without_a_list "Could not read config/routes.cr, #{ex.message}"
+    rescue File::NotFoundError
+      end_without_a_list "Not valid project root directory.\nRun `amber routes` in project root directory."
+    rescue ex : IO::Error
+      end_without_a_list "Could not read config/routes.cr: #{ex.message}"
+    end
+
+    # On standard error, so `--json` leaves standard output empty.
+    private def end_without_a_list(message : String) : NoReturn
+      STDERR.puts "Error: #{message}".colorize.red
       exit!(error: true)
     end
 

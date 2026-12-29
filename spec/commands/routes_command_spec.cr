@@ -158,6 +158,16 @@ describe AmberCLI::Commands::RoutesCommand do
         routes_from(%(# resources "/pets", PetController\n# get "/", HomeController, :index)).should be_empty
       end
 
+      it "leaves the command empty when the routes file is not UTF-8" do
+        with_temporary_directory do |root|
+          file = File.join(root, "routes.cr")
+          File.write(file, "get \"/a\", PetController, :index\r\nget \"/\xFF\", PetController, :index\r\n")
+          command = AmberCLI::Commands::RoutesCommand.new("routes")
+          expect_raises(AmberCLI::Routes::UnreadableRoutesFileError, "line 2: a byte is not UTF-8") { command.parse_routes(file) }
+          command.routes.should be_empty
+        end
+      end
+
       it "leaves the command empty when the routes file is missing" do
         with_temporary_directory do |root|
           command = AmberCLI::Commands::RoutesCommand.new("routes")
