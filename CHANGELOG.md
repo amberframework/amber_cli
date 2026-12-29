@@ -3,13 +3,16 @@
 ## 2.0.35
 
 `amber routes` now lists every route that `config/routes.cr` declares. Through
-2.0.34, it left out each `resources` line with a list in brackets, such as
-`only: [:index]` or `except: [:destroy]`, which is what `amber generate scaffold`
-writes. It ignored a filter in any other form and listed all the actions, and it
-left the `namespace` out of the paths. When a part can only be known by the
-running application, the route has a note in the JSON output, and standard error
-names the line. Use `amber routes --check` for the routes the application really
-draws.
+2.0.34, it left out each `resources` line with a filter in brackets right after the
+controller, such as `only: [:index]` or `except: [:destroy]`, which is what
+`amber generate scaffold` writes. It ignored a filter in any other form, such as
+`only: %i[index show]` or an `only:` that follows `constraints:`, and listed all
+the actions. It also left the `namespace` out of the paths.
+
+When a part can only be known by the running application, the route has a note in the
+JSON output. Standard error names the line of each such route, and each line with a
+call or other code that is neither a route nor a setting, since it may draw routes of
+its own. Use `amber routes --check` for the routes the application really draws.
 
 A `config/routes.cr` that cannot be read ends `amber routes` with exit code 1 and
 the reason on standard error, so `amber routes --json` leaves standard output empty.
