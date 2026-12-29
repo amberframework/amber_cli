@@ -1,3 +1,5 @@
+require "./find_actions_answering_with_openapi_document"
+
 module AmberLSP::Rules::Controllers
   class ActionReturnRule < AmberLSP::Rules::BaseRule
     RESPONSE_METHODS   = ["render", "redirect_to", "redirect_back", "respond_with", "halt!"]
@@ -7,10 +9,6 @@ module AmberLSP::Rules::Controllers
     CLASS_METHOD       = /^\s{2,4}(?:(?:private|protected|public)\s+)?def\s+self\./
     CLASS_DECLARATION  = /^(\s*)class\b/
     END_DECLARATION    = /^(\s*)end\b/
-
-    # Amber's schema guide answers with this document, which is a String:
-    # docs/guides/schema-api.md, "Generate OpenAPI from the same contract".
-    OPENAPI_DOCUMENT = /\bAmber::Schema::OpenAPI\.generate\b/
 
     def id : String
       "amber/action-return-type"
@@ -34,6 +32,7 @@ module AmberLSP::Rules::Controllers
 
       diagnostics = [] of Diagnostic
       lines = content.lines
+      list_of_openapi_action_lines = FindActionsAnsweringWithOpenAPIDocument.new(content).perform
 
       in_public_method = false
       method_name = ""
@@ -85,7 +84,7 @@ module AmberLSP::Rules::Controllers
           method_start_char = (method_match.begin(3) || 0).to_i32
           method_end_char = (method_match.end(3) || line.size).to_i32
           method_indent = indent
-          has_response_call = false
+          has_response_call = list_of_openapi_action_lines.includes?(line_number + 1)
           next
         end
 
@@ -130,8 +129,7 @@ module AmberLSP::Rules::Controllers
         line.includes?("respond_") ||
         line.matches?(/\bcontext\.response\.(print|write)\b/) ||
         line.matches?(/\b\w+\(context\.response\b/) ||
-        line.includes?("String.build") ||
-        (line.matches?(OPENAPI_DOCUMENT) && !line.lstrip.starts_with?('#'))
+        line.includes?("String.build")
     end
   end
 end

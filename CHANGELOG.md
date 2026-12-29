@@ -1,14 +1,19 @@
 # Changelog
 
-## 2.0.34
+## 2.0.35
 
 A new app and the code from `amber generate` pass `amber-lsp check --all`.
 Generated actions declare `: String | Int32 | Nil`, which still holds after you
 add a redirect or `halt!`. Jobs and channels declare `: Nil`, and the generated
 specs call the job, the three channel hooks and the account's password methods.
-Files you generated earlier stay as they are; add the same types to them.
-`amber/action-return-type` accepts an action that returns the document from
+The channel spec connects its own clients and disconnects them after each example.
+A model named with a vague word gets local names with `_record`: `amber generate
+scaffold Item` writes `item_record`. Files you generated earlier stay as they
+are; add the same types to them.
+`amber/action-return-type` accepts an action whose value is the document from
 `Amber::Schema::OpenAPI.generate`.
+
+## 2.0.34
 
 Run `amber setup:agent` again to refresh both agents' hooks and instructions.
 Claude Code and Codex receive warnings after edits and repair requests on errors.

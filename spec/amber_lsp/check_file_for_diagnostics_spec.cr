@@ -1,4 +1,5 @@
 require "./spec_helper"
+require "../../src/amber_lsp/rules/controllers/action_return_rule"
 require "../../src/amber_lsp/rules/controllers/naming_rule"
 require "../../src/amber_lsp/check_file_for_diagnostics"
 
@@ -42,6 +43,27 @@ describe AmberLSP::CheckFileForDiagnostics do
       ensure
         Dir.cd(previous_directory)
       end
+    end
+  end
+
+  it "accepts an action that answers with the OpenAPI document and warns for a comment about it" do
+    with_tempdir do |project|
+      Dir.mkdir_p(File.join(project, "src/controllers"))
+      Dir.mkdir_p(File.join(project, "spec/controllers"))
+      File.write(File.join(project, "shard.yml"), "name: check_file_spec\ndependencies:\n  amber:\n    version: 2.0.0\n")
+      File.write(File.join(project, "spec/controllers/open_api_controller_spec.cr"), "# Controller specs.\n")
+      file_path = File.join(project, "src/controllers/open_api_controller.cr")
+      AmberLSP::Rules::RuleRegistry.register(AmberLSP::Rules::Controllers::ActionReturnRule.new)
+
+      File.write(file_path, "# Serves the API's document.\nclass OpenAPIController < ApplicationController\n  # Answers with the document.\n  def show : String\n    Amber::Schema::OpenAPI.generate(title: \"Pets\", version: \"1\")\n  end\nend\n")
+      output = IO::Memory.new
+      AmberLSP::CheckFileForDiagnostics.new(file_path, output, IO::Memory.new).perform.should eq(0)
+      output.to_s.should eq("amber-lsp: covered no diagnostics\n")
+
+      File.write(file_path, "# Serves the API's document.\nclass OpenAPIController < ApplicationController\n  # Answers with nothing.\n  def show : Nil\n    nil # Amber::Schema::OpenAPI.generate\n  end\nend\n")
+      output = IO::Memory.new
+      AmberLSP::CheckFileForDiagnostics.new(file_path, output, IO::Memory.new).perform.should eq(0)
+      output.to_s.should eq("amber-lsp: covered 1 diagnostic, 0 errors\n#{file_path}:4: warning: amber/action-return-type: Action 'show' does not appear to call render, redirect_to, redirect_back, respond_with, or halt!\n")
     end
   end
 

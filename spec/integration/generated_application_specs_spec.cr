@@ -107,10 +107,21 @@ private ANSWERING_ACTIONS_SPEC = <<-CRYSTAL
 
   describe AnswersController do
     it "answers from render, redirect_to, respond_with and an early halt" do
-      get("/rendered").body.should contain("This is the rendered action")
-      assert_redirect_to(get("/redirected"), "/")
-      get("/responded").body.should eq(%({"ready":true}))
-      get("/halted?open=yes").body.should contain("This is the halted action")
+      rendered = get("/rendered")
+      rendered.status_code.should eq(200)
+      rendered.body.should contain("This is the rendered action")
+
+      redirected = get("/redirected")
+      redirected.status_code.should eq(302)
+      redirected.redirect_url.should eq("/")
+
+      responded = get("/responded")
+      responded.status_code.should eq(200)
+      responded.body.should eq(%({"ready":true}))
+
+      opened = get("/halted?open=yes")
+      opened.status_code.should eq(200)
+      opened.body.should contain("This is the halted action")
 
       refused = get("/halted")
       refused.status_code.should eq(403)
@@ -125,6 +136,38 @@ private ANSWERING_ACTIONS = {
   "responded"  => %(    respond_with { json({ready: true}.to_json) }),
   "halted"     => %(    return halt!(403, "Closed") unless params["open"]?\n    render("halted.ecr")),
 }
+
+# Runs beside the generated channel spec: a visitor that something else connected
+# stays in the lobby, and the lobby has room for this visitor and two more. Every
+# example of the generated spec has to leave exactly that behind.
+private VISITOR_SPEC = <<-CRYSTAL
+  require "../spec_helper"
+
+  Amber.settings.websockets.max_subscribers_per_channel = 3
+  visitor = ChatSocket.new(HTTP::WebSocket.new(IO::Memory.new), Amber::Testing::ContextBuilder.new.path("/chat").build)
+
+  Spec.before_suite do
+    Amber::WebSockets::ClientSockets.add_client_socket(visitor)
+    visitor.on_text_bytes(%({"event":"join","topic":"chat:lobby"}).to_slice)
+  end
+
+  Spec.after_each do
+    Amber::WebSockets::ClientSockets.client_sockets.values.map(&.connection_id).should eq([visitor.connection_id])
+    Amber::WebSockets::ChannelSubscriberCounts.count("chat:lobby").should eq(1)
+    Amber::WebSockets::ChannelSubscriberCounts.count("chat:office").should eq(0)
+  end
+
+  describe ChatSocket do
+    it "refuses a join past the room this suite allows" do
+      list_of_guests = Array.new(3) do
+        ChatSocket.new(HTTP::WebSocket.new(IO::Memory.new), Amber::Testing::ContextBuilder.new.path("/chat").build)
+      end
+      list_of_guests.each(&.on_text_bytes(%({"event":"join","topic":"chat:lobby"}).to_slice))
+      Amber::WebSockets::ChannelSubscriberCounts.count("chat:lobby").should eq(3)
+      list_of_guests.each(&.on_text_bytes(%({"event":"leave","topic":"chat:lobby"}).to_slice))
+    end
+  end
+  CRYSTAL
 
 private def list_of_table_and_index_names : Array(String)
   DB.open("sqlite3:./db/generated_app_test.db") do |database|
@@ -179,9 +222,10 @@ describe "A generated application" do
       GeneratedApplicationSpecs.generate(["controller", "Answers", "rendered"] + ANSWERING_ACTIONS.keys)
       controller = File.read("src/controllers/answers_controller.cr")
       ANSWERING_ACTIONS.each do |action, body|
-        generated_body = %(    render("#{action}.ecr"))
-        controller.should contain(generated_body)
-        controller = controller.sub(generated_body, body)
+        signature = "  def #{action} : String | Int32 | Nil\n"
+        generated_action = %(#{signature}    render("#{action}.ecr"))
+        controller.should contain(generated_action)
+        controller = controller.sub(generated_action, signature + body)
       end
       File.write("src/controllers/answers_controller.cr", controller)
       File.write("spec/controllers/answers_controller_spec.cr", ANSWERING_ACTIONS_SPEC)
@@ -197,6 +241,33 @@ describe "A generated application" do
 end
 
 describe "The specs of a generated application" do
+  it "leave a connected client and the channel's places as they were" do
+    GeneratedApplicationSpecs.within_new_application do
+      GeneratedApplicationSpecs.generate(["channel", "Chat"])
+      File.write("spec/channels/visitor_spec.cr", VISITOR_SPEC)
+
+      result = GeneratedApplicationSpecs.run_specs(["spec/channels"])
+      fail "the generated channel spec left something behind:\n#{result.output}" unless result.has_passed
+      result.output.should contain("6 examples, 0 failures, 0 errors, 0 pending")
+    end
+  end
+
+  it "have no finding, compile and pass for a scaffold named Item, an API named y and a job named Data" do
+    GeneratedApplicationSpecs.within_new_application do
+      GeneratedApplicationSpecs.generate(["scaffold", "Item", "first_name:string"])
+      GeneratedApplicationSpecs.generate(["api", "y", "first_name:string"])
+      GeneratedApplicationSpecs.generate(["job", "Data"])
+      GeneratedApplicationSpecs.check_report.should eq("0 issues (0 blocking, 0 advisory)\n")
+      File.read("src/controllers/item_controller.cr").should contain("item_record = Item.new")
+      File.read("src/controllers/api/y_controller.cr").should contain("y_record = Y.new")
+      GeneratedApplicationSpecs.migrate_test_database
+
+      result = GeneratedApplicationSpecs.run_specs(["spec"])
+      fail "the specs of a model with a vague name did not pass:\n#{result.output}" unless result.has_passed
+      result.output.should contain(" 0 failures, 0 errors")
+    end
+  end
+
   it "compile and pass for an API, and for one named with the single letter y" do
     GeneratedApplicationSpecs.within_new_application do
       GeneratedApplicationSpecs.generate(["api", "Pet", "name:string:required", "adopted:bool"])

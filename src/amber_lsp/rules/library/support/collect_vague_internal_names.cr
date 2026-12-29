@@ -1,11 +1,10 @@
 require "compiler/crystal/syntax"
 require "set"
+require "./vague_name"
 
 module AmberLSP::Rules::Library::Support
   # Collects vague local names, block parameters, and private method parameters.
   class CollectVagueInternalNames < Crystal::Visitor
-    VAGUE_NAMES = %w[tmp temp val vals res ret retval obj arr ary lst str num idx info data item items stuff thing things m x y z]
-
     getter list_of_findings = [] of Tuple(Crystal::ASTNode, String)
 
     # Initializes the collector with *root_node*.
@@ -36,6 +35,7 @@ module AmberLSP::Rules::Library::Support
     end
 
     # Starts the local and argument scopes for a method definition.
+    # collar: none, vague_name_spec covers which names it reports
     def visit(node : Crystal::Def) : Bool
       start_scope
       node.args.each do |argument_node|
@@ -59,6 +59,7 @@ module AmberLSP::Rules::Library::Support
     end
 
     # Starts a local scope and checks its block parameters.
+    # collar: none, vague_name_spec covers which names it reports
     def visit(node : Crystal::Block) : Bool
       start_scope
       node.args.each do |argument_node|
@@ -74,6 +75,7 @@ module AmberLSP::Rules::Library::Support
     end
 
     # Collects a vague local assignment target once per scope.
+    # collar: none, vague_name_spec covers which names it reports
     def visit(node : Crystal::Assign) : Bool
       if local_variable = node.target.as?(Crystal::Var)
         record_local_variable(local_variable)
@@ -99,7 +101,7 @@ module AmberLSP::Rules::Library::Support
 
     private def record_local_variable(local_variable : Crystal::Var) : Nil
       local_name = local_variable.name
-      return unless vague_name?(local_name)
+      return unless VagueName.vague?(local_name)
 
       argument_names = @list_of_argument_names_by_scope.last?
       return if argument_names && argument_names.includes?(local_name)
@@ -111,16 +113,9 @@ module AmberLSP::Rules::Library::Support
     end
 
     private def record_vague_name(node : Crystal::ASTNode, name : String) : Nil
-      return unless vague_name?(name)
+      return unless VagueName.vague?(name)
 
       list_of_findings << {node, name}
-    end
-
-    private def vague_name?(name : String) : Bool
-      return false if name.starts_with?("_")
-      return true if VAGUE_NAMES.includes?(name)
-
-      name.size == 1 && !name.in?(%w[i j k])
     end
   end
 end

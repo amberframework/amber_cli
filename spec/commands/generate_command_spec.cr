@@ -49,7 +49,7 @@ describe AmberCLI::Commands::GenerateCommand do
         list_of_hooks = File.read_lines("src/channels/chat_channel.cr").select(/def handle_/)
         list_of_hooks.should eq [
           "  def handle_joined(client_socket, message) : Nil",
-          "  def handle_leave(client_socket) : Nil",
+          "  def handle_leave(client_socket : Amber::WebSockets::ClientSocket) : Nil",
           "  def handle_message(client_socket, msg) : Nil",
         ]
       end
