@@ -827,10 +827,11 @@ Thumbs.db
 /tmp/
 /public/assets/
 
-# SQLite databases (WAL mode also writes -wal and -shm files)
+# SQLite databases (WAL mode also writes -wal and -shm files, a migration leaves a lock file)
 *.db
 *.db-wal
 *.db-shm
+*.db.grant-lock-*
 GITIGNORE
 
       write_text(File.join(path, ".gitignore"), gitignore_content)

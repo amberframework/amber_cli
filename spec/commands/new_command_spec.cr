@@ -503,6 +503,7 @@ describe AmberCLI::Commands::NewCommand do
         gitignore.should contain("*.db\n")
         gitignore.should contain("*.db-wal")
         gitignore.should contain("*.db-shm")
+        gitignore.should contain("*.db.grant-lock-*\n")
 
         File.exists?(File.join(destination, "src/views/home/index.ecr")).should be_true
         File.exists?(File.join(destination, "src/views/home/index.slang")).should be_false

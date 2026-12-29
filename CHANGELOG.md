@@ -12,6 +12,9 @@ checks neither history nor objects of a repository; `git fsck` does. Pass
 `--skip-git` to start none. An app with no `.git` in its folder or above it gets a
 warning on what Codex then needs, unless `--skip-agent-setup` is given.
 
+Its `.gitignore` also covers the lock file that a migration leaves beside a SQLite
+database. In an app you already have, add the line `*.db.grant-lock-*`.
+
 `amber setup:agent`, `amber new` and `amber doctor` no longer report an agent settings
 file that Git tracks already or that an ignore rule with `!` keeps. A wrong option is
 named once: `Error: Invalid option: --skip-gits`.
