@@ -534,6 +534,25 @@ describe AmberCLI::Agent::AgentSettingsFiles do
       end
     end
 
+    it "refuses a named pipe in place of Claude settings" do
+      within_project do |root|
+        Dir.mkdir(".claude")
+        Process.run("mkfifo", [Files::SETTINGS_PATH]).success?.should be_true
+
+        # Check only the metadata. Opening either end of a FIFO can wait for a peer.
+        finished = Channel(Exception?).new(1)
+        spawn(name: "check settings pipe") do
+          Files.new(root).check_places
+          finished.send(nil)
+        rescue error : Exception
+          finished.send(error)
+        end
+
+        refusal = receive_soon(finished).should be_a(FileError)
+        refusal.message.should eq(".claude/settings.json must be an ordinary file, not a link and without a second hard link: put one there and try again.")
+      end
+    end
+
     context "just past the boundary with a second hard link" do
       it "names the file, and accepts it again once the second one is gone" do
         within_project do |root|
@@ -953,6 +972,12 @@ describe AmberCLI::Agent::AgentPermissionsPage do
     end
 
     context "just past the boundary" do
+      it "reports a posted choice with invalid UTF-8 using the replacement character" do
+        answer = page.answer(post("allow=%FF"), HOST)
+        answer.message.valid_encoding?.should be_true
+        answer.should eq(PageAnswer.new(:bad_request, "'\uFFFD' #{NAMES_HELP}"))
+      end
+
       it "refuses each request that the page itself never sends, with its reason" do
         exact_address = "Open the exact address that amber setup:permissions printed."
         only_this_page = "Only this page can save the choices."

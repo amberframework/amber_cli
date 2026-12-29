@@ -65,7 +65,7 @@ module AmberCLI::Agent
     @[JSON::Field(key: "source")]
     property source_type : String
     # Only a folder has a path. A GitHub source names a repository instead.
-    @[JSON::Field(key: "path", emit_null: false)]
+    @[JSON::Field(key: "path")]
     property directory_path : String?
 
     def initialize(@source_type : String, @directory_path : String?)
