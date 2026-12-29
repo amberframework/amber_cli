@@ -335,6 +335,35 @@ class ReleaseMacTest < Minitest::Test
     ]
   }.freeze
 
+  # Every setting of each job beside its name and its steps. A setting that is added,
+  # such as a condition that switches a job off, differs from this list too.
+  OBJECTS = "${{ needs.macos-objects.outputs."
+  LINK = "${{ needs.macos-link.outputs."
+  JOB_SETTINGS = {
+    "build" => {
+      "runs-on" => "${{ matrix.os }}",
+      "strategy" => { "fail-fast" => false, "matrix" => { "include" => [
+        { "target" => "linux-x86_64", "os" => "ubuntu-24.04", "runner_arch" => "x86_64", "baseline_cpu" => "x86-64" },
+        { "target" => "linux-arm64", "os" => "ubuntu-24.04-arm", "runner_arch" => "aarch64", "baseline_cpu" => "generic" }
+      ] } }
+    },
+    "macos-objects" => {
+      "runs-on" => "macos-26", "timeout-minutes" => 15,
+      "outputs" => { "commit" => "${{ steps.compile.outputs.commit }}", "amber" => "${{ steps.compile.outputs.amber }}",
+                     "lsp" => "${{ steps.compile.outputs.lsp }}" }
+    },
+    "macos-link" => {
+      "needs" => "macos-objects", "runs-on" => "macos-15", "timeout-minutes" => 15,
+      "outputs" => { "digest" => "${{ steps.pack.outputs.digest }}", "commit" => "#{OBJECTS}commit }}" }
+    },
+    "macos-smoke" => { "needs" => "macos-link", "runs-on" => "macos-26", "timeout-minutes" => 20 },
+    "package-source" => { "runs-on" => "ubuntu-24.04" },
+    "upload-assets" => {
+      "needs" => %w[build macos-link macos-smoke package-source], "runs-on" => "ubuntu-24.04",
+      "if" => "github.event_name == 'release'", "permissions" => { "contents" => "write" }
+    }
+  }.freeze
+
   def workflow
     @workflow ||= YAML.load_file(File.join(ROOT, ".github/workflows/release.yml"))
   end
@@ -363,43 +392,32 @@ class ReleaseMacTest < Minitest::Test
         several = step["run"].to_s.lines.grep(/\A\s*(bash|ruby) scripts/).any? && step["run"].lines.length > 1
         assert_match(/\Aset -\S*o pipefail|\Astatus=0/, step["run"]) if several
       end
-      assert_nil job(name)["continue-on-error"], name
     end
   end
 
-  def test_the_jobs_hand_on_one_commit_and_the_digests_between_the_right_machines
-    linux = job("build")
-    rows = linux.dig("strategy", "matrix", "include").map { |row| row.values_at("target", "os", "runner_arch") }
-    assert_equal [%w[linux-x86_64 ubuntu-24.04 x86_64], %w[linux-arm64 ubuntu-24.04-arm aarch64]], rows
-    assert_equal "${{ matrix.os }}", linux["runs-on"]
-    objects = "${{ needs.macos-objects.outputs."
-    link = "${{ needs.macos-link.outputs."
-    assert_equal ["macos-26", nil, 15, {
-      "commit" => "${{ steps.compile.outputs.commit }}",
-      "amber" => "${{ steps.compile.outputs.amber }}", "lsp" => "${{ steps.compile.outputs.lsp }}"
-    }], job("macos-objects").values_at("runs-on", "needs", "timeout-minutes", "outputs")
-    assert_equal ["macos-15", "macos-objects", 15, {
-      "digest" => "${{ steps.pack.outputs.digest }}", "commit" => "#{objects}commit }}"
-    }], job("macos-link").values_at("runs-on", "needs", "timeout-minutes", "outputs")
-    assert_equal ["macos-26", "macos-link", 20], job("macos-smoke").values_at("runs-on", "needs", "timeout-minutes")
-    publish = job("upload-assets")
-    assert_equal [%w[build macos-link macos-smoke package-source], "github.event_name == 'release'"],
-                 [publish["needs"].sort, publish["if"]]
+  def test_every_job_of_the_release_has_exactly_its_settings
+    jobs = workflow.fetch("jobs")
+    assert_equal JOB_SETTINGS, jobs.transform_values { |job| job.reject { |key, _| %w[name steps].include?(key) } }
+    assert_equal({ "contents" => "read" }, workflow["permissions"])
+    # YAML reads the unquoted key `on` as true.
+    assert_equal({ "types" => ["published"] }, workflow.fetch(true)["release"])
+  end
 
+  def test_the_jobs_hand_on_one_commit_and_the_digests
     { "macos-objects" => "compile", "macos-link" => "pack" }.each do |name, id|
       writers = job(name)["steps"].select { |step| step["run"].to_s.include?("GITHUB_OUTPUT") }
       assert_equal [id], writers.map { |step| step["id"] }
     end
-    handed = { "SOURCE_COMMIT" => "#{link}commit }}", "EXPECTED" => "#{link}digest }}" }
-    { "macos-link" => { "SOURCE_COMMIT" => "#{objects}commit }}", "CLI_OBJECT" => "#{objects}amber }}",
-                        "LSP_OBJECT" => "#{objects}lsp }}" },
+    handed = { "SOURCE_COMMIT" => "#{LINK}commit }}", "EXPECTED" => "#{LINK}digest }}" }
+    { "macos-link" => { "SOURCE_COMMIT" => "#{OBJECTS}commit }}", "CLI_OBJECT" => "#{OBJECTS}amber }}",
+                        "LSP_OBJECT" => "#{OBJECTS}lsp }}" },
       "macos-smoke" => handed, "upload-assets" => handed }.each do |name, env|
       step = job(name)["steps"].find { |candidate| candidate["run"].to_s.include?("$SOURCE_COMMIT") }
       assert_equal env, step["env"], name
     end
     requested = "${{ github.event.release.tag_name || github.event.inputs.ref }}"
     { "build" => requested, "macos-objects" => requested, "package-source" => requested,
-      "macos-link" => "#{objects}commit }}", "macos-smoke" => "#{link}commit }}",
+      "macos-link" => "#{OBJECTS}commit }}", "macos-smoke" => "#{LINK}commit }}",
       "upload-assets" => "${{ github.event.release.tag_name }}" }.each do |name, commit|
       assert_equal commit, job(name)["steps"].first.dig("with", "ref"), name
     end
