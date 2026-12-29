@@ -43,6 +43,20 @@ describe AmberCLI::Commands::GenerateCommand do
       end
     end
 
+    {
+      "Pet"  => "pet = Pet.new",
+      "Item" => "item_record = Item.new",
+      "y"    => "y_record = Y.new",
+      "Re"   => "re_record = Re.new", # its plural, res, is the vague one
+    }.each do |name, assignment|
+      it "names the record of #{name} so that library/vague-internal-name accepts it" do
+        SpecHelper.within_temp_directory do
+          AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["model", name])
+          File.read("spec/models/#{name.downcase}_spec.cr").should contain("    #{assignment}\n")
+        end
+      end
+    end
+
     it "gives the channel hooks that return Nil, as Amber declares them" do
       SpecHelper.within_temp_directory do
         AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["channel", "Chat"])
