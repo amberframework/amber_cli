@@ -52,6 +52,28 @@ PREAMBLE = <<~CRYSTAL
   struct ChatSocket < Amber::WebSockets::ClientSocket
   end
 
+  struct OrderSocket < Amber::WebSockets::ClientSocket
+  end
+
+  def controller_for(path : String) : PetController.class
+    PetController
+  end
+
+  def socket_for(path : String) : ChatSocket.class
+    ChatSocket
+  end
+
+  # Keeps the type of each socket where Amber receives it: a socket route holds
+  # only its path and a handler that does not name the type.
+  module Amber::WebSockets::Server
+    class_getter list_of_socket_types = [] of String
+
+    def create_endpoint(path, app_socket)
+      Amber::WebSockets::Server.list_of_socket_types << app_socket.name
+      previous_def
+    end
+  end
+
   class Unhashed
     include Amber::Router::ParamConstraint
 
@@ -79,6 +101,7 @@ PREAMBLE = <<~CRYSTAL
   def report_routes(index : UInt8, json : JSON::Builder, &) : Nil
     router = Amber::Router::Router.new
     Amber::Server.instance.router = router
+    Amber::WebSockets::Server.list_of_socket_types.clear
     yield
     json.object do
       json.field "index", index
@@ -91,7 +114,10 @@ PREAMBLE = <<~CRYSTAL
             is_answered = router.match(route.verb, answered_path.gsub(/:\\w+/, "1")).found?
             [route.verb.downcase, "\#{route.scope}\#{route.resource}", route.controller, route.action.to_s, route.valve.to_s, route.scope.to_s, is_answered].to_json(json)
           end
-          router.socket_routes.each { |route| ["websocket", route[:path], "ChatSocket", "", "", "", true].to_json(json) }
+          router.socket_routes.zip(Amber::WebSockets::Server.list_of_socket_types) do |route, socket_type|
+            is_answered = router.get_socket_handler(HTTP::Request.new("GET", route[:path])) == route[:handler]
+            ["websocket", route[:path], socket_type, "", "", "", is_answered].to_json(json)
+          end
         end
       end
     end

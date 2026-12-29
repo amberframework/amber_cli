@@ -1,5 +1,5 @@
 require "../spec_helper"
-require "json"
+require "../support/written_forms"
 
 {% skip_file unless flag?(:unix) %}
 
@@ -14,10 +14,8 @@ end
 
 describe "scripts/probe_written_routes.rb" do
   it "takes every form from the table of the reader's spec, in its order" do
-    table = File.expand_path("../fixtures/written_routes.json", __DIR__)
     _, output = run_with_the_probe("print JSON.generate(numbered_forms(JSON.parse(File.read(TABLE))).map(&:last))")
-    sources = JSON.parse(File.read(table))["forms"].as_a.map(&.["source"].as_s)
-    Array(String).from_json(output).should eq(sources)
+    Array(String).from_json(output).should eq(WrittenForms.read.forms.map(&.source))
   end
 
   context "at the boundary" do
