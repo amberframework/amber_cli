@@ -1,6 +1,5 @@
 module AmberCLI
   # One entry of a `shard.lock` that `amber new` writes.
-  # :nodoc:
   record LockedShard,
     shard_name : String,
     git : String,
@@ -8,7 +7,6 @@ module AmberCLI
     checksum : String
 
   # Raised when a `shard.lock` is asked for without a shard to lock.
-  # :nodoc:
   class EmptyShardLockError < Exception
   end
 

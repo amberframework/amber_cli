@@ -5,7 +5,6 @@ module AmberCLI::Generators
   # Everything `amber new` decides about a web app's dependencies: the
   # `shard.lock` it writes, how Minecart installs, and which commands are left
   # for the person who created the app.
-  # :nodoc:
   record WebAppDependencyPlan,
     # The text of the `shard.lock`, or nil on Windows, where Minecart writes it
     # during the first install.
@@ -15,7 +14,6 @@ module AmberCLI::Generators
     list_of_next_commands : Array(String)
 
   # The one decision about a web app's dependencies.
-  # :nodoc:
   struct WebAppDependencyPlan
     # Decides from the chosen *database* (`pg`, `mysql` or `sqlite`), the
     # platform and `--no-deps`. Raises `UnknownDatabaseError` for any other
