@@ -715,6 +715,17 @@ describe AmberCLI::Commands::NewCommand do
           end
         end
 
+        it "writes the lock and leaves Minecart alone with --no-deps" do
+          SpecHelper.within_temp_directory do |temp_dir|
+            with_stand_in_minecart(temp_dir, "") do |recorded_commands_path|
+              create_web_app(["--no-deps"])
+
+              File.exists?(recorded_commands_path).should be_false
+              File.read(File.join(temp_dir, "locked_app", "shard.lock")).should eq(WebAppLocks::SHARED)
+            end
+          end
+        end
+
         it "replaces a shard.lock that amber new . finds, as it replaces shard.yml" do
           SpecHelper.within_temp_directory do |temp_dir|
             app = File.join(temp_dir, "existing_app")
