@@ -434,9 +434,10 @@ describe AmberCLI::Generators::GameApp::GameIdentity do
       it "finds each of them, and there are three" do
         list_of_paths = AmberCLI::Generators::GameApp::LIST_OF_SAMPLE_GAME_PATHS +
                         AmberCLI::Generators::GameApp::LIST_OF_ADDED_PATHS
-        list_of_names = list_of_paths.flat_map do |renamed_path|
+        list_of_renamed_paths, list_of_kept_paths = list_of_paths.partition(&.matches?(/sample[_-]game/))
+        list_of_names = list_of_renamed_paths.flat_map do |renamed_path|
           pattern = /\A#{renamed_path.split(/sample[_-]game/).join("([a-z0-9_-]+)") { |part| Regex.escape(part) }}\z/
-          (list_of_paths - [renamed_path]).compact_map(&.match(pattern)).compact_map(&.[1]?)
+          list_of_kept_paths.compact_map(&.match(pattern)).map(&.[1])
         end
 
         list_of_names.uniq.sort!.should eq(["own_use_tally", "party_copy_sending", "save_notes"])
