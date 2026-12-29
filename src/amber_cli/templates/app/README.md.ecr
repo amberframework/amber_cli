@@ -14,8 +14,10 @@ amber database migrate
 amber watch
 ```
 
-`amber new` uses Minecart to write a checksum-verified `shard.lock` and install
-assistant files. Commit the lock and `.minecart-policy.yml` with the application.
+`amber new` writes a checksum-verified `shard.lock`, installs exactly what it
+records, and installs assistant files. Commit the lock and `.minecart-policy.yml`
+with the application. After you change `shard.yml`, run `minecart install` to
+record the change, and commit the lock again.
 Minecart also installs each dependency's assistant guides under `.claude/skills/`.
 
 Open <http://127.0.0.1:3000>. Authored CSS, JavaScript, images, fonts, and other

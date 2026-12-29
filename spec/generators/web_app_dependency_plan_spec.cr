@@ -74,7 +74,7 @@ describe AmberCLI::Generators::WebAppDependencyPlan do
                 AmberCLI::Commands::NewCommand.minecart_lock_problem(shard_lock, database).should be_nil
                 shard_lock.includes?("\n  mysql:\n").should eq(database == "mysql")
               end
-              # Someone is always told, or spared, the first install.
+              # The first install is either run or named, never both.
               plan.should_install_now.should eq(!should_skip_installation)
               plan.list_of_next_commands.includes?(plan.install_command).should eq(should_skip_installation)
               plan.list_of_next_commands.includes?("minecart assistant init").should eq(should_skip_installation)

@@ -25,9 +25,10 @@ cd amber_beta_smoke
 minecart install --frozen
 ```
 
-The command uses Minecart to install dependencies, write a checksummed
-`shard.lock`, and add `.claude/` assistant files unless `--no-deps` is passed. Inspect the
-contract before continuing:
+The command writes a checksummed `shard.lock`, installs exactly what it records
+with Minecart, and adds `.claude/` assistant files. With `--no-deps` it writes the
+lock and leaves the other two steps to you. On Windows, Minecart writes the lock
+during the install. Inspect the contract before continuing:
 
 ```bash
 grep -A2 'amber:' shard.yml

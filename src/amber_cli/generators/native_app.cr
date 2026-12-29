@@ -33,40 +33,19 @@ module AmberCLI::Generators
     PG_COMMIT            = "c306b5876760f373c73d472769bc3cf296ed91ef" # v0.32.0
     SQLITE3_COMMIT       = "91f6c13d8f1df08f2659dfce7261ec9c40666302" # v0.24.0
 
-    # One entry of the shard.lock a generated native app ships with.
-    record LockedShard, shard_name : String, git : String, version : String, checksum : String
-
     # The shard.lock every generated native app starts from, so `make setup`
     # installs with `--frozen` and Minecart checks every dependency's checksum
-    # before the build uses it. The Amber, Grant, asset_pipeline, Beryl, Mica
-    # and crystal-mysql entries come from the release constants. Amber and
-    # crystal-mysql ask for Beryl, and Amber for Mica, by version only, so
-    # Minecart locks those two at their bare version. The others are the
-    # commits above (and
-    # crystal-db 0.15.0, which Grant, pg, mysql and sqlite3 require). The
-    # checksums are what Minecart recorded on 2026-12-16 for a fresh
-    # `minecart install --strict-pinning` of these pins; moving a pin means
-    # re-recording its checksum the same way.
-    LIST_OF_LOCKED_SHARDS = [
-      LockedShard.new("amber", "https://github.com/amberframework/amber.git",
-        "#{AmberCLI::AmberRelease::VERSION}+git.commit.#{AmberCLI::AmberRelease::COMMIT}", AmberCLI::AmberRelease::CHECKSUM),
-      LockedShard.new("asset_pipeline", "https://github.com/amberframework/asset_pipeline.git",
-        "#{AmberCLI::AssetPipelineRelease::VERSION}+git.commit.#{AmberCLI::AssetPipelineRelease::COMMIT}", AmberCLI::AssetPipelineRelease::CHECKSUM),
-      LockedShard.new("beryl", "https://github.com/amberframework/beryl.git",
-        AmberCLI::BerylRelease::VERSION, AmberCLI::BerylRelease::CHECKSUM),
-      LockedShard.new("crystal-audio", "https://github.com/crimson-knight/crystal-audio.git",
+    # before the build uses it. It holds the releases a MySQL web app locks, as
+    # a native app ships every database driver, and the three commits above.
+    # The checksums of those three are what Minecart recorded on 2026-12-16 for
+    # a fresh `minecart install --strict-pinning` of these pins; moving a pin
+    # means re-recording its checksum the same way.
+    LIST_OF_LOCKED_SHARDS = AmberCLI.list_of_pinned_releases_for("mysql").map(&.locked_shard) + [
+      AmberCLI::LockedShard.new("crystal-audio", "https://github.com/crimson-knight/crystal-audio.git",
         "0.1.0+git.commit.#{CRYSTAL_AUDIO_COMMIT}", "sha256-v2:09bc387831f6d1aa463aae10000228606a2e86268dff9a97bcf3a49901c633b0"),
-      LockedShard.new("db", "https://github.com/crystal-lang/crystal-db.git",
-        "0.15.0", "sha256-v2:e7bed32e11b4d05384a5f2795808ac86682594a390c3c7b5a12d7e961f7b07f8"),
-      LockedShard.new("grant", "https://github.com/crimson-knight/grant.git",
-        "#{AmberCLI::GrantRelease::VERSION}+git.commit.#{AmberCLI::GrantRelease::COMMIT}", AmberCLI::GrantRelease::CHECKSUM),
-      LockedShard.new("mica", "https://github.com/amberframework/mica.git",
-        AmberCLI::MicaRelease::VERSION, AmberCLI::MicaRelease::CHECKSUM),
-      LockedShard.new("mysql", "https://github.com/crimson-knight/crystal-mysql.git",
-        "#{AmberCLI::CrystalMysqlRelease::VERSION}+git.commit.#{AmberCLI::CrystalMysqlRelease::COMMIT}", AmberCLI::CrystalMysqlRelease::CHECKSUM),
-      LockedShard.new("pg", "https://github.com/will/crystal-pg.git",
+      AmberCLI::LockedShard.new("pg", "https://github.com/will/crystal-pg.git",
         "0.32.0+git.commit.#{PG_COMMIT}", "sha256-v2:831cfc37854e8d71700729d5263df6404677dfe0ab101aad812c098c6291b86b"),
-      LockedShard.new("sqlite3", "https://github.com/crystal-lang/crystal-sqlite3.git",
+      AmberCLI::LockedShard.new("sqlite3", "https://github.com/crystal-lang/crystal-sqlite3.git",
         "0.24.0+git.commit.#{SQLITE3_COMMIT}", "sha256-v2:a9ce0fcbdb63c08a80adf5dc1633994dce711b8bcd970d4315bb9afb679b5e55"),
     ]
 
@@ -207,17 +186,7 @@ SHARD
     end
 
     private def create_shard_lock
-      content = String.build do |lock|
-        lock << "version: 2.0\nshards:\n"
-        LIST_OF_LOCKED_SHARDS.each do |shard|
-          lock << "  #{shard.shard_name}:\n"
-          lock << "    git: #{shard.git}\n"
-          lock << "    version: #{shard.version}\n"
-          lock << "    checksum: #{shard.checksum}\n\n"
-        end
-      end
-
-      write_generated_file(File.join(path, "shard.lock"), content)
+      write_generated_file(File.join(path, "shard.lock"), AmberCLI.shard_lock_content(LIST_OF_LOCKED_SHARDS))
     end
 
     private def create_amber_yml
@@ -360,8 +329,8 @@ all: macos
 
 # --- First-time setup ---
 
-# Checks that shard.lock still pins the Amber, Grant and asset_pipeline
-# releases, and crystal-mysql and Beryl whenever it carries them, then
+# Checks that shard.lock still pins the Amber, Grant, asset_pipeline, Beryl,
+# Mica and crystal-db releases, and crystal-mysql whenever it carries it, then
 # installs exactly what it records (Minecart checks each checksum). Any
 # mismatch stops before anything is fetched. Minecart refuses a lib/ that holds
 # anything else, so what an earlier setup and build added goes first.
@@ -374,7 +343,7 @@ setup: verify-lock
 
 verify-lock:
 #{lock_verification_recipe}
-	@echo "shard.lock records the pinned Amber, Grant, asset_pipeline, Beryl and Mica releases (and crystal-mysql when it carries it)"
+	@echo "shard.lock records the pinned Amber, Grant, asset_pipeline, Beryl, Mica and crystal-db releases (and crystal-mysql when it carries it)"
 
 # Every build starts here: the lock must pass, the shards must be installed,
 # and swiftc must be on hand.
@@ -453,8 +422,8 @@ MAKEFILE
     # Make recipe lines that fail unless shard.lock locks each pinned release
     # it carries at that release's version, with its commit or bare, and with
     # its recorded checksum (`sha256-v2:` from Minecart 2025.11.25.9 and
-    # newer, `git-tree:` before). Amber, Grant, asset_pipeline, Beryl and
-    # Mica are always checked. crystal-mysql is checked whenever shard.lock
+    # newer, `git-tree:` before). Amber, Grant, asset_pipeline, Beryl, Mica and
+    # crystal-db are always checked. crystal-mysql is checked whenever shard.lock
     # has an entry for it, so an app that drops the MySQL driver and runs
     # `minecart update` (which removes the entry) still passes, and a lock
     # that keeps it holds it to its pin however shard.yml spells the

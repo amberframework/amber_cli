@@ -40,7 +40,7 @@ module BuildsAProject
     put_lock(lock_entries)
     put('src/amber_cli/amber_release.cr', "module AmberCLI\nend\n")
     put('src/amber_cli/pinned_releases.cr', crystal_modules)
-    put(PinnedReleases::TEMPLATE_PATH, "  grant:\n    github: crimson-knight/grant\n    commit: #{COMMIT} # v0.31.3\n")
+    put(PinnedReleases::TEMPLATE_PATH, "  grant:\n    github: crimson-knight/grant\n    commit: <%= AmberCLI::GrantRelease::COMMIT %> # v0.31.3\n")
   end
 
   def teardown
@@ -150,10 +150,10 @@ class CheckTest < Minitest::Test
                  check_failure
   end
 
-  def test_fails_when_the_template_lacks_a_commit_pin
-    put(PinnedReleases::TEMPLATE_PATH, "  grant:\n    commit: #{'0' * 40} # v0.31.3\n")
+  def test_fails_when_the_template_spells_a_commit_out
+    put(PinnedReleases::TEMPLATE_PATH, "  grant:\n    commit: #{BuildsAProject::COMMIT} # v0.31.3\n")
 
-    assert_equal "#{PinnedReleases::TEMPLATE_PATH}: no `commit: #{BuildsAProject::COMMIT}` for grant", check_failure
+    assert_equal "#{PinnedReleases::TEMPLATE_PATH}: no `commit: <%= AmberCLI::GrantRelease::COMMIT %>` for grant", check_failure
   end
 
 end

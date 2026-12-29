@@ -115,12 +115,13 @@ crystal build src/my_app.cr -o bin/my_app
 amber watch
 ```
 
-`amber new` runs Minecart by default. It writes exact root dependency pins,
-a `shard.lock` with SHA-256 checksums, `.minecart-policy.yml`, and `.claude/`
-assistant files, plus each dependency's guides, then installs the Claude Code and Codex hooks and prints an
+`amber new` writes exact root dependency pins, a finished `shard.lock` with
+SHA-256 checksums and `.minecart-policy.yml`. Minecart then installs exactly
+what the lock records and adds `.claude/` assistant files with each dependency's
+guides. Last, `amber new` installs the Claude Code and Codex hooks and prints an
 `amber doctor` summary. Commit the generated files. With `--no-deps`, the first
 Minecart install and assistant setup are deliberately deferred; run `minecart
-install --strict-pinning` and `minecart assistant init` before frozen installs. Pass `--skip-agent-setup` to generate
+install --frozen` and `minecart assistant init`. Pass `--skip-agent-setup` to generate
 the app without the agent files.
 TLS is opt-in: a generated app links no OpenSSL. Pass `--tls` when the app
 serves HTTPS itself (`server.ssl`) or sends mail over SMTP STARTTLS; it adds

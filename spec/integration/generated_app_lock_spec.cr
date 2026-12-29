@@ -2,8 +2,7 @@ require "../amber_cli_spec"
 require "../support/stopping_new_command"
 require "../support/web_app_locks"
 
-private GRANT_COMMIT = "5e6e3dbd77194c699ac4da30b0fc57a4cb7dba4b" # v0.32.5
-# The Grant release before the pinned one, v0.32.4.
+# An earlier Grant release than the pinned one, v0.32.4.
 private EARLIER_GRANT_VERSION = "0.32.4"
 private EARLIER_GRANT_COMMIT  = "1fddc9ec90276841046c1018e082a76b46e933fc"
 
@@ -47,7 +46,7 @@ end
       it "refuses a #{database} lock that is one Grant release behind shard.yml, and names Grant" do
         with_new_app(database) do |app, cache_path|
           lock_path = File.join(app, "shard.lock")
-          earlier_lock = WebAppLocks.for(database).sub("0.32.5+git.commit.#{GRANT_COMMIT}", "#{EARLIER_GRANT_VERSION}+git.commit.#{EARLIER_GRANT_COMMIT}")
+          earlier_lock = WebAppLocks.for(database).sub("#{AmberCLI::GrantRelease::VERSION}+git.commit.#{AmberCLI::GrantRelease::COMMIT}", "#{EARLIER_GRANT_VERSION}+git.commit.#{EARLIER_GRANT_COMMIT}")
           File.write(lock_path, earlier_lock)
 
           succeeded, output = run_minecart(app, cache_path, ["install", "--frozen", "--no-color"])
@@ -63,7 +62,7 @@ end
       with_new_app("sqlite") do |app, cache_path|
         manifest_path = File.join(app, "shard.yml")
         lock_path = File.join(app, "shard.lock")
-        File.write(manifest_path, File.read(manifest_path).sub(GRANT_COMMIT, EARLIER_GRANT_COMMIT))
+        File.write(manifest_path, File.read(manifest_path).sub(AmberCLI::GrantRelease::COMMIT, EARLIER_GRANT_COMMIT))
 
         succeeded, output = run_minecart(app, cache_path, ["install", "--frozen", "--no-color"])
         succeeded.should be_false

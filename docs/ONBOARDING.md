@@ -53,7 +53,7 @@ amber doctor
 ```
 
 `amber new` pins every dependency, writes a `shard.lock` with SHA-256 checksums,
-installs the assistant guides and connects Claude Code and Codex to `amber-lsp`.
+installs exactly what it records, adds the assistant guides and connects Claude Code and Codex to `amber-lsp`.
 SQLite is the default database, and it needs no server. Pass `-d pg` or `-d mysql`
 to choose another.
 
