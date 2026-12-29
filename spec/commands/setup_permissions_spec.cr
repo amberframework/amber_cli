@@ -393,7 +393,7 @@ describe AmberCLI::Agent::AgentPermissionsPage do
         end
         choices.try(&.list_of_allowed_rules).should eq(["Bash(crystal-alpha spec *)"])
         saved_allow_list.should eq(["Bash(crystal-alpha spec *)"])
-        expect_raises(Socket::ConnectError) { HTTP::Client.get(page_address) }
+        expect_raises(Socket::ConnectError, "Error connecting to '127.0.0.1:") { HTTP::Client.get(page_address) }
       end
     end
 
