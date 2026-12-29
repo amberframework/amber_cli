@@ -5,6 +5,39 @@ require "../support/written_forms"
 
 private WRITTEN_FORMS = WrittenForms.read
 
+# Pieces whose parts the reader visits by itself, with %s where macro code stands.
+private LIST_OF_PIECES_AROUND_MACRO_CODE = [
+  "%s",
+  "case a\nwhen 1\n%s\nend",
+  "namespace \"/a\" do\n%s\nend",
+  "Amber::Server.configure do |app|\n%s\nend",
+  "get \"/a\", A, :b, a: shop {\n%s\n}",
+  "get \"/a\", A, :b, {\"a\" => shop {\n%s\n}}",
+  "constraint(A.new(shop {\n%s\n})) { }",
+  "constraint((shop {\n%s\n})) { }",
+]
+
+# Counts the pieces around the first `{% if %}` in the stock parser's tree, with
+# that one.
+private class CountLevelsOfMacroCode < Crystal::Visitor
+  getter level_count = 0_u8
+  @depth = 0_u8
+
+  def visit_any(node : Crystal::ASTNode) : Bool
+    @depth += 1
+    @level_count = @depth if node.is_a?(Crystal::MacroIf) && @level_count.zero?
+    true
+  end
+
+  def end_visit_any(node : Crystal::ASTNode) : Nil
+    @depth -= 1
+  end
+
+  def visit(node : Crystal::ASTNode) : Bool
+    true
+  end
+end
+
 private def read(source : String) : AmberCLI::Routes::ReadWrittenRoutes
   AmberCLI::Routes::ReadWrittenRoutes.new(source).tap(&.perform)
 end
@@ -605,6 +638,37 @@ describe AmberCLI::Routes::ReadWrittenRoutes do
         calls = ->(count : UInt8) { "#{"if a\n" * 50}{% if A %}\n#{"a " * count}1\n{% end %}#{"\nend" * 50}" }
         expect_raises(AmberCLI::Routes::UnreadableRoutesFileError, "line 52: nested more than 120 levels deep") { read(calls.call(76_u8)) }
         expect_raises(AmberCLI::Routes::UnreadableRoutesFileError, "line 52: syntax nesting too deep (exceeds 127)") { read(calls.call(77_u8)) }
+      end
+
+      it "counts the levels of every piece around macro code" do
+        LIST_OF_PIECES_AROUND_MACRO_CODE.each do |piece|
+          source = ->(call_count : UInt8) { piece % "{% if A %}\na#{".b" * (call_count - 1)}\n{% end %}" }
+          levels = CountLevelsOfMacroCode.new
+          Crystal::Parser.parse(source.call(1_u8)).accept(levels)
+          call_count = AmberCLI::Routes::ReadWrittenRoutes::MAXIMUM_TREE_DEPTH - levels.level_count
+          {piece, read(source.call(call_count)).list_of_unread_lines.empty?}.should eq({piece, false})
+          expect_raises(AmberCLI::Routes::UnreadableRoutesFileError, /^line \d: nested more than 120 levels deep$/) { read(source.call(call_count + 1)) }
+        end
+      end
+
+      it "goes back a level after every piece" do
+        LIST_OF_PIECES_AROUND_MACRO_CODE.each do |piece|
+          source = "#{piece % 1}\n" * 130 + "{% if A %}\ndraw_shop\n{% end %}"
+          {piece, read(source).list_of_unread_lines.last}.should eq({piece, "line #{source.lines.size - 1}: `draw_shop` was not read; any routes it draws are missing"})
+        end
+      end
+
+      it "takes a name with macro code in it for read only outside macro code" do
+        read(%({% if A %}\n{% end %}\nget "/{{id}}", A, :"{%b%}")).list_of_routes.map { |route| {route.uri_pattern, route.action_name, route.note} }
+          .should eq([{"/{{id}}", "{%b%}", nil}])
+        {
+          %(get "/{{id}}", A, :b)                   => "path not read",
+          %(get "/{% id %}", A, :b)                 => "path not read",
+          %(resources "/a", A, only: [:"{{id}}"])   => "filter not read",
+          %(resources "/a", A, except: [:"{{id}}"]) => "filter not read",
+        }.each do |code, note|
+          {code, read("{% begin %}\n#{code}\n{% end %}").list_of_routes.map(&.note).uniq!}.should eq({code, [note]})
+        end
       end
 
       it "refuses one open bracket more in a line that also has a comment and a string" do
