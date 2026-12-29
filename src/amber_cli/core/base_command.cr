@@ -31,6 +31,7 @@ module AmberCLI::Core
       end
     end
 
+    # collar: none, this module is internal; spec/commands/base_command_spec.cr has both boundary cases
     def parse_and_execute(args : Array(String))
       option_parser.unknown_args do |unknown_args, _|
         @remaining_arguments.concat(unknown_args)
