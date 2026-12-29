@@ -8,6 +8,14 @@ Stop checks every Crystal file under `src/` of a web app in one pass. The guide 
 installed compiler's spec and watch commands, and Claude settings allow the
 recommended commands. Codex hooks also run from the app root before Git setup.
 
+`amber setup:permissions` is new. It opens a page where you decide once what
+Claude Code may do in your project without asking: seven switches, from looking
+up a method to installing libraries. The choices are saved in
+`.amber/agent_permissions.json`, which you can bring to your next app, and in
+`.claude/settings.json`, where your own entries stay. `--allow lookup,tests`
+saves without the page, so your agent can fill it in with you. After you have
+chosen, `amber setup:agent` leaves the permissions as they are.
+
 `amber-lsp lookup --verify` now checks return types without starting the app.
 Through 2.0.33, that check ran the app's entry file. If you used it, check
 your application and worker logs for work that started at lookup time.

@@ -1,0 +1,92 @@
+<%- is_saved = answer.status.ok? && !answer.choices.nil? -%>
+<%- shows_switches = !is_saved && !answer.status.forbidden? && !answer.status.not_found? && !answer.status.method_not_allowed? -%>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title><%= HTML.escape(@project_name) %>: what may your agent do without asking?</title>
+<style nonce="<%= @script_nonce %>">
+:root{color-scheme:light dark;--bg:light-dark(#FFF9EF,#241A15);--panel:light-dark(#FFFDF9,#171311);--ink:light-dark(#211914,#FFF7ED);--soft:light-dark(#453930,#CDBEB4);--edge:light-dark(#D9AD7E,#4B3B32);--accent:light-dark(#A93D08,#FFBD74);--mono:SFMono-Regular,Consolas,Menlo,monospace}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 18px/1.55 Lexend,system-ui,sans-serif}
+main{width:min(100%,75vw);margin:0 auto;padding:44px 0 56px}
+h1{font:650 clamp(32px,3.6vw,56px)/1.1 Fraunces,Georgia,serif;margin:6px 0 14px;text-wrap:balance}
+p{margin:0;max-width:66ch}
+.project{color:var(--accent);font-weight:600}
+.columns{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:36px;margin-top:28px;align-items:start}
+.presets{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:14px}
+button{min-height:48px;padding:0 22px;border-radius:12px;border:2px solid var(--edge);background:var(--panel);color:var(--ink);font:600 17px Lexend,system-ui,sans-serif;cursor:pointer}
+.save{min-height:56px;padding:0 44px;margin-top:22px;border-color:#F47A16;background:#F47A16;color:#211914;font-size:20px}
+button:focus-visible,input:focus-visible,pre:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+ul{list-style:none;margin:0;padding:0;border:1px solid var(--edge);border-radius:16px;background:var(--panel);overflow:hidden}
+li+li{border-top:1px solid var(--edge)}
+label{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 18px;align-items:center;padding:13px 20px;cursor:pointer}
+label code{grid-column:2}
+code,pre{font:500 15px/1.6 var(--mono);color:var(--soft)}
+code{overflow-wrap:anywhere}
+input{appearance:none;grid-row:span 2;position:relative;width:54px;height:32px;margin:0;border-radius:16px;border:2px solid var(--soft);background:transparent;cursor:pointer;transition:background .15s}
+input::before{content:"";position:absolute;left:4px;top:4px;width:20px;height:20px;border-radius:50%;background:var(--soft);transition:transform .15s}
+input:checked{background:#F47A16;border-color:#F47A16}
+input:checked::before{background:#211914;transform:translateX(22px)}
+aside{display:grid;gap:20px}
+.file{border:1px solid var(--edge);border-radius:16px;overflow:hidden;background:var(--panel)}
+.file b{display:block;padding:11px 18px;border-bottom:1px solid var(--edge);font-weight:600;font-size:16px}
+pre{margin:0;padding:16px 18px;overflow-x:auto;white-space:pre}
+.problem{margin:22px 0 0;padding:16px 20px;border:2px solid var(--accent);border-radius:12px;max-width:none;overflow-wrap:anywhere}
+[hidden]{display:none}
+@media(max-width:820px){main{width:100%;padding:26px 18px 40px}.columns{grid-template-columns:minmax(0,1fr);gap:26px}.save{width:100%}label{padding:13px 16px;column-gap:14px}code,pre{font-size:14px}}
+@media(prefers-reduced-motion:reduce){input,input::before{transition:none}}
+</style>
+</head>
+<body>
+<main>
+<div class="project"><%= HTML.escape(@project_name) %></div>
+<%- if is_saved -%>
+<h1>Saved. You can close this page.</h1>
+<p>Claude Code follows your choices from now on, in this project, once you have trusted its folder.</p>
+<div class="columns">
+<div class="file"><b><%= AgentPermissionChoices::FILE_PATH %></b><pre tabindex="0"><%= HTML.escape(shown_choices.to_pretty_json) %></pre></div>
+<aside>
+<p><strong>For your next app:</strong> copy this file into it and run <code>amber setup:permissions</code> there, then press Save.</p>
+<p><strong>To change your mind:</strong> run the same command here.</p>
+</aside>
+</div>
+<%- elsif shows_switches -%>
+<h1>What may your agent do without asking?</h1>
+<p>On: Claude Code goes ahead. Off: it asks you first. Nothing changes until you press Save.</p>
+<%- unless answer.message.empty? -%>
+<p class="problem" role="alert"><%= HTML.escape(answer.message) %></p>
+<%- end -%>
+<form method="post" class="columns">
+<div>
+<div class="presets" hidden><button type="button" data-all="on">Allow all seven</button><button type="button" data-all="off">Always ask me</button></div>
+<ul>
+<%- LIST_OF_AGENT_PERMISSIONS.each do |permission| -%>
+<li><label><input type="checkbox" role="switch" name="allow" value="<%= permission.choice_name %>" data-rule="<%= HTML.escape(permission.rule) %>"<%= " checked" if shown_choices.allows?(permission) %>><span><%= HTML.escape(permission.label) %></span><code><%= HTML.escape(permission.command) %></code></label></li>
+<%- end -%>
+</ul>
+<button class="save">Save</button>
+</div>
+<aside>
+<div class="file" id="preview" hidden><b><%= AgentPermissionChoices::FILE_PATH %></b><pre tabindex="0"></pre></div>
+<p>Building, testing and changing the database run your project&rsquo;s own code.</p>
+<p>Your own entries in <code>.claude/settings.json</code> stay, and still count. So does the mode you run Claude Code in: some modes ask less.</p>
+<p>Codex keeps its own settings. These switches don&rsquo;t change them.</p>
+</aside>
+</form>
+<script nonce="<%= @script_nonce %>">
+const switches = [...document.querySelectorAll('[name=allow]')], preview = document.getElementById('preview');
+const show = () => { preview.lastChild.textContent = JSON.stringify({allow: switches.filter(s => s.checked).map(s => s.dataset.rule)}, null, 2); };
+for (const s of switches) s.onchange = show;
+for (const b of document.querySelectorAll('[data-all]')) b.onclick = () => { for (const s of switches) s.checked = b.dataset.all === 'on'; show(); };
+document.querySelector('.presets').hidden = preview.hidden = false;
+show();
+</script>
+<%- else -%>
+<h1>This page stays closed.</h1>
+<p><%= HTML.escape(answer.message) %></p>
+<%- end -%>
+</main>
+</body>
+</html>

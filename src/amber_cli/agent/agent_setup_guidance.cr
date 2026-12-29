@@ -33,6 +33,7 @@ module AmberCLI::Agent::AgentSetupGuidance
       #{lookup_instruction}
       Each dependency's guides are in `.claude/skills/<shard>--*`. Read them before using that library.
       The SessionStart hook reports readiness. When setup is missing, stop and tell the user to run `#{LIST_OF_COMMANDS[:setup]}` before editing Crystal files.
+      When the user wants to change what Claude Code may run without asking, agree on the choices in the chat, then run `amber setup:permissions --allow NAMES`. `amber setup:permissions --list` shows the names.
       #{DOCUMENT_END}
       MARKDOWN
   end

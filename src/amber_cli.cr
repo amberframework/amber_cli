@@ -29,6 +29,7 @@ require "./amber_cli/commands/pipelines"
 require "./amber_cli/commands/generate"
 require "./amber_cli/commands/setup_lsp_command"
 require "./amber_cli/commands/setup_agent_command"
+require "./amber_cli/commands/setup_permissions_command"
 require "./amber_cli/commands/check_amber_agent_setup_command"
 
 backend = Log::IOBackend.new
@@ -83,6 +84,7 @@ module AmberCLI
         pipelines       Show application pipelines and plugs
         setup:lsp (lsp) Set up Amber LSP for Claude Code integration
         setup:agent (agent) Set up Claude Code and Codex feedback hooks
+        setup:permissions (permissions) Choose what Claude Code may do without asking
         doctor          Check Amber agent setup and trust
 
       Options:

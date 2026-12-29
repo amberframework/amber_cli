@@ -71,6 +71,7 @@ Commit these so every clone and every `git worktree` gets the same setup:
 | File | Purpose |
 |---|---|
 | `.amber/agent_setup.json` | The amber_cli version and the minimum `amber-lsp` version this setup expects |
+| `.amber/agent_permissions.json` | What Claude Code may do without asking, once you have [chosen](#choose-what-claude-code-may-do-without-asking) |
 | `.amber/amber-agent-hook` | The POSIX shell hook that Claude Code and Codex both call |
 | `.amber/claude-marketplace/` | A project-local Claude plugin that registers `amber-lsp` as the Crystal language server |
 | `.claude/settings.json` | Claude Code hooks, command permissions and the plugin marketplace entry |
@@ -79,6 +80,49 @@ Commit these so every clone and every `git worktree` gets the same setup:
 
 When `.gitignore` or `.git/info/exclude` hides `.claude` or `.codex`,
 `setup:agent` warns you: agent worktrees would run without the hooks.
+
+## Choose what Claude Code may do without asking
+
+```bash
+amber setup:permissions
+```
+
+This opens a page for your project with seven switches. In its default mode,
+Claude Code runs the commands of a switch that is on and asks you first when it
+is off. Its other modes, such as auto, may ask less:
+
+| Name | Switch | Command | On at first |
+|---|---|---|---|
+| `lookup` | Look up how a method works | `amber-lsp lookup *` | Yes |
+| `watch` | Build the app while it works | `crystal-alpha watch *` | Yes |
+| `format` | Tidy the code | `crystal-alpha tool format *` | Yes |
+| `tests` | Run your tests | `crystal-alpha spec *` | Yes |
+| `generate` | Create new files with Amber | `amber generate *` | No |
+| `migrate` | Change your database | `amber database migrate *` | No |
+| `install` | Install libraries | `minecart install *` | No |
+
+Nothing changes until you press Save. The page then writes your choices to
+`.amber/agent_permissions.json` and to `permissions.allow` in
+`.claude/settings.json`. Your own entries there stay, and still count: with
+`Bash(crystal-alpha *)` of your own, Claude Code runs your tests whatever the
+switch says. Building, testing and migrating run your project's own code, so
+switch them on for code you trust.
+
+You can also settle it in the chat. Tell your agent what you want, and it saves
+the choices with one command:
+
+```bash
+amber setup:permissions --allow lookup,tests   # or all, or none
+amber setup:permissions --list                 # the names and what is chosen
+```
+
+For your next app, copy `.amber/agent_permissions.json` into it, run
+`amber setup:permissions` there and press Save.
+
+The page is served by your own computer, at an address that only this run
+knows, and it closes when you save or after 30 minutes. On a computer without a
+browser, use `--allow`. Codex decides by its own settings, which this command
+leaves alone.
 
 ## What the agent experiences
 
@@ -93,8 +137,8 @@ Use `crystal-alpha spec` to run tests. For optional continuous builds, run
 `crystal-alpha watch src/my_app.cr` with your app's entry file. Stop works
 independently of that process.
 
-Claude settings allow those exact commands for the generated target and
-`amber setup:agent`. Only `amber-lsp lookup` and `crystal-alpha tool format`
+Until you choose with `amber setup:permissions`, Claude settings allow those
+exact commands for the generated target and `amber setup:agent`. Only `amber-lsp lookup` and `crystal-alpha tool format`
 take variable arguments. Existing user rules still apply. Codex keeps command
 approval separate from its project hooks.
 

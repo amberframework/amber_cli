@@ -2,6 +2,7 @@ require "yaml"
 require "../core/base_command"
 require "../agent/agent_setup_manifest"
 require "../agent/agent_setup_guidance"
+require "../agent/agent_permission_choices"
 require "../agent/hook_settings"
 require "../agent/resolve_compiler_for_agent_loop"
 require "../agent/find_agent_hook_ignore_rules"
@@ -43,8 +44,10 @@ module AmberCLI::Commands
         list_of_updated_paths.each { |path| info "Updated: #{path}" }
         success "Amber LSP plugin setup complete."
       end
+      # Once a developer has chosen, only `amber setup:permissions` changes what is allowed.
+      main_file_to_allow = main_file unless File.exists?(AmberCLI::Agent::AgentPermissionChoices::FILE_PATH)
       [{".claude/settings.json", true}, {".codex/hooks.json", false}].each do |path, is_claude_settings|
-        write_merged_hooks(path, is_claude_settings, main_file)
+        write_merged_hooks(path, is_claude_settings, main_file_to_allow)
       end
       write_hook_script(main_file)
       write_setup_manifest
@@ -77,7 +80,7 @@ module AmberCLI::Commands
       main_file
     end
 
-    private def write_merged_hooks(path : String, is_claude_settings : Bool, main_file : String) : Nil
+    private def write_merged_hooks(path : String, is_claude_settings : Bool, main_file : String?) : Nil
       existing_json = File.file?(path) ? File.read(path) : ""
       merged_json = AmberCLI::Agent::MergeAgentHooksIntoSettings.new(existing_json, is_claude_settings, main_file).perform
       return if existing_json == merged_json
