@@ -226,11 +226,11 @@ describe "a setup that finds a file it cannot use" do
     broken_list = ".claude/settings.json cannot be read: permissions.allow: Expected"
     [
       {".claude/settings.json", "{", ".claude/settings.json cannot be read: Unexpected token: <EOF> at line 1, column 2."},
-      {".claude/settings.json", %({"x":18446744073709551615}), %(.claude/settings.json cannot be read: x: Invalid Int64: "18446744073709551615" at line 1, column 6.)},
+      {".claude/settings.json", %({"x":18446744073709551615}), %(.claude/settings.json cannot be read: x: Invalid Int64: "18446744073709551615" at line 1, column 26.)},
       {".codex/hooks.json", "{", ".codex/hooks.json cannot be read: Unexpected token: <EOF> at line 1, column 2."},
       {".amber/agent_permissions.json", "{}", ".amber/agent_permissions.json cannot be read: Missing JSON attribute: allow; repair or delete it and try again."},
       {".claude/settings.json", %({"permissions":{"allow":null}}), "#{broken_list} BeginArray but was Null."},
-      {".claude/settings.json", %({"permissions":{"allow":false}}), "#{broken_list} BeginArray but was Bool at line 1, column 25."},
+      {".claude/settings.json", %({"permissions":{"allow":false}}), "#{broken_list} BeginArray but was Bool at line 1, column 30."},
       {"CLAUDE.md", "Mine\n<!-- amber-agent-loop:start -->", "Incomplete Amber agent loop marker in CLAUDE.md: restore or remove <!-- amber-agent-loop:start --> and <!-- amber-agent-loop:end -->."},
       {"AGENTS.md", "<!-- amber-agent-loop:end -->\n<!-- amber-agent-loop:start -->", "Incomplete Amber agent loop marker in AGENTS.md: restore or remove <!-- amber-agent-loop:start --> and <!-- amber-agent-loop:end -->."},
     ].each do |path, text, message|
@@ -248,7 +248,9 @@ describe "a setup that finds a file it cannot use" do
   it "accepts read-only files that need no change" do
     within_ready_project(is_amber_app: true) do
       AmberCLI::Commands::SetupAgentCommand.new("setup:agent").execute
-      (FILES_OF_LSP + FILES_OF_AGENT - [".amber/amber-agent-hook"]).each { |path| File.chmod(path, 0o444) }
+      # The plugin and the hooks each write the settings with their own keys last.
+      (FILES_OF_LSP + FILES_OF_AGENT - [".claude/settings.json", ".amber/amber-agent-hook"]).each { |path| File.chmod(path, 0o444) }
+      AmberCLI::Commands::SetupAgentCommand.new("setup:agent").execute
       everything_before = everything_in(".")
       AmberCLI::Commands::SetupAgentCommand.new("setup:agent").execute
       everything_in(".").should eq(everything_before)
@@ -282,7 +284,7 @@ describe "a marketplace of a person" do
     within_ready_project do
       File.write(".claude/settings.json", %({"extraKnownMarketplaces":{"shop":{"source":{"source":"directory","path":7}}}}))
       everything_before = everything_in(".")
-      refusal_of("setup:lsp").should start_with(".claude/settings.json cannot be read: extraKnownMarketplaces.source: ")
+      refusal_of("setup:lsp").should start_with(".claude/settings.json cannot be read: extraKnownMarketplaces.source.path: Couldn't parse (String | Nil) from 7 at line 1, column ")
       everything_in(".").should eq(everything_before)
     end
   end

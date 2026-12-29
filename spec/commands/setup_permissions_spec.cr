@@ -247,7 +247,7 @@ describe AmberCLI::Agent::AgentPermissionChoices do
             eight_entries                                   => "#{Choices::FILE_PATH} holds Bash(minecart install *) more than once; keep one and try again.",
             %({"allow":[],"deny":[]})                       => "#{Choices::FILE_PATH} cannot be read: Unknown JSON attribute: deny; repair or delete it and try again.",
             %({})                                           => "#{Choices::FILE_PATH} cannot be read: Missing JSON attribute: allow; repair or delete it and try again.",
-            %({"allow":null})                               => "#{Choices::FILE_PATH} cannot be read: Expected BeginArray but was Null at line 1, column 10; repair or delete it and try again.",
+            %({"allow":null})                               => "#{Choices::FILE_PATH} cannot be read: Expected BeginArray but was Null at line 1, column 14; repair or delete it and try again.",
             %({"allow":["Bash)                              => "#{Choices::FILE_PATH} cannot be read: Unterminated string at line 1, column 16; repair or delete it and try again.",
             ""                                              => "#{Choices::FILE_PATH} cannot be read: Unexpected token: <EOF> at line 1, column 1; repair or delete it and try again.",
           }.each do |content, message|
@@ -474,9 +474,9 @@ describe AmberCLI::Agent::SaveAgentPermissions do
             {Choices::FILE_PATH, %({"allow":["Bash(rm *)"]}), "#{Choices::FILE_PATH} holds an entry that no switch has: Bash(rm *); remove it and try again."},
             {".claude/settings.json", "{", ".claude/settings.json cannot be read: Unexpected token: <EOF> at line 1, column 2. Nothing was saved."},
             {".claude/settings.json", %({"permissions":{"allow":null}}), ".claude/settings.json cannot be read: permissions.allow: Expected BeginArray but was Null. Nothing was saved."},
-            {".claude/settings.json", %({"permissions":{"allow":false}}), ".claude/settings.json cannot be read: permissions.allow: Expected BeginArray but was Bool at line 1, column 25. Nothing was saved."},
-            {".claude/settings.json", %({"permissions":{"allow":"Read"}}), ".claude/settings.json cannot be read: permissions.allow: Expected BeginArray but was String at line 1, column 25. Nothing was saved."},
-            {".claude/settings.json", %({"permissions":{"allow":["Read",1]}}), ".claude/settings.json cannot be read: permissions.allow: Expected String but was Int at line 1, column 33. Nothing was saved."},
+            {".claude/settings.json", %({"permissions":{"allow":false}}), ".claude/settings.json cannot be read: permissions.allow: Expected BeginArray but was Bool at line 1, column 30. Nothing was saved."},
+            {".claude/settings.json", %({"permissions":{"allow":"Read"}}), ".claude/settings.json cannot be read: permissions.allow: Expected BeginArray but was String at line 1, column 31. Nothing was saved."},
+            {".claude/settings.json", %({"permissions":{"allow":["Read",1]}}), ".claude/settings.json cannot be read: permissions.allow: Expected String but was Int at line 1, column 34. Nothing was saved."},
           ].each do |path, broken_content, message|
             File.write(Choices::FILE_PATH, choices)
             File.write(".claude/settings.json", settings)

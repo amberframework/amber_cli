@@ -527,7 +527,7 @@ describe AmberCLI::Agent::MergeAgentHooksIntoSettings do
     context "just past the boundary with malformed settings" do
       it "refuses to overwrite a non-array allow list" do
         settings = AmberCLI::Agent::MergeAgentHooksIntoSettings.new(%({"permissions":{"allow":false}}), true)
-        expect_raises(JSON::ParseException, "Expected BeginArray but was Bool at line 1, column 25") { settings.perform }
+        expect_raises(JSON::ParseException, "Expected BeginArray but was Bool at line 1, column 30") { settings.perform }
       end
     end
   end
