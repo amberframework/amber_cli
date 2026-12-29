@@ -2,6 +2,9 @@
 
 ## 2.0.34
 
+The Apple Silicon download runs on macOS 15.0 and newer. In the 2.0.33 download,
+`amber` and `amber-lsp` both declared macOS 26.7 as their minimum.
+
 Run `amber setup:agent` again to refresh both agents' hooks and instructions.
 Claude Code and Codex receive warnings after edits and repair requests on errors.
 Stop checks every Crystal file under `src/` of a web app in one pass. The guide uses the

@@ -24,7 +24,7 @@ case "${1:-}" in
     # Homebrew bdw-gc 8.2.12 for arm64 Sequoia. The compiler's own collector
     # has a newer minimum, so link this exact library by path.
     digest=4946f5bffaceac9224502320f941350ab5301293e876d947d57926468b880941
-    curl -fsSL --retry 3 -H 'Authorization: Bearer QQ==' \
+    curl -fsSL --retry 3 --connect-timeout 30 --max-time 300 -H 'Authorization: Bearer QQ==' \
       "https://ghcr.io/v2/homebrew/core/bdw-gc/blobs/sha256:$digest" -o collector.tar.gz
     verify collector.tar.gz "$digest"
     tar -xOzf collector.tar.gz bdw-gc/8.2.12/lib/libgc.a >libgc.a

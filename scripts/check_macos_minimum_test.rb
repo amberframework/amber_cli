@@ -215,9 +215,13 @@ class CheckMacMinimumTest < Minitest::Test
 
   def test_the_command_returns_the_status_its_callers_stop_on
     script = File.join(__dir__, "check_macos_minimum.rb")
-    { FLOOR => 0, FLOOR + 1 => 1 }.each do |target, status|
+    {
+      FLOOR => ["release: macOS #{LIMIT}\n", "", 0],
+      FLOOR + 1 => ["", "#{@input}: release: macOS #{LIMIT}.1 exceeds #{LIMIT}\n", 1]
+    }.each do |target, expected|
       File.binwrite(@input, binary(target, kind: 1))
-      assert_equal status, Open3.capture3(RbConfig.ruby, script, LIMIT, "object", @input).last.exitstatus
+      out, err, result = Open3.capture3(RbConfig.ruby, script, LIMIT, "object", @input)
+      assert_equal expected, [out, err, result.exitstatus]
     end
     _, err, result = Open3.capture3(RbConfig.ruby, script)
     assert_equal [64, "#{MacMinimum::USAGE}\n"], [result.exitstatus, err]

@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "digest"
 require "fileutils"
 require "minitest/autorun"
 require "open3"
@@ -55,6 +56,37 @@ class ReleaseCompilerTest < Minitest::Test
       _, err, status = run_release("build_release.sh", input)
       assert_equal 17, status.exitstatus
       assert_equal "selected=#{expected}\n", err
+    end
+  end
+
+  # Each step is a recorder here, so the test sees what the local build hands on.
+  def test_the_local_build_hands_the_checked_files_to_each_step
+    FileUtils.mkdir_p(File.join(@dir, "scripts/vision_gate"))
+    File.write(File.join(@dir, "scripts/vision_gate/linkage.rb"), "warn(['linkage', *ARGV].join(' '))\n")
+    File.write(File.join(@dir, "scripts/build_release_binaries.sh"), <<~'SH')
+      echo "build $*" >&2
+      for tool in amber amber-lsp; do
+        printf %s "$tool" >"$1/$tool.o"
+        printf '#!/bin/sh\n' >"$1/$tool"
+        chmod 755 "$1/$tool"
+      done
+    SH
+    File.write(File.join(@dir, "scripts/release_macos.sh"), "echo \"release_macos $*\" >&2\n")
+    File.write(File.join(@dir, "scripts/package_binaries.sh"), "echo \"package $*\" >&2\nexit 17\n")
+    File.write(File.join(@dir, "readelf"), "#!/bin/sh\nexit 0\n")
+    output = File.join(File.realpath(@dir), ".luna/release-assets/amber_cli-fixture-final")
+    build = "#{output}/build"
+    pins = %w[amber amber-lsp].map { |tool| Digest::SHA256.hexdigest(tool) }
+    mac = ["build #{build} macos-objects", "release_macos link #{build} #{pins.join(' ')}"]
+    [["Darwin", "arm64", "darwin-arm64", mac],
+     ["Linux", "x86_64", "linux-x86_64", ["build #{build}"]],
+     ["Linux", "aarch64", "linux-arm64", ["build #{build}"]]].each do |system_name, machine, target, steps|
+      File.write(File.join(@dir, "uname"), "#!/bin/sh\n[ \"$1\" = -m ] && echo #{machine} || echo #{system_name}\n")
+      %w[uname readelf].each { |name| File.chmod(0755, File.join(@dir, name)) }
+      _, err, status = run_release("build_release.sh", nil)
+      expected = steps + ["linkage --kind tool #{build}/amber", "linkage --kind tool #{build}/amber-lsp",
+                          "package #{target} #{build} #{output}"]
+      assert_equal [17, expected], [status.exitstatus, err.lines(chomp: true)]
     end
   end
 
