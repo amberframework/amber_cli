@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.0.35
+
+`amber routes` now lists every route that `config/routes.cr` declares. Through
+2.0.34, it left out each `resources` line with a list in brackets, such as
+`only: [:index]` or `except: [:destroy]`, which is what `amber generate scaffold`
+writes. It ignored a filter in any other form and listed all the actions, and it
+left the `namespace` out of the paths. When a part can only be known by the
+running application, the route has a note in the JSON output, and standard error
+names the line. Use `amber routes --check` for the routes the application really
+draws.
+
+A `config/routes.cr` that cannot be read ends `amber routes` with exit code 1 and
+the reason on standard error, so `amber routes --json` leaves standard output empty.
+
+Upgrade: code that requires `amber_cli` and used `current_scope`, `current_pipe` or
+`build_route` of `AmberCLI::Commands::RoutesCommand` calls `parse_routes` instead and
+reads the "Scope" and "Pipeline" of each row in `routes`.
+
 ## 2.0.34
 
 Run `amber setup:agent` again to refresh both agents' hooks and instructions.
@@ -18,10 +36,3 @@ Through 2.0.33, they answered `Unknown command` with exit code 1.
 `amber-lsp` reads a `.amber-lsp.yml` that holds only comments, or a setting
 without a value such as an empty `rules:`, like a file without that setting. It
 stopped with "Expected Array or Hash, not Nil", so no file was checked.
-
-`amber routes` now lists every route that `config/routes.cr` declares. Through
-2.0.33, it left out each `resources` line with `only:` or `except:`, which is
-what `amber generate scaffold` writes, and it left the `namespace` out of the
-paths. When a part can only be known by the running application, the route has a
-note in the JSON output, and standard error names the line. Use
-`amber routes --check` for the routes the application really draws.
