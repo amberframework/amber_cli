@@ -769,6 +769,10 @@ AMBER_LOOKUP_GUIDANCE
   stop|errors)
     first_stop=no
     if [ "$1" = stop ] && is_first_stop_of_the_turn; then first_stop=yes; fi
+    if [ -f .amber.yml ] && [ ! -r .amber.yml ]; then
+      printf 'Cannot read %s.\n' "$PWD/.amber.yml" >&2
+      exit 1
+    fi
     # Shell variables cannot hold a diagnostic containing a zero byte.
     temporary_folder=${TMPDIR:-/tmp}
     report=$(mktemp "$temporary_folder/amber-agent-errors.XXXXXX" 2>/dev/null) || {

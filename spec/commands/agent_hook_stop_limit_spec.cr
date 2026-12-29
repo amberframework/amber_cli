@@ -18,6 +18,14 @@ private def with_stop_hook(& : ->) : Nil
       cat diagnostic >&2
       exit "$BUILD_EXIT"
       SH
+    Dir.mkdir("programs")
+    File.write("programs/mktemp", <<-SH, perm: 0o755)
+      #!/bin/sh
+      path=$(#{Process.find_executable("mktemp")} "$@") || exit
+      printf '%s' "$path" > report_path
+      printf '%s\\n' "$path"
+      SH
+    File.write("report_path", "")
     File.write("input", "")
     File.write("diagnostic", "")
     list_of_files = Dir.glob("**/*", match: File::MatchOptions::All).sort
@@ -30,7 +38,7 @@ private def run_check(mode : String, payload : String = "", diagnostic : String 
   output = IO::Memory.new
   errors = IO::Memory.new
   Dir.mkdir("hook tmp")
-  environment = {"CRYSTAL" => compiler, "TMPDIR" => tmpdir, "LC_ALL" => "en_US.UTF-8", "BUILD_EXIT" => status.to_s}
+  environment = {"CRYSTAL" => compiler, "TMPDIR" => tmpdir, "LC_ALL" => "en_US.UTF-8", "BUILD_EXIT" => status.to_s, "PATH" => "#{File.expand_path("programs")}:#{ENV["PATH"]}"}
   File.write("diagnostic", diagnostic)
   File.write("input", payload)
   File.open("input") do |input|
@@ -202,9 +210,34 @@ describe "amber-agent-hook errors" do
     end
   end
 
-  it "uses /tmp when TMPDIR is unset or empty" do
+  it "keeps its file in TMPDIR, or in /tmp when TMPDIR is unset or empty, and removes it" do
     with_stop_hook do
-      {nil, ""}.each { |folder| run_check("errors", tmpdir: folder).should eq({1_u8, "", DIAGNOSTIC}) }
+      chosen = File.expand_path("hook tmp")
+      { {nil, "/tmp"}, {"", "/tmp"}, {chosen, chosen} }.each do |tmpdir, folder|
+        run_check("errors", tmpdir: tmpdir).should eq({1_u8, "", DIAGNOSTIC})
+        report = File.read("report_path")
+        File.dirname(report).should eq(folder)
+        File.exists?(report).should be_false
+      end
+    end
+  end
+
+  {"web", "game"}.each do |type|
+    it "names an unreadable .amber.yml of a #{type} app before it builds" do
+      with_stop_hook do
+        File.write(".amber.yml", "type: #{type}\n", perm: 0o400)
+        run_check("errors").should eq({1_u8, "", DIAGNOSTIC})
+        File.write("report_path", "")
+        File.chmod(".amber.yml", 0o000)
+        failure = {1_u8, "", "Cannot read #{File.expand_path(".amber.yml")}.\n"}
+        {0_u8, 1_u8}.each do |status|
+          run_check("stop", AgentHookMessages::FIRST_STOP, status: status).should eq(failure)
+          run_check("stop", "{}", status: status).should eq(failure)
+          run_check("errors", status: status).should eq(failure)
+        end
+        File.read("report_path").should be_empty
+        File.delete(".amber.yml")
+      end
     end
   end
 end
