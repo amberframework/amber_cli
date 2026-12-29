@@ -5,6 +5,7 @@ require "./environment"
 
 # New core architecture modules
 require "./amber_cli/exceptions"
+require "./amber_cli/first_word"
 require "./amber_cli/core/word_transformer"
 require "./amber_cli/core/generator_config"
 require "./amber_cli/core/template_engine"
@@ -45,25 +46,19 @@ Log.builder.bind "*", :info, backend
 module AmberCLI
   VERSION = "2.0.33"
 
-  def self.run(args = ARGV)
-    if args.empty?
+  # Answers a request for the help or the version, or runs the command.
+  def self.run(args : Array(String) = ARGV) : Nil
+    case FirstWord.of(args)
+    in .help?
       show_help
-      return
-    end
-
-    command_name = args[0]
-    command_args = args[1..]
-
-    # Handle version flag
-    if command_name == "--version" || command_name == "-v" || command_name == "version"
+    in .version?
       puts "Amber CLI v#{VERSION}"
-      return
+    in .command?
+      Core::CommandRegistry.execute_command(args[0], args[1..])
     end
-
-    Core::CommandRegistry.execute_command(command_name, command_args)
   end
 
-  private def self.show_help
+  private def self.show_help : Nil
     puts <<-HELP
       Amber CLI v#{VERSION} - Crystal web framework tool
 
@@ -86,6 +81,7 @@ module AmberCLI
         doctor          Check Amber agent setup and trust
 
       Options:
+        --help, -h      Show this help
         --version, -v   Show version number
 
       Use 'amber <command> --help' for more information about a command.
