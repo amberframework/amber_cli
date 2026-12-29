@@ -13,7 +13,9 @@ describe "The generators that write a shard.lock" do
 
         output = IO::Memory.new
         compiler = Process.find_executable("crystal-alpha") || "crystal"
-        status = Process.run(compiler, ["build", "--no-codegen", "--no-color", entry_path], output: output, error: output)
+        # The shards are in lib/ of this repository, so the compiler starts there.
+        status = Process.run(compiler, ["build", "--no-codegen", "--no-color", entry_path],
+          chdir: File.expand_path("../..", __DIR__), output: output, error: output)
 
         output.to_s.should eq("")
         status.success?.should be_true
