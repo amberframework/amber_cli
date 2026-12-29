@@ -798,8 +798,12 @@ AMBER_LOOKUP_GUIDANCE
       [ -z "$output" ] || printf '%s\n' "$output"
       exit 0
     fi
-    [ -n "$output" ] || output="The compiler stopped with status $status and no message."
     compile_error=$(printf '%s\n' "$output" | first_compile_error)
+    # No words, or only blanks: without a text the error could not be counted.
+    if [ -z "$compile_error" ]; then
+      output="The compiler stopped with status $status and no message."
+      compile_error=$output
+    fi
     earlier_errors=$(cat "$stop_state" 2>/dev/null)
     # An error that cannot be remembered must not send the agent back: nothing would count it.
     if sends_agent_back "$compile_error" "$earlier_errors" && printf '%s\n' "$compile_error" 2>/dev/null >> "$stop_state"; then

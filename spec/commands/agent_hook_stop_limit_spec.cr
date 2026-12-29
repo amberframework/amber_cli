@@ -79,10 +79,11 @@ module AgentHookStopLimitSpec
   end
 
   # Runs the hook's own decision, taken from the generated script, over every
-  # order of the errors up to the longest turn, in one shell.
-  def self.walk_every_turn : Array(String)
+  # order of the errors up to the longest turn, in one shell. *maximum_returns*
+  # replaces the script's own limit.
+  def self.walk_every_turn(maximum_returns : UInt8? = nil) : Array(String)
     script = AmberCLI::Commands::SetupAgentCommand::AGENT_HOOK_SCRIPT
-    limit = script.lines.find!(&.starts_with?("MAXIMUM_RETURNS_IN_ONE_TURN="))
+    limit = maximum_returns ? "MAXIMUM_RETURNS_IN_ONE_TURN=#{maximum_returns}" : script.lines.find!(&.starts_with?("MAXIMUM_RETURNS_IN_ONE_TURN="))
     decision = script[/^sends_agent_back\(\) \{\n.*?^\}\n/m]
     program = <<-SHELL
       set -u
@@ -126,6 +127,13 @@ describe "amber-agent-hook stop" do
     # First errors, then one, two and three returns before: 4 + 4×4 + 12×4 + 24×4.
     list_of_turns.size.should eq(164)
     list_of_turns.uniq.size.should eq(164)
+  end
+
+  it "counts nothing before the first error: a limit of one still sends the agent back once" do
+    list_of_turns = AgentHookStopLimitSpec.walk_every_turn(maximum_returns: 1_u8)
+
+    list_of_turns.select(&.ends_with?('+')).should eq(["0+", "1+", "2+", "3+"])
+    list_of_turns.size.should eq(4 + 4 * 4)
   end
 
   it "sends the agent back once for the same error, then tells the person" do
@@ -215,6 +223,7 @@ describe "amber-agent-hook stop" do
     "a macro"                         => {"Showing last frame. Use --error-trace for full trace.\n\nThere was a problem expanding macro 'm'\n\nCode in src/app.cr:4:1\n\n 4 | m\n     ^\nCalled macro defined in src/app.cr:1:1\n\n 1 | macro m\n\nWhich expanded to:\n\n > 1 | foo_x\n       ^----\nError: undefined local variable or method 'foo_x' for top-level\n", "src/app.cr:4:1: undefined local variable or method 'foo_x' for top-level"},
     "a file with a space in its name" => {"In src/parts price.cr:2:1\nError: expecting identifier 'end', not 'EOF'\n", "src/parts price.cr:2:1: expecting identifier 'end', not 'EOF'"},
     "an error without a place"        => {"Error: can't find file './db'\n", "can't find file './db'"},
+    "two errors"                      => {"In src/app.cr:1:1\nError: first\nIn src/app.cr:2:1\nError: second\n", "src/app.cr:1:1: first"},
     "words that no compiler wrote"    => {"\n  \nBus error\ncore dumped\n", "Bus error"},
     "quotes and backslashes"          => {"In src/app.cr:1:1\nError: expected \"a\\n\"\tnot 'é'\n", "src/app.cr:1:1: expected \"a\\n\"\tnot 'é'"},
   }.each do |kind, (output, error)|
@@ -240,6 +249,20 @@ describe "amber-agent-hook stop" do
 
       silent = app.stop(is_continued: false, compiler: "/usr/bin/false")
       {silent.status, silent.errors}.should eq({2, "The compiler stopped with status 1 and no message.\n"})
+    end
+  end
+
+  it "sends the agent back once when the compiler prints only blanks" do
+    AgentHookStopLimitSpec.with_an_application do |app|
+      app.compile_with_output(" \n\t\n")
+      message = "The compiler stopped with status 1 and no message."
+      first = app.stop(is_continued: false)
+      {first.status, first.errors}.should eq({2, "#{message}\n"})
+
+      second = app.stop(is_continued: true)
+
+      {second.status, second.errors}.should eq({0, ""})
+      AgentHookStopLimitSpec::MessageForThePerson.from_json(second.output).text.should eq(AgentHookStopLimitSpec.message_for(message))
     end
   end
 end
