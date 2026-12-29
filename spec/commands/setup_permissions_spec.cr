@@ -311,7 +311,7 @@ describe AmberCLI::Agent::SaveAgentPermissions do
           choices, settings = %({"allow":[]}), %({"model":"opus"})
           [
             {Choices::FILE_PATH, %({"allow":["Bash(rm *)"]}), "#{Choices::FILE_PATH} holds an entry this page does not know: Bash(rm *). Remove it and try again."},
-            {".claude/settings.json", "{", ".claude/settings.json cannot be read: Expected JSON::PullParser::Kind::String"},
+            {".claude/settings.json", "{", ".claude/settings.json cannot be read: Unexpected token: <EOF> at line 1, column 2. Repair it and save again. Nothing was saved."},
             {"shard.yml", "name: [", "shard.yml cannot be read: "},
           ].each do |path, broken_content, message|
             File.write(Choices::FILE_PATH, choices)

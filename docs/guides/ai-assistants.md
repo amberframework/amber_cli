@@ -105,8 +105,13 @@ Nothing changes until you press Save. The page then writes your choices to
 `.amber/agent_permissions.json` and to `permissions.allow` in
 `.claude/settings.json`. Your own entries there stay, and still count: with
 `Bash(crystal-alpha *)` of your own, Claude Code runs your tests whatever the
-switch says. Building, testing and migrating run your project's own code, so
-switch them on for code you trust.
+switch says. The page replaces only the entries of its switches and the five
+that `amber setup:agent` writes, such as `Bash(crystal-alpha watch src/app.cr)`
+for the main file of your app. Building, testing and migrating run your
+project's own code, so switch them on for code you trust.
+
+Both files change together or not at all. When one of them cannot be read or
+written, the page names it and says why; repair it and press Save again.
 
 You can also settle it in the chat. Tell your agent what you want, and it saves
 the choices with one command:
@@ -120,7 +125,7 @@ For your next app, copy `.amber/agent_permissions.json` into it, run
 `amber setup:permissions` there and press Save.
 
 The page is served by your own computer, at an address that only this run
-knows, and it closes when you save or after 30 minutes. On a computer without a
+knows. It saves once, and it closes when you save or after 30 minutes. On a computer without a
 browser, use `--allow`. Codex decides by its own settings, which this command
 leaves alone.
 
