@@ -174,6 +174,7 @@ describe AmberLSP::Rules::Controllers::ActionReturnRule do
         "a result discarded in ensure" => %(begin\n  nil\nensure\n  Amber::Schema::OpenAPI.generate(title: "Pets", version: "1")\nend),
         "a value before an else"       => %(begin\n  Amber::Schema::OpenAPI.generate(title: "Pets", version: "1")\nrescue ArgumentError\n  nil\nelse\n  nil\nend),
         "the return of a proc"         => %(document = -> { return Amber::Schema::OpenAPI.generate(title: "Pets", version: "1") }\nnil),
+        "a return of something else"   => %(return nil unless Amber::Schema::OpenAPI.generate(title: "Pets", version: "1")\nnil),
         "source that does not parse"   => %(Amber::Schema::OpenAPI.generate(title: )),
       }.each do |description, body|
         it "warns once for #{description}" do
