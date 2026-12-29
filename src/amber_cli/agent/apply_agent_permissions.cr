@@ -27,15 +27,12 @@ module AmberCLI::Agent
     def initialize(@existing_json : String, @choices : AgentPermissionChoices)
     end
 
-    # Returns the new text of the settings file.
+    # Returns the new text of the settings file: the owner's entries, then the chosen ones.
     def perform : String
       settings = @existing_json.empty? ? ClaudePermissionSettings.new : ClaudePermissionSettings.from_json(@existing_json)
       permissions = settings.permissions ||= ClaudePermissions.new
-      list_of_chosen_rules = @choices.list_of_allowed_rules
-      list_of_kept_rules = permissions.list_of_allowed_rules.select do |rule|
-        list_of_chosen_rules.includes?(rule) || !self.class.decided_by_a_switch?(rule)
-      end
-      permissions.list_of_allowed_rules = list_of_kept_rules + (list_of_chosen_rules - list_of_kept_rules)
+      list_of_owner_rules = permissions.list_of_allowed_rules.reject { |rule| self.class.decided_by_a_switch?(rule) }
+      permissions.list_of_allowed_rules = list_of_owner_rules + @choices.list_of_allowed_rules
       settings.to_pretty_json + "\n"
     end
 

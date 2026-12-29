@@ -404,8 +404,9 @@ describe AmberCLI::Agent::AgentPermissionsPage do
           File.write(".claude/settings.json", "{")
           choices = page(root).run(10.seconds) do |address|
             headers = HTTP::Headers{"Origin" => address.rchop("/secret")}
-            failed = HTTP::Client.post(address, headers, "allow=tests")
+            failed = HTTP::Client.post(address, headers, "allow=install")
             failed.status_code.should eq(500)
+            failed.body.scan(/value="([a-z]+)"[^>]* checked>/).map(&.[1]).should eq(["install"])
             failed.body.should contain(".claude/settings.json cannot be read")
             File.write(".claude/settings.json", "{}")
             HTTP::Client.post(address, headers, "allow=tests").status_code.should eq(200)

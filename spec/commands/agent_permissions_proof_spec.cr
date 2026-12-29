@@ -51,8 +51,7 @@ describe "every choice of the seven switches" do
         (0_u8..127_u8).each do |state|
           settings_after = AmberCLI::Agent::ApplyAgentPermissions.new(settings_before, list_of_choices[state]).perform
           entries_after = JSON.parse(settings_after)["permissions"]["allow"].as_a.map(&.as_s)
-          entries_after.sort.should eq((owner_entries + names_in_state(state).map { |name| SWITCHES_AS_PROMISED[name] }).sort)
-          entries_after.first(owner_entries.size).should eq(owner_entries)
+          entries_after.should eq(owner_entries + names_in_state(state).map { |name| SWITCHES_AS_PROMISED[name] })
           without_allow(settings_after).should eq(other_settings) if other_settings
           cases += 1
         end
