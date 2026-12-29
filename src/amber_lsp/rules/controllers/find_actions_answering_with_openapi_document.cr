@@ -22,13 +22,15 @@ module AmberLSP::Rules::Controllers
     end
 
     # Returns the lines, counted from 1, on which these methods start. A file that
-    # does not parse has none.
+    # does not parse has none. A `#<loc:"file",line,column>` pragma can number a
+    # line itself: line 0 is no line, and a number past the largest Int32, which
+    # the parser cannot hold, gives none for the file.
     def perform : Set(UInt32)
       return @set_of_line_numbers unless @content.includes?("OpenAPI")
 
       Crystal::Parser.new(@content).parse.accept(self)
       @set_of_line_numbers
-    rescue Crystal::SyntaxException
+    rescue Crystal::SyntaxException | OverflowError
       Set(UInt32).new
     end
 
@@ -74,7 +76,7 @@ module AmberLSP::Rules::Controllers
     # collar: none, `#perform` walks through it and its specs cover every form
     private def add(method : Crystal::Def) : Nil
       line_number = method.location.try(&.line_number)
-      @set_of_line_numbers << line_number.to_u32 if line_number
+      @set_of_line_numbers << line_number.to_u32 if line_number && line_number > 0
     end
 
     # Whether *method* is declared to return nothing, so that its value is dropped.

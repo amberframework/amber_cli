@@ -1,6 +1,12 @@
 require "../../spec_helper"
 require "../../../../src/amber_lsp/rules/controllers/find_actions_answering_with_openapi_document"
 
+# A method on one line that a location pragma puts on *line_number*, so that no
+# spec has to write a file of that many lines.
+private def action_on_line(line_number : UInt32) : String
+  %(#<loc:"sample.cr",#{line_number},1>def show; Amber::Schema::OpenAPI.generate; end)
+end
+
 private def set_of_action_lines(source : String) : Set(UInt32)
   AmberLSP::Rules::Controllers::FindActionsAnsweringWithOpenAPIDocument.new(source).perform
 end
@@ -50,6 +56,22 @@ describe AmberLSP::Rules::Controllers::FindActionsAnsweringWithOpenAPIDocument d
         {65_535_u32, 65_536_u32}.each do |line_number|
           source = "\n" * (line_number - 1) + "def show\n  Amber::Schema::OpenAPI.generate\nend\n"
           set_of_action_lines(source).should eq(Set{line_number})
+        end
+      end
+    end
+
+    context "at the boundary: the first and the largest line the parser can number" do
+      it "returns the line" do
+        {1_u32, 2_147_483_647_u32}.each do |line_number|
+          set_of_action_lines(action_on_line(line_number)).should eq(Set{line_number})
+        end
+      end
+    end
+
+    context "just past the boundary: line 0 and a line the parser cannot number" do
+      it "returns no line" do
+        {0_u32, 2_147_483_648_u32}.each do |line_number|
+          set_of_action_lines(action_on_line(line_number)).should be_empty, line_number.to_s
         end
       end
     end

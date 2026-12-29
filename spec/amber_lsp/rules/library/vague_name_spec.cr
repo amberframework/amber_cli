@@ -1,13 +1,17 @@
 require "./spec_helper"
 
 # The names the rule has reported since its first version, written out here so
-# that a name lost from the production list fails this spec.
+# that a name lost from the production list, or added to it, fails this spec.
 private LIST_OF_REPORTED_NAMES = %w[
   tmp temp val vals res ret retval obj arr ary lst str num idx info
   data item items stuff thing things m x y z
 ]
 
 describe AmberLSP::Rules::Library::Support::VagueName do
+  it "lists exactly the 25 names" do
+    AmberLSP::Rules::Library::Support::VagueName::LIST_OF_VAGUE_NAMES.sort.should eq(LIST_OF_REPORTED_NAMES.sort)
+  end
+
   describe ".vague?" do
     it "is true for each of the 25 names" do
       LIST_OF_REPORTED_NAMES.size.should eq(25)
