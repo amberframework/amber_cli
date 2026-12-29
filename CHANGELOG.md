@@ -2,18 +2,25 @@
 
 ## 2.0.35
 
-`amber new` now writes a finished `shard.lock` for a new web app, with the exact
-commit and checksum of every dependency, and Minecart installs exactly what it
-records. Through 2.0.34, Minecart first worked out the versions on your machine
-and wrote the lock itself.
+On macOS and Linux, `amber new` now writes a finished `shard.lock` for a new web
+app, and Minecart installs exactly what it records. The entries that `shard.yml`
+lists name their commit; every entry has a version and a checksum. Through 2.0.34,
+Minecart first worked out the versions on your machine and wrote the lock itself.
 
 An app made with `--no-deps` ships the lock too. Run `minecart install --frozen`
 in it, then `minecart assistant init`. After you change `shard.yml`, run
 `minecart install` to record the change.
 
-`amber new` needs Minecart 2025.11.25.9 or newer. An older Minecart stops with a
-checksum mismatch on the new lock. On Windows, Minecart still writes the lock
-during the first install.
+On Windows, Minecart still writes the lock during the first install, with
+`minecart install --strict-pinning`. An app made with `--no-deps` has no lock until
+you run that command, and its README names it.
+
+`amber new .` in a folder that already has a `shard.lock` replaces the lock along
+with `shard.yml`. On Windows it removes the old lock, and the first install writes
+the new one.
+
+`amber new` needs Minecart 2025.11.25.9 or newer on macOS and Linux. An older
+Minecart stops with a checksum mismatch on the new lock.
 
 ## 2.0.34
 

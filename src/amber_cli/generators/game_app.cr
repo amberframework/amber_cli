@@ -18,6 +18,8 @@
 # supported list moves, with a locked entry for each shard that Amber itself
 # depends on), then the kit-toolchain `uses:` SHA in .github/workflows/ci.yml,
 # which CI checks against `KIT_COMMIT`.
+require "../locked_shard"
+
 module AmberCLI::Generators
   class GameApp
     # amberframework/amber_game_kit release v0.1.4 (signed tag).

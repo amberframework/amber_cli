@@ -28,7 +28,8 @@ minecart install --frozen
 The command writes a checksummed `shard.lock`, installs exactly what it records
 with Minecart, and adds `.claude/` assistant files. With `--no-deps` it writes the
 lock and leaves the other two steps to you. On Windows, Minecart writes the lock
-during the install. Inspect the contract before continuing:
+during the first install, which is `minecart install --strict-pinning` after
+`--no-deps`. Inspect the contract before continuing:
 
 ```bash
 grep -A2 'amber:' shard.yml

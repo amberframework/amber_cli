@@ -546,7 +546,7 @@ module AmberCLI::Commands
 
       # Create all project files
       create_shard_yml(path, name)
-      create_shard_lock(path)
+      dependency_plan.write_shard_lock(path)
       create_amber_yml(path, name)
       create_readme(path, name)
       create_gitignore(path)
@@ -605,13 +605,6 @@ SHARD
       write_text(File.join(path, "shard.yml"), shard_content)
     end
 
-    # An existing lock is replaced along with the shard.yml it belonged to.
-    private def create_shard_lock(path : String) : Nil
-      if shard_lock = dependency_plan.shard_lock
-        write_text(File.join(path, "shard.lock"), shard_lock)
-      end
-    end
-
     private def create_amber_yml(path : String, name : String)
       amber_content = <<-AMBER
 app: #{yaml_scalar(name)}
@@ -637,7 +630,7 @@ with Grant `#{GrantRelease::VERSION}`.
 ## Run it
 
 ```bash
-minecart install --frozen
+#{dependency_plan.list_of_readme_commands.join("\n")}
 amber assets build
 amber assets check
 crystal-alpha spec  # or crystal spec with Crystal 1.22.3 or later
@@ -646,11 +639,11 @@ amber database migrate
 amber watch
 ```
 
-`amber new` writes a `shard.lock` with `sha256-v2:` checksums, installs exactly
-what it records, and installs `.claude/` assistant files. Commit the lock and
-`.minecart-policy.yml`. For later installs, use `minecart install --frozen`. If
-the project was created with `--no-deps`, first run `#{dependency_plan.install_command}` and
-`minecart assistant init`, then commit the lock.
+#{dependency_plan.readme_lock_note}
+If the project was created with `--no-deps`, first run
+`#{dependency_plan.install_command}` and `minecart assistant init`.
+Commit the lock and `.minecart-policy.yml`. For later installs, use
+`minecart install --frozen`.
 After you change `shard.yml`, run `minecart install` to record the change, and
 commit the lock again.
 

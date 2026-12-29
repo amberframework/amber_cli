@@ -1,9 +1,11 @@
+require "../locked_shard"
 require "../pinned_releases"
 
 module AmberCLI::Generators
   # Everything `amber new` decides about a web app's dependencies: the
   # `shard.lock` it writes, how Minecart installs, and which commands are left
   # for the person who created the app.
+  # :nodoc:
   record WebAppDependencyPlan,
     # The text of the `shard.lock`, or nil on Windows, where Minecart writes it
     # during the first install.
@@ -13,6 +15,7 @@ module AmberCLI::Generators
     list_of_next_commands : Array(String)
 
   # The one decision about a web app's dependencies.
+  # :nodoc:
   struct WebAppDependencyPlan
     # Decides from the chosen *database* (`pg`, `mysql` or `sqlite`), the
     # platform and `--no-deps`. Raises `UnknownDatabaseError` for any other
@@ -37,6 +40,37 @@ module AmberCLI::Generators
       end
 
       new(shard_lock, list_of_install_arguments, !should_skip_installation, list_of_next_commands)
+    end
+
+    # Leaves exactly this plan's `shard.lock` in *project_path*. A lock found
+    # there belonged to the `shard.yml` that `amber new` has just replaced, so
+    # it is replaced too, or removed when Minecart writes the lock.
+    # collar: none, it writes the text the plan already holds and refuses nothing
+    def write_shard_lock(project_path : String) : Nil
+      lock_path = File.join(project_path, "shard.lock")
+      if lock_text = shard_lock
+        File.write(lock_path, lock_text)
+      else
+        File.delete?(lock_path)
+      end
+    end
+
+    # The commands that open "Run it" in the app's README.
+    # collar: none, it chooses between fixed commands and refuses nothing
+    def list_of_readme_commands : Array(String)
+      should_install_now ? ["minecart install --frozen"] : list_of_next_commands
+    end
+
+    # What the app's README says about where its `shard.lock` comes from.
+    # collar: none, it chooses between fixed sentences and refuses nothing
+    def readme_lock_note : String
+      if shard_lock
+        "`amber new` writes a `shard.lock` with `sha256-v2:` checksums. Minecart installs\n" \
+        "exactly what it records and adds `.claude/` assistant files."
+      else
+        "Minecart writes `shard.lock` with a `sha256-v2:` checksum for every dependency\n" \
+        "during the first install, and adds `.claude/` assistant files."
+      end
     end
 
     # The first install as a person types it.

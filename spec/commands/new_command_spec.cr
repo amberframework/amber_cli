@@ -691,9 +691,10 @@ describe AmberCLI::Commands::NewCommand do
                 "  crystal-alpha spec  # or crystal spec with Crystal 1.22.3 or later",
               ])
               readme = File.read(File.join(app, "README.md"))
-              readme.should contain("`amber new` writes a `shard.lock` with `sha256-v2:` checksums, installs exactly\n" \
-                                    "what it records, and installs `.claude/` assistant files.")
-              readme.should contain("with `--no-deps`, first run `minecart install --frozen` and\n`minecart assistant init`")
+              readme.should contain("```bash\nminecart install --frozen\nminecart assistant init\namber assets build\n")
+              readme.should contain("`amber new` writes a `shard.lock` with `sha256-v2:` checksums. Minecart installs\n" \
+                                    "exactly what it records and adds `.claude/` assistant files.\n")
+              readme.should contain("with `--no-deps`, first run\n`minecart install --frozen` and `minecart assistant init`.\n")
               readme.should contain("After you change `shard.yml`, run `minecart install`")
             end
           end
@@ -706,6 +707,8 @@ describe AmberCLI::Commands::NewCommand do
 
               File.read(recorded_commands_path).should eq("install --frozen\nassistant init\n")
               File.read(File.join(temp_dir, "lock_at_install")).should eq(WebAppLocks::SHARED)
+              File.read(File.join(temp_dir, "locked_app", "README.md"))
+                .should contain("```bash\nminecart install --frozen\namber assets build\n")
               command.list_of_errors.should be_empty
               command.list_of_information.skip_while { |line| line != "To get started:" }[1, 2].should eq([
                 "  cd locked_app",
@@ -738,6 +741,30 @@ describe AmberCLI::Commands::NewCommand do
 
             YAML.parse(File.read(File.join(app, "shard.yml")))["name"].as_s.should eq("existing_app")
             File.read(File.join(app, "shard.lock")).should eq(WebAppLocks::SHARED)
+          end
+        end
+      {% else %}
+        [[] of String, ["shard.lock"]].each do |list_of_files_found|
+          it "leaves a Windows app without a lock and names the install that writes it, in a folder that holds #{list_of_files_found}" do
+            SpecHelper.within_temp_directory do |temp_dir|
+              app = File.join(temp_dir, "existing_app")
+              Dir.mkdir(app)
+              list_of_files_found.each { |file_name| File.write(File.join(app, file_name), WebAppLocks::SHARED) }
+              command = StoppingNewCommand.new("new")
+              Dir.cd(app) do
+                command.parse_and_execute([".", "--type=web", "--no-deps", "--skip-agent-setup", "-d", "mysql"])
+              end
+
+              YAML.parse(File.read(File.join(app, "shard.yml")))["dependencies"].as_h.has_key?("mysql").should be_true
+              File.exists?(File.join(app, "shard.lock")).should be_false
+              File.read(File.join(app, "README.md")).should contain(
+                "```bash\nminecart install --strict-pinning\nminecart assistant init\nminecart install --frozen  # For later installs\n")
+              command.list_of_information.skip_while { |line| line != "To get started:" }[1, 3].should eq([
+                "  minecart install --strict-pinning",
+                "  minecart assistant init",
+                "  minecart install --frozen  # For later installs",
+              ])
+            end
           end
         end
       {% end %}
