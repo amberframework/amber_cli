@@ -48,16 +48,18 @@ amber doctor
 ```
 
 `amber new` runs `setup:agent` for you. Run it again after you upgrade Amber
-CLI, because it refreshes the generated files. It merges with your existing
-settings and instructions, so it is safe to repeat.
+CLI, because it refreshes the generated files. It merges settings and refreshes the marked
+Agent loop section of each instruction file. Keep your own instructions outside
+those markers.
 
 Then trust the project once in each agent:
 
 - **Claude Code:** open the project and accept the workspace trust prompt.
   Project hooks and the bundled `amber-lsp` plugin load only in trusted
   folders.
-- **Codex:** review and trust the project hooks in `.codex/hooks.json`. Codex
-  skips project hooks it has not trusted.
+- **Codex** loads trusted project hooks. Open the app root and review
+  `.codex/hooks.json`. The commands resolve the Git root when available and
+  otherwise use the session directory. Review changed hooks again after an upgrade.
 
 `amber doctor` reports both trust states, and it ends with exit 0 when
 everything is ready.
@@ -71,7 +73,7 @@ Commit these so every clone and every `git worktree` gets the same setup:
 | `.amber/agent_setup.json` | The amber_cli version and the minimum `amber-lsp` version this setup expects |
 | `.amber/amber-agent-hook` | The POSIX shell hook that Claude Code and Codex both call |
 | `.amber/claude-marketplace/` | A project-local Claude plugin that registers `amber-lsp` as the Crystal language server |
-| `.claude/settings.json` | Claude Code hooks, plus the plugin marketplace entry |
+| `.claude/settings.json` | Claude Code hooks, command permissions and the plugin marketplace entry |
 | `.codex/hooks.json` | Codex hooks |
 | `CLAUDE.md`, `AGENTS.md` | An "Agent loop" block that tells the agent to look up library methods before calling them |
 
@@ -84,8 +86,22 @@ When `.gitignore` or `.git/info/exclude` hides `.claude` or `.codex`,
 |---|---|
 | Session start | The agent reads whether setup is ready, the `amber-lsp` version, and the instruction to look up methods first. |
 | Before a `.cr` edit | The edit is refused if `amber-lsp` is missing, older than the recorded minimum, or fails its checksum. The refusal tells the agent to ask you to run `amber setup:agent`. |
-| After a `.cr` edit | The file is formatted. In an Amber V2 app it is also checked against the Amber rules, and findings go back to the agent. |
-| When the agent stops | The project is built (`--no-codegen`, or through `crystal-alpha watch` when a watcher is running), and compiler errors go back to the agent. |
+| After a `.cr` edit | The hook formats the file and checks Amber rules where applicable. Warnings reach the agent as context so it can continue. Errors ask it to repair the edit. |
+| When the agent stops | One `--no-codegen` build loads the main file. In a web app (`type: web` in `.amber.yml`) it then loads every Crystal file under `src/`, so a file that nothing requires yet is checked too. Native, game and plain Crystal projects keep files for one platform or build step under `src/`, so only what the main file requires is checked. A compiler error goes back to the agent with its location. |
+
+Use `crystal-alpha spec` to run tests. For optional continuous builds, run
+`crystal-alpha watch src/my_app.cr` with your app's entry file. Stop works
+independently of that process.
+
+Claude settings allow those exact commands for the generated target and
+`amber setup:agent`. Only `amber-lsp lookup` and `crystal-alpha tool format`
+take variable arguments. Existing user rules still apply. Codex keeps command
+approval separate from its project hooks.
+
+Both [Claude Code](https://code.claude.com/docs/en/hooks) and
+[Codex](https://developers.openai.com/codex/hooks/) read successful
+`PostToolUse` feedback from `hookSpecificOutput.additionalContext`.
+A repair request uses stderr and exit code 2.
 
 ## Use amber-lsp yourself
 

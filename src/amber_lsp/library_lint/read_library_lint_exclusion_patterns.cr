@@ -10,7 +10,8 @@ module AmberLSP::LibraryLint
     )
     end
 
-    # Reads `exclude_patterns` or returns the existing `exclude` patterns.
+    # Reads `exclude_patterns`, or returns the existing `exclude` patterns when it
+    # is missing or has no value.
     def perform : AmberLSP::Rules::Library::Support::ListOfStrings
       configuration_path = File.join(@root_path, AmberLSP::Configuration::CONFIG_FILE_NAME)
       return @list_of_default_exclusion_patterns unless File.file?(configuration_path)
@@ -19,7 +20,7 @@ module AmberLSP::LibraryLint
       return @list_of_default_exclusion_patterns unless configuration_mapping = yaml_document.as_h?
 
       exclusion_node = configuration_mapping[YAML::Any.new("exclude_patterns")]?
-      return @list_of_default_exclusion_patterns unless exclusion_node
+      return @list_of_default_exclusion_patterns if exclusion_node.nil? || exclusion_node.raw.nil?
 
       read_list_of_patterns(exclusion_node)
     end
