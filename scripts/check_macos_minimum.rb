@@ -127,14 +127,16 @@ module MacMinimum
     Gem::Package::TarReader.new(archive).each do |entry|
       require_intact_tar_header(packed, archive.pos - 512)
       name = entry.full_name.sub(%r{\A\./}, "")
+      require_that(entry.header.size <= packed.bytesize - archive.pos, "#{name}: truncated member")
       next unless names.include?(name)
 
       require_that(remaining.include?(name) && entry.file? && entry.header.mode & 0o111 != 0,
                    "#{name}: expected one executable file")
-      require_that(entry.header.size <= packed.bytesize - archive.pos, "#{name}: truncated program")
       check(entry.read.to_s, name, EXECUTABLE, limit, out)
       remaining.delete(name)
     end
+    # Two empty blocks end a tar file; without them, whole members may be missing.
+    require_that(packed.end_with?("\0".b * 1024), "truncated archive")
     require_that(remaining.empty?, "missing program: #{remaining.sort.join(', ')}")
   end
 

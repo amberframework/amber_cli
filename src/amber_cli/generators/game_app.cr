@@ -245,6 +245,10 @@ module AmberCLI::Generators
                                     "browser page global the game's page would replace; pick another name such " \
                                     "as #{snake_name}_game")
         end
+        if repeated_path = identity.path_written_twice
+          raise InvalidGameName.new("'#{project_name}' cannot name a game: two of the game's files would both be " \
+                                    "#{repeated_path}; pick another name such as #{snake_name}_game")
+        end
         identity
       end
 
@@ -278,6 +282,15 @@ module AmberCLI::Generators
           LIST_OF_STANDARD_LIBRARY_TOP_LEVEL_CONSTANTS.includes?(module_name) ||
             LIST_OF_GAME_TOP_LEVEL_CONSTANTS.includes?(module_name)
         end
+      end
+
+      # The path that two of the game's files would share under this name, if
+      # any: `web/js/save_notes.js` for `save_notes`, where the game's main
+      # script and the kit's `save_notes.js` meet.
+      def path_written_twice : String?
+        set_of_paths = Set(String).new
+        list_of_paths = LIST_OF_SAMPLE_GAME_PATHS + LIST_OF_ADDED_PATHS
+        list_of_paths.map { |relative_path| rename(relative_path) }.find { |new_path| !set_of_paths.add?(new_path) }
       end
 
       # Answers *text* with every sample-game spelling replaced in one pass,

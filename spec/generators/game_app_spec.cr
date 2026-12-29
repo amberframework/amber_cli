@@ -367,6 +367,18 @@ describe AmberCLI::Generators::GameApp do
       end
     end
 
+    it "refuses a name that one of the game's own scripts carries, naming the file" do
+      {"own_use_tally", "party_copy_sending", "save_notes"}.each do |project_name|
+        expected_message = "'#{project_name}' cannot name a game: two of the game's files would both be " \
+                           "web/js/#{project_name}.js; pick another name such as #{project_name}_game"
+        expect_raises(AmberCLI::Generators::GameApp::InvalidGameName, /\A#{Regex.escape(expected_message)}\z/) do
+          AmberCLI::Generators::GameApp::GameIdentity.from_project_name(project_name)
+        end
+        AmberCLI::Generators::GameApp::GameIdentity.from_project_name("#{project_name}_game")
+          .snake_name.should eq("#{project_name}_game")
+      end
+    end
+
     it "accepts names of amber_cli's own shards, which the game never loads" do
       {"sentry" => "Sentry", "components" => "Components", "grant" => "Grant", "asset_pipeline" => "AssetPipeline"}.each do |project_name, pascal_name|
         AmberCLI::Generators::GameApp::GameIdentity.from_project_name(project_name).pascal_name.should eq(pascal_name)
@@ -392,6 +404,36 @@ describe AmberCLI::Generators::GameApp do
       identity = AmberCLI::Generators::GameApp::GameIdentity.from_project_name("space_race")
 
       identity.replacements.should be(identity.replacements)
+    end
+  end
+
+  describe "#path_written_twice" do
+    it "names the file that the game's main script and the kit's script would share" do
+      AmberCLI::Generators::GameApp::GameIdentity.new("save_notes").path_written_twice.should eq("web/js/save_notes.js")
+    end
+
+    context "at the boundary: a name that shares only a part with a script of the kit" do
+      it "answers nil" do
+        {"save_note", "save_notes2", "save_notes_game", "notes"}.each do |snake_name|
+          AmberCLI::Generators::GameApp::GameIdentity.new(snake_name).path_written_twice.should be_nil
+        end
+      end
+    end
+
+    context "just past the boundary: every name under which two files of the game would share a path" do
+      it "finds each of them, and there are three" do
+        list_of_paths = AmberCLI::Generators::GameApp::LIST_OF_SAMPLE_GAME_PATHS +
+                        AmberCLI::Generators::GameApp::LIST_OF_ADDED_PATHS
+        list_of_names = list_of_paths.flat_map do |renamed_path|
+          pattern = /\A#{renamed_path.split(/sample[_-]game/).join("([a-z0-9_-]+)") { |part| Regex.escape(part) }}\z/
+          (list_of_paths - [renamed_path]).compact_map(&.match(pattern)).compact_map(&.[1]?)
+        end
+
+        list_of_names.uniq.sort!.should eq(["own_use_tally", "party_copy_sending", "save_notes"])
+        list_of_names.each do |snake_name|
+          AmberCLI::Generators::GameApp::GameIdentity.new(snake_name).path_written_twice.should eq("web/js/#{snake_name}.js")
+        end
+      end
     end
   end
 end

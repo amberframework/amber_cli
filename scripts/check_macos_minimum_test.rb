@@ -121,11 +121,32 @@ class CheckMacMinimumTest < Minitest::Test
     end
 
     File.binwrite(@input, gzip(bytes[0, 512]))
-    assert_check(1, "#{@input}: amber: truncated program", "archive", "amber")
+    assert_check(1, "#{@input}: amber: truncated member", "archive", "amber")
     [200, 512 + 200, bytes.bytesize - 1].each do |cut|
       File.binwrite(@input, gzip(bytes[0, cut]))
       assert_check(1, "#{@input}: truncated archive", "archive", "amber")
     end
+  end
+
+  # Every cut of a whole number of blocks: one block per header, one per small
+  # program, two for the 600 bytes of checksums.txt, two at the end.
+  def test_an_archive_cut_between_blocks_is_refused_at_every_block
+    bytes = tar([["amber", binary], ["amber-lsp", binary], ["checksums.txt", "x" * 600]])
+    programs = ["amber: macOS #{LIMIT}", "amber-lsp: macOS #{LIMIT}"]
+    refusals = [
+      "truncated archive", "amber: truncated member",
+      "truncated archive", "amber-lsp: truncated member",
+      "truncated archive", "checksums.txt: truncated member", "checksums.txt: truncated member",
+      "truncated archive", "truncated archive"
+    ]
+    assert_equal refusals.length * 512, bytes.bytesize
+    refusals.each_with_index do |refusal, blocks|
+      File.binwrite(@input, gzip(bytes[0, blocks * 512]))
+      checked = programs.first(blocks / 2)
+      assert_check(1, [*checked, "#{@input}: #{refusal}"].join("\n"), "archive", "amber", "amber-lsp")
+    end
+    File.binwrite(@input, gzip(bytes))
+    assert_check(0, programs.join("\n"), "archive", "amber", "amber-lsp")
   end
 
   def test_a_changed_tar_header_is_refused
