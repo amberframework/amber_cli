@@ -301,7 +301,9 @@ describe AmberCLI::Generators::GameApp do
       end
     end
   end
+end
 
+describe AmberCLI::Generators::GameApp::GameIdentity do
   describe ".from_project_name" do
     it "answers every spelling for a dashed or Pascal-case name" do
       {"space-race", "SpaceRace", "space_race"}.each do |project_name|
