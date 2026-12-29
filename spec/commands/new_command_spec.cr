@@ -3,6 +3,9 @@ require "../support/stopping_new_command"
 require "../support/web_app_locks"
 require "../../src/amber_cli/commands/new_command"
 
+# Minecart writes the lock on Windows, and installs the shipped one elsewhere.
+private FIRST_INSTALL_OPTION = {{ flag?(:win32) ? "--strict-pinning" : "--frozen" }}
+
 # Creates locked_app in the current folder with *list_of_options*.
 private def create_web_app(list_of_options : Array(String)) : StoppingNewCommand
   command = StoppingNewCommand.new("new")
@@ -659,8 +662,8 @@ describe AmberCLI::Commands::NewCommand do
       end
     end
 
-    {% unless flag?(:win32) %}
-      context "at the boundary: the shard.lock a web app ships with" do
+    context "at the boundary: the shard.lock a web app ships with" do
+      {% unless flag?(:win32) %}
         %w[sqlite pg mysql].each do |database|
           it "locks a #{database} app to the commits its shard.yml pins, ready for minecart install --frozen" do
             SpecHelper.within_temp_directory do |temp_dir|
@@ -726,9 +729,25 @@ describe AmberCLI::Commands::NewCommand do
             File.read(File.join(app, "shard.lock")).should eq(WebAppLocks::SHARED)
           end
         end
+      {% end %}
+    end
+
+    context "just past the boundary: an install that Minecart refuses, changes or cannot start" do
+      it "names the first install when Minecart is not installed" do
+        SpecHelper.within_temp_directory do |temp_dir|
+          command = StoppingNewCommand.new("new")
+          with_path(File.join(temp_dir, "no_tools")) do
+            expect_raises(StoppingNewCommand::Stopped, "exit 1") do
+              command.parse_and_execute(["locked_app", "--type=web", "--skip-agent-setup"])
+            end
+          end
+          command.list_of_errors.should eq(["Minecart is required to create a checksum-verified Amber web app."])
+          command.list_of_information.last.should eq(
+            "Install Minecart with Amber, then run 'minecart install #{FIRST_INSTALL_OPTION}' in #{File.join(Dir.current, "locked_app")}.")
+        end
       end
 
-      context "just past the boundary: an install that Minecart refuses, changes or cannot start" do
+      {% unless flag?(:win32) %}
         it "keeps the project files and stops when Minecart refuses the lock" do
           SpecHelper.within_temp_directory do |temp_dir|
             with_stand_in_minecart(temp_dir, "exit 1") do
@@ -760,22 +779,8 @@ describe AmberCLI::Commands::NewCommand do
             end
           end
         end
-
-        it "names the frozen install when Minecart is not installed" do
-          SpecHelper.within_temp_directory do |temp_dir|
-            command = StoppingNewCommand.new("new")
-            with_path(File.join(temp_dir, "no_tools")) do
-              expect_raises(StoppingNewCommand::Stopped, "exit 1") do
-                command.parse_and_execute(["locked_app", "--type=web", "--skip-agent-setup"])
-              end
-            end
-            command.list_of_errors.should eq(["Minecart is required to create a checksum-verified Amber web app."])
-            command.list_of_information.last.should eq(
-              "Install Minecart with Amber, then run 'minecart install --frozen' in #{File.join(Dir.current, "locked_app")}.")
-          end
-        end
-      end
-    {% end %}
+      {% end %}
+    end
 
     it "keeps the encryption key out of version control" do
       SpecHelper.within_temp_directory do |temp_dir|
