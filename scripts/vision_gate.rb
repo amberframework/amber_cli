@@ -163,6 +163,9 @@ module VisionGate
 
     # Runs a command with its output in a log file; returns [exit_ok, seconds].
     def step(cell_dir, label, command, chdir:, env: {})
+      # Builds start side by side. The compiler falls back to the shared
+      # ~/.cache/crystal, without a word, when it cannot create its own folder.
+      FileUtils.mkdir_p(env["CRYSTAL_CACHE_DIR"]) if env.key?("CRYSTAL_CACHE_DIR")
       log_path = File.join(cell_dir, "#{label}.log")
       started = Time.now
       File.open(log_path, "w") do |file|

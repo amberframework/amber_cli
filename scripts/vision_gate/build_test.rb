@@ -83,6 +83,20 @@ class VisionBuildTest < Minitest::Test
     end
   end
 
+  def test_a_command_finds_its_cache_folder
+    Dir.mktmpdir do |root|
+      gate = VisionGate::Gate.new(out: root, work: root, amber: "amber", minecart: "minecart", crystal: "crystal-alpha")
+      cache = File.join(root, "cache", "sqlite")
+      ok, = gate.step(root, "probe", ["sh", "-c", 'test -d "$CRYSTAL_CACHE_DIR"'],
+                      chdir: root, env: {"CRYSTAL_CACHE_DIR" => cache})
+      assert ok, File.read(File.join(root, "probe.log"))
+      ok, = gate.step(root, "again", ["true"], chdir: root, env: {"CRYSTAL_CACHE_DIR" => cache})
+      assert ok, "a folder that is already there stays in use"
+      gate.step(root, "none", ["true"], chdir: root)
+      assert_equal %w[again.log cache none.log probe.log], Dir.children(root).sort, "a command without a cache gets no folder"
+    end
+  end
+
   def test_failed_fixture_library
     Dir.mktmpdir do |root|
       gate = Recorder.new(root, "pull_request")
