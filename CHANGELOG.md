@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+`amber/action-return-type` accepts an action whose value is the document from
+`Amber::Schema::OpenAPI.generate`, unless the action is declared `: Nil` or
+`: Void` and so drops it.
+
 ## 2.0.34
 
 Run `amber setup:agent` again to refresh both agents' hooks and instructions.
