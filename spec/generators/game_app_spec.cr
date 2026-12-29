@@ -40,6 +40,21 @@ describe AmberCLI::Generators::GameApp do
       end
     end
 
+    it "writes the kit's files, the added files, the manifests and the locks, and no other file" do
+      SpecHelper.within_temp_directory do |temp_dir|
+        project_path = generate_game(temp_dir)
+        list_of_expected_paths = (AmberCLI::Generators::GameApp::LIST_OF_SAMPLE_GAME_PATHS +
+                                  AmberCLI::Generators::GameApp::LIST_OF_ADDED_PATHS +
+                                  %w[shard.yml shard.lock relay/shard.yml relay/shard.lock])
+          .map(&.gsub("sample_game", "space_race").gsub("sample-game", "space-race"))
+        list_of_written_paths = list_of_files_outside_lib(project_path).map(&.lchop("#{project_path}/"))
+
+        list_of_written_paths.sort.should eq(list_of_expected_paths.sort)
+        list_of_written_paths.size.should eq(49)
+        list_of_written_paths.should contain("relay/public/robots.txt")
+      end
+    end
+
     it "leaves no sample game identity in any file outside lib/" do
       SpecHelper.within_temp_directory do |temp_dir|
         project_path = generate_game(temp_dir)

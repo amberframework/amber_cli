@@ -89,8 +89,12 @@ class CheckMacMinimumTest < Minitest::Test
                  "archive", "amber", "amber-lsp")
     pack([["./amber", binary], ["./amber-lsp", binary], ["checksums.txt", "text"]])
     assert_check(0, "amber: macOS #{LIMIT}\namber-lsp: macOS #{LIMIT}", "archive", "amber", "amber-lsp")
-    pack([["amber", binary]], 0o644)
-    assert_check(1, "#{@input}: amber: expected one executable file", "archive", "amber")
+    # The person who unpacks the archive owns the files, so the owner's bit decides.
+    { 0o744 => true, 0o100 => true, 0o645 => false, 0o654 => false, 0o644 => false }.each do |mode, accepted|
+      pack([["amber", binary]], mode)
+      expected = accepted ? [0, "amber: macOS #{LIMIT}"] : [1, "#{@input}: amber: expected one executable file"]
+      assert_check(*expected, "archive", "amber")
+    end
     pack([["amber", ""]])
     assert_check(1, "#{@input}: amber: missing Mach-O header", "archive", "amber")
   end

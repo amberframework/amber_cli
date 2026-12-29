@@ -247,28 +247,169 @@ class ReleaseMacTest < Minitest::Test
     end
   end
 
-  def test_release_requires_the_split_build_and_the_existing_smoke_tests
-    jobs = YAML.load_file(File.join(ROOT, ".github/workflows/release.yml")).fetch("jobs")
-    linux = jobs.fetch("build")
-    assert_equal %w[linux-arm64 linux-x86_64], linux.dig("strategy", "matrix", "include").map { |row| row["target"] }.sort
-    assert linux["steps"].any? { |s| s["run"] == "scripts/smoke_generated_web.sh ./amber" }
-    assert linux["steps"].any? { |s| s["run"] == %q(bash scripts/package_binaries.sh "${{ matrix.target }}" . dist) }
-    objects = jobs.fetch("macos-objects")
-    assert_equal "macos-26", objects["runs-on"]
-    assert_includes objects["steps"].map { |r| r["run"] }.join("\n"), "bash scripts/build_release_binaries.sh objects macos-objects"
-    package = jobs.fetch("macos-link")
-    assert_equal ["macos-15", "macos-objects"], package.values_at("runs-on", "needs")
-    steps = package["steps"].map { |s| s["run"] || s["uses"] }.join("\n")
-    names = ["actions/download-artifact@", "release_macos.sh link", "linkage.rb", "package_binaries.sh", "release_macos.sh start", "actions/upload-artifact@"]
-    order = names.map { |name| steps.index(name) }
-    assert_equal names, names.select.with_index { |_, i| order[i] }
-    assert_equal order.sort, order
-    smoke = jobs.fetch("macos-smoke")
-    assert_equal ["macos-26", "macos-link", 20], smoke.values_at("runs-on", "needs", "timeout-minutes")
-    scripts = smoke["steps"].map { |s| s["run"] }.join("\n")
-    assert_operator scripts.index("release_macos.sh verify"), :<, scripts.index("scripts/smoke_generated_web.sh ./amber")
-    publish = jobs.fetch("upload-assets")
-    assert_equal %w[build macos-link macos-smoke package-source], publish.fetch("needs").sort
-    assert publish.fetch("steps").any? { |s| s["run"].to_s.include?("release_macos.sh verify") }
+  # What each job of the release workflow must do, in this order. A line is a command
+  # of a step, or an action with the artifact name and the path that it is given.
+  REQUIRED_STEPS = {
+    "build" => [
+      "actions/checkout",
+      'actual_arch="$(uname -m)"',
+      'expected_arch="${{ matrix.runner_arch }}"',
+      'if [[ "$actual_arch" != "$expected_arch" ]]; then',
+      "exit 1",
+      'ruby scripts/install_ci_compiler.rb | tee "$RUNNER_TEMP/compiler-install.txt"',
+      'test "$shard_version" = "$cli_version"',
+      'requested_ref="${{ github.event.release.tag_name || github.event.inputs.ref }}"',
+      'if [[ "$requested_ref" == v* ]]; then',
+      'test "v$shard_version" = "$requested_ref"',
+      "bash scripts/build_release_binaries.sh .",
+      "./amber --version",
+      "test -x amber-lsp",
+      "for binary in amber amber-lsp; do",
+      'ruby scripts/vision_gate/linkage.rb --kind tool "$binary" linkage-evidence || status=1',
+      'exit "$status"',
+      "scripts/smoke_generated_web.sh ./amber",
+      'bash scripts/package_binaries.sh "${{ matrix.target }}" . dist',
+      "actions/upload-artifact amber_cli-${{ matrix.target }} dist/amber_cli-${{ matrix.target }}.tar.gz " \
+      "dist/amber_cli-${{ matrix.target }}.tar.gz.sha256"
+    ],
+    "macos-objects" => [
+      "actions/checkout",
+      'ruby scripts/install_ci_compiler.rb | tee "$RUNNER_TEMP/compiler-install.txt"',
+      '[[ $REQUESTED != v* || $REQUESTED == "v$version" ]]',
+      "bash scripts/build_release_binaries.sh objects macos-objects",
+      'echo "commit=$commit" >> "$GITHUB_OUTPUT"',
+      'echo "amber=$(shasum -a 256 < objects/amber.o | cut -c1-64)" >> "$GITHUB_OUTPUT"',
+      'echo "lsp=$(shasum -a 256 < objects/amber-lsp.o | cut -c1-64)" >> "$GITHUB_OUTPUT"',
+      "actions/upload-artifact macos-objects objects/*.o"
+    ],
+    "macos-link" => [
+      "actions/checkout",
+      "actions/download-artifact macos-objects objects",
+      'test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"',
+      'bash scripts/release_macos.sh link objects "$CLI_OBJECT" "$LSP_OBJECT"',
+      "for tool in amber amber-lsp; do",
+      'ruby scripts/vision_gate/linkage.rb --kind tool "objects/$tool" linkage-evidence',
+      "bash scripts/package_binaries.sh darwin-arm64 objects dist",
+      'bash scripts/release_macos.sh start dist/verify "$version" "$(git rev-parse HEAD | cut -c1-12)"',
+      'echo "digest=$(cut -c1-64 dist/amber_cli-darwin-arm64.tar.gz.sha256)" >> "$GITHUB_OUTPUT"',
+      "actions/upload-artifact amber_cli-darwin-arm64 dist/amber_cli-darwin-arm64.tar.gz*"
+    ],
+    "macos-smoke" => [
+      "actions/checkout",
+      "actions/download-artifact amber_cli-darwin-arm64 dist",
+      'test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"',
+      'bash scripts/release_macos.sh verify dist/amber_cli-darwin-arm64.tar.gz "$EXPECTED"',
+      "tar xzf dist/amber_cli-darwin-arm64.tar.gz amber amber-lsp share",
+      'ruby scripts/install_ci_compiler.rb | tee "$RUNNER_TEMP/compiler-install.txt"',
+      "scripts/smoke_generated_web.sh ./amber"
+    ],
+    "package-source" => [
+      "actions/checkout",
+      'requested_ref="${{ github.event.release.tag_name || github.event.inputs.ref }}"',
+      'if [[ "$requested_ref" == v* ]]; then',
+      'test "v$version" = "$requested_ref"',
+      'git archive --format=tar.gz --prefix="amber_cli-${version}/" HEAD > "dist/amber_cli-source-${version}.tar.gz"',
+      'sha256sum "amber_cli-source-${version}.tar.gz" > "amber_cli-source-${version}.tar.gz.sha256"',
+      "actions/upload-artifact amber_cli-source dist/amber_cli-source-*.tar.gz dist/amber_cli-source-*.tar.gz.sha256"
+    ],
+    "upload-assets" => [
+      "actions/checkout",
+      "actions/download-artifact artifacts",
+      'test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"',
+      'bash scripts/release_macos.sh verify artifacts/amber_cli-darwin-arm64/amber_cli-darwin-arm64.tar.gz "$EXPECTED"',
+      '"artifacts/amber_cli-source/amber_cli-source-${version}.tar.gz" \\',
+      '"artifacts/amber_cli-source/amber_cli-source-${version}.tar.gz.sha256" \\',
+      'artifacts/amber_cli-darwin-arm64/amber_cli-darwin-arm64.tar.gz \\',
+      'artifacts/amber_cli-darwin-arm64/amber_cli-darwin-arm64.tar.gz.sha256 \\',
+      'artifacts/amber_cli-linux-x86_64/amber_cli-linux-x86_64.tar.gz \\',
+      'artifacts/amber_cli-linux-x86_64/amber_cli-linux-x86_64.tar.gz.sha256 \\',
+      'artifacts/amber_cli-linux-arm64/amber_cli-linux-arm64.tar.gz \\',
+      'artifacts/amber_cli-linux-arm64/amber_cli-linux-arm64.tar.gz.sha256; do',
+      'if [ ! -f "$f" ]; then',
+      "exit 1",
+      '(cd artifacts/amber_cli-source && sha256sum --check "${source_archive}.sha256")',
+      "for target in darwin-arm64 linux-x86_64 linux-arm64; do",
+      '(cd "artifacts/amber_cli-${target}" && sha256sum --check "${archive}.sha256") >&2',
+      "softprops/action-gh-release",
+      'ruby scripts/release_assets.rb "$RELEASE_TAG" artifacts'
+    ]
+  }.freeze
+
+  def workflow
+    @workflow ||= YAML.load_file(File.join(ROOT, ".github/workflows/release.yml"))
+  end
+
+  def job(name)
+    workflow.fetch("jobs").fetch(name)
+  end
+
+  # The step as REQUIRED_STEPS writes it: its commands, or its action and what that is given.
+  def lines_of(step)
+    return step["run"].lines.map(&:strip) unless step["uses"]
+
+    [[step["uses"].split("@").first, *step.fetch("with", {}).values_at("name", "path").compact].join(" ").split.join(" ")]
+  end
+
+  def test_every_job_of_the_release_does_its_steps_in_order
+    assert_equal REQUIRED_STEPS.keys.sort, workflow.fetch("jobs").keys.sort
+    REQUIRED_STEPS.each do |name, required|
+      steps = job(name)["steps"]
+      assert_equal required, steps.flat_map { |step| lines_of(step) }.select { |line| required.include?(line) }, name
+      # A required step runs on every release, and its failure ends the job.
+      steps.each do |step|
+        next if (lines_of(step) & required).empty?
+
+        assert_equal [nil, nil], step.values_at("if", "continue-on-error"), name
+        several = step["run"].to_s.lines.grep(/\A\s*(bash|ruby) scripts/).any? && step["run"].lines.length > 1
+        assert_match(/\Aset -\S*o pipefail|\Astatus=0/, step["run"]) if several
+      end
+      assert_nil job(name)["continue-on-error"], name
+    end
+  end
+
+  def test_the_jobs_hand_on_one_commit_and_the_digests_between_the_right_machines
+    linux = job("build")
+    rows = linux.dig("strategy", "matrix", "include").map { |row| row.values_at("target", "os", "runner_arch") }
+    assert_equal [%w[linux-x86_64 ubuntu-24.04 x86_64], %w[linux-arm64 ubuntu-24.04-arm aarch64]], rows
+    assert_equal "${{ matrix.os }}", linux["runs-on"]
+    objects = "${{ needs.macos-objects.outputs."
+    link = "${{ needs.macos-link.outputs."
+    assert_equal ["macos-26", nil, 15, {
+      "commit" => "${{ steps.compile.outputs.commit }}",
+      "amber" => "${{ steps.compile.outputs.amber }}", "lsp" => "${{ steps.compile.outputs.lsp }}"
+    }], job("macos-objects").values_at("runs-on", "needs", "timeout-minutes", "outputs")
+    assert_equal ["macos-15", "macos-objects", 15, {
+      "digest" => "${{ steps.pack.outputs.digest }}", "commit" => "#{objects}commit }}"
+    }], job("macos-link").values_at("runs-on", "needs", "timeout-minutes", "outputs")
+    assert_equal ["macos-26", "macos-link", 20], job("macos-smoke").values_at("runs-on", "needs", "timeout-minutes")
+    publish = job("upload-assets")
+    assert_equal [%w[build macos-link macos-smoke package-source], "github.event_name == 'release'"],
+                 [publish["needs"].sort, publish["if"]]
+
+    { "macos-objects" => "compile", "macos-link" => "pack" }.each do |name, id|
+      writers = job(name)["steps"].select { |step| step["run"].to_s.include?("GITHUB_OUTPUT") }
+      assert_equal [id], writers.map { |step| step["id"] }
+    end
+    handed = { "SOURCE_COMMIT" => "#{link}commit }}", "EXPECTED" => "#{link}digest }}" }
+    { "macos-link" => { "SOURCE_COMMIT" => "#{objects}commit }}", "CLI_OBJECT" => "#{objects}amber }}",
+                        "LSP_OBJECT" => "#{objects}lsp }}" },
+      "macos-smoke" => handed, "upload-assets" => handed }.each do |name, env|
+      step = job(name)["steps"].find { |candidate| candidate["run"].to_s.include?("$SOURCE_COMMIT") }
+      assert_equal env, step["env"], name
+    end
+    requested = "${{ github.event.release.tag_name || github.event.inputs.ref }}"
+    { "build" => requested, "macos-objects" => requested, "package-source" => requested,
+      "macos-link" => "#{objects}commit }}", "macos-smoke" => "#{link}commit }}",
+      "upload-assets" => "${{ github.event.release.tag_name }}" }.each do |name, commit|
+      assert_equal commit, job(name)["steps"].first.dig("with", "ref"), name
+    end
+  end
+
+  def test_the_publisher_attaches_each_archive_with_its_checksum
+    action = job("upload-assets")["steps"].find { |step| step["uses"].to_s.start_with?("softprops/action-gh-release@") }
+    archives = %w[darwin-arm64 linux-x86_64 linux-arm64].map { |target| "artifacts/amber_cli-#{target}/amber_cli-#{target}.tar.gz" }
+    archives << "artifacts/amber_cli-source/amber_cli-source-*.tar.gz"
+    assert_equal archives.flat_map { |path| [path, "#{path}.sha256"] }, action.dig("with", "files").lines.map(&:strip)
+    assert_equal true, action.dig("with", "fail_on_unmatched_files")
   end
 end

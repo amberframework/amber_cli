@@ -132,7 +132,7 @@ module MacMinimum
       end_of_files = archive.pos + (entry.header.size + 511) / 512 * 512
       next unless names.include?(name)
 
-      require_that(remaining.include?(name) && entry.file? && entry.header.mode & 0o111 != 0,
+      require_that(remaining.include?(name) && entry.file? && entry.header.mode & 0o100 != 0,
                    "#{name}: expected one executable file")
       check(entry.read.to_s, name, EXECUTABLE, limit, out)
       remaining.delete(name)
