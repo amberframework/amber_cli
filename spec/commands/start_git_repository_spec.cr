@@ -628,6 +628,30 @@ describe AmberCLI::Git::StartGitRepository do
     end
 
     context "just past the boundary: Git cannot read the repository, and everything stays as it is" do
+      it "names the nearer of two repositories when Git is missing" do
+        StartGitRepositorySpec.with_an_application do |project_path|
+          inner_path = File.dirname(project_path)
+          SpecHelper.git(File.dirname(inner_path), "init", "--quiet")
+          SpecHelper.git(inner_path, "init", "--quiet")
+          missing_git = StartGitRepositorySpec.command_for(:missing, project_path)
+          message = StartGitRepositorySpec.missing_message(inner_path, project_path)
+
+          StartGitRepositorySpec.expect_report(project_path, :git_missing, message, "nothing", missing_git)
+        end
+      end
+
+      it "names the nearer of two repositories when Git cannot tell whether it takes the app" do
+        StartGitRepositorySpec.with_an_application do |project_path|
+          inner_path = File.dirname(project_path)
+          SpecHelper.git(File.dirname(inner_path), "init", "--quiet")
+          SpecHelper.git(inner_path, "init", "--quiet")
+          failing_git = StartGitRepositorySpec.command_for(:fails, project_path)
+          message = StartGitRepositorySpec.unreadable_above_message(inner_path, project_path, "fatal: disk is full")
+
+          StartGitRepositorySpec.expect_report(project_path, :repository_unreadable, message, "nothing", failing_git)
+        end
+      end
+
       it "gives Git's words about the app's own index when that is damaged" do
         StartGitRepositorySpec.with_an_application do |project_path|
           SpecHelper.git(project_path, "init", "--quiet")
