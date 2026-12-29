@@ -91,12 +91,14 @@ end
 
 describe AmberCLI::Agent::FindAgentHookIgnoreRules do
   describe "#perform" do
-    it "takes Git's answer about a rule in Git's own exclude file" do
+    it "takes Git's answer about the given folder, from a rule in Git's own exclude file" do
       SpecHelper.within_temp_directory do |temp_dir|
-        Process.run("git", ["init", "--quiet"], chdir: temp_dir).success?.should be_true
-        File.write(File.join(temp_dir, ".git", "info", "exclude"), "*.json\n")
+        project_path = File.join(temp_dir, "my_app")
+        Dir.mkdir(project_path)
+        Process.run("git", ["init", "--quiet"], chdir: project_path).success?.should be_true
+        File.write(File.join(project_path, ".git", "info", "exclude"), "*.json\n")
 
-        AmberCLI::Agent::FindAgentHookIgnoreRules.new(temp_dir).perform.map(&.matching_line)
+        AmberCLI::Agent::FindAgentHookIgnoreRules.new(project_path).perform.map(&.matching_line)
           .should eq([".git/info/exclude:1:*.json", ".git/info/exclude:1:*.json"])
       end
     end

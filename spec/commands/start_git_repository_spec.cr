@@ -742,16 +742,17 @@ describe AmberCLI::Commands::NewCommand do
     # Each situation: whether Git is installed, whether a repository that ignores the
     # app is above it, the options, and which warnings follow.
     {
-      "a new repository"                          => {true, false, [] of String, [] of String},
-      "--skip-git"                                => {true, false, ["--skip-git"], ["codex"]},
-      "no Git"                                    => {false, false, [] of String, ["missing", "codex"]},
-      "no Git and --skip-git"                     => {false, false, ["--skip-git"], ["codex"]},
-      "a new repository below a repository"       => {true, true, [] of String, [] of String},
-      "--skip-git below a repository"             => {true, true, ["--skip-git"], ["claude ignored", "codex ignored"]},
-      "no Git below a repository"                 => {false, true, [] of String, ["missing below"]},
-      "--skip-git and --skip-agent-setup"         => {true, false, ["--skip-git", "--skip-agent-setup"], [] of String},
-      "no Git and --skip-agent-setup"             => {false, false, ["--skip-agent-setup"], ["missing"]},
-      "no Git, --skip-git and --skip-agent-setup" => {false, false, ["--skip-git", "--skip-agent-setup"], [] of String},
+      "a new repository"                            => {true, false, [] of String, [] of String},
+      "--skip-git"                                  => {true, false, ["--skip-git"], ["codex"]},
+      "no Git"                                      => {false, false, [] of String, ["missing", "codex"]},
+      "no Git and --skip-git"                       => {false, false, ["--skip-git"], ["codex"]},
+      "a new repository below a repository"         => {true, true, [] of String, [] of String},
+      "--skip-git below a repository"               => {true, true, ["--skip-git"], ["claude ignored", "codex ignored"]},
+      "only the app's own files below a repository" => {true, true, ["--skip-git", "--skip-agent-setup"], [] of String},
+      "no Git below a repository"                   => {false, true, [] of String, ["missing below"]},
+      "--skip-git and --skip-agent-setup"           => {true, false, ["--skip-git", "--skip-agent-setup"], [] of String},
+      "no Git and --skip-agent-setup"               => {false, false, ["--skip-agent-setup"], ["missing"]},
+      "no Git, --skip-git and --skip-agent-setup"   => {false, false, ["--skip-git", "--skip-agent-setup"], [] of String},
     }.each do |situation, (git_is_installed, is_below_a_repository, options, list_of_warnings)|
       it "gives exactly the warnings #{list_of_warnings} with #{situation}" do
         SpecHelper.within_temp_directory do |temp_dir|
