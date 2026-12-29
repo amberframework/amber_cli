@@ -144,6 +144,7 @@ describe AmberLSP::Rules::Controllers::ActionReturnRule do
           CRYSTAL
         "from the top-level namespace"     => %(::Amber::Schema::OpenAPI.generate(title: "Pets", version: "1")),
         "with an explicit return"          => %(return Amber::Schema::OpenAPI.generate(title: "Pets", version: "1")),
+        "with a return after a proc"       => %(size = -> { 2 }\nreturn Amber::Schema::OpenAPI.generate(title: "Pets", version: "1")),
         "with an early return in a branch" => %(return Amber::Schema::OpenAPI.generate(title: "Pets", version: "1") if params["json"]?\nnil),
         "in the first branch of an if"     => %(if params["json"]?\n  Amber::Schema::OpenAPI.generate(title: "Pets", version: "1")\nelse\n  nil\nend),
         "in the else branch of an unless"  => %(unless params["html"]?\n  nil\nelse\n  Amber::Schema::OpenAPI.generate(title: "Pets", version: "1")\nend),
