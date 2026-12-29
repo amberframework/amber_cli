@@ -58,7 +58,7 @@ class CheckMacMinimumTest < Minitest::Test
 
   def member(name, payload)
     body = name.b + payload.b
-    "#1/#{name.bytesize}".ljust(16).b + " " * 32 + body.bytesize.to_s.ljust(10) + "`\n" + body + "\n" * (body.bytesize % 2)
+    "#1/#{name.bytesize}".ljust(16).b + "0".ljust(12) + "0".ljust(6) * 2 + "100644".ljust(8) + body.bytesize.to_s.ljust(10) + "`\n" + body + "\n" * (body.bytesize % 2)
   end
 
   def assert_check(status, message, mode, *names)
@@ -184,13 +184,41 @@ class CheckMacMinimumTest < Minitest::Test
   def test_a_changed_tar_header_is_refused
     bytes = tar([["amber", binary], ["checksums.txt", "text"]])
     second = 512 + 512
-    [0, second].each do |start|
+    [0, second].product([136, 511]).each do |start, offset|
       changed = bytes.dup
-      changed.setbyte(start + 136, changed.getbyte(start + 136) ^ 1)
+      changed.setbyte(start + offset, changed.getbyte(start + offset) ^ 1)
       File.binwrite(@input, gzip(changed))
       accepted = start.zero? ? "" : "amber: macOS #{LIMIT}\n"
       assert_check(1, "#{accepted}#{@input}: bad tar header checksum", "archive", "amber")
     end
+  end
+
+  # Release archives come from `tar`, which rounds the file up with more empty blocks.
+  def test_the_end_is_found_after_members_of_every_length
+    [0, 1, 511, 512, 513].each do |size|
+      bytes = tar([["amber", binary], ["checksums.txt", "x" * size]])
+      [bytes, bytes + "\0".b * 512 * 9].each do |whole|
+        File.binwrite(@input, gzip(whole))
+        assert_check(0, "amber: macOS #{LIMIT}", "archive", "amber")
+      end
+    end
+    File.binwrite(@input, gzip("\0".b * 1024))
+    assert_check(1, "#{@input}: missing program: amber", "archive", "amber")
+  end
+
+  # Ruby's own words for these two differ between its versions.
+  def test_an_unreadable_header_or_file_is_refused_by_name
+    bytes = tar([["amber", binary]])
+    bytes[124, 12] = "not a number"
+    File.binwrite(@input, gzip(bytes))
+    refuse = lambda do
+      out = StringIO.new
+      assert_equal 1, MacMinimum.main([LIMIT, "archive", @input, "amber"], out, out)
+      assert_match(/\A#{Regexp.escape(@input)}: [^\n]+\n\z/, out.string)
+    end
+    refuse.call
+    File.chmod(0, @input)
+    refuse.call
   end
 
   def test_library_checks_the_last_object_and_declines_an_empty_library
@@ -205,7 +233,10 @@ class CheckMacMinimumTest < Minitest::Test
     {
       "x" => "expected a static library",
       prefix + "!" => "invalid library header",
+      first.sub("`\n", "`!") => "invalid library header",
+      first.sub(" 64 ", " 6x ") => "invalid library header",
       first[0...-1] => "truncated library member",
+      (prefix + member("odd", binary(kind: 1)))[0...-1] => "truncated library member",
       prefix + member("x", "").sub("#1/1", "#1/2") => "invalid library name",
       prefix + member("x", "").sub("#1/1", "#1/0") => "invalid library name",
       prefix + member("\xFF", binary(kind: 1)) => "invalid library name"
@@ -215,20 +246,46 @@ class CheckMacMinimumTest < Minitest::Test
     end
   end
 
+  # An odd member is followed by one more byte. A short name stands in the header itself.
+  def test_library_finds_each_member_whatever_its_name_and_length
+    names = ["n", "odd", "a" * 10, "b" * 19, "c" * 34, "d" * 44, "e" * 53, "f" * 90]
+    objects = names.map { |name| member(name, binary(kind: 1)) }
+    lines = names.map { |name| "release(#{name}): macOS #{LIMIT}" }
+    File.binwrite(@input, "!<arch>\n".b + objects.join)
+    assert_check(0, lines.join("\n"), "library")
+
+    in_header = %w[fifteen_letters sixteen__letters].map { |name| name.ljust(48) + "56".ljust(10) + "`\n" + binary(kind: 1) }
+    File.binwrite(@input, "!<arch>\n".b + in_header.join)
+    assert_check(0, "release(fifteen_letters): macOS #{LIMIT}\nrelease(sixteen__letters): macOS #{LIMIT}", "library")
+
+    # The first object ends inside its load commands; the next member's bytes are not its own.
+    File.binwrite(@input, "!<arch>\n".b + member("short", binary(kind: 1)[0...-8]) + member("next", binary(kind: 1)))
+    assert_check(1, "#{@input}: release(short): truncated load commands", "library")
+  end
+
   def test_missing_wrong_and_ambiguous_load_commands
     File.binwrite(@input, binary(kind: 1))
     assert_check(0, "release: macOS #{LIMIT}", "object")
     legacy = [0x24, 16, FLOOR, 0].pack("L<4")
     assert_equal FLOOR, MacMinimum.minimum(binary(commands: [legacy]), 2)
+    [1, 2].each do |tools|
+      command = [0x32, 24 + 8 * tools, 1, FLOOR, 0x1A0500, tools, *[3, 0x04CE0000] * tools].pack("L<*")
+      assert_equal FLOOR, MacMinimum.minimum(binary(commands: [command]), 2)
+    end
     [
       [[], "expected one macOS minimum"],
       [[build_command(0)], "expected one macOS minimum"],
+      [[build_command(0xFFFF)], "expected one macOS minimum"],
       [[legacy, build_command], "expected one macOS minimum"],
       [[build_command(FLOOR, 2)], "unexpected platform"],
       [[[0x25, 8].pack("L<2")], "unexpected platform"],
+      [[[0x2F, 8].pack("L<2")], "unexpected platform"],
+      [[[0x30, 8].pack("L<2")], "unexpected platform"],
       [[[0x24, 8].pack("L<2")], "invalid minimum version command"],
       [[[0x32, 8].pack("L<2")], "short build version"],
       [[[0x32, 0].pack("L<2")], "invalid load command size"],
+      [[[0x32, 32].pack("L<2") + "\0" * 16], "invalid load command size"],
+      [[build_command, "\0" * 7], "missing load command"],
       [[build_command[0...-4] + [1].pack("L<")], "invalid build tool list"]
     ].each do |commands, reason|
       File.binwrite(@input, binary(kind: 1, commands: commands))
@@ -260,6 +317,7 @@ class CheckMacMinimumTest < Minitest::Test
     assert_check(1, "#{@input}: missing or linked input", "object")
     assert_equal 0x0001_0000, MacMinimum.version("1.0")
     assert_equal 0xFFFF_FF00, MacMinimum.version("65535.255")
+    assert_equal [0x0009_0A00, 0x000A_0900, 0x0063_6300], %w[9.10 10.9 99.99].map { |raw| MacMinimum.version(raw) }
     ["", "0.0", "1", "1.00", "65536.0", "15.256", "-1.0", "15.0.0", "15.0\n"].each do |raw|
       error = assert_raises(MacMinimum::Refusal, raw.inspect) { MacMinimum.version(raw) }
       assert_equal "invalid macOS minimum", error.message

@@ -55,19 +55,23 @@ class ReleaseMacTest < Minitest::Test
     [result.exitstatus, out, err]
   end
 
-  # An executable of @dir that adds its name and words to @dir/calls and then does BODY.
+  # An executable of @dir that adds its name and arguments to @dir/calls and then does BODY.
+  # Each argument ends with a zero byte, so that "-arch arm64" as one argument differs from two.
   def recorder(name, body)
     path = File.join(@dir, name)
-    File.write(path, "#!/bin/sh\nset -e\necho \"#{name} $*\" >>'#{@dir}/calls'\n#{body}")
+    File.write(path, "#!/bin/sh\nset -e\nprintf '%s\\0' '#{name}' \"$@\" >>'#{@dir}/calls'\n" \
+      "echo >>'#{@dir}/calls'\n#{body}")
     File.chmod(0755, path)
   end
 
+  # One array for each call, in order: the tool and its arguments.
   def calls
-    File.readlines(File.join(@dir, "calls"), chomp: true)
+    File.read(File.join(@dir, "calls")).split("\0\n").map { |call| call.split("\0", -1) }
   end
 
+  # Started from the root folder, so that a step finds its files only through its arguments.
   def run_step(*args)
-    out, err, result = Open3.capture3(@env, "bash", SCRIPT, *args, chdir: @dir)
+    out, err, result = Open3.capture3(@env, "bash", SCRIPT, *args, chdir: "/")
     [result.exitstatus, out, err]
   end
 
@@ -82,7 +86,7 @@ class ReleaseMacTest < Minitest::Test
     expected = {"amber" => "Amber CLI v#{VERSION}", "amber-lsp" => "amber-lsp 1.0.0 (amber_cli #{VERSION}, commit #{COMMIT})"}
     expected.each { |name, value| program(name, value) }
     args = ["start", @dir, VERSION, COMMIT]
-    assert_equal 0, run_step(*args).first
+    assert_equal [0, "#{expected.values.join("\n")}\n", ""], run_step(*args)
     expected.each do |name, value|
       [value.sub(VERSION, "2.0.35"), "", value + " extra"].each do |bad|
         program(name, bad)
@@ -178,10 +182,10 @@ class ReleaseMacTest < Minitest::Test
     recorder("xcrun", "")
     pins = write_pair(".o", mach_o(kind: 1), mach_o(kind: 1))
     objects = "amber.o: macOS 15.0\namber-lsp.o: macOS 15.0\n"
-    download = "curl -fsSL --retry 3 --connect-timeout 30 --max-time 300 -H Authorization: Bearer QQ== " \
-               "https://ghcr.io/v2/homebrew/core/bdw-gc/blobs/sha256:#{collector} -o collector.tar.gz"
+    download = %w[curl -fsSL --retry 3 --connect-timeout 30 --max-time 300 -H] + ["Authorization: Bearer QQ=="] +
+               ["https://ghcr.io/v2/homebrew/core/bdw-gc/blobs/sha256:#{collector}", "-o", "collector.tar.gz"]
     links = %w[amber amber-lsp].map do |tool|
-      "xcrun clang -arch arm64 -mmacosx-version-min=15.0 -Wl,-fatal_warnings -rdynamic -o #{tool} #{tool}.o libgc.a"
+      %W[xcrun clang -arch arm64 -mmacosx-version-min=15.0 -Wl,-fatal_warnings -rdynamic -o #{tool} #{tool}.o libgc.a]
     end
     { 0 => [[0, "#{objects}libgc.a(gc.o): macOS 15.0\n", ""], [download, *links]],
       1 => [[1, objects, "libgc.a: libgc.a(gc.o): macOS 15.0.1 exceeds 15.0\n"], [download]],
@@ -191,8 +195,10 @@ class ReleaseMacTest < Minitest::Test
       folder = File.join(@dir, "bdw-gc/8.2.12/lib")
       FileUtils.mkdir_p(folder)
       File.binwrite(File.join(folder, "libgc.a"), library)
+      # The bottle holds other files too; the step takes the library alone.
+      File.write(File.join(folder, "libcord.a"), "another library")
       bottle = File.join(@dir, "bottle.tar.gz")
-      assert system("tar", "-czf", bottle, "-C", @dir, "bdw-gc/8.2.12/lib/libgc.a")
+      assert system("tar", "-czf", bottle, "-C", @dir, "bdw-gc/8.2.12/lib/libcord.a", "bdw-gc/8.2.12/lib/libgc.a")
       answers = { Digest::SHA256.file(bottle).hexdigest => collector }
       answers[Digest::SHA256.hexdigest(library)] = library_pin if patch
       File.write(File.join(@dir, "shasum"), "#!/usr/bin/env ruby\nrequire 'digest'\n" \
@@ -202,11 +208,11 @@ class ReleaseMacTest < Minitest::Test
       FileUtils.rm_f(File.join(@dir, "calls"))
       assert_equal expected, run_step("link", @dir, *pins)
       # Apple's own Ruby asks xcrun for the SDK whenever it starts.
-      assert_equal expected_calls, calls - ["xcrun --sdk macosx --show-sdk-path"]
+      assert_equal expected_calls, calls - [%w[xcrun --sdk macosx --show-sdk-path]]
     end
   end
 
-  def test_start_refuses_a_command_that_is_linked_or_not_executable
+  def test_start_refuses_a_command_that_is_linked_a_folder_or_not_executable
     program("sw_vers", "15.0")
     program("uname", "arm64")
     program("amber", "Amber CLI v#{VERSION}")
@@ -219,6 +225,10 @@ class ReleaseMacTest < Minitest::Test
       File.rename(path, "#{path}.real")
       File.symlink("#{path}.real", path)
       assert_refusal("missing command #{name}", "start", @dir, VERSION, COMMIT)
+      File.unlink(path)
+      Dir.mkdir(path)
+      assert_refusal("missing command #{name}", "start", @dir, VERSION, COMMIT)
+      Dir.rmdir(path)
       File.rename("#{path}.real", path)
     end
     assert_equal 0, run_step("start", @dir, VERSION, COMMIT).first
@@ -240,6 +250,8 @@ class ReleaseMacTest < Minitest::Test
     minimum = "amber: macOS 15.0\namber-lsp: macOS 15.0\n"
     { "darwin-arm64" => minimum, "linux-x86_64" => "", "linux-arm64" => "" }.each do |target, checked|
       output = File.join(@dir, target)
+      # The local build packs into its own folder, which exists by then.
+      Dir.mkdir(output) if target == "darwin-arm64"
       assert_equal [0, "#{checked}amber: OK\namber-lsp: OK\n", ""], package(target, @dir, output)
       name = "amber_cli-#{target}.tar.gz"
       archive = File.join(output, name)
@@ -302,15 +314,22 @@ class ReleaseMacTest < Minitest::Test
   end
 
   def test_the_object_build_compiles_both_programs_for_the_minimum_and_checks_each
-    path = "#{compiler_path}:#{@env.fetch('PATH')}"
+    keg = compiler_path
+    path = "#{keg}:#{@env.fetch('PATH')}"
     File.write(File.join(@dir, "uname"), "#!/bin/sh\n[ \"$1\" = -m ] && echo arm64 || echo Darwin\n")
     File.chmod(0755, File.join(@dir, "uname"))
     output = File.join(@dir, "objects")
-    # The compiler runs under `time -l`, so this stand-in sees its words and writes the object.
-    recorder("time", "cp '#{@dir}/'\"$(basename \"$6\")\".ready \"$6.o\"\n")
+    recorder("minecart", "")
+    # `time -l` runs the compiler, whose stand-in answers --version and writes the object of a build.
+    recorder("time", "[ \"$1\" = -l ]\nshift\nexec \"$@\"\n")
+    recorder("crystal-alpha", "[ \"$1\" = build ] || exit 0\ncp '#{@dir}/'\"$(basename \"$4\")\".ready \"$4.o\"\n")
+    File.rename(File.join(@dir, "crystal-alpha"), File.join(keg, "crystal-alpha"))
+    first = [%w[minecart install --frozen --production --skip-ai-docs --skip-postinstall --skip-executables],
+             %w[crystal-alpha --version]]
     builds = { "amber" => "amber_cli", "amber-lsp" => "amber_lsp" }.map do |tool, source|
-      "time -l crystal-alpha build src/#{source}.cr -o #{output}/#{tool} --release --error-on-warnings " \
-        "--release-units 8 --cross-compile --target=aarch64-apple-macosx15.0"
+      build = %W[crystal-alpha build src/#{source}.cr -o #{output}/#{tool} --release --error-on-warnings
+                 --release-units 8 --cross-compile --target=aarch64-apple-macosx15.0]
+      [%w[time -l] + build, build]
     end
     { [0, 0] => [0, ["amber.o: macOS 15.0", "amber-lsp.o: macOS 15.0"], "", builds],
       [1, 0] => [1, [], "#{output}/amber.o: amber.o: macOS 15.0.1 exceeds 15.0\n", builds.first(1)],
@@ -321,7 +340,7 @@ class ReleaseMacTest < Minitest::Test
       out, err, result = Open3.capture3({ "PATH" => path }, "bash", File.join(ROOT, "scripts/build_release_binaries.sh"),
                                         output, "macos-objects", chdir: ROOT)
       assert_equal [status, checked, reason], [result.exitstatus, out.lines(chomp: true).grep(/\.o: /), err]
-      assert_equal expected_calls, calls
+      assert_equal first + expected_calls.flatten(1), calls
     end
   end
 
