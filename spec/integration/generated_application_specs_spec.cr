@@ -201,35 +201,41 @@ private VISITOR_SPEC = <<-CRYSTAL
   end
   CRYSTAL
 
-# Follows the generated channel spec in its file: the second of two clients fails
-# to connect, and the first one still has to be released.
-private FAILING_CLIENT_EXAMPLE = <<-CRYSTAL
+# Follows the generated channel spec in its file and asks what its helper leaves
+# behind, also when the second of two clients fails while it connects.
+private CHANNEL_CLIENTS_SPEC = <<-CRYSTAL
 
   module Amber::WebSockets::ClientSockets
-    class RegistrationError < Exception
+    class ConnectError < Exception
     end
 
-    # How many more clients this suite lets connect; nil lets every one connect.
-    class_property number_of_places_left : UInt8? = nil
+    # How many more clients connect before one fails; nil lets every one connect.
+    class_property number_of_clients_before_failure : UInt8? = nil
 
     def add_client_socket(client_socket)
-      if number_of_places = @@number_of_places_left
-        raise RegistrationError.new("this suite lets no more clients connect") if number_of_places.zero?
-        @@number_of_places_left = number_of_places - 1
-      end
       previous_def
+      return unless number_of_clients = @@number_of_clients_before_failure
+
+      raise ConnectError.new("this client failed while it connected") if number_of_clients.zero?
+      @@number_of_clients_before_failure = number_of_clients - 1
     end
   end
 
   describe ChatChannel do
-    it "releases the first client when the second one fails to connect" do
-      Amber::WebSockets::ClientSockets.number_of_places_left = 1_u8
-      error = expect_raises(Amber::WebSockets::ClientSockets::RegistrationError) do
+    it "closes the connection of its client" do
+      list_of_connections = [] of HTTP::WebSocket
+      with_chat_clients(1_u8) { |list_of_clients| list_of_connections << list_of_clients[0][0].socket }
+      list_of_connections.map(&.closed?).should eq([true])
+    end
+
+    it "releases both clients when the second one fails while it connects" do
+      Amber::WebSockets::ClientSockets.number_of_clients_before_failure = 1_u8
+      error = expect_raises(Amber::WebSockets::ClientSockets::ConnectError) do
         with_chat_clients(2_u8) { |_| fail "the second client connected" }
       end
-      error.message.should eq("this suite lets no more clients connect")
+      error.message.should eq("this client failed while it connected")
     ensure
-      Amber::WebSockets::ClientSockets.number_of_places_left = nil
+      Amber::WebSockets::ClientSockets.number_of_clients_before_failure = nil
     end
   end
   CRYSTAL
@@ -306,9 +312,9 @@ describe "The specs of a generated application" do
     GeneratedApplicationSpecs.within_new_application do
       GeneratedApplicationSpecs.generate(["channel", "Chat"])
       File.write("spec/channels/visitor_spec.cr", VISITOR_SPEC)
-      File.write("spec/channels/chat_channel_spec.cr", FAILING_CLIENT_EXAMPLE, mode: "a")
+      File.write("spec/channels/chat_channel_spec.cr", CHANNEL_CLIENTS_SPEC, mode: "a")
 
-      GeneratedApplicationSpecs.expect_specs_to_end_with("7 examples, 0 failures, 0 errors, 0 pending", ["spec/channels"])
+      GeneratedApplicationSpecs.expect_specs_to_end_with("8 examples, 0 failures, 0 errors, 0 pending", ["spec/channels"])
     end
   end
 

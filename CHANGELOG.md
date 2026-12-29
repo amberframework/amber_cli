@@ -2,15 +2,19 @@
 
 ## 2.0.35
 
-A new web app and the code from `amber generate` pass `amber-lsp check --all`.
+A new web app passes `amber-lsp check --all`, and so does the code that the ten
+`amber generate` commands add to it.
 Generated actions declare `: String | Int32 | Nil`, which still holds after you
-add a redirect or `halt!`. Jobs and channels declare `: Nil`, and the generated
-specs call the job, the three channel hooks and the account's password methods.
-The channel spec connects its own clients and disconnects them after each example.
-A model named with a vague word gets local names with `_record`: `amber generate
-scaffold Item` writes `item_record`. Files you generated earlier stay as they
-are: give them the same types, and give each channel hook and password method
-an example like the generated ones.
+add a redirect or `halt!`. Jobs and the three channel hooks declare `: Nil`, and
+the generated specs call the job, those hooks and the account's password methods.
+A model whose name is vague or a Crystal keyword gets local names with `_record`:
+`amber generate scaffold Item` writes `item_record`, and `Case` writes
+`case_record`. `amber generate schema` without fields now writes a spec that
+compiles.
+Files you generated earlier stay as they are. To clear their findings, give them
+the same types and add an example under `describe "#perform"`,
+`"#handle_joined"`, `"#handle_leave"`, `"#handle_message"`, `"#password="` and
+`".authenticate"`, as the generated specs now do.
 
 ## 2.0.34
 

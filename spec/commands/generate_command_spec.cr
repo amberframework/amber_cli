@@ -86,6 +86,7 @@ describe AmberCLI::Commands::GenerateCommand do
       ["age:int32"]                          => %(schema = EntrySchema.new({} of String => JSON::Any)\n    schema.validate.success?.should be_true),
       ["email:string:required", "age:int32"] => %(result.failure?.should be_true\n    result.errors.map(&.field).should eq(["email"])),
       ["fee:money:required", "note:string"]  => %(result.failure?.should be_true\n    result.errors.map(&.field).should eq(["fee", "fee_currency"])),
+      ["price:decimal:required"]             => %(result.failure?.should be_true\n    result.errors.map(&.field).should eq(["price"])),
     }.each do |list_of_fields, assertion|
       it "writes a schema spec that says what the fields #{list_of_fields} require" do
         SpecHelper.within_temp_directory do
