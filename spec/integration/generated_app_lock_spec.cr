@@ -31,48 +31,45 @@ private def with_new_app(database : String, & : String, String ->)
   end
 end
 
+# What Minecart prints for a shard.lock whose Grant is not the one shard.yml pins.
+private GRANT_REFUSAL = "E: Outdated shard.lock (grant requirements changed). Please run shards update instead."
+
 {% unless flag?(:win32) %}
+  # One install from an empty cache per database, since each fetches every shard.
   describe "The shard.lock amber new writes, installed by Minecart" do
     %w[sqlite mysql].each do |database|
-      it "installs a new #{database} app from an empty cache and leaves the lock as written" do
-        with_new_app(database) do |app, _|
-          File.read(File.join(app, "shard.lock")).should eq(WebAppLocks.for(database))
+      it "installs a new #{database} app as written, and refuses it once it is one Grant release behind" do
+        with_new_app(database) do |app, cache_path|
+          lock_path = File.join(app, "shard.lock")
+          File.read(lock_path).should eq(WebAppLocks.for(database))
           YAML.parse(WebAppLocks.for(database))["shards"].as_h.each_key do |shard_name|
             File.file?(File.join(app, "lib", shard_name.as_s, "shard.yml")).should be_true
           end
-        end
-      end
 
-      it "refuses a #{database} lock that is one Grant release behind shard.yml, and names Grant" do
-        with_new_app(database) do |app, cache_path|
-          lock_path = File.join(app, "shard.lock")
           earlier_lock = WebAppLocks.for(database).sub("#{AmberCLI::GrantRelease::VERSION}+git.commit.#{AmberCLI::GrantRelease::COMMIT}", "#{EARLIER_GRANT_VERSION}+git.commit.#{EARLIER_GRANT_COMMIT}")
           File.write(lock_path, earlier_lock)
-
           succeeded, output = run_minecart(app, cache_path, ["install", "--frozen", "--no-color"])
 
           succeeded.should be_false
-          output.should contain("grant")
+          output.lines.last.should eq(GRANT_REFUSAL)
           File.read(lock_path).should eq(earlier_lock)
+
+          next unless database == "sqlite"
+
+          # A person who pins another Grant in shard.yml records it with a plain install.
+          manifest_path = File.join(app, "shard.yml")
+          File.write(lock_path, WebAppLocks::SHARED)
+          File.write(manifest_path, File.read(manifest_path).sub(AmberCLI::GrantRelease::COMMIT, EARLIER_GRANT_COMMIT))
+          succeeded, output = run_minecart(app, cache_path, ["install", "--frozen", "--no-color"])
+          succeeded.should be_false
+          output.lines.last.should eq(GRANT_REFUSAL)
+          File.read(lock_path).should eq(WebAppLocks::SHARED)
+
+          succeeded, _ = run_minecart(app, cache_path, ["install"])
+          succeeded.should be_true
+          YAML.parse(File.read(lock_path))["shards"]["grant"]["version"].as_s
+            .should eq("#{EARLIER_GRANT_VERSION}+git.commit.#{EARLIER_GRANT_COMMIT}")
         end
-      end
-    end
-
-    it "refuses a changed shard.yml with --frozen, and records the change with a plain install" do
-      with_new_app("sqlite") do |app, cache_path|
-        manifest_path = File.join(app, "shard.yml")
-        lock_path = File.join(app, "shard.lock")
-        File.write(manifest_path, File.read(manifest_path).sub(AmberCLI::GrantRelease::COMMIT, EARLIER_GRANT_COMMIT))
-
-        succeeded, output = run_minecart(app, cache_path, ["install", "--frozen", "--no-color"])
-        succeeded.should be_false
-        output.should contain("grant")
-        File.read(lock_path).should eq(WebAppLocks::SHARED)
-
-        succeeded, _ = run_minecart(app, cache_path, ["install"])
-        succeeded.should be_true
-        YAML.parse(File.read(lock_path))["shards"]["grant"]["version"].as_s
-          .should eq("#{EARLIER_GRANT_VERSION}+git.commit.#{EARLIER_GRANT_COMMIT}")
       end
     end
   end
