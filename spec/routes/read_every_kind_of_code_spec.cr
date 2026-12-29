@@ -234,6 +234,7 @@ describe AmberCLI::Routes::ReadWrittenRoutes do
     context "just past the boundary" do
       it "gives a piece without a line of its own the line of the piece around it" do
         line_after_a_piece_on_line_7(nil).should eq("line 7")
+        line_after_a_piece_on_line_7(nil).should_not eq("line 1")
       end
     end
   end
@@ -256,6 +257,7 @@ describe AmberCLI::Routes::ReadWrittenRoutes do
         reader.end_visit_any(Crystal::Nop.new)
         reader.visit(Crystal::Call.new("draw_shop"))
         reader.list_of_unread_lines.should eq(["line 1: `draw_shop` was not read; any routes it draws are missing"])
+        reader.list_of_unread_lines.should_not eq(["line 7: `draw_shop` was not read; any routes it draws are missing"])
       end
     end
   end
