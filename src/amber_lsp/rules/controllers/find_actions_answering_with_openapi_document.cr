@@ -1,4 +1,5 @@
 require "compiler/crystal/syntax"
+require "set"
 
 module AmberLSP::Rules::Controllers
   # Finds the methods that return the document of `Amber::Schema::OpenAPI.generate`.
@@ -6,12 +7,14 @@ module AmberLSP::Rules::Controllers
   # Amber's schema guide answers with this document, which is a String:
   # docs/guides/schema-api.md, "Generate OpenAPI from the same contract". It counts
   # as an answer when it is the last value of the method, of one of the method's
-  # branches, or of an explicit `return`.
+  # branches, or of an explicit `return`. A method declared `: Nil` or `: Void`
+  # returns nothing, whatever its last value is, so it answers with no document.
   class FindActionsAnsweringWithOpenAPIDocument < Crystal::Visitor
-    DOCUMENT_RECEIVER = ["Amber", "Schema", "OpenAPI"]
-    DOCUMENT_METHOD   = "generate"
+    DOCUMENT_RECEIVER  = ["Amber", "Schema", "OpenAPI"]
+    DOCUMENT_METHOD    = "generate"
+    EMPTY_RETURN_TYPES = [["Nil"], ["Void"]]
 
-    @list_of_line_numbers = [] of Int32
+    @set_of_line_numbers = Set(UInt32).new
     @current_method : Crystal::Def? = nil
 
     # Reads *content*, the source of one controller file.
@@ -20,13 +23,13 @@ module AmberLSP::Rules::Controllers
 
     # Returns the lines, counted from 1, on which these methods start. A file that
     # does not parse has none.
-    def perform : Array(Int32)
-      return @list_of_line_numbers unless @content.includes?("OpenAPI")
+    def perform : Set(UInt32)
+      return @set_of_line_numbers unless @content.includes?("OpenAPI")
 
       Crystal::Parser.new(@content).parse.accept(self)
-      @list_of_line_numbers.uniq
+      @set_of_line_numbers
     rescue Crystal::SyntaxException
-      [] of Int32
+      Set(UInt32).new
     end
 
     # :nodoc:
@@ -38,6 +41,8 @@ module AmberLSP::Rules::Controllers
     # Notes the method when its last value is the document.
     # collar: none, `#perform` walks through it and its specs cover every form
     def visit(node : Crystal::Def) : Bool
+      return true if returns_nothing?(node)
+
       @current_method = node
       add(node) if ends_with_document?(node.body)
       true
@@ -69,7 +74,16 @@ module AmberLSP::Rules::Controllers
     # collar: none, `#perform` walks through it and its specs cover every form
     private def add(method : Crystal::Def) : Nil
       line_number = method.location.try(&.line_number)
-      @list_of_line_numbers << line_number if line_number
+      @set_of_line_numbers << line_number.to_u32 if line_number
+    end
+
+    # Whether *method* is declared to return nothing, so that its value is dropped.
+    # collar: none, `#perform` walks through it and its specs cover every form
+    private def returns_nothing?(method : Crystal::Def) : Bool
+      return_type = method.return_type.as?(Crystal::Path)
+      return false unless return_type
+
+      EMPTY_RETURN_TYPES.includes?(return_type.names)
     end
 
     # Whether the last value of *node*, or of one of its branches, is the document.

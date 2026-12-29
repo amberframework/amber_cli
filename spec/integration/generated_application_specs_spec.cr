@@ -114,6 +114,7 @@ private ANSWERING_ACTIONS_SPEC = <<-CRYSTAL
       redirected = get("/redirected")
       redirected.status_code.should eq(302)
       redirected.redirect_url.should eq("/")
+      redirected.body.should eq("Redirecting to /")
 
       responded = get("/responded")
       responded.status_code.should eq(200)
@@ -159,12 +160,30 @@ private VISITOR_SPEC = <<-CRYSTAL
 
   describe ChatSocket do
     it "refuses a join past the room this suite allows" do
-      list_of_guests = Array.new(3) do
-        ChatSocket.new(HTTP::WebSocket.new(IO::Memory.new), Amber::Testing::ContextBuilder.new.path("/chat").build)
+      list_of_streams = Array.new(3) { IO::Memory.new }
+      list_of_guests = list_of_streams.map do |stream|
+        ChatSocket.new(HTTP::WebSocket.new(stream), Amber::Testing::ContextBuilder.new.path("/chat").build)
       end
-      list_of_guests.each(&.on_text_bytes(%({"event":"join","topic":"chat:lobby"}).to_slice))
+      list_of_guests.each { |guest| Amber::WebSockets::ClientSockets.add_client_socket(guest) }
+      # The visitor holds the first place: two guests join, the third is refused.
+      list_of_members_after_each_join = list_of_guests.map do |guest|
+        guest.on_text_bytes(%({"event":"join","topic":"chat:lobby"}).to_slice)
+        Amber::WebSockets::ClientSockets.get_subscribers_for_topic("chat:lobby").values.map(&.connection_id).sort
+      end
+      first_id, second_id, _ = list_of_guests.map(&.connection_id)
+      list_of_members_after_each_join.should eq([
+        [visitor.connection_id, first_id].sort,
+        [visitor.connection_id, first_id, second_id].sort,
+        [visitor.connection_id, first_id, second_id].sort,
+      ])
       Amber::WebSockets::ChannelSubscriberCounts.count("chat:lobby").should eq(3)
-      list_of_guests.each(&.on_text_bytes(%({"event":"leave","topic":"chat:lobby"}).to_slice))
+      refusal = %({"event":"join_refused","topic":"chat:lobby","reason":"channel_full"})
+      list_of_streams.map(&.to_s.includes?(refusal)).should eq([false, false, true])
+    ensure
+      list_of_guests.try &.each do |guest|
+        guest.on_text_bytes(%({"event":"leave","topic":"chat:lobby"}).to_slice)
+        Amber::WebSockets::ClientSockets.remove_client_socket(guest)
+      end
     end
   end
   CRYSTAL

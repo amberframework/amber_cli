@@ -2,9 +2,11 @@ require "../../spec_helper"
 require "../../../../src/amber_lsp/rules/controllers/action_return_rule"
 
 # The warnings for a controller whose only action `show` has *body*.
-private def list_of_warnings_for_action(body : String) : Array(String)
+private def list_of_warnings_for_action(body : String, return_type : String? = nil) : Array(String)
   content = String.build do |source|
-    source << "class OpenAPIController < ApplicationController\n  def show\n"
+    source << "class OpenAPIController < ApplicationController\n  def show"
+    source << " : " << return_type if return_type
+    source << '\n'
     body.each_line { |line| source << "    " << line << '\n' }
     source << "  end\nend\n"
   end
@@ -184,6 +186,26 @@ describe AmberLSP::Rules::Controllers::ActionReturnRule do
           list_of_warnings.should eq([
             "amber/action-return-type: Action 'show' does not appear to call render, redirect_to, redirect_back, respond_with, or halt!",
           ])
+        end
+      end
+
+      it "warns once when the action is declared to return nothing" do
+        document = %(Amber::Schema::OpenAPI.generate(title: "Pets", version: "1"))
+        ["Nil", "Void"].each do |return_type|
+          [document, "return #{document}"].each do |body|
+            list_of_warnings_for_action(body, return_type).should eq([
+              "amber/action-return-type: Action 'show' does not appear to call render, redirect_to, redirect_back, respond_with, or halt!",
+            ]), "#{return_type}: #{body}"
+          end
+        end
+      end
+
+      it "accepts the document of an action declared to return it" do
+        document = %(Amber::Schema::OpenAPI.generate(title: "Pets", version: "1"))
+        ["String", "String | Int32 | Nil"].each do |return_type|
+          [document, "return #{document}"].each do |body|
+            list_of_warnings_for_action(body, return_type).should eq([] of String), "#{return_type}: #{body}"
+          end
         end
       end
 

@@ -1,4 +1,5 @@
 require "./spec_helper"
+require "../../src/amber_lsp/rules/controllers/action_return_rule"
 require "../../src/amber_lsp/rules/controllers/naming_rule"
 
 describe AmberLSP::Controller do
