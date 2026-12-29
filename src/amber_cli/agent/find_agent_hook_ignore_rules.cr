@@ -37,7 +37,6 @@ module AmberCLI::Agent
       answer.output.split('\0').each_slice(4) do |fields|
         next unless fields.size == 4
         source, line_number, pattern, matching_path = fields
-        next unless LIST_OF_SETTINGS_PATHS.includes?(matching_path)
         next if pattern.starts_with?('!')
 
         list_of_matches << IgnoredAgentHookSetting.new(matching_path, "#{source}:#{line_number}:#{pattern}")
