@@ -172,9 +172,22 @@ describe AmberCLI::Agent::AgentPermissionChoices do
     end
   end
 
-  it "tells a switch that is on from one that is off" do
-    Choices.at_first.allows?(AmberCLI::Agent::LIST_OF_AGENT_PERMISSIONS.first).should be_true
-    Choices.at_first.allows?(AmberCLI::Agent::LIST_OF_AGENT_PERMISSIONS.last).should be_false
+  describe "#allows?" do
+    it "finds a switch that is on" do
+      Choices.at_first.allows?(AmberCLI::Agent::LIST_OF_AGENT_PERMISSIONS.first).should be_true
+    end
+
+    context "at the boundary with the last switch that starts on" do
+      it "finds it" do
+        Choices.at_first.allows?(AmberCLI::Agent::LIST_OF_AGENT_PERMISSIONS[3]).should be_true
+      end
+    end
+
+    context "just past the boundary with the first switch that starts off" do
+      it "does not find it" do
+        Choices.at_first.allows?(AmberCLI::Agent::LIST_OF_AGENT_PERMISSIONS[4]).should be_false
+      end
+    end
   end
 end
 
