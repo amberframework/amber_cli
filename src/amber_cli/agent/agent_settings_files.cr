@@ -170,11 +170,16 @@ module AmberCLI::Agent
       naming(path, "read") { File.info?(full_path(path), follow_symlinks: false) }
     end
 
+    # Crystal does not offer the number of hard links on Windows, so it is not checked there.
     private def has_one_hard_link?(path : String) : Bool
-      naming(path, "read") do
-        raise IO::Error.from_errno("lstat") unless LibC.lstat(full_path(path), out stat) == 0
-        stat.st_nlink == 1
-      end
+      {% if flag?(:windows) %}
+        true
+      {% else %}
+        naming(path, "read") do
+          raise IO::Error.from_errno("lstat") unless LibC.lstat(full_path(path), out stat) == 0
+          stat.st_nlink == 1
+        end
+      {% end %}
     end
 
     # A link that leads nowhere is there too.
