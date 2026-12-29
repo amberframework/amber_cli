@@ -302,7 +302,7 @@ describe AmberCLI::Generators::GameApp do
     end
   end
 
-  describe "GameIdentity.from_project_name" do
+  describe ".from_project_name" do
     it "answers every spelling for a dashed or Pascal-case name" do
       {"space-race", "SpaceRace", "space_race"}.each do |project_name|
         identity = AmberCLI::Generators::GameApp::GameIdentity.from_project_name(project_name)
@@ -367,15 +367,23 @@ describe AmberCLI::Generators::GameApp do
       end
     end
 
-    it "refuses a name that one of the game's own scripts carries, naming the file" do
-      {"own_use_tally", "party_copy_sending", "save_notes"}.each do |project_name|
-        expected_message = "'#{project_name}' cannot name a game: two of the game's files would both be " \
-                           "web/js/#{project_name}.js; pick another name such as #{project_name}_game"
-        expect_raises(AmberCLI::Generators::GameApp::InvalidGameName, /\A#{Regex.escape(expected_message)}\z/) do
-          AmberCLI::Generators::GameApp::GameIdentity.from_project_name(project_name)
+    context "at the boundary: a name one letter away from a script of the kit" do
+      it "is accepted" do
+        AmberCLI::Generators::GameApp::GameIdentity.from_project_name("save_note").snake_name.should eq("save_note")
+      end
+    end
+
+    context "just past the boundary: the name of a script of the kit" do
+      it "refuses a name that one of the game's own scripts carries, naming the file" do
+        {"own_use_tally", "party_copy_sending", "save_notes"}.each do |project_name|
+          expected_message = "'#{project_name}' cannot name a game: two of the game's files would both be " \
+                             "web/js/#{project_name}.js; pick another name such as #{project_name}_game"
+          expect_raises(AmberCLI::Generators::GameApp::InvalidGameName, /\A#{Regex.escape(expected_message)}\z/) do
+            AmberCLI::Generators::GameApp::GameIdentity.from_project_name(project_name)
+          end
+          AmberCLI::Generators::GameApp::GameIdentity.from_project_name("#{project_name}_game")
+            .snake_name.should eq("#{project_name}_game")
         end
-        AmberCLI::Generators::GameApp::GameIdentity.from_project_name("#{project_name}_game")
-          .snake_name.should eq("#{project_name}_game")
       end
     end
 
@@ -431,7 +439,9 @@ describe AmberCLI::Generators::GameApp do
 
         list_of_names.uniq.sort!.should eq(["own_use_tally", "party_copy_sending", "save_notes"])
         list_of_names.each do |snake_name|
-          AmberCLI::Generators::GameApp::GameIdentity.new(snake_name).path_written_twice.should eq("web/js/#{snake_name}.js")
+          identity = AmberCLI::Generators::GameApp::GameIdentity.new(snake_name)
+          identity.path_written_twice.should_not be_nil
+          identity.path_written_twice.should eq("web/js/#{snake_name}.js")
         end
       end
     end
