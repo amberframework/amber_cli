@@ -795,7 +795,9 @@ describe AmberCLI::Generators::NativeApp do
 
         File.write(shard_yml_path, generated_shard_yml)
         File.write(lock_path, mysql_app_lock)
-        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_true
+        output = IO::Memory.new
+        Process.run("make", ["verify-lock"], chdir: project_path, output: output).success?.should be_true
+        output.to_s.should eq("shard.lock records the pinned Amber, Grant, asset_pipeline, Beryl, Mica and crystal-db releases (and crystal-mysql when it carries it)\n")
 
         File.write(lock_path, mysql_app_lock.sub(AmberCLI::CrystalMysqlRelease::CHECKSUM, "sha256-v2:#{"0" * 64}"))
         Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
@@ -820,7 +822,9 @@ describe AmberCLI::Generators::NativeApp do
 
         # Grant still brings db.
         File.write(lock_path, shared_release_lock.sub("    version: 0.15.0\n", "    version: 0.14.0\n"))
-        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
+        output = IO::Memory.new
+        Process.run("make", ["verify-lock"], chdir: project_path, output: output).success?.should be_false
+        output.to_s.should eq("shard.lock does not lock crystal-db at v0.15.0 (commit ec7b045b3e2cf5962c029bf676f238f812f40872)\n")
 
         list_of_releases_without_mica = AmberCLI::LIST_OF_PINNED_RELEASES.reject { |release| release.shard_name == "mica" }
         File.write(lock_path, lock_of.call(list_of_releases_without_mica))
