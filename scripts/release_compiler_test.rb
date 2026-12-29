@@ -2,6 +2,7 @@
 
 require "digest"
 require "fileutils"
+require "json"
 require "minitest/autorun"
 require "open3"
 require "tmpdir"
@@ -59,40 +60,36 @@ class ReleaseCompilerTest < Minitest::Test
     end
   end
 
-  # One recorded call. The brackets show where each argument begins and ends.
-  def call(*words)
-    words.map { |word| "[#{word}]" }.join
-  end
-
   # Each step is a recorder here, so the test sees what the local build hands on.
   def test_the_local_build_hands_the_checked_files_to_each_step
+    # Each stand-in passes its name and arguments on; the recorder writes one JSON list per call.
+    File.write(File.join(@dir, "record.rb"), "require 'json'\nwarn JSON.generate(ARGV)\n")
     FileUtils.mkdir_p(File.join(@dir, "scripts/vision_gate"))
-    File.write(File.join(@dir, "scripts/vision_gate/linkage.rb"), "warn(['linkage', *ARGV].map { |word| \"[\#{word}]\" }.join)\n")
+    File.write(File.join(@dir, "scripts/vision_gate/linkage.rb"), "require 'json'\nwarn JSON.generate(['linkage', *ARGV])\n")
     File.write(File.join(@dir, "scripts/build_release_binaries.sh"), <<~'SH')
-      printf '[%s]' build "$@" >&2
-      echo >&2
+      ruby record.rb build "$@"
       for tool in amber amber-lsp; do
         printf %s "$tool" >"$1/$tool.o"
         printf '#!/bin/sh\n' >"$1/$tool"
         chmod 755 "$1/$tool"
       done
     SH
-    File.write(File.join(@dir, "scripts/release_macos.sh"), "printf '[%s]' release_macos \"$@\" >&2\necho >&2\n")
-    File.write(File.join(@dir, "scripts/package_binaries.sh"), "printf '[%s]' package \"$@\" >&2\necho >&2\nexit 17\n")
+    File.write(File.join(@dir, "scripts/release_macos.sh"), "ruby record.rb release_macos \"$@\"\n")
+    File.write(File.join(@dir, "scripts/package_binaries.sh"), "ruby record.rb package \"$@\"\nexit 17\n")
     File.write(File.join(@dir, "readelf"), "#!/bin/sh\nexit 0\n")
     output = File.join(File.realpath(@dir), ".luna/release-assets/amber_cli-fixture-final")
     build = "#{output}/build"
     pins = %w[amber amber-lsp].map { |tool| Digest::SHA256.hexdigest(tool) }
-    mac = [call("build", build, "macos-objects"), call("release_macos", "link", build, *pins)]
+    mac = [["build", build, "macos-objects"], ["release_macos", "link", build, *pins]]
     [["Darwin", "arm64", "darwin-arm64", mac],
-     ["Linux", "x86_64", "linux-x86_64", [call("build", build)]],
-     ["Linux", "aarch64", "linux-arm64", [call("build", build)]]].each do |system_name, machine, target, steps|
+     ["Linux", "x86_64", "linux-x86_64", [["build", build]]],
+     ["Linux", "aarch64", "linux-arm64", [["build", build]]]].each do |system_name, machine, target, steps|
       File.write(File.join(@dir, "uname"), "#!/bin/sh\n[ \"$1\" = -m ] && echo #{machine} || echo #{system_name}\n")
       %w[uname readelf].each { |name| File.chmod(0755, File.join(@dir, name)) }
       _, err, status = run_release("build_release.sh", nil)
-      expected = steps + [call("linkage", "--kind", "tool", "#{build}/amber"),
-                          call("linkage", "--kind", "tool", "#{build}/amber-lsp"), call("package", target, build, output)]
-      assert_equal [17, expected], [status.exitstatus, err.lines(chomp: true)]
+      expected = steps + [["linkage", "--kind", "tool", "#{build}/amber"],
+                          ["linkage", "--kind", "tool", "#{build}/amber-lsp"], ["package", target, build, output]]
+      assert_equal [17, expected], [status.exitstatus, err.lines.map { |line| JSON.parse(line) }]
     end
   end
 

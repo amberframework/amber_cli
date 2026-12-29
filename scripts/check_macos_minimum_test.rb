@@ -206,19 +206,33 @@ class CheckMacMinimumTest < Minitest::Test
     assert_check(1, "#{@input}: missing program: amber", "archive", "amber")
   end
 
-  # Ruby's own words for these two differ between its versions.
-  def test_an_unreadable_header_or_file_is_refused_by_name
+  # Unpacked, an archive is whole blocks of 512 bytes. What follows its end is not read as members.
+  def test_data_after_the_end_is_accepted_only_in_whole_blocks
+    bytes = tar([["amber", binary]])
+    [511, 512, 513].each do |extra|
+      File.binwrite(@input, gzip(bytes + "x" * extra))
+      whole = extra == 512
+      assert_check(whole ? 0 : 1, whole ? "amber: macOS #{LIMIT}" : "#{@input}: truncated archive", "archive", "amber")
+    end
+    File.binwrite(@input, gzip(bytes + "x"))
+    assert_check(1, "#{@input}: truncated archive", "archive", "amber")
+    File.binwrite(@input, gzip(bytes) + "x")
+    assert_check(0, "amber: macOS #{LIMIT}", "archive", "amber")
+  end
+
+  def test_a_header_with_a_size_that_is_no_number_is_refused
     bytes = tar([["amber", binary]])
     bytes[124, 12] = "not a number"
     File.binwrite(@input, gzip(bytes))
-    refuse = lambda do
-      out = StringIO.new
-      assert_equal 1, MacMinimum.main([LIMIT, "archive", @input, "amber"], out, out)
-      assert_match(/\A#{Regexp.escape(@input)}: [^\n]+\n\z/, out.string)
-    end
-    refuse.call
+    assert_check(1, "#{@input}: \"not a number\" is not an octal string", "archive", "amber")
+  end
+
+  # The archive itself is good: it passes until its owner may no longer read it.
+  def test_an_archive_that_may_not_be_read_is_refused
+    pack([["amber", binary]])
+    assert_check(0, "amber: macOS #{LIMIT}", "archive", "amber")
     File.chmod(0, @input)
-    refuse.call
+    assert_check(1, "#{@input}: Permission denied @ rb_sysopen - #{@input}", "archive", "amber")
   end
 
   def test_library_checks_the_last_object_and_declines_an_empty_library

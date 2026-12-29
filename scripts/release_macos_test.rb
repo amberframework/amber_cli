@@ -56,17 +56,20 @@ class ReleaseMacTest < Minitest::Test
   end
 
   # An executable of @dir that adds its name and arguments to @dir/calls and then does BODY.
-  # Each argument ends with a zero byte, so that "-arch arm64" as one argument differs from two.
+  # A call starts with its number of words, and each word ends with a zero byte: "-arch arm64" as one
+  # argument differs from two.
   def recorder(name, body)
     path = File.join(@dir, name)
-    File.write(path, "#!/bin/sh\nset -e\nprintf '%s\\0' '#{name}' \"$@\" >>'#{@dir}/calls'\n" \
-      "echo >>'#{@dir}/calls'\n#{body}")
+    File.write(path, "#!/bin/sh\nset -e\nprintf '%s\\0' $(($# + 1)) '#{name}' \"$@\" >>'#{@dir}/calls'\n#{body}")
     File.chmod(0755, path)
   end
 
   # One array for each call, in order: the tool and its arguments.
   def calls
-    File.read(File.join(@dir, "calls")).split("\0\n").map { |call| call.split("\0", -1) }
+    words = File.read(File.join(@dir, "calls")).split("\0", -1)[0...-1]
+    list = []
+    list << words.shift(words.shift.to_i) until words.empty?
+    list
   end
 
   # Started from the root folder, so that a step finds its files only through its arguments.

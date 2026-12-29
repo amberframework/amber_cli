@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "minitest/autorun"
+require "json"
 require "tmpdir"
 require "open3"
 require "fileutils"
@@ -16,9 +17,10 @@ class VisionRecipeTest < Minitest::Test
     Dir.mktmpdir do |root|
       bin = File.join(root, "agent-crystal/fixture/bin")
       FileUtils.mkdir_p(bin)
-      {"crystal-alpha" => 'echo "$CRYSTAL_OPTS $*" >> trace',
+      record = "ruby -rjson -e 'puts JSON.generate(ARGV)' --"
+      {"crystal-alpha" => %(#{record} "$CRYSTAL_OPTS" "$@" >> trace),
        "uname" => 'if [ "$1" = -s ]; then echo Darwin; else echo arm64; fi',
-       "minecart" => 'echo "$*" > install'}.each do |name, body|
+       "minecart" => %(#{record} "$@" > install)}.each do |name, body|
         File.write("#{bin}/#{name}", "#!/bin/sh\n#{body}\n")
         File.chmod(0755, "#{bin}/#{name}")
       end
@@ -30,12 +32,14 @@ class VisionRecipeTest < Minitest::Test
         out, status = Open3.capture2e(env, "bash", "#{ROOT}/scripts/build_release_binaries.sh",
                                      "bin", *[mode].compact, chdir: root)
         assert status.success?, out
-        suffix = event == PR && mode == "ordinary" ? " --no-debug" : " --release"
-        assert_equal ["--mcpu apple-m1 build src/amber_cli.cr -o bin/amber#{suffix}",
-                      "--mcpu apple-m1 build src/amber_lsp.cr -o bin/amber-lsp#{suffix}"],
-                     File.readlines("#{root}/trace").map(&:chomp).grep(/ build /), "both binaries honor the PR decision"
-        assert_equal "install --frozen --production --skip-ai-docs --skip-postinstall --skip-executables\n",
-                     File.read("#{root}/install")
+        flag = event == PR && mode == "ordinary" ? "--no-debug" : "--release"
+        # The first word is CRYSTAL_OPTS, the others are the arguments.
+        assert_equal [["--mcpu apple-m1", "--version"],
+                      ["--mcpu apple-m1", "build", "src/amber_cli.cr", "-o", "bin/amber", flag],
+                      ["--mcpu apple-m1", "build", "src/amber_lsp.cr", "-o", "bin/amber-lsp", flag]],
+                     File.readlines("#{root}/trace").map { |line| JSON.parse(line) }, "both binaries honor the PR decision"
+        assert_equal %w[install --frozen --production --skip-ai-docs --skip-postinstall --skip-executables],
+                     JSON.parse(File.read("#{root}/install"))
       end
     end
   end
