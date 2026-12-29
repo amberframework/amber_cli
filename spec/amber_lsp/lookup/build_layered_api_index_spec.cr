@@ -105,6 +105,22 @@ describe "AmberLSP::Lookup::BuildLayeredAPIIndex#perform" do
     end
   end
 
+  it "names a locked shard whose folder under lib/ is absent as not installed" do
+    with_tempdir do |project_root|
+      Dir.mkdir_p(File.join(project_root, "src"))
+      File.write(File.join(project_root, "shard.yml"), "name: fixture_app\nversion: 1.0.0\ndependencies:\n  tiny:\n    github: example/tiny\n")
+      File.write(File.join(project_root, "shard.lock"),
+        "version: 2.0\nshards:\n  tiny:\n    git: https://example.test/tiny.git\n    version: 1.2.3+git.commit.abcd\n")
+      File.write(File.join(project_root, "src", "fixture_app.cr"), "class FixtureApp\nend\n")
+
+      list_of_layers = AmberLSP::Lookup::BuildLayeredAPIIndex.new(project_root, File.join(project_root, "cache")).perform
+
+      list_of_library_layers = list_of_layers.select { |cached| cached.layer_kind == "library" }
+      list_of_library_layers.map { |cached| {cached.layer_name, cached.freshness, cached.failure_reason} }
+        .should eq([{"tiny", "unavailable", "Locked shard tiny is not installed under lib/"}])
+    end
+  end
+
   it "uses API-card docs entries instead of automatic library entries" do
     with_tempdir do |root|
       source_root = File.join(root, "src")

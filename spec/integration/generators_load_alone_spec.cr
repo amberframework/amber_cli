@@ -12,9 +12,8 @@ describe "The generators that write a shard.lock" do
         File.write(entry_path, "require #{relative_path.to_s.inspect}\nputs AmberCLI::LockedShard.new(\"a\", \"b\", \"c\", \"d\").shard_name\n")
 
         output = IO::Memory.new
-        compiler = Process.find_executable("crystal-alpha") || "crystal"
         # The shards are in lib/ of this repository, so the compiler starts there.
-        status = Process.run(compiler, ["build", "--no-codegen", "--no-color", entry_path],
+        status = Process.run("crystal-alpha", ["build", "--no-codegen", "--no-color", entry_path],
           chdir: File.expand_path("../..", __DIR__), output: output, error: output)
 
         output.to_s.should eq("")

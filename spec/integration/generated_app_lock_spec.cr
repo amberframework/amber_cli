@@ -1,5 +1,6 @@
 require "digest/sha256"
 require "../amber_cli_spec"
+require "../support/built_amber_program"
 require "../support/stopping_new_command"
 require "../support/web_app_locks"
 
@@ -36,69 +37,101 @@ end
 private GRANT_REFUSAL = "E: Outdated shard.lock (grant requirements changed). Please run shards update instead."
 
 {% if flag?(:linux) && flag?(:x86_64) %}
-  # What Minecart 2025.11.25.8 prints on the second install: it hashes a checkout
-  # its own way, so Beryl's recorded checksum never matches.
+  # The checksum Minecart 2025.11.25.8 works out for the pinned Mica, its own way.
+  # After a Mica release, take it from the "Got:" line that this example prints.
+  private OLDER_MICA_CHECKSUM = "sha256:2adbfd31caf47aed60905a0542c82a333dc67110b026d1392856ef41e317c0f6"
+
+  # What Minecart 2025.11.25.8 prints during `amber new`: Mica is the first shard
+  # it installs, and the checksum the lock records never matches its own.
   private OLDER_MINECART_REFUSAL = <<-TEXT
-    E: Checksum verification failed for beryl.
-      Expected: sha256-v2:f7edf663b1b7dc537e60662ff7aa039b1186d636ae974696dd90523a435b11ad
-      Got:      sha256:52b7a26a878c4b8d9f780b96f07c7c4c15b26e409d88fd73666431d2105eb047
+    E: Checksum verification failed for mica.
+      Expected: #{AmberCLI::MicaRelease::CHECKSUM}
+      Got:      #{OLDER_MICA_CHECKSUM}
     TEXT
 
-  # Puts the published Minecart *version* first on PATH once its archive has
-  # the SHA-256 *archive_digest*.
-  private def with_published_minecart(version : String, archive_digest : String, &)
-    SpecHelper.within_temp_directory do |tools|
-      archive_path = File.join(tools, "minecart.tar.gz")
-      address = "https://github.com/crimson-knight/shards/releases/download/v#{version}/minecart-linux-x86_64.tar.gz"
-      Process.run("curl", ["-fsSL", "--retry", "3", "-o", archive_path, address], error: STDERR).success?.should be_true
-      Digest::SHA256.new.file(archive_path).hexfinal.should eq(archive_digest)
-      Process.run("tar", ["-xzf", archive_path, "-C", tools, "minecart"], error: STDERR).success?.should be_true
-
-      previous_path = ENV["PATH"]
-      ENV["PATH"] = "#{tools}:#{previous_path}"
-      begin
-        version_line = IO::Memory.new
-        Process.run("minecart", ["--version"], output: version_line)
-        version_line.to_s.should start_with("Minecart #{version} ")
-        yield
-      ensure
-        ENV["PATH"] = previous_path
-      end
-    end
+  # Runs *program* and expects it to succeed.
+  private def run_step(program : String, list_of_arguments : Array(String), folder : String) : Nil
+    output = IO::Memory.new
+    status = Process.run(program, list_of_arguments, chdir: folder, output: output, error: output)
+    raise "#{program} #{list_of_arguments.join(' ')} failed:\n#{output}" unless status.success?
   end
 
-  # 2025.11.25.9 and 2025.11.25.10 were published as source only, so the oldest
-  # program that knows `sha256-v2:` checksums is 2025.11.25.11's.
-  describe "The shard.lock amber new writes, installed by another Minecart release" do
-    it "is installed as written by 2025.11.25.11" do
-      with_published_minecart("2025.11.25.11", "bc35bb9cc4aef720d9eef1971eaf5b601fdaf0b0838ae5ef9cad29edc68f3e89") do
-        with_new_app("sqlite") do |app, _|
-          File.read(File.join(app, "shard.lock")).should eq(WebAppLocks::SHARED)
-          File.file?(File.join(app, ".claude", "CLAUDE.md")).should be_true
-        end
+  # Puts the published Minecart *version* into *tools* once its archive has the
+  # SHA-256 *archive_digest*.
+  private def download_minecart(version : String, archive_digest : String, tools : String) : Nil
+    archive_path = File.join(tools, "minecart.tar.gz")
+    address = "https://github.com/crimson-knight/shards/releases/download/v#{version}/minecart-linux-x86_64.tar.gz"
+    run_step("curl", ["-fsSL", "--retry", "3", "-o", archive_path, address], tools)
+    Digest::SHA256.new.file(archive_path).hexfinal.should eq(archive_digest)
+    run_step("tar", ["-xzf", archive_path, "-C", tools, "minecart"], tools)
+  end
+
+  # Builds Minecart in *tools* from the source *commit*. Git checks the commit
+  # against its name, which is the hash of all it holds.
+  private def build_minecart(commit : String, tools : String) : Nil
+    run_step("git", ["init", "-q"], tools)
+    run_step("git", ["fetch", "-q", "--depth=1", "https://github.com/crimson-knight/shards.git", commit], tools)
+    run_step("git", ["checkout", "-q", "--detach", commit], tools)
+    run_step("crystal-alpha", ["build", "-Duse_pcre2", "src/shards.cr", "-o", "minecart"], tools)
+  end
+
+  # Runs `amber new` for a SQLite app with an empty cache and the Minecart
+  # *version* that the block puts into the folder it gets. Returns the exit code,
+  # everything printed, and the app's files by name, or nil for a missing one.
+  private def new_app_with_minecart(version : String, & : String ->) : {Int32, String, Hash(String, String?)}
+    SpecHelper.within_temp_directory do |temp_dir|
+      tools = File.join(temp_dir, "tools")
+      Dir.mkdir(tools)
+      yield tools
+
+      version_line = IO::Memory.new
+      Process.run(File.join(tools, "minecart"), ["--version"], output: version_line)
+      version_line.to_s.should start_with("Minecart #{version} ")
+
+      exit_code, printed = BuiltAmberProgram.run(["new", "locked_app", "--type=web", "--skip-agent-setup"],
+        {"PATH" => "#{tools}:#{ENV["PATH"]}", "SHARDS_CACHE_PATH" => File.join(temp_dir, "cache")})
+      app_files = {} of String => String?
+      ["shard.lock", "shard.yml", ".claude/CLAUDE.md"].each do |file_name|
+        app_files[file_name] = File.read?(File.join(temp_dir, "locked_app", file_name))
       end
+      return {exit_code, printed, app_files}
+    end
+    raise "the folder for the app was not made"
+  end
+
+  describe "The shard.lock amber new writes, installed by another Minecart release" do
+    # The oldest release that amber new accepts was published as source only.
+    it "is installed as written by 2025.11.25.9, built from its source" do
+      exit_code, printed, app_files = new_app_with_minecart("2025.11.25.9") do |tools|
+        build_minecart("ec4ec4d4434a92308f99de11ac907fc8a21e7a79", tools)
+      end
+
+      {exit_code, printed.includes?("Checksum verification failed")}.should eq({0, false})
+      app_files["shard.lock"].should eq(WebAppLocks::SHARED)
+      app_files[".claude/CLAUDE.md"].should_not be_nil
     end
 
-    it "stops 2025.11.25.8, which hashes a checkout another way, and keeps the project files" do
-      with_published_minecart("2025.11.25.8", "60e01c2c0839b158eab3450a7c952cf66658c0dff97e30df63ae1f3bad12882d") do
-        SpecHelper.within_temp_directory do |temp_dir|
-          command = StoppingNewCommand.new("new")
-          expect_raises(StoppingNewCommand::Stopped, "exit 1") do
-            command.parse_and_execute(["locked_app", "--type=web", "--skip-agent-setup"])
-          end
-          command.list_of_errors.should eq(["Minecart install --frozen failed; the project files were kept."])
-
-          app = File.join(temp_dir, "locked_app")
-          File.read(File.join(app, "shard.lock")).should eq(WebAppLocks::SHARED)
-          File.read(File.join(app, "shard.yml")).should contain("commit: #{AmberCLI::AmberRelease::COMMIT}")
-          File.exists?(File.join(app, ".claude", "CLAUDE.md")).should be_false
-
-          # `amber new` lets Minecart print its own refusal; the same install shows it.
-          succeeded, output = run_minecart(app, File.join(temp_dir, "cache"), ["install", "--frozen", "--no-color"])
-          succeeded.should be_false
-          output.should contain(OLDER_MINECART_REFUSAL)
-        end
+    it "is installed as written by 2025.11.25.11, the oldest one published as a program" do
+      exit_code, _, app_files = new_app_with_minecart("2025.11.25.11") do |tools|
+        download_minecart("2025.11.25.11", "bc35bb9cc4aef720d9eef1971eaf5b601fdaf0b0838ae5ef9cad29edc68f3e89", tools)
       end
+
+      exit_code.should eq(0)
+      app_files["shard.lock"].should eq(WebAppLocks::SHARED)
+      app_files[".claude/CLAUDE.md"].should_not be_nil
+    end
+
+    it "stops amber new with 2025.11.25.8, which hashes a checkout another way, and keeps the project files" do
+      exit_code, printed, app_files = new_app_with_minecart("2025.11.25.8") do |tools|
+        download_minecart("2025.11.25.8", "60e01c2c0839b158eab3450a7c952cf66658c0dff97e30df63ae1f3bad12882d", tools)
+      end
+
+      exit_code.should eq(1)
+      printed.should contain(OLDER_MINECART_REFUSAL)
+      printed.should contain("Minecart install --frozen failed; the project files were kept.")
+      app_files["shard.lock"].should eq(WebAppLocks::SHARED)
+      app_files["shard.yml"].to_s.should contain("commit: #{AmberCLI::AmberRelease::COMMIT}")
+      app_files[".claude/CLAUDE.md"].should be_nil
     end
   end
 {% end %}
