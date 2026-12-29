@@ -216,6 +216,11 @@ describe "amber-agent-hook stop" do
     list_of_payloads.size.should eq(307)
   end
 
+  it "takes nothing from a payload that is a list" do
+    payload = %([{"session_id":"one","stop_hook_active":true},"session_id"])
+    AgentHookStopLimitSpec.read_with_the_hook([payload]).should eq(["\n."])
+  end
+
   it "reads a message of 1.6 MB with 300,000 escaped quotes in well under ten seconds" do
     payload = {last_assistant_message: %(say "hi" ) * 150_000, session_id: "one", stop_hook_active: true}.to_json
     list_of_fields = [] of String
