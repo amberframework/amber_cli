@@ -279,7 +279,7 @@ class ReleaseMacTest < Minitest::Test
   # `tar` hands on every member, but the unpacked API card gains a line.
   def test_the_packager_refuses_an_archive_with_another_api_card
     write_pair("", mach_o, mach_o)
-    tar = `command -v tar`.chomp
+    tar = ENV.fetch('PATH').split(':').map { |folder| File.join(folder, "tar") }.find { |path| File.executable?(path) }
     File.write(File.join(@dir, "tar"), "#!/bin/sh\n#{tar} \"$@\" || exit 9\n" \
       "[ \"$1\" != -xzf ] || echo changed >>\"$4/share/amber_cli/api/crystal.yml\"\n")
     File.chmod(0755, File.join(@dir, "tar"))
