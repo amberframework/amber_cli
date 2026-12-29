@@ -12,7 +12,7 @@ module AmberLSP::Rules::Controllers
     DOCUMENT_METHOD   = "generate"
 
     @list_of_line_numbers = [] of Int32
-    @list_of_enclosing_methods = [] of Crystal::Def
+    @current_method : Crystal::Def? = nil
 
     # Reads *content*, the source of one controller file.
     def initialize(@content : String)
@@ -24,7 +24,7 @@ module AmberLSP::Rules::Controllers
       return @list_of_line_numbers unless @content.includes?("OpenAPI")
 
       Crystal::Parser.new(@content).parse.accept(self)
-      @list_of_line_numbers
+      @list_of_line_numbers.uniq
     rescue Crystal::SyntaxException
       [] of Int32
     end
@@ -38,16 +38,16 @@ module AmberLSP::Rules::Controllers
     # Notes the method when its last value is the document.
     # collar: none, `#perform` walks through it and its specs cover every form
     def visit(node : Crystal::Def) : Bool
-      @list_of_enclosing_methods << node
+      @current_method = node
       add(node) if ends_with_document?(node.body)
       true
     end
 
-    # Returns to the method around this one.
+    # Leaves the method: a `return` after it belongs to none.
     # :nodoc:
     # collar: none, `#perform` walks through it and its specs cover every form
     def end_visit(node : Crystal::Def) : Nil
-      @list_of_enclosing_methods.pop
+      @current_method = nil
     end
 
     # Skips a proc, whose `return` leaves the proc and not the method.
@@ -60,7 +60,7 @@ module AmberLSP::Rules::Controllers
     # collar: none, `#perform` walks through it and its specs cover every form
     def visit(node : Crystal::Return) : Bool
       returned_node = node.exp
-      if returned_node && (method = @list_of_enclosing_methods.last?)
+      if returned_node && (method = @current_method)
         add(method) if ends_with_document?(returned_node)
       end
       true

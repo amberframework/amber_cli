@@ -25,16 +25,22 @@ describe AmberLSP::Rules::Controllers::FindActionsAnsweringWithOpenAPIDocument d
         CRYSTAL
     end
 
-    context "at the boundary: a method inside another one" do
-      it "counts a return for the inner method, and for the outer one after it" do
-        list_of_action_lines(<<-CRYSTAL).should eq([2, 1])
-          def outer
-            def inner
-              return Amber::Schema::OpenAPI.generate(title: "Pets", version: "1")
-            end
+    context "at the boundary: two answers in one method, and a return after its end" do
+      it "names the method once" do
+        list_of_action_lines(<<-CRYSTAL).should eq([1])
+          def show
             return Amber::Schema::OpenAPI.generate(title: "Pets", version: "1") if true
+            Amber::Schema::OpenAPI.generate(title: "Pets", version: "2")
+          end
+          CRYSTAL
+      end
+
+      it "counts a return after the method's end for no method" do
+        list_of_action_lines(<<-CRYSTAL).should be_empty
+          def show
             nil
           end
+          return Amber::Schema::OpenAPI.generate(title: "Pets", version: "1")
           CRYSTAL
       end
     end
