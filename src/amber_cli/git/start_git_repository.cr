@@ -143,8 +143,8 @@ module AmberCLI::Git
     private def has_the_file?(file_path : String) : Bool
       return false if file_path.empty?
 
-      info = File.info?(File.join(@project_path, file_path), follow_symlinks: false)
-      !info.nil? && !info.directory?
+      file_details = File.info?(File.join(@project_path, file_path), follow_symlinks: false)
+      !file_details.nil? && !file_details.directory?
     end
 
     # Asks Git one question. The block reads the answer of a Git that worked.

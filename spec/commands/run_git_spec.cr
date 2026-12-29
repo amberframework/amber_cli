@@ -54,7 +54,28 @@ describe AmberCLI::Git::RunGit do
       end
     end
 
-    context "just past the boundary: Git is ended by a signal, or is not there" do
+    context "at the boundary: Git ends shortly before the time limit" do
+      it "waits for its answer" do
+        SpecHelper.within_temp_directory do |temp_dir|
+          slow_git = File.join(temp_dir, "slow-git")
+          File.write(slow_git, "#!/bin/sh\nsleep 1\necho late\n", perm: 0o755)
+
+          AmberCLI::Git::RunGit.new(temp_dir, ["status"], slow_git, 20.seconds).perform.output.should eq("late\n")
+        end
+      end
+    end
+
+    context "just past the boundary: Git stalls, is ended by a signal, or is not there" do
+      it "ends a stalled Git at the time limit" do
+        SpecHelper.within_temp_directory do |temp_dir|
+          answer = AmberCLI::Git::RunGit.new(temp_dir, ["status"], RunGitSpec.stalled_git(temp_dir), 2.seconds).perform
+
+          answer.ending.worked?.should be_false
+          answer.should eq(AmberCLI::Git::RunGit::Answer.new(:failed, words: "it did not finish within 2 s and was ended"))
+          RunGitSpec.was_ended?(temp_dir).should be_true
+        end
+      end
+
       it "answers without a status" do
         SpecHelper.within_temp_directory do |temp_dir|
           ended_git = File.join(temp_dir, "ended-git")
@@ -69,30 +90,43 @@ describe AmberCLI::Git::RunGit do
 end
 
 describe AmberCLI::Agent::FindAgentHookIgnoreRules do
-  # Git knows the person's own ignore file; the reader of `.gitignore` files does not.
-  it "takes Git's answer, also when Git finds no rule" do
-    SpecHelper.within_temp_directory do |temp_dir|
-      Process.run("git", ["init", "--quiet"], chdir: temp_dir).success?.should be_true
-      File.write(File.join(temp_dir, ".gitignore"), ".codex/\n!.codex\n")
-      AmberCLI::Agent::FindAgentHookIgnoreRules.new(temp_dir).perform.should be_empty
-
-      File.write(File.join(temp_dir, ".git", "info", "exclude"), "*.json\n")
-      AmberCLI::Agent::FindAgentHookIgnoreRules.new(temp_dir).perform.map(&.matching_line)
-        .should eq([".git/info/exclude:1:*.json", ".git/info/exclude:1:*.json"])
-    end
-  end
-
-  context "just past the boundary: Git is still running at the time limit" do
-    it "ends Git and reads the project's own ignore files" do
+  describe "#perform" do
+    it "takes Git's answer about a rule in Git's own exclude file" do
       SpecHelper.within_temp_directory do |temp_dir|
-        File.write(File.join(temp_dir, ".gitignore"), ".codex/\n")
-        started_at = Time.instant
+        Process.run("git", ["init", "--quiet"], chdir: temp_dir).success?.should be_true
+        File.write(File.join(temp_dir, ".git", "info", "exclude"), "*.json\n")
 
-        list_of_settings = AmberCLI::Agent::FindAgentHookIgnoreRules.new(temp_dir, RunGitSpec.stalled_git(temp_dir), 2.seconds).perform
+        AmberCLI::Agent::FindAgentHookIgnoreRules.new(temp_dir).perform.map(&.matching_line)
+          .should eq([".git/info/exclude:1:*.json", ".git/info/exclude:1:*.json"])
+      end
+    end
 
-        (2.seconds..20.seconds).should contain(Time.instant - started_at)
-        list_of_settings.should eq([AmberCLI::Agent::IgnoredAgentHookSetting.new(".codex/hooks.json", ".gitignore:1:.codex/")])
-        RunGitSpec.was_ended?(temp_dir).should be_true
+    context "at the boundary: Git finds no rule, where the files read alone would name one" do
+      it "takes that answer too" do
+        SpecHelper.within_temp_directory do |temp_dir|
+          Process.run("git", ["init", "--quiet"], chdir: temp_dir).success?.should be_true
+          File.write(File.join(temp_dir, ".gitignore"), ".codex*\n!/.code[x]\n")
+
+          AmberCLI::Agent::FindAgentHookIgnoreRules.new(temp_dir).perform.should be_empty
+          AmberCLI::Agent::FindAgentHookIgnoreRules.new(temp_dir, File.join(temp_dir, "no-git")).perform.map(&.matching_line)
+            .should eq([".gitignore:1:.codex*"])
+        end
+      end
+    end
+
+    context "just past the boundary: Git is still running at the time limit" do
+      it "ends Git and reads the project's own ignore files" do
+        SpecHelper.within_temp_directory do |temp_dir|
+          File.write(File.join(temp_dir, ".gitignore"), ".codex/\n")
+          started_at = Time.instant
+
+          list_of_settings = AmberCLI::Agent::FindAgentHookIgnoreRules.new(temp_dir, RunGitSpec.stalled_git(temp_dir), 2.seconds).perform
+
+          (Time.instant - started_at < 2.seconds).should be_false
+          (Time.instant - started_at < 20.seconds).should be_true
+          list_of_settings.should eq([AmberCLI::Agent::IgnoredAgentHookSetting.new(".codex/hooks.json", ".gitignore:1:.codex/")])
+          RunGitSpec.was_ended?(temp_dir).should be_true
+        end
       end
     end
   end

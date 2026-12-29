@@ -691,3 +691,50 @@ describe AmberCLI::Commands::SetupAgentCommand do
     end
   end
 end
+
+describe AmberCLI::Commands::SetupAgentCommand do
+  describe "#write_agent_files" do
+    it "writes the settings, the hook and the instructions of both agents" do
+      SpecHelper.within_temp_directory do
+        Dir.mkdir("src")
+        File.write("shard.yml", "name: my_app\n")
+        File.write("src/my_app.cr", "")
+
+        AmberCLI::Commands::SetupAgentCommand.new("setup:agent").write_agent_files
+
+        [".claude/settings.json", ".codex/hooks.json", ".amber/amber-agent-hook", ".amber/agent_setup.json", "CLAUDE.md", "AGENTS.md"].each do |path|
+          File.file?(path).should be_true, path
+        end
+      end
+    end
+
+    context "at the boundary: Git would ignore what it writes" do
+      it "leaves that to the warnings, which name each settings file" do
+        SpecHelper.within_temp_directory do
+          Dir.mkdir("src")
+          File.write("shard.yml", "name: my_app\n")
+          File.write("src/my_app.cr", "")
+          Process.run("git", ["init", "--quiet"]).success?.should be_true
+          File.write(".gitignore", ".codex/\n")
+          command = AmberCLI::Commands::SetupAgentCommand.new("setup:agent")
+
+          command.write_agent_files
+
+          command.list_of_ignore_rule_warnings.should eq(["Git ignore rule .gitignore:1:.codex/ matches .codex/hooks.json; agent worktrees will run without those hooks."])
+        end
+      end
+    end
+
+    context "just past the boundary: no project in the folder" do
+      it "refuses, and writes nothing" do
+        SpecHelper.within_temp_directory do |temp_dir|
+          expect_raises(ArgumentError, "Run amber setup:agent from a Crystal project with shard.yml") do
+            AmberCLI::Commands::SetupAgentCommand.new("setup:agent").write_agent_files
+          end
+
+          Dir.children(temp_dir).should be_empty
+        end
+      end
+    end
+  end
+end
