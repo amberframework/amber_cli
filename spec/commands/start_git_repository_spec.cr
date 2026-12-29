@@ -3,6 +3,9 @@ require "../../src/amber_cli/commands/new_command"
 
 # Keeps what `amber new` says, sorted into notes and warnings.
 class RecordingNewCommand < AmberCLI::Commands::NewCommand
+  class Refused < Exception
+  end
+
   getter list_of_notes = [] of String
   getter list_of_warnings = [] of String
 
@@ -12,6 +15,10 @@ class RecordingNewCommand < AmberCLI::Commands::NewCommand
 
   protected def warning(message : String)
     list_of_warnings << message
+  end
+
+  protected def refuse(message : String) : NoReturn
+    raise Refused.new(message)
   end
 
   # The agent setup has its own examples, and needs `amber-lsp`.
@@ -243,102 +250,168 @@ describe AmberCLI::Git::StartGitRepository do
   end
 end
 
+describe AmberCLI::Git::StartGitRepository::Outcome do
+  describe "#in_a_repository?" do
+    it "is true for a repository that was started" do
+      AmberCLI::Git::StartGitRepository::Outcome::Started.in_a_repository?.should be_true
+    end
+
+    context "at the boundary: a repository that was there before" do
+      it "is true" do
+        AmberCLI::Git::StartGitRepository::Outcome::AlreadyInARepository.in_a_repository?.should be_true
+      end
+    end
+
+    context "just past the boundary: none was started" do
+      it "is false, whatever the reason" do
+        AmberCLI::Git::StartGitRepository::Outcome::Skipped.in_a_repository?.should_not be_true
+        AmberCLI::Git::StartGitRepository::Outcome::GitMissing.in_a_repository?.should_not be_true
+        AmberCLI::Git::StartGitRepository::Outcome::GitFailed.in_a_repository?.should_not be_true
+      end
+    end
+  end
+end
+
 describe AmberCLI::Commands::NewCommand do
-  {"web" => ["--no-deps"], "native" => [] of String, "game" => [] of String}.each do |app_type, options|
-    it "gives a new #{app_type} app its own Git repository, with nothing committed" do
-      SpecHelper.within_temp_directory do |temp_dir|
-        project_path = File.join(File.realpath(temp_dir), "my_app")
+  describe "#setup_command_options" do
+    it "says in its help that a repository is started by default and how to opt out" do
+      command = AmberCLI::Commands::NewCommand.new("new")
+      help = command.option_parser.to_s
 
-        AmberCLI::Commands::NewCommand.new("new").parse_and_execute([project_path, "--type=#{app_type}", "--skip-agent-setup"] + options)
+      help.should contain("--skip-git")
+      help.should contain("Don't start a Git repository (started by default when Git is installed)")
+      help.should contain("By default a new app gets its own Git repository when Git is installed")
+    end
 
-        StartGitRepositorySpec.repository_git_finds(project_path).should eq(project_path)
-        Process.run("git", ["rev-parse", "--verify", "HEAD"], chdir: project_path, output: :close, error: :close).success?.should be_false
+    context "at the boundary: the option itself" do
+      it "reads --skip-git" do
+        command = AmberCLI::Commands::NewCommand.new("new")
+        command.should_skip_git.should be_false
+
+        command.option_parser.parse(["--skip-git"])
+
+        command.should_skip_git.should be_true
       end
     end
-  end
 
-  {true => "a note when the repository was started", false => "a warning, and still makes the app, when Git is missing"}.each do |git_is_installed, description|
-    it "gives #{description}" do
-      SpecHelper.within_temp_directory do |temp_dir|
-        project_path = File.join(File.realpath(temp_dir), "my_app")
-        command = RecordingNewCommand.new("new")
-        usual_path = ENV["PATH"]
-        begin
-          ENV["PATH"] = temp_dir unless git_is_installed
-          command.parse_and_execute([project_path, "--type=web", "--no-deps", "--skip-agent-setup"])
-        ensure
-          ENV["PATH"] = usual_path
+    context "just past the boundary: one letter more" do
+      it "refuses --skip-gits" do
+        command = AmberCLI::Commands::NewCommand.new("new")
+
+        expect_raises(OptionParser::InvalidOption, "Invalid option: --skip-gits") do
+          command.option_parser.parse(["--skip-gits"])
         end
-
-        missing = "Git was not found, so the app has no repository. Install Git, then run `git init` in #{project_path}."
-        command.list_of_notes.count(StartGitRepositorySpec::STARTED).should eq(git_is_installed ? 1 : 0)
-        command.list_of_warnings.should eq(git_is_installed ? [] of String : [missing])
-        File.exists?(File.join(project_path, "config", "routes.cr")).should be_true
       end
     end
   end
 
-  {"web" => ["--no-deps"], "native" => [] of String, "game" => [] of String}.each do |app_type, options|
-    it "starts no repository for a new #{app_type} app with --skip-git, and says so" do
-      SpecHelper.within_temp_directory do |temp_dir|
-        project_path = File.join(File.realpath(temp_dir), "my_app")
-        command = RecordingNewCommand.new("new")
-
-        command.parse_and_execute([project_path, "--type=#{app_type}", "--skip-agent-setup", "--skip-git"] + options)
-
-        Dir.exists?(File.join(project_path, ".git")).should be_false
-        command.list_of_notes.count("Skipped the Git repository (--skip-git).").should eq(1)
-        command.list_of_notes.should_not contain(StartGitRepositorySpec::STARTED)
-        command.list_of_warnings.should be_empty
-      end
-    end
-  end
-
-  it "says in its help that a repository is started by default and how to opt out" do
-    command = AmberCLI::Commands::NewCommand.new("new")
-    help = command.option_parser.to_s
-
-    help.should contain("--skip-git")
-    help.should contain("Don't start a Git repository (started by default when Git is installed)")
-    help.should contain("By default a new app gets its own Git repository when Git is installed")
-  end
-
-  {
-    "a repository"          => {true, [] of String, 0},
-    "--skip-git"            => {true, ["--skip-git"], 1},
-    "no Git"                => {false, [] of String, 1},
-    "no Git and --skip-git" => {false, ["--skip-git"], 1},
-  }.each do |situation, (git_is_installed, options, count)|
-    [false, true].each do |without_agent_setup|
-      expected_count = without_agent_setup ? 0 : count
-      it "tells of Codex's limits #{expected_count} times with #{situation}#{" and --skip-agent-setup" if without_agent_setup}" do
+  describe "#execute" do
+    {"web" => ["--no-deps"], "native" => [] of String, "game" => [] of String}.each do |app_type, options|
+      it "gives a new #{app_type} app its own Git repository, with nothing committed" do
         SpecHelper.within_temp_directory do |temp_dir|
+          project_path = File.join(File.realpath(temp_dir), "my_app")
+
+          AmberCLI::Commands::NewCommand.new("new").parse_and_execute([project_path, "--type=#{app_type}", "--skip-agent-setup"] + options)
+
+          StartGitRepositorySpec.repository_git_finds(project_path).should eq(project_path)
+          Process.run("git", ["rev-parse", "--verify", "HEAD"], chdir: project_path, output: :close, error: :close).success?.should be_false
+        end
+      end
+    end
+
+    {true => "a note when the repository was started", false => "a warning, and still makes the app, when Git is missing"}.each do |git_is_installed, description|
+      it "gives #{description}" do
+        SpecHelper.within_temp_directory do |temp_dir|
+          project_path = File.join(File.realpath(temp_dir), "my_app")
           command = RecordingNewCommand.new("new")
           usual_path = ENV["PATH"]
           begin
             ENV["PATH"] = temp_dir unless git_is_installed
-            options += ["--skip-agent-setup"] if without_agent_setup
-            command.parse_and_execute([File.join(temp_dir, "my_app"), "--type=web", "--no-deps"] + options)
+            command.parse_and_execute([project_path, "--type=web", "--no-deps", "--skip-agent-setup"])
           ensure
             ENV["PATH"] = usual_path
           end
 
-          command.list_of_warnings.count("Without Git, Codex runs Amber's checks only when you start it in the app's own folder, and `codex exec` also needs `--skip-git-repo-check`. `git init` lifts both limits.").should eq(expected_count)
+          missing = "Git was not found, so the app has no repository. Install Git, then run `git init` in #{project_path}."
+          command.list_of_notes.count(StartGitRepositorySpec::STARTED).should eq(git_is_installed ? 1 : 0)
+          command.list_of_warnings.should eq(git_is_installed ? [] of String : [missing])
+          File.exists?(File.join(project_path, "config", "routes.cr")).should be_true
         end
       end
     end
-  end
 
-  it "keeps quiet about Codex's limits when --skip-git meets a repository around the app" do
-    SpecHelper.within_temp_directory do |temp_dir|
-      StartGitRepositorySpec.git(temp_dir, "init", "--quiet")
-      command = RecordingNewCommand.new("new")
+    {
+      "a repository"          => {true, [] of String, 0},
+      "--skip-git"            => {true, ["--skip-git"], 1},
+      "no Git"                => {false, [] of String, 1},
+      "no Git and --skip-git" => {false, ["--skip-git"], 1},
+    }.each do |situation, (git_is_installed, options, count)|
+      [false, true].each do |without_agent_setup|
+        expected_count = without_agent_setup ? 0 : count
+        it "tells of Codex's limits #{expected_count} times with #{situation}#{" and --skip-agent-setup" if without_agent_setup}" do
+          SpecHelper.within_temp_directory do |temp_dir|
+            command = RecordingNewCommand.new("new")
+            usual_path = ENV["PATH"]
+            begin
+              ENV["PATH"] = temp_dir unless git_is_installed
+              options += ["--skip-agent-setup"] if without_agent_setup
+              command.parse_and_execute([File.join(temp_dir, "my_app"), "--type=web", "--no-deps"] + options)
+            ensure
+              ENV["PATH"] = usual_path
+            end
 
-      command.parse_and_execute([File.join(temp_dir, "my_app"), "--type=web", "--no-deps", "--skip-git"])
+            command.list_of_warnings.count("Without Git, Codex runs Amber's checks only when you start it in the app's own folder, and `codex exec` also needs `--skip-git-repo-check`. `git init` lifts both limits.").should eq(expected_count)
+          end
+        end
+      end
+    end
 
-      command.list_of_notes.should contain("The app is in the Git repository at #{File.realpath(temp_dir)}, so no new one was started.")
-      command.list_of_warnings.should be_empty
-      Dir.exists?(File.join(temp_dir, "my_app", ".git")).should be_false
+    context "at the boundary: no repository is wanted" do
+      {"web" => ["--no-deps"], "native" => [] of String, "game" => [] of String}.each do |app_type, options|
+        it "starts no repository for a new #{app_type} app with --skip-git, and says so" do
+          SpecHelper.within_temp_directory do |temp_dir|
+            project_path = File.join(File.realpath(temp_dir), "my_app")
+            command = RecordingNewCommand.new("new")
+
+            command.parse_and_execute([project_path, "--type=#{app_type}", "--skip-agent-setup", "--skip-git"] + options)
+
+            Dir.exists?(File.join(project_path, ".git")).should be_false
+            command.list_of_notes.count("Skipped the Git repository (--skip-git).").should eq(1)
+            command.list_of_notes.should_not contain(StartGitRepositorySpec::STARTED)
+            command.list_of_warnings.should be_empty
+          end
+        end
+      end
+
+      it "keeps quiet about Codex's limits when --skip-git meets a repository around the app" do
+        SpecHelper.within_temp_directory do |temp_dir|
+          StartGitRepositorySpec.git(temp_dir, "init", "--quiet")
+          command = RecordingNewCommand.new("new")
+
+          command.parse_and_execute([File.join(temp_dir, "my_app"), "--type=web", "--no-deps", "--skip-git"])
+
+          command.list_of_notes.should contain("The app is in the Git repository at #{File.realpath(temp_dir)}, so no new one was started.")
+          command.list_of_warnings.should be_empty
+          Dir.exists?(File.join(temp_dir, "my_app", ".git")).should be_false
+        end
+      end
+    end
+
+    context "just past the boundary: the app is refused" do
+      it "starts no repository in a folder that holds files" do
+        SpecHelper.within_temp_directory do |temp_dir|
+          project_path = File.join(File.realpath(temp_dir), "my_app")
+          Dir.mkdir(project_path)
+          File.write(File.join(project_path, "notes.txt"), "kept")
+          command = RecordingNewCommand.new("new")
+
+          expect_raises(RecordingNewCommand::Refused, "already exists and is not empty") do
+            command.parse_and_execute([project_path, "--type=web", "--no-deps"])
+          end
+
+          Dir.children(project_path).should eq(["notes.txt"])
+        end
+      end
     end
   end
 end
