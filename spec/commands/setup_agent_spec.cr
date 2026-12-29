@@ -193,7 +193,7 @@ describe "amber setup:agent" do
       compiler = File.join(tools, "crystal-alpha")
       lsp = File.join(tools, "amber-lsp")
       log = File.join(project, "calls.log")
-      File.write(compiler, "#!/bin/sh\nprintf 'compiler %s\\n' \"$*\" >> \"$TEST_COMMAND_LOG\"\n[ \"${TEST_BUILD_EXIT:-0}\" -eq 0 ] || echo 'build failed'\nexit \"${TEST_BUILD_EXIT:-0}\"\n")
+      File.write(compiler, "#!/bin/sh\nprintf 'compiler %s\\n' \"$*\" >> \"$TEST_COMMAND_LOG\"\n[ \"${TEST_BUILD_EXIT:-0}\" -eq 0 ] || echo 'build failed' >&2\nexit \"${TEST_BUILD_EXIT:-0}\"\n")
       File.write(lsp, "#!/bin/sh\nprintf 'lsp %s\\n' \"$*\" >> \"$TEST_COMMAND_LOG\"\nif [ \"${TEST_LSP_EXIT:-0}\" -ne 0 ]; then\n  echo 'lsp violation'\n  exit \"$TEST_LSP_EXIT\"\nfi\n")
       File.chmod(compiler, 0o755)
       File.chmod(lsp, 0o755)

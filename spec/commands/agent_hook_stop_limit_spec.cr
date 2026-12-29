@@ -31,13 +31,15 @@ module AgentHookStopLimitSpec
   # What Crystal's JSON parser finds in a payload: the reference for the hook's own
   # reader. True for one whole object that has the flag once, as `false`.
   def self.says_false_once?(payload : String) : Bool
+    # The pull parser takes some words after a whole object; this one takes none.
+    JSON.parse(payload)
     list_of_flags = [] of String
     parser = JSON::PullParser.new(payload)
     parser.read_object do |key|
       value = parser.read_raw
       list_of_flags << value if key == "stop_hook_active"
     end
-    parser.kind.eof? && list_of_flags == ["false"]
+    list_of_flags == ["false"]
   rescue JSON::ParseException
     false
   end
