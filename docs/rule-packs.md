@@ -189,7 +189,10 @@ even when the parse error's line was not added, because a file the parser
 cannot read was not checked by any other rule.
 
 The command loads rule enablement and severity from `.amber-lsp.yml`. It accepts
-the existing `rules` mapping and `exclude_patterns`. A carried-in path is
+the existing `rules` mapping and `exclude_patterns`, a list of path patterns.
+Without `exclude_patterns` it uses `exclude`, the setting that the editor and
+`amber-lsp --check` read, whose entries are parts of a path. A setting without a
+value acts like one that is not there. A carried-in path is
 scanned even when an exclusion covers it; within that path, the command keeps
 the five carry-in-safe rules: `library/swallowed-rescue`,
 `library/unchecked-cast`, `library/unsynchronized-class-variable`,

@@ -246,9 +246,39 @@ describe AmberLSP::LibraryLint::ReadLibraryLintExclusionPatterns do
         )
         output.should contain("library/typed-raise")
       end
+
+      it "uses `exclude` when the setting has no value" do
+        _exit_code, output, _error_output = run_library_lint_for_files(
+          {"src/generated/sample.cr" => RAISE_SOURCE, "src/sample.cr" => RAISE_SOURCE},
+          ["--all"],
+          "exclude_patterns:\nexclude:\n  - src/generated/\n",
+        )
+        output.should contain("src/sample.cr:")
+        output.should_not contain("src/generated/sample.cr:")
+      end
+
+      it "checks as usual with a file of comments" do
+        exit_code, output, error_output = run_library_lint_for_files(
+          {"src/sample.cr" => RAISE_SOURCE},
+          ["--all"],
+          "# none yet\n",
+        )
+        exit_code.should eq(1)
+        output.should contain("library/typed-raise")
+        error_output.should be_empty
+      end
     end
 
     context "just past the boundary: a value that is not a list of strings" do
+      it "refuses a scalar by the setting's name" do
+        with_tempdir do |project|
+          File.write(File.join(project, ".amber-lsp.yml"), "exclude_patterns: src/generated/**\n")
+          expect_raises(AmberLSP::LibraryLint::InvalidArguments, "exclude_patterns in .amber-lsp.yml must be a list of strings") do
+            AmberLSP::LibraryLint::ReadLibraryLintExclusionPatterns.new(project, ["lib/"]).perform
+          end
+        end
+      end
+
       it "exits 2 for a scalar" do
         exit_code, _output, error_output = run_library_lint_for_files(
           {"src/sample.cr" => RAISE_SOURCE},
