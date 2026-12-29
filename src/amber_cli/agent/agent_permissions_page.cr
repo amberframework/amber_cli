@@ -15,6 +15,10 @@ module AmberCLI::Agent
     LARGEST_SAVE_IN_BYTES = 1024_u16
     NOT_IN_FULL           = "The choices did not arrive in full."
 
+    @save_lock : Mutex = Mutex.new
+    @is_open : Bool = true
+    @saved_choices : AgentPermissionChoices? = nil
+
     # Takes the folder of the project, the name to show, the switches to start
     # with, and the secret part of the address.
     def initialize(@project_root : String, @project_name : String, @opening_choices : AgentPermissionChoices, @token : String = Random::Secure.hex(32))
@@ -22,31 +26,61 @@ module AmberCLI::Agent
     end
 
     # Opens the page on a free port, yields its address and waits for Save.
-    # Returns the saved choices, or nil when *wait_limit* has passed.
+    # Returns the saved choices, or nil when *wait_limit* has passed. A save that
+    # is under way at that moment still counts.
     def run(wait_limit : Time::Span, & : String ->) : AgentPermissionChoices?
-      finished = Channel(AgentPermissionChoices).new(1)
+      finished = Channel(Nil).new(1)
       host_and_port = ""
       server = HTTP::Server.new do |context|
         answer = save(answer(context.request, host_and_port))
-        write(answer, context.response)
-        if (choices = answer.choices) && answer.status.ok?
-          select
-          when finished.send(choices)
-          else
-          end
+        begin
+          write(answer, context.response)
+        ensure
+          # The save counts even when the browser has gone.
+          finished.send(nil) if answer.status.ok? && answer.choices
         end
       end
       host_and_port = server.bind_tcp("127.0.0.1", 0).to_s
       spawn(name: "agent permissions page") { server.listen }
       yield "http://#{host_and_port}/#{@token}"
       select
-      when choices = finished.receive
-        choices
+      when finished.receive
       when timeout(wait_limit)
-        nil
       end
+      close
     ensure
       server.try(&.close)
+    end
+
+    # Saves the choices of *answer*, once for the whole page. A save that fails
+    # leaves the page open; after one that worked, or after `#close`, every other
+    # save gets status 409.
+    def save(answer : AgentPermissionsAnswer) : AgentPermissionsAnswer
+      choices = answer.choices
+      return answer unless choices
+
+      @save_lock.synchronize do
+        if @is_open
+          save_choices(choices)
+          @is_open = false
+          @saved_choices = choices
+          answer
+        else
+          reason = @saved_choices ? "An earlier save went through and counts." : "The time to choose is over."
+          AgentPermissionsAnswer.new(:conflict, "#{reason} Run amber setup:permissions again to change the choices.")
+        end
+      end
+    rescue ex : AgentPermissionsError
+      AgentPermissionsAnswer.new(:internal_server_error, ex.message.to_s, answer.choices)
+    end
+
+    # Ends the page after any save that is under way. Returns the saved choices,
+    # or nil when there are none.
+    def close : AgentPermissionChoices?
+      @save_lock.synchronize do
+        @is_open = false
+        @saved_choices
+      end
     end
 
     # Decides what *request* gets from the page at *host_and_port*. It writes nothing.
@@ -99,16 +133,13 @@ module AmberCLI::Agent
       AgentPermissionsAnswer.new(:bad_request, ex.message.to_s)
     end
 
-    private def save(answer : AgentPermissionsAnswer) : AgentPermissionsAnswer
-      if choices = answer.choices
-        SaveAgentPermissions.new(@project_root, choices).perform
-      end
-      answer
-    rescue ex : AgentPermissionsError
-      AgentPermissionsAnswer.new(:internal_server_error, ex.message.to_s, answer.choices)
+    # Writes both files, or raises `AgentPermissionsError`.
+    protected def save_choices(choices : AgentPermissionChoices) : Nil
+      SaveAgentPermissions.new(@project_root, choices).perform
     end
 
-    private def write(answer : AgentPermissionsAnswer, response : HTTP::Server::Response) : Nil
+    # Sends *answer* to the browser.
+    protected def write(answer : AgentPermissionsAnswer, response : HTTP::Server::Response) : Nil
       response.status = answer.status
       response.content_type = "text/html; charset=utf-8"
       response.headers["Allow"] = "GET, POST" if answer.status.method_not_allowed?

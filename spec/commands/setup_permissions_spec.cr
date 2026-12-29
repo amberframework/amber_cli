@@ -42,6 +42,36 @@ private class RecordPermissionsMessages < AmberCLI::Commands::SetupPermissionsCo
   end
 end
 
+# Waits in the middle of a save until the example lets it go on.
+private class PageWithSlowSave < Page
+  getter arrivals : Channel(Nil) = Channel(Nil).new(2)
+  getter started : Channel(Nil) = Channel(Nil).new(2)
+  getter may_finish : Channel(Nil) = Channel(Nil).new(2)
+
+  def save(answer : PageAnswer) : PageAnswer
+    arrivals.send(nil) if answer.choices
+    super
+  end
+
+  protected def save_choices(choices : Choices) : Nil
+    started.send(nil)
+    may_finish.receive
+    super
+  end
+end
+
+# The browser is gone when the answer to a save is sent.
+private class PageWithLostAnswer < Page
+  protected def write(answer : PageAnswer, response : HTTP::Server::Response) : Nil
+    raise IO::Error.new("Broken pipe") if answer.choices
+    super
+  end
+end
+
+private def send_save(address : String, body : String) : HTTP::Client::Response
+  HTTP::Client.post(address, HTTP::Headers{"Origin" => address.rchop("/secret")}, body)
+end
+
 private def within_project(&)
   SpecHelper.within_temp_directory do |root|
     File.write("shard.yml", "name: home_garage\n")
@@ -195,20 +225,21 @@ describe AmberCLI::Agent::ApplyAgentPermissions do
   describe ".decided_by_a_switch?" do
     it "knows the entries of the switches and of setup:agent" do
       ["Bash(minecart install *)", "Bash(crystal-alpha spec)", "Bash(crystal-alpha watch src/app.cr)", "Bash(amber setup:agent)"].each do |rule|
-        AmberCLI::Agent::ApplyAgentPermissions.decided_by_a_switch?(rule).should be_true
+        AmberCLI::Agent::ApplyAgentPermissions.decided_by_a_switch?(rule, "src/app.cr").should be_true
       end
     end
 
-    context "at the boundary with the shortest file name" do
-      it "still belongs to the switch" do
-        AmberCLI::Agent::ApplyAgentPermissions.decided_by_a_switch?("Bash(crystal-alpha watch a.cr)").should be_true
+    context "at the boundary without a main file" do
+      it "still knows the four other entries of setup:agent, and no watch entry" do
+        AmberCLI::Agent::ApplyAgentPermissions.decided_by_a_switch?("Bash(amber setup:agent)", nil).should be_true
+        AmberCLI::Agent::ApplyAgentPermissions.decided_by_a_switch?("Bash(crystal-alpha watch src/app.cr)", nil).should be_false
       end
     end
 
-    context "just past the boundary with an option, a wildcard or another file" do
+    context "just past the boundary with another file or an option" do
       it "belongs to the owner" do
-        ["Bash(crystal-alpha watch a.cr --run b.cr)", "Bash(crystal-alpha watch src/*.cr)", "Bash(crystal-alpha watch a.txt)", "Bash(crystal-alpha spec a.cr)", "Read"].each do |rule|
-          AmberCLI::Agent::ApplyAgentPermissions.decided_by_a_switch?(rule).should be_false
+        ["Bash(crystal-alpha watch src/worker.cr)", "Bash(crystal-alpha watch src/app+dev.cr)", "Bash(crystal-alpha watch src/app.cr --run)", "Bash(crystal-alpha watch app.cr)", "Bash(crystal-alpha spec a.cr)", "Read"].each do |rule|
+          AmberCLI::Agent::ApplyAgentPermissions.decided_by_a_switch?(rule, "src/app.cr").should be_false
         end
       end
     end
@@ -272,19 +303,133 @@ describe AmberCLI::Agent::SaveAgentPermissions do
       end
     end
 
-    context "just past the boundary with settings that cannot be written" do
-      it "puts the project's file back" do
+    context "just past the boundary with files that are not what they should be" do
+      it "names each file and leaves everything as it was" do
         within_project do |root|
-          File.write(".claude", "a file where the folder should be")
-          2.times do |round|
-            previous_content = round == 0 ? nil : %({"allow":[]})
-            File.write(Choices::FILE_PATH, previous_content) if previous_content
-            expect_raises(PermissionsError, ". Nothing was saved.") do
-              AmberCLI::Agent::SaveAgentPermissions.new(root, Choices.at_first).perform
-            end
-            (File.read(Choices::FILE_PATH) if File.exists?(Choices::FILE_PATH)).should eq(previous_content)
+          Dir.mkdir(".amber")
+          Dir.mkdir(".claude")
+          choices, settings = %({"allow":[]}), %({"model":"opus"})
+          [
+            {Choices::FILE_PATH, %({"allow":["Bash(rm *)"]}), "#{Choices::FILE_PATH} holds an entry this page does not know: Bash(rm *). Remove it and try again."},
+            {".claude/settings.json", "{", ".claude/settings.json cannot be read: Expected JSON::PullParser::Kind::String"},
+            {"shard.yml", "name: [", "shard.yml cannot be read: "},
+          ].each do |path, broken_content, message|
+            File.write(Choices::FILE_PATH, choices)
+            File.write(".claude/settings.json", settings)
+            File.write("shard.yml", "name: home_garage\n")
+            File.write(path, broken_content)
+            contents = [Choices::FILE_PATH, ".claude/settings.json", "shard.yml"].map { |file| File.read(file) }
+            expect_raises(PermissionsError, message) { AmberCLI::Agent::SaveAgentPermissions.new(root, Choices.at_first).perform }
+            [Choices::FILE_PATH, ".claude/settings.json", "shard.yml"].map { |file| File.read(file) }.should eq(contents)
           end
         end
+      end
+    end
+
+    context "just past the boundary with a file where the folder should be" do
+      it "leaves the project's file as it was, or missing" do
+        within_project do |root|
+          File.write(".claude", "a file where the folder should be")
+          [nil, %({"allow":[]})].each do |previous_content|
+            File.write(Choices::FILE_PATH, previous_content) if previous_content
+            expect_raises(PermissionsError, ".claude/settings.json cannot be written: File exists. Nothing was saved.") do
+              AmberCLI::Agent::SaveAgentPermissions.new(root, Choices.at_first).perform
+            end
+            Dir.children(".amber").should eq(previous_content ? ["agent_permissions.json"] : [] of String)
+            File.read(Choices::FILE_PATH).should eq(previous_content) if previous_content
+          end
+        end
+      end
+    end
+
+    it "keeps a link and the mode of the file, and refuses a read-only file" do
+      within_project do |root|
+        Dir.mkdir(".claude")
+        Dir.mkdir("shared")
+        File.write("shared/settings.json", "{}")
+        File.chmod("shared/settings.json", 0o600)
+        File.symlink("../shared/settings.json", ".claude/settings.json")
+        AmberCLI::Agent::SaveAgentPermissions.new(root, Choices.from_names(["tests"])).perform
+        File.symlink?(".claude/settings.json").should be_true
+        File.read("shared/settings.json").should contain("Bash(crystal-alpha spec *)")
+        File.info("shared/settings.json").permissions.value.should eq(0o600)
+
+        File.chmod("shared/settings.json", 0o400)
+        contents = [File.read(Choices::FILE_PATH), File.read("shared/settings.json")]
+        expect_raises(PermissionsError, ".claude/settings.json cannot be written: it is read-only. Nothing was saved.") do
+          AmberCLI::Agent::SaveAgentPermissions.new(root, Choices.at_first).perform
+        end
+        [File.read(Choices::FILE_PATH), File.read("shared/settings.json")].should eq(contents)
+      end
+    end
+  end
+end
+
+describe AmberCLI::Agent::FindProjectMainFile do
+  describe "#perform" do
+    it "finds the first target" do
+      within_project do |root|
+        Dir.mkdir("src")
+        File.write("src/worker.cr", "")
+        File.write("shard.yml", "name: home_garage\ntargets:\n  worker:\n    main: src/worker.cr\n")
+        AmberCLI::Agent::FindProjectMainFile.new(root).perform.should eq("src/worker.cr")
+      end
+    end
+
+    context "at the boundary without targets" do
+      it "takes the file with the project's name" do
+        within_project do |root|
+          Dir.mkdir("src")
+          File.write("src/home_garage.cr", "")
+          ["name: home_garage\n", "name: home_garage\ntargets:\n"].each do |manifest|
+            File.write("shard.yml", manifest)
+            AmberCLI::Agent::FindProjectMainFile.new(root).perform.should eq("src/home_garage.cr")
+          end
+        end
+      end
+    end
+
+    context "just past the boundary" do
+      it "finds nothing" do
+        within_project do |root|
+          Dir.mkdir("src")
+          ["src/home_garage.cr", "src/home+dev.cr", "src/home.txt"].each { |path| File.write(path, "") }
+          AmberCLI::Agent::FindProjectMainFile.new(File.join(root, "src")).perform.should be_nil
+          [
+            "name: other", "version: 1.0.0", "[]", "just text",
+            "name: home_garage\ntargets:\n  app: src/home_garage.cr", "name: home_garage\ntargets:\n  app: {}",
+            "targets:\n  app:\n    main: src/home+dev.cr", "targets:\n  app:\n    main: src/home.txt",
+            "targets:\n  app:\n    main: src/../src/home_garage.cr", "targets:\n  app:\n    main: src/missing.cr",
+          ].each do |manifest|
+            File.write("shard.yml", manifest)
+            AmberCLI::Agent::FindProjectMainFile.new(root).perform.should be_nil
+          end
+        end
+      end
+    end
+  end
+end
+
+describe AmberCLI::Agent::AgentSetupGuidance do
+  describe ".list_of_rules" do
+    it "puts the main file in the watch entry" do
+      AmberCLI::Agent::AgentSetupGuidance.list_of_rules("src/app.cr").should eq([
+        "Bash(amber-lsp lookup *)", "Bash(crystal-alpha tool format *)", "Bash(crystal-alpha watch src/app.cr)",
+        "Bash(crystal-alpha spec)", "Bash(amber setup:agent)",
+      ])
+    end
+
+    context "at the boundary with the shortest file name" do
+      it "still has five entries" do
+        AmberCLI::Agent::AgentSetupGuidance.list_of_rules("a.cr").should contain("Bash(crystal-alpha watch a.cr)")
+      end
+    end
+
+    context "just past the boundary without a main file" do
+      it "has no watch entry" do
+        AmberCLI::Agent::AgentSetupGuidance.list_of_rules(nil).should eq([
+          "Bash(amber-lsp lookup *)", "Bash(crystal-alpha tool format *)", "Bash(crystal-alpha spec)", "Bash(amber setup:agent)",
+        ])
       end
     end
   end
@@ -370,6 +515,66 @@ describe AmberCLI::Agent::AgentPermissionsPage do
     end
   end
 
+  describe "#save" do
+    it "saves the choices of an answer" do
+      within_project do |root|
+        answer = PageAnswer.new(:ok, choices: Choices.from_names(["tests"]))
+        page(root).save(answer).should eq(answer)
+        saved_allow_list.should eq(["Bash(crystal-alpha spec *)"])
+      end
+    end
+
+    context "at the boundary with an answer without choices" do
+      it "writes nothing and passes it on" do
+        within_project do |root|
+          page(root).save(PageAnswer.new(:ok)).should eq(PageAnswer.new(:ok))
+          Dir.children(root).should eq(["shard.yml"])
+        end
+      end
+    end
+
+    context "just past the boundary with a second save" do
+      it "answers 409 and keeps the first" do
+        within_project do |root|
+          page = page(root)
+          page.save(PageAnswer.new(:ok, choices: Choices.from_names(["tests"])))
+          answer = page.save(PageAnswer.new(:ok, choices: Choices.from_names(["install"])))
+          answer.should eq(PageAnswer.new(:conflict, "An earlier save went through and counts. Run amber setup:permissions again to change the choices."))
+          String.build { |io| page.render(answer, io) }.should_not contain("<form")
+          saved_allow_list.should eq(["Bash(crystal-alpha spec *)"])
+        end
+      end
+    end
+  end
+
+  describe "#close" do
+    it "returns what was saved" do
+      within_project do |root|
+        page = page(root)
+        page.save(PageAnswer.new(:ok, choices: Choices.from_names(["tests"])))
+        page.close.try(&.list_of_allowed_rules).should eq(["Bash(crystal-alpha spec *)"])
+      end
+    end
+
+    context "at the boundary with no save" do
+      it "returns nil" do
+        page.close.should be_nil
+      end
+    end
+
+    context "just past the boundary with a save after the end" do
+      it "answers 409 and writes nothing" do
+        within_project do |root|
+          page = page(root)
+          page.close
+          page.save(PageAnswer.new(:ok, choices: Choices.at_first))
+            .should eq(PageAnswer.new(:conflict, "The time to choose is over. Run amber setup:permissions again to change the choices."))
+          Dir.children(root).should eq(["shard.yml"])
+        end
+      end
+    end
+  end
+
   describe "#run" do
     it "serves on this computer, saves once and ends" do
       within_project do |root|
@@ -394,6 +599,59 @@ describe AmberCLI::Agent::AgentPermissionsPage do
         choices.try(&.list_of_allowed_rules).should eq(["Bash(crystal-alpha spec *)"])
         saved_allow_list.should eq(["Bash(crystal-alpha spec *)"])
         expect_raises(Socket::ConnectError, "Error connecting to '127.0.0.1:") { HTTP::Client.get(page_address) }
+      end
+    end
+
+    context "at the boundary with two saves at once" do
+      it "saves one, and the other one learns it with 409" do
+        within_project do |root|
+          page = PageWithSlowSave.new(root, "home_garage", Choices.at_first, "secret")
+          answers = Channel({Int32, String}).new(2)
+          choices = page.run(10.seconds) do |address|
+            {"tests", "install"}.each { |name| spawn { answers.send({send_save(address, "allow=#{name}").status_code, name}) } }
+            2.times { page.arrivals.receive }
+            page.may_finish.send(nil)
+          end
+          first_answer = answers.receive
+          first_answer[0].should eq(200)
+          choices.should eq(page.close)
+          saved_allow_list.should eq(Choices.from_names([first_answer[1]]).list_of_allowed_rules)
+          choices.try(&.list_of_allowed_rules).should eq(saved_allow_list)
+          Choices.load(root).list_of_allowed_rules.should eq(saved_allow_list)
+          page.started.receive
+          select
+          when page.started.receive then fail "Two saves wrote files"
+          else
+          end
+        end
+      end
+    end
+
+    context "at the boundary with a save under way when the time is over" do
+      it "waits for it and returns the choices" do
+        within_project do |root|
+          page = PageWithSlowSave.new(root, "home_garage", Choices.at_first, "secret")
+          choices = page.run(1.millisecond) do |address|
+            spawn { send_save(address, "allow=tests") rescue IO::Error }
+            page.started.receive
+            spawn { sleep 50.milliseconds; page.may_finish.send(nil) }
+          end
+          choices.try(&.list_of_allowed_rules).should eq(["Bash(crystal-alpha spec *)"])
+          saved_allow_list.should eq(["Bash(crystal-alpha spec *)"])
+        end
+      end
+    end
+
+    context "at the boundary with a browser that is gone after the save" do
+      it "ends at once with the saved choices" do
+        within_project do |root|
+          started_at = Time.instant
+          choices = PageWithLostAnswer.new(root, "home_garage", Choices.at_first, "secret").run(10.seconds) do |address|
+            spawn { send_save(address, "allow=tests") rescue IO::Error }
+          end
+          choices.try(&.list_of_allowed_rules).should eq(["Bash(crystal-alpha spec *)"])
+          (Time.instant - started_at).should be < 5.seconds
+        end
       end
     end
 
@@ -522,6 +780,20 @@ describe AmberCLI::Commands::SetupPermissionsCommand do
     end
   end
 
+  it "refuses the same broken file on the page and with --allow, and keeps every byte" do
+    within_project do
+      Dir.mkdir(".amber")
+      Dir.mkdir(".claude")
+      broken_choices, settings = %({"allow":["Bash(unknown *)"]}), %({ "model" : "opus" })
+      File.write(Choices::FILE_PATH, broken_choices)
+      File.write(".claude/settings.json", settings)
+      [[] of String, ["--allow", "tests"]].each do |arguments|
+        failed_messages(arguments).should eq(["Error: .amber/agent_permissions.json holds an entry this page does not know: Bash(unknown *). Remove it and try again."])
+        [File.read(Choices::FILE_PATH), File.read(".claude/settings.json")].should eq([broken_choices, settings])
+      end
+    end
+  end
+
   describe "#execute" do
     it "leaves the browser closed with --no-open" do
       within_project do
@@ -572,6 +844,25 @@ describe "amber setup:agent after a choice" do
       AmberCLI::Commands::SetupAgentCommand.new("setup:agent").execute
       saved_allow_list.should be_empty
       File.read(".claude/settings.json").should contain("amber-agent-hook")
+    end
+  end
+
+  it "keeps a choice through every later setup, and the owner's watch entry too" do
+    within_project do
+      Dir.mkdir("src")
+      Dir.mkdir(".claude")
+      File.write("src/home_garage.cr", "")
+      File.write(".claude/settings.json", %({"permissions":{"allow":["Bash(crystal-alpha watch src/worker.cr)"]}}))
+      AmberCLI::Commands::SetupAgentCommand.new("setup:agent").execute
+      saved_allow_list.should contain("Bash(crystal-alpha watch src/home_garage.cr)")
+      run_command(["--allow", "tests,lookup"])
+      expected_list = ["Bash(crystal-alpha watch src/worker.cr)", "Bash(amber-lsp lookup *)", "Bash(crystal-alpha spec *)"]
+      saved_allow_list.should eq(expected_list)
+
+      AmberCLI::Agent::InstallClaudeAmberLSPPlugin.new.perform
+      saved_allow_list.should eq(expected_list)
+      AmberCLI::Commands::SetupAgentCommand.new("setup:agent").execute
+      saved_allow_list.should eq(expected_list)
     end
   end
 

@@ -1,9 +1,9 @@
-require "yaml"
 require "../core/base_command"
 require "../agent/agent_setup_manifest"
 require "../agent/agent_setup_guidance"
 require "../agent/agent_permission_choices"
 require "../agent/hook_settings"
+require "../agent/find_project_main_file"
 require "../agent/resolve_compiler_for_agent_loop"
 require "../agent/find_agent_hook_ignore_rules"
 require "../../version"
@@ -63,21 +63,8 @@ module AmberCLI::Commands
         raise ArgumentError.new("Run amber setup:agent from a Crystal project with shard.yml")
       end
 
-      manifest = YAML.parse(File.read("shard.yml"))
-      targets = manifest["targets"]?.try(&.as_h?)
-      first_target = targets.try(&.values.first?)
-      target_main = first_target.try(&.["main"]?)
-      main_file = target_main.try(&.as_s?)
-
-      unless first_target
-        project_name = manifest["name"]?.try(&.as_s?)
-        main_file = "src/#{project_name}.cr" if project_name
-      end
-
-      if !main_file || !main_file.matches?(/\A(?:src\/)?[A-Za-z0-9_\/.-]+\.cr\z/) || main_file.includes?("..") || !File.file?(main_file)
-        raise ArgumentError.new("shard.yml must declare an existing targets.<name>.main or src/<name>.cr Crystal file")
-      end
-      main_file
+      main_file = AmberCLI::Agent::FindProjectMainFile.new(Dir.current).perform
+      main_file || raise ArgumentError.new("shard.yml must declare an existing targets.<name>.main or src/<name>.cr Crystal file")
     end
 
     private def write_merged_hooks(path : String, is_claude_settings : Bool, main_file : String?) : Nil

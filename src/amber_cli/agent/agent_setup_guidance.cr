@@ -24,6 +24,15 @@ module AmberCLI::Agent::AgentSetupGuidance
   REQUIRED_LOOKUP_INSTRUCTION               = "Before writing code that calls Grant, Amber, asset_pipeline, or Crystal standard library methods, #{LOOKUP_STEPS}"
   PLAIN_CRYSTAL_REQUIRED_LOOKUP_INSTRUCTION = "Before writing code that calls Crystal standard library methods or methods from this project's own shards, #{LOOKUP_STEPS}"
 
+  # Returns the `permissions.allow` entries for these commands. Without a main
+  # file there is no entry for watch.
+  def self.list_of_rules(main_file : String?) : Array(String)
+    LIST_OF_COMMANDS.values.compact_map do |command|
+      command = command.sub("__AMBER_MAIN__", main_file) if main_file
+      "Bash(#{command})" unless command.includes?("__AMBER_MAIN__")
+    end
+  end
+
   # Renders the managed block for both agent instruction files.
   def self.instructions(main_file : String, lookup_instruction : String) : String
     <<-MARKDOWN

@@ -140,8 +140,7 @@ module AmberCLI::Agent
       settings.agent_hook_events = agent_hook_events
       if @is_claude_settings && (main_file = @main_file)
         permissions = settings.permissions ||= ClaudePermissions.new
-        AgentSetupGuidance::LIST_OF_COMMANDS.each_value do |command|
-          rule = "Bash(#{command.sub("__AMBER_MAIN__", main_file)})"
+        AgentSetupGuidance.list_of_rules(main_file).each do |rule|
           permissions.list_of_allowed_rules << rule unless permissions.list_of_allowed_rules.includes?(rule)
         end
       end

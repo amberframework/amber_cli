@@ -28,6 +28,8 @@ module AmberCLI::Commands
       super(command_name)
     end
 
+    # Returns the help text: what the command does, how to call it, and the name
+    # and meaning of each switch.
     def help_description : String
       <<-HELP
       Choose what Claude Code may do in this project without asking
