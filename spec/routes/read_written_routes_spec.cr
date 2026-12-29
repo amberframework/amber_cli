@@ -358,6 +358,7 @@ describe AmberCLI::Routes::ReadWrittenRoutes do
           reading.list_of_routes.should be_empty
           reading.list_of_unread_lines.should eq(["line 2: the block of `#{line.split.first}` was not read; any routes it draws are missing"])
         end
+        read("Amber::Server.configure(&SHOP)").list_of_unread_lines.should eq(["line 1: `configure` was not read; any routes it draws are missing"])
       end
 
       it "names the line of each branch of macro code it cannot read" do
@@ -367,8 +368,8 @@ describe AmberCLI::Routes::ReadWrittenRoutes do
       end
 
       it "names a macro expression that may write routes, and no other macro code" do
-        reading = read("routes :web do\n  {{ SHOP }}\n  {% shop = 1 %}\nend\n{{ SHOP }}\nclass Shop\n  {{ SHELF }}\nend")
-        reading.list_of_unread_lines.should eq([2, 5].map { |line_number| "line #{line_number}: macro code was not read; any routes it draws are missing" })
+        reading = read("routes :web do\n  {{ SHOP }}\n  {% shop = 1 %}\nend\n{{ SHOP }}\nclass Shop\n  {{ SHELF }}\n  routes :web do\n    {{ SHOP }}\n  end\nend")
+        reading.list_of_unread_lines.should eq([2, 5, 9].map { |line_number| "line #{line_number}: macro code was not read; any routes it draws are missing" })
       end
 
       it "names a required file and a macro, and reads past a pipeline and a method" do
