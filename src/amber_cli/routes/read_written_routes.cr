@@ -333,12 +333,6 @@ module AmberCLI::Routes
       false
     end
 
-    # Reads the text between two macro tags.
-    def visit(node : Crystal::MacroLiteral) : Bool
-      read_macro_code(node)
-      false
-    end
-
     # Reads a call of the routing DSL or of the configuration, and names any
     # other. The arguments of each are read before its block.
     def visit(node : Crystal::Call) : Bool

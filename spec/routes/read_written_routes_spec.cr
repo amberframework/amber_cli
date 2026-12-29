@@ -232,6 +232,13 @@ describe AmberCLI::Routes::ReadWrittenRoutes do
           CRYSTAL
       end
 
+      it "takes every setting of Amber that holds more settings" do
+        %w[csrf database jobs jobs_v2 logging logging_v2 mailer params pipes pubsub pubsub_v2 secrets
+          security_headers server session session_v2 smtp static websockets].each do |name|
+          {name, read("Amber::Server.configure do |app|\napp.#{name}.port = 1\nend").list_of_unread_lines}.should eq({name, [] of String})
+        end
+      end
+
       it "keeps the name of the settings when one configuration follows or holds another" do
         reading = read(<<-CRYSTAL)
           Amber::Server.configure do |app|
@@ -363,6 +370,31 @@ describe AmberCLI::Routes::ReadWrittenRoutes do
           {code, read("\n#{code}").list_of_unread_lines.first?.to_s[0, 8]}.should eq({code, "line 2: "})
         end
         read("pipeline(:web) { plug Shop.new(Shop.new) }\nconstraint(A.new) { }\nget \"/a\", A, :b, {\"a\" => A.new}\nresources \"/a\", A, constraints: {\"a\" => A.new}").list_of_unread_lines.should be_empty
+      end
+
+      it "names a call that only looks like one of the routing DSL, and reads what stands beside and inside it" do
+        route = "get(\"/a\", PetController, :index)"
+        in_a_block = {"/a", "inside a block that was not read"}
+        [
+          {"PETS && #{route}", [] of String, [{"/a", "inside a condition"}]},
+          {"Shop.#{route}", ["`get`"], [] of {String, String}},
+          {"::#{route}", ["`get`"], [] of {String, String}},
+          {"Shop.routes(:web) { #{route} }", ["`routes`"], [in_a_block]},
+          {"router.shelve(:web) { #{route} }", ["`shelve`", "`router`"], [in_a_block]},
+          {"shop.draw(:web) { #{route} }", ["`draw`", "`shop`"], [in_a_block]},
+          {"router.draw(:web)", ["`draw`", "`router`"], [] of {String, String}},
+          {"routes :web, &draw_shop", ["the block of `routes`", "`draw_shop`"], [] of {String, String}},
+          {"websocket(\"/chat\", ChatSocket) { draw_shop }", ["`draw_shop`"], [{"/chat", nil}]},
+          {"get(\"/a\") { draw_shop }", ["`draw_shop`"], [{"/a", "arguments not read"}]},
+          {"pipeline(:web) { plug(SHOP) { draw_shop } }", ["`draw_shop`"], [] of {String, String}},
+          {"Amber.shop.production?", ["`production?`", "`shop`"], [] of {String, String}},
+          {"Amber.env(shop: 1).production?", ["`production?`", "`env`"], [] of {String, String}},
+          {"case 1; when .draw_shop; end", ["`draw_shop`"], [] of {String, String}},
+        ].each do |code, list_of_subjects, list_of_rows|
+          reading = read(code)
+          {code, reading.list_of_routes.map { |written| {written.uri_pattern, written.note} }}.should eq({code, list_of_rows})
+          {code, reading.list_of_unread_lines}.should eq({code, list_of_subjects.map { |subject| "line 1: #{subject} was not read; any routes it draws are missing" }})
+        end
       end
 
       it "keeps a route whose controller or socket is no type, with a note and a remark" do
