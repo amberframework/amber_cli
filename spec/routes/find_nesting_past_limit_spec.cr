@@ -7,7 +7,7 @@ private def line_past_three_levels(source : String) : UInt32?
 end
 
 # A chain of *link_count* calls that no file holds, so no node has a line.
-private def call_without_a_place(link_count : UInt8) : Crystal::Call
+private def call_without_a_place(link_count : UInt16) : Crystal::Call
   call = Crystal::Call.new(nil, "shop")
   (link_count - 1).times { call = Crystal::Call.new(call, "shelf") }
   call
@@ -23,11 +23,22 @@ describe AmberCLI::Routes::FindNestingPastLimit do
       it "answers nil for a tree of exactly three levels" do
         line_past_three_levels("shop.shelf.box").should be_nil
       end
+
+      it "answers nil for 254 and for 255 levels with the largest limit" do
+        [254_u16, 255_u16].each do |level_count|
+          AmberCLI::Routes::FindNestingPastLimit.new(call_without_a_place(level_count), 255_u8).perform.should be_nil
+        end
+      end
     end
 
     context "just past the boundary" do
       it "answers a line, and no longer nil, for one level more" do
         line_past_three_levels("shop.shelf.box.part").should_not be_nil
+        line_past_three_levels("shop.shelf.box.part").should eq(1)
+      end
+
+      it "answers the line for 256 levels with the largest limit" do
+        AmberCLI::Routes::FindNestingPastLimit.new(call_without_a_place(256_u16), 255_u8).perform.should eq(1)
       end
     end
   end
@@ -40,13 +51,13 @@ describe AmberCLI::Routes::FindNestingPastLimit do
 
     context "at the boundary" do
       it "accepts nodes without a place of their own up to the limit" do
-        AmberCLI::Routes::FindNestingPastLimit.new(call_without_a_place(3_u8), 3_u8).perform.should be_nil
+        AmberCLI::Routes::FindNestingPastLimit.new(call_without_a_place(3_u16), 3_u8).perform.should be_nil
       end
     end
 
     context "just past the boundary" do
       it "gives a node without a place of its own the line of the node around it" do
-        line_number = AmberCLI::Routes::FindNestingPastLimit.new(call_without_a_place(4_u8), 3_u8).perform
+        line_number = AmberCLI::Routes::FindNestingPastLimit.new(call_without_a_place(4_u16), 3_u8).perform
         line_number.should_not be_nil
         line_number.should eq(1)
       end

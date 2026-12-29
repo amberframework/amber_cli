@@ -8,10 +8,11 @@ module AmberCLI::Routes
   # the tree is measured before anything reads it, and without going deeper
   # itself: `#visit` keeps each part of a node for later and returns false.
   class FindNestingPastLimit < Crystal::Visitor
-    private record WaitingNode, node : Crystal::ASTNode, depth : UInt8, line_number : UInt32
+    # *depth* has a number for one level more than the largest limit, 255.
+    private record WaitingNode, node : Crystal::ASTNode, depth : UInt16, line_number : UInt32
 
     @list_of_waiting_nodes = [] of WaitingNode
-    @depth = 1_u8
+    @depth = 1_u16
     @line_number = 1_u32
 
     # Takes the *root* of the tree, which is its first level.
