@@ -71,7 +71,8 @@ Commit these so every clone and every `git worktree` gets the same setup:
 | File | Purpose |
 |---|---|
 | `.amber/agent_setup.json` | The amber_cli version and the minimum `amber-lsp` version this setup expects |
-| `.amber/agent_permissions.json` | What Claude Code may do without asking, once you have [chosen](#choose-what-claude-code-may-do-without-asking) |
+| `.amber/agent_permissions.json` | What Claude Code may do without asking, once you have [chosen](#choose-what-claude-code-may-do-without-asking), and the watch entry that `setup:agent` added |
+| `.amber/agent_settings.lock` | An empty file; the commands that change these settings take turns with it |
 | `.amber/amber-agent-hook` | The POSIX shell hook that Claude Code and Codex both call |
 | `.amber/claude-marketplace/` | A project-local Claude plugin that registers `amber-lsp` as the Crystal language server |
 | `.claude/settings.json` | Claude Code hooks, command permissions and the plugin marketplace entry |
@@ -107,11 +108,16 @@ Nothing changes until you press Save. The page then writes your choices to
 `Bash(crystal-alpha *)` of your own, Claude Code runs your tests whatever the
 switch says. The page replaces only the entries of its switches and the five
 that `amber setup:agent` writes, such as `Bash(crystal-alpha watch src/app.cr)`
-for the main file of your app. Building, testing and migrating run your
+for the main file of your app. When the main file changes, the entry for the
+earlier one goes too. Building, testing and migrating run your
 project's own code, so switch them on for code you trust.
 
-Both files change together or not at all. When one of them cannot be read or
-written, the page names it and says why; repair it and press Save again.
+`.amber/agent_permissions.json` is the one that counts, and
+`.claude/settings.json` is written from it. When a file cannot be read, or a
+place cannot be written, the page names it before anything changes. When only
+the settings fail after that, your choices are saved, and the message gives the
+one command that finishes the work, such as
+`amber setup:permissions --allow lookup,tests`.
 
 You can also settle it in the chat. Tell your agent what you want, and it saves
 the choices with one command:
@@ -121,8 +127,9 @@ amber setup:permissions --allow lookup,tests   # or all, or none
 amber setup:permissions --list                 # the names and what is chosen
 ```
 
-For your next app, copy `.amber/agent_permissions.json` into it, run
-`amber setup:permissions` there and press Save.
+For your next app, copy `.amber/agent_permissions.json` into it and run
+`amber setup:agent` there. After every choice, that command brings the settings
+in line with the file.
 
 The page is served by your own computer, at an address that only this run
 knows. It saves once, and it closes when you save or after 30 minutes. On a computer without a

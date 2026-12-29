@@ -1,8 +1,7 @@
 require "../core/base_command"
 require "../agent/agent_setup_manifest"
 require "../agent/agent_setup_guidance"
-require "../agent/agent_permission_choices"
-require "../agent/hook_settings"
+require "../agent/install_agent_settings"
 require "../agent/find_project_main_file"
 require "../agent/resolve_compiler_for_agent_loop"
 require "../agent/find_agent_hook_ignore_rules"
@@ -31,7 +30,8 @@ module AmberCLI::Commands
     end
 
     # Writes the hooks, their settings and the instructions of both agents into
-    # the current project. Raises `ArgumentError` when it finds no main file.
+    # the current project. Raises `ArgumentError` when it finds no main file, and
+    # `AgentPermissionsError` when the choices or a settings file cannot be read or written.
     def execute : Nil
       main_file = find_project_main_file
       uses_amber_stack = Guidance.uses_amber_v2_stack?(Dir.current)
@@ -44,11 +44,7 @@ module AmberCLI::Commands
         list_of_updated_paths.each { |path| info "Updated: #{path}" }
         success "Amber LSP plugin setup complete."
       end
-      # Once a developer has chosen, only `amber setup:permissions` changes what is allowed.
-      main_file_to_allow = main_file unless File.exists?(AmberCLI::Agent::AgentPermissionChoices::FILE_PATH)
-      [{".claude/settings.json", true}, {".codex/hooks.json", false}].each do |path, is_claude_settings|
-        write_merged_hooks(path, is_claude_settings, main_file_to_allow)
-      end
+      AmberCLI::Agent::InstallAgentSettings.new(Dir.current, main_file).perform.each { |path| info "Updated: #{path}" }
       write_hook_script(main_file)
       write_setup_manifest
       warn_about_ignored_agent_hook_settings
@@ -65,16 +61,6 @@ module AmberCLI::Commands
 
       main_file = AmberCLI::Agent::FindProjectMainFile.new(Dir.current).perform
       main_file || raise ArgumentError.new("shard.yml must declare an existing targets.<name>.main or src/<name>.cr Crystal file")
-    end
-
-    private def write_merged_hooks(path : String, is_claude_settings : Bool, main_file : String?) : Nil
-      existing_json = File.file?(path) ? File.read(path) : ""
-      merged_json = AmberCLI::Agent::MergeAgentHooksIntoSettings.new(existing_json, is_claude_settings, main_file).perform
-      return if existing_json == merged_json
-
-      Dir.mkdir_p(File.dirname(path))
-      File.write(path, merged_json)
-      info "Updated: #{path}"
     end
 
     private def warn_about_ignored_agent_hook_settings : Nil

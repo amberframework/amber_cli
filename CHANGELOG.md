@@ -11,10 +11,12 @@ recommended commands. Codex hooks also run from the app root before Git setup.
 `amber setup:permissions` is new. It opens a page where you decide once what
 Claude Code may do in your project without asking: seven switches, from looking
 up a method to installing libraries. The choices are saved in
-`.amber/agent_permissions.json`, which you can bring to your next app, and in
-`.claude/settings.json`, where your own entries stay. `--allow lookup,tests`
-saves without the page, so your agent can fill it in with you. After you have
-chosen, `amber setup:agent` leaves the permissions as they are.
+`.amber/agent_permissions.json`, which you can bring to your next app.
+`.claude/settings.json` is written from that file, and your own entries stay.
+`--allow lookup,tests` saves without the page, so your agent can fill it in with
+you. After you have chosen, `amber setup:agent` follows your choices. When the
+main file changes, the watch entry that setup added for the earlier one goes.
+Commands that change these settings take turns with `.amber/agent_settings.lock`.
 
 `amber-lsp lookup --verify` now checks return types without starting the app.
 Through 2.0.33, that check ran the app's entry file. If you used it, check

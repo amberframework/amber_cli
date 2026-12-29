@@ -1,4 +1,5 @@
 require "json"
+require "./agent_settings_files"
 require "./claude_marketplace_settings"
 
 module AmberCLI::Agent
@@ -108,6 +109,12 @@ module AmberCLI::Agent
 
   # Writes the project-local Claude Code marketplace and Amber LSP plugin.
   class InstallClaudeAmberLSPPlugin
+    # Takes the files of the project in the current folder.
+    def initialize(@files : AgentSettingsFiles = AgentSettingsFiles.new(Dir.current))
+    end
+
+    # Writes the files that change and returns their paths. The settings are read
+    # and written while no other command changes them.
     def perform : Array(String)
       list_of_updated_paths = [] of String
       write_project_file(
@@ -151,14 +158,16 @@ module AmberCLI::Agent
     end
 
     private def update_claude_settings(list_of_updated_paths : Array(String)) : Nil
-      path = ".claude/settings.json"
-      existing_json = File.file?(path) ? File.read(path) : ""
-      merged_json = MergeAmberLSPIntoClaudeSettings.new(existing_json).perform
-      return if existing_json == merged_json
-
-      Dir.mkdir_p(File.dirname(path))
-      File.write(path, merged_json)
-      list_of_updated_paths << path
+      path = AgentSettingsFiles::SETTINGS_PATH
+      @files.lock do
+        existing_json = @files.read(path)
+        merged_json = MergeAmberLSPIntoClaudeSettings.new(existing_json).perform
+        if merged_json != existing_json
+          @files.prepare([path])
+          @files.replace(path, merged_json)
+          list_of_updated_paths << path
+        end
+      end
     end
 
     private def write_project_file(path : String, content : String, list_of_updated_paths : Array(String)) : Nil

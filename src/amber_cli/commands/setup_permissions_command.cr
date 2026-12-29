@@ -40,7 +40,7 @@ module AmberCLI::Commands
       #{AmberCLI::Agent::LIST_OF_AGENT_PERMISSIONS.join('\n') { |permission| "  #{permission.choice_name.ljust(10)}#{permission.label}" }}
 
       The choices are saved in #{Choices::FILE_PATH}. Copy that file to your next
-      app and run this command there. Codex keeps its own settings.
+      app and run amber setup:agent there. Codex keeps its own settings.
       HELP
     end
 
@@ -100,6 +100,11 @@ module AmberCLI::Commands
       info "No browser was found. Open the address yourself."
     end
 
+    # Makes the page with the saved choices, or with those a project starts with.
+    protected def new_page(project_name : String) : AmberCLI::Agent::AgentPermissionsPage
+      AmberCLI::Agent::AgentPermissionsPage.new(@project_root, project_name, Choices.load(@project_root))
+    end
+
     private def read_project_name : String
       path = File.join(@project_root, "shard.yml")
       unless File.file?(path)
@@ -112,27 +117,27 @@ module AmberCLI::Commands
     end
 
     private def open_page(project_name : String) : Bool
-      page = AmberCLI::Agent::AgentPermissionsPage.new(@project_root, project_name, Choices.load(@project_root))
+      page = new_page(project_name)
       choices = page.run(@wait_limit) do |address|
         info "Choose on this page, then press Save:\n  #{address}"
         open_in_browser(address) if @opens_browser
       end
       unless choices
-        raise PermissionsError.new("Nobody pressed Save within #{@wait_limit.total_minutes.to_i} minutes. Nothing was saved.")
+        raise PermissionsError.new(page.unfinished_save_message || "Nobody pressed Save within #{@wait_limit.total_minutes.to_i} minutes. Nothing was saved.")
       end
       report_saved(choices)
       true
     end
 
     private def report_saved(choices : Choices) : Nil
-      success "Saved in #{Choices::FILE_PATH} and #{AmberCLI::Agent::SaveAgentPermissions::SETTINGS_PATH}."
+      success "Saved in #{Choices::FILE_PATH} and #{AmberCLI::Agent::AgentSettingsFiles::SETTINGS_PATH}."
       show_switches(choices)
     end
 
     private def show_list : Nil
-      is_saved = File.exists?(File.join(@project_root, Choices::FILE_PATH))
-      info is_saved ? "Chosen for this project:" : "Nothing is chosen yet. The page starts with:"
-      show_switches(Choices.load(@project_root))
+      choices = Choices.load(@project_root)
+      info choices.chosen? ? "Chosen for this project:" : "Nothing is chosen yet. The page starts with:"
+      show_switches(choices)
     end
 
     private def show_switches(choices : Choices) : Nil

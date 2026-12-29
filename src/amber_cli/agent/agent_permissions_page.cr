@@ -19,6 +19,9 @@ module AmberCLI::Agent
     @is_open : Bool = true
     @saved_choices : AgentPermissionChoices? = nil
 
+    # What is left to do when a save wrote the choices but not Claude Code's settings.
+    getter unfinished_save_message : String? = nil
+
     # Takes the folder of the project, the name to show, the switches to start
     # with, and the secret part of the address.
     def initialize(@project_root : String, @project_name : String, @opening_choices : AgentPermissionChoices, @token : String = Random::Secure.hex(32))
@@ -61,7 +64,13 @@ module AmberCLI::Agent
 
       @save_lock.synchronize do
         if @is_open
-          save_choices(choices)
+          begin
+            save_choices(choices)
+          rescue ex : UnfinishedSaveError
+            @unfinished_save_message = ex.message
+            raise ex
+          end
+          @unfinished_save_message = nil
           @is_open = false
           @saved_choices = choices
           answer
@@ -133,7 +142,7 @@ module AmberCLI::Agent
       AgentPermissionsAnswer.new(:bad_request, ex.message.to_s)
     end
 
-    # Writes both files, or raises `AgentPermissionsError`.
+    # Writes the choices, then the settings, or raises `AgentPermissionsError`.
     protected def save_choices(choices : AgentPermissionChoices) : Nil
       SaveAgentPermissions.new(@project_root, choices).perform
     end

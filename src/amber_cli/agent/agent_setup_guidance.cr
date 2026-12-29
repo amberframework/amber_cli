@@ -27,10 +27,20 @@ module AmberCLI::Agent::AgentSetupGuidance
   # Returns the `permissions.allow` entries for these commands. Without a main
   # file there is no entry for watch.
   def self.list_of_rules(main_file : String?) : Array(String)
-    LIST_OF_COMMANDS.values.compact_map do |command|
-      command = command.sub("__AMBER_MAIN__", main_file) if main_file
-      "Bash(#{command})" unless command.includes?("__AMBER_MAIN__")
+    LIST_OF_COMMANDS.compact_map do |purpose, command|
+      next "Bash(#{command})" unless purpose == :watch
+      watch_rule(main_file) if main_file
     end
+  end
+
+  # Returns the entry that lets Claude Code build and run *main_file* on every change.
+  def self.watch_rule(main_file : String) : String
+    "Bash(#{LIST_OF_COMMANDS[:watch].sub("__AMBER_MAIN__", main_file)})"
+  end
+
+  # Returns whether *rule* is a watch entry as `.watch_rule` writes it.
+  def self.watch_rule?(rule : String) : Bool
+    rule.starts_with?(watch_rule("").rchop) && rule.ends_with?(".cr)")
   end
 
   # Renders the managed block for both agent instruction files.
