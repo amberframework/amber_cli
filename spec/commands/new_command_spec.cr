@@ -503,7 +503,6 @@ describe AmberCLI::Commands::NewCommand do
         gitignore.should contain("*.db\n")
         gitignore.should contain("*.db-wal")
         gitignore.should contain("*.db-shm")
-        gitignore.should contain("*.db.grant-lock-*\n")
 
         File.exists?(File.join(destination, "src/views/home/index.ecr")).should be_true
         File.exists?(File.join(destination, "src/views/home/index.slang")).should be_false
@@ -591,6 +590,22 @@ describe AmberCLI::Commands::NewCommand do
       list_of_lines.should contain("  crystal-alpha spec  # or crystal spec with Crystal 1.22.3 or later")
       list_of_lines.last.should contain("AMBER_SERVER_SECRET_KEY_BASE")
       list_of_lines.last.should contain("openssl rand -hex 32")
+    end
+
+    it "keeps a SQLite database and the files beside it out of the first commit" do
+      SpecHelper.within_temp_directory do |temp_dir|
+        destination = File.join(temp_dir, "ignored_database_app")
+        AmberCLI::Commands::NewCommand.new("new").parse_and_execute([destination, "--type=web", "--no-deps", "--skip-agent-setup"])
+        ["", "-wal", "-shm", ".grant-lock-0123456789ab"].each do |ending|
+          File.write(File.join(destination, "db", "shop_development.db#{ending}"), "")
+        end
+        File.write(File.join(destination, "db", "shop_development.sql"), "")
+
+        output = IO::Memory.new
+        status = Process.run("git", ["ls-files", "--others", "--exclude-standard", "--", "db"], output: output, chdir: destination)
+        status.success?.should be_true
+        output.to_s.lines.should eq(["db/seeds.cr", "db/shop_development.sql"])
+      end
     end
 
     it "keeps the encryption key out of version control" do
