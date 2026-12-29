@@ -355,7 +355,7 @@ describe AmberCLI::Routes::ReadWrittenRoutes do
       end
 
       it "takes only what writes a setting for one" do
-        ["app.install_shop", "app.shop.port = 1", "app.server(1).port = 1", "app.server { true }.port = 1", "app.port == 1", "app.port >= 1", "app.port != 1", "app[1]", "shop.port = 1", "settings.port = 1", "app.port += 1"].each do |code|
+        ["app.install_shop", "app.shop.port = 1", "app.server(1).port = 1", "app.server { true }.port = 1", "app == 1", "app.server >= 1", "app.port == 1", "app.port >= 1", "app.port != 1", "app[1]", "shop.port = 1", "settings.port = 1", "app.port += 1"].each do |code|
           read("Amber::Server.configure do |app|\n#{code}\nend").list_of_unread_lines.first?.to_s.should start_with("line 2: ")
         end
       end
@@ -382,6 +382,7 @@ describe AmberCLI::Routes::ReadWrittenRoutes do
           {"Shop.routes(:web) { #{route} }", ["`routes`"], [in_a_block]},
           {"router.shelve(:web) { #{route} }", ["`shelve`", "`router`"], [in_a_block]},
           {"shop.draw(:web) { #{route} }", ["`draw`", "`shop`"], [in_a_block]},
+          {"router.draw(:web, namespace: \"/shop\") { #{route} }", [] of String, [{"/shop/a", nil}]},
           {"router.draw(:web)", ["`draw`", "`router`"], [] of {String, String}},
           {"routes :web, &draw_shop", ["the block of `routes`", "`draw_shop`"], [] of {String, String}},
           {"websocket(\"/chat\", ChatSocket) { draw_shop }", ["`draw_shop`"], [{"/chat", nil}]},
