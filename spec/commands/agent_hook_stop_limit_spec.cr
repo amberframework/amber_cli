@@ -28,23 +28,29 @@ module AgentHookStopLimitSpec
     getter text : String
   end
 
-  # What a JSON parser finds in a payload: the reference for the hook's own reader.
-  struct ParsedPayload
-    include JSON::Serializable
-
-    @[JSON::Field(key: "stop_hook_active")]
-    getter is_continued : Bool | String | Nil
+  # What Crystal's JSON parser finds in a payload: the reference for the hook's own
+  # reader. True for one whole object that has the flag once, as `false`.
+  def self.says_false_once?(payload : String) : Bool
+    list_of_flags = [] of String
+    parser = JSON::PullParser.new(payload)
+    parser.read_object do |key|
+      value = parser.read_raw
+      list_of_flags << value if key == "stop_hook_active"
+    end
+    parser.kind.eof? && list_of_flags == ["false"]
+  rescue JSON::ParseException
+    false
   end
 
-  # One application with its hook and a compiler that prints what `answer` holds
-  # and ends with the status in `status`.
+  # One application with its hook and a compiler that prints a line of a macro, writes
+  # what `answer` holds to stderr as Crystal does, and ends with the status in `status`.
   class Application
     getter root_path : String
 
     def initialize(@root_path : String)
       {".amber", "src", "tools"}.each { |folder| Dir.mkdir_p(File.join(@root_path, folder)) }
       File.write(hook_path, AmberCLI::Commands::SetupAgentCommand::AGENT_HOOK_SCRIPT.gsub("__AMBER_MAIN__", "src/app.cr"), perm: 0o755)
-      File.write(compiler_path, "#!/bin/sh\ncat answer\nexit \"$(cat status)\"\n", perm: 0o755)
+      File.write(compiler_path, "#!/bin/sh\necho 'Error: printed by a macro'\ncat answer >&2\nexit \"$(cat status)\"\n", perm: 0o755)
       compile_with(ONE_ERROR)
     end
 
@@ -136,6 +142,29 @@ module AgentHookStopLimitSpec
     list_of_payloads
   end
 
+  LIST_OF_TOKENS = [
+    "{", "}", "[", "]", ",", ":", "\"", "\\", " ", "\f", "0", "01", "-", "2.5e+3", "true", "false", "falsehood",
+    "null", "v", "k", %("stop_hook_active"), %("a"), %("b\\\\"), "{}", "[]", "",
+  ]
+
+  # A payload of 25 tokens, and each payload that differs from it in one place: a token
+  # put in, or put in the place of another one ("" takes it out).
+  def self.payloads_with_one_change : Array(String)
+    list_of_tokens = [
+      "{", %("last"), ":", %("a \\"b\\" {"), ",", %("stop_hook_active"), ":", "false", ",", %("tasks"), ":", "[", "{",
+      %("id"), ":", "-1.5E3", "}", ",", "null", "]", ",", %("n"), ":", "0", "}",
+    ]
+    list_of_payloads = [list_of_tokens.join]
+    LIST_OF_TOKENS.each do |token|
+      list_of_tokens.each_index do |index|
+        list_of_payloads << (list_of_tokens[...index] + [token] + list_of_tokens[index + 1..]).join
+        list_of_payloads << (list_of_tokens[...index] + [token] + list_of_tokens[index..]).join
+      end
+      list_of_payloads << list_of_tokens.join + token
+    end
+    list_of_payloads.uniq!
+  end
+
   # Runs the hook's own reader, taken from the generated script, over every
   # payload. Each answer says whether the payload is the first stop of a turn.
   def self.first_stops_among(list_of_payloads : Array(String)) : Array(Bool)
@@ -152,19 +181,36 @@ module AgentHookStopLimitSpec
 end
 
 describe "amber-agent-hook stop" do
-  it "sends back only when a JSON parser reads false, for every order of three members" do
+  it "sends back only when a JSON parser reads false once, for every order of three members" do
     list_of_payloads = AgentHookStopLimitSpec.payloads
     list_of_answers = AgentHookStopLimitSpec.first_stops_among(list_of_payloads)
 
     list_of_payloads.zip(list_of_answers) do |payload, is_first_stop|
-      is_false = AgentHookStopLimitSpec::ParsedPayload.from_json(payload).is_continued == false
       has_a_key_with_a_backslash = payload.includes?("activ\\u0065\":") || payload.includes?("_\\nactive\":") || payload.includes?("a \\\"stop")
-      is_first_stop.should eq(is_false && !has_a_key_with_a_backslash), payload
+      is_first_stop.should eq(AgentHookStopLimitSpec.says_false_once?(payload) && !has_a_key_with_a_backslash), payload
     end
     # Seventeen members: none, one, two and three in every order: 1 + 17 + 289 + 4913.
     list_of_payloads.uniq.size.should eq(5220)
     list_of_answers.size.should eq(5220)
     list_of_answers.uniq.size.should eq(2)
+  end
+
+  it "agrees with a JSON parser on each payload that has one token more, less or other" do
+    list_of_payloads = AgentHookStopLimitSpec.payloads_with_one_change
+    list_of_answers = AgentHookStopLimitSpec.first_stops_among(list_of_payloads)
+
+    list_of_payloads.zip(list_of_answers) do |payload, is_first_stop|
+      has_a_key_with_a_backslash = payload.includes?(%("b\\\\":))
+      is_first_stop.should eq(AgentHookStopLimitSpec.says_false_once?(payload) && !has_a_key_with_a_backslash), payload.inspect
+    end
+    list_of_answers.size.should eq(1257)
+    list_of_answers.uniq.size.should eq(2)
+  end
+
+  it "reads 100 levels of lists and objects, and lets the turn end one level deeper" do
+    list_of_payloads = {99, 100}.map { |size| %({"stop_hook_active":false,"a":#{"[" * size}#{"]" * size}}) }.to_a
+
+    AgentHookStopLimitSpec.first_stops_among(list_of_payloads).should eq([true, false])
   end
 
   it "lets the turn end for a payload that is cut off at any place, empty, or a list" do
@@ -175,11 +221,13 @@ describe "amber-agent-hook stop" do
     AgentHookStopLimitSpec.first_stops_among(list_of_cut_payloads + [%([{"stop_hook_active":false}])]).uniq.should eq([false])
   end
 
-  it "reads a message of 1.6 MB with 300,000 escaped quotes in well under ten seconds" do
-    payload = {last_assistant_message: %(say "hi" ) * 150_000, stop_hook_active: false}.to_json
-    list_of_answers = [] of Bool
-    Time.measure { list_of_answers = AgentHookStopLimitSpec.first_stops_among([payload]) }.should be < 10.seconds
-    list_of_answers.should eq([true])
+  {"300,000 escaped quotes" => %(say "hi" ) * 150_000, "800,000 backslashes in a row" => "\\" * 800_000}.each do |kind, message|
+    it "reads a message of 1.6 MB with #{kind} in well under ten seconds" do
+      payload = {last_assistant_message: message, stop_hook_active: false}.to_json
+      list_of_answers = [] of Bool
+      Time.measure { list_of_answers = AgentHookStopLimitSpec.first_stops_among([payload]) }.should be < 10.seconds
+      list_of_answers.should eq([true])
+    end
   end
 
   AgentHookStopLimitSpec::LIST_OF_AGENT_PROGRAMS.each do |program, payload|
@@ -198,10 +246,12 @@ describe "amber-agent-hook stop" do
   end
 
   {
-    "the flag left out"      => "{}",
-    "a flag that is null"    => %({"stop_hook_active":null}),
-    "no payload at all"      => "",
-    "words that are no JSON" => "stop_hook_active false",
+    "the flag left out"             => "{}",
+    "a flag that is null"           => %({"stop_hook_active":null}),
+    "no payload at all"             => "",
+    "words that are no JSON"        => "stop_hook_active false",
+    "a word that starts with false" => %({"stop_hook_active":falsehood}),
+    "two flags that disagree"       => %({"stop_hook_active":true,"stop_hook_active":false}),
   }.each do |kind, payload|
     it "lets the turn end and names the first error with #{kind}" do
       AgentHookStopLimitSpec.with_an_application do |app|
@@ -215,13 +265,15 @@ describe "amber-agent-hook stop" do
     "at a later stop"   => AgentHookStopLimitSpec::LATER_STOP,
     "without the flag"  => "{}",
   }.each do |kind, payload|
-    it "ends the turn of an app that compiles #{kind}, and prints only the compiler's warnings" do
+    it "ends the turn of an app that compiles #{kind} without a word, also after a return and with warnings" do
       AgentHookStopLimitSpec.with_an_application do |app|
         app.compile_with("", status: 0_u8)
         app.stop(payload).should eq(AgentHookStopLimitSpec::HookRun.new(0, "", ""))
 
-        app.compile_with("Warning: old\n", status: 0_u8)
-        app.stop(payload).should eq(AgentHookStopLimitSpec::HookRun.new(0, "Warning: old\n", ""))
+        app.compile_with(AgentHookStopLimitSpec::ONE_ERROR)
+        app.stop(AgentHookStopLimitSpec::FIRST_STOP).status.should eq(2)
+        app.compile_with("In src/app.cr:4:1\nWarning: Deprecated old.\n", status: 0_u8)
+        app.stop(payload).should eq(AgentHookStopLimitSpec::HookRun.new(0, "", ""))
       end
     end
   end
@@ -268,13 +320,18 @@ describe "amber-agent-hook stop" do
   end
 
   {
-    "a macro"                         => {"Showing last frame. Use --error-trace for full trace.\n\nThere was a problem expanding macro 'm'\n\nCode in src/app.cr:4:1\n\n 4 | m\n     ^\nCalled macro defined in src/app.cr:1:1\n\n 1 | macro m\n\nWhich expanded to:\n\n > 1 | foo_x\n       ^----\nError: undefined local variable or method 'foo_x' for top-level\n", "src/app.cr:4:1: undefined local variable or method 'foo_x' for top-level"},
-    "a file with a space in its name" => {"In src/parts price.cr:2:1\nError: expecting identifier 'end', not 'EOF'\n", "src/parts price.cr:2:1: expecting identifier 'end', not 'EOF'"},
-    "an error without a place"        => {"Error: can't find file './db'\n", "can't find file './db'"},
-    "lines that end with CR LF"       => {"In src/app.cr:2:1\r\nError: missing\r\n", "src/app.cr:2:1: missing"},
-    "two errors"                      => {"In src/app.cr:1:1\nError: first\nIn src/app.cr:2:1\nError: second\n", "src/app.cr:1:1: first"},
-    "words that no compiler wrote"    => {"\n  \nBus error\ncore dumped\n", "Bus error"},
-    "quotes and backslashes"          => {"In src/app.cr:1:1\nError: expected \"a\\n\"\tnot 'é'\n", "src/app.cr:1:1: expected \"a\\n\"\tnot 'é'"},
+    "a macro"                             => {"Showing last frame. Use --error-trace for full trace.\n\nThere was a problem expanding macro 'm'\n\nCode in src/app.cr:4:1\n\n 4 | m\n     ^\nCalled macro defined in src/app.cr:1:1\n\n 1 | macro m\n\nWhich expanded to:\n\n > 1 | foo_x\n       ^----\nError: undefined local variable or method 'foo_x' for top-level\n", "src/app.cr:4:1: undefined local variable or method 'foo_x' for top-level"},
+    "a macro inside a macro"              => {"There was a problem expanding macro 'm'\n\nCode in macro 'n'\n\n 1 | m\n     ^\nCalled macro defined in src/app.cr:1:1\n\n 1 | macro m\n\nError: undefined constant Missing\n", "src/app.cr:1:1: undefined constant Missing"},
+    "a text that starts on the next line" => {"In src/app.cr:4:1\n\n 4 | m\n     ^\nError: \n\nsecond line\nthird line\n", "src/app.cr:4:1: second line"},
+    "an error without a text"             => {"In src/app.cr:4:1\nError: \n", "In src/app.cr:4:1"},
+    "an error trace"                      => {"In src/app.cr:9:1\nError: while requiring \"./b\"\n\nIn src/b.cr:5:1\nError: instantiating 'b()'\n\nIn src/b.cr:2:3\nError: undefined constant Missing\n", "src/b.cr:2:3: undefined constant Missing"},
+    "an error after a warning"            => {"In src/app.cr:4:1\nWarning: Deprecated old.\n\nError: can't find file './db'\n", "can't find file './db'"},
+    "a file with a space in its name"     => {"In src/parts price.cr:2:1\nError: expecting identifier 'end', not 'EOF'\n", "src/parts price.cr:2:1: expecting identifier 'end', not 'EOF'"},
+    "an error without a place"            => {"Error: can't find file './db'\n", "can't find file './db'"},
+    "lines that end with CR LF"           => {"In src/app.cr:2:1\r\nError: missing\r\n", "src/app.cr:2:1: missing"},
+    "two errors"                          => {"In src/app.cr:1:1\nError: first\nIn src/app.cr:2:1\nError: second\n", "src/app.cr:1:1: first"},
+    "words that no compiler wrote"        => {"\n  \nBus error\ncore dumped\n", "Bus error"},
+    "quotes and backslashes"              => {"In src/app.cr:1:1\nError: expected \"a\\n\"\tnot 'é'\n", "src/app.cr:1:1: expected \"a\\n\"\tnot 'é'"},
   }.each do |kind, (output, error)|
     it "names the first error of #{kind}" do
       AgentHookStopLimitSpec.with_an_application do |app|

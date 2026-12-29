@@ -606,39 +606,57 @@ first_compile_error() {
     /^[[:space:]]*$/ { next }
     first_line == "" { first_line = $0 }
     /^(Code in|In) .*:[0-9]+:[0-9]+$/ { place = $0; sub(/^(Code in|In) /, "", place) }
-    /^Error: / { print (place == "" ? "" : place ": ") substr($0, 8); found = 1; exit }
-    END { if (!found) print first_line }
+    # A macro inside a macro has no place of its own, only the place of its definition.
+    place == "" && /^Called macro defined in .*:[0-9]+:[0-9]+$/ { place = $0; sub(/^Called macro defined in /, "", place) }
+    # The place of a warning says nothing about the error after it.
+    /^Warning: / { place = "" }
+    is_text_next { text = $0 }
+    /^Error:[[:space:]]*$/ { is_text_next = 1; next }
+    # With --error-trace these lines lead to the error; they are not the error.
+    /^Error: / && !/^Error: (instantiating|while requiring) / { text = substr($0, 8) }
+    text != "" { print (place == "" ? "" : place ": ") text; exit }
+    END { if (text == "") print first_line }
   '
 }
 
 # Succeeds when the Stop payload it reads says `"stop_hook_active": false`: the
 # agent stops for the first time in this turn. After a hook held the turn open,
-# the agent program says `true`. Only the payload's own key counts, not the same
-# words in a text or a nested object. A payload that is cut off, or that has a
-# key with a backslash, is no first stop: a doubt lets the turn end.
+# the agent program says `true`. The payload must be one whole JSON object that
+# has this key once, with exactly this value. The same words in a text or in a
+# nested object do not count. In every other case the turn ends, also for a key
+# with a backslash and for more than 100 levels of lists and objects.
 is_first_stop_of_the_turn() {
-  # The payload is read from quote to quote, in one pass.
-  LC_ALL=C awk '
+  # `shape` is the payload without its texts: a quote and one letter stand for
+  # each text or value. k: the text "stop_hook_active", e: a text with a
+  # backslash, s: another text, f: false, v: another value.
+  { cat; echo; } | LC_ALL=C awk '
     BEGIN { RS = "\"" }
     in_text {
-      match($0, /\\*$/)
-      # An odd number of backslashes: this quote belongs to the text.
-      if (RLENGTH % 2) { text = "\\"; next }
-      if (text == "") text = $0
+      if (index($0, "\\")) has_a_backslash = 1
+      # After an odd number of backslashes this quote belongs to the text.
+      match($0, /[^\\]\\*$/)
+      if ((RSTART ? RLENGTH - 1 : length($0)) % 2) next
+      shape = shape "\"" (has_a_backslash ? "e" : $0 == "stop_hook_active" ? "k" : "s")
       in_text = 0
       next
     }
     {
-      if (depth == 1 && $0 ~ /^[[:space:]]*:/) {
-        if (index(text, "\\")) is_unclear = 1
-        if (text == "stop_hook_active") is_first = $0 ~ /^[[:space:]]*:[[:space:]]*false/
-      }
-      depth += gsub(/[{[]/, "")
-      depth -= gsub(/[]}]/, "")
+      gsub(/false/, "\"f")
+      gsub(/true|null|-?(0|[1-9][0-9]*)([.][0-9]+)?([eE][-+]?[0-9]+)?/, "\"v")
+      gsub(/[ \t\r\n]+/, "")
+      shape = shape $0
       in_text = 1
-      text = ""
+      has_a_backslash = 0
     }
-    END { exit !(is_first && !is_unclear && depth == 0) }
+    END {
+      members = substr(shape, 2, length(shape) - 2)
+      # Each pass puts one value in the place of the innermost lists and objects.
+      for (level = 1; level < 100; level++)
+        if (!gsub(/[[]("[a-z](,"[a-z])*)?[]]|[{]("[kes]:"[a-z](,"[kes]:"[a-z])*)?[}]/, "\"v", members)) break
+      is_an_object = shape ~ /^[{].*[}]$/ && members ~ /^"[kes]:"[a-z](,"[kes]:"[a-z])*$/
+      is_false = members ~ /"k:"f/
+      exit !(is_an_object && is_false && gsub(/"k:/, "", members) == 1 && members !~ /"e:/)
+    }
   '
 }
 
@@ -813,15 +831,13 @@ AMBER_LOOKUP_GUIDANCE
     is_first_stop=no
     if is_first_stop_of_the_turn; then is_first_stop=yes; fi
     # Keep the app's require order and let Crystal deduplicate already loaded files.
+    # The compiler writes its errors to stderr; what a macro prints is no error.
     output=$({
       printf 'require "./%s"\n' "$MAIN_FILE"
       if [ -d src ] && is_web_app; then printf '%s\n' 'require "./src/**"'; fi
-    } | "$compiler" build --no-codegen --stdin-filename amber-agent-check.cr 2>&1)
+    } | "$compiler" build --no-codegen --stdin-filename amber-agent-check.cr 2>&1 >/dev/null)
     status=$?
-    if [ "$status" -eq 0 ]; then
-      [ -z "$output" ] || printf '%s\n' "$output"
-      exit 0
-    fi
+    [ "$status" -ne 0 ] || exit 0
     case "$output" in
       *[![:space:]]*) ;;
       *) output="The compiler stopped with status $status and no message." ;;
