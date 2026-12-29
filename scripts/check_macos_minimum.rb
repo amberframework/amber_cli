@@ -124,10 +124,12 @@ module MacMinimum
     packed = Zlib::GzipReader.open(path, &:read)
     require_that(packed.bytesize % 512 == 0, "truncated archive")
     archive = StringIO.new(packed)
+    end_of_files = 0
     Gem::Package::TarReader.new(archive).each do |entry|
       require_intact_tar_header(packed, archive.pos - 512)
       name = entry.full_name.sub(%r{\A\./}, "")
       require_that(entry.header.size <= packed.bytesize - archive.pos, "#{name}: truncated member")
+      end_of_files = archive.pos + (entry.header.size + 511) / 512 * 512
       next unless names.include?(name)
 
       require_that(remaining.include?(name) && entry.file? && entry.header.mode & 0o111 != 0,
@@ -135,8 +137,9 @@ module MacMinimum
       check(entry.read.to_s, name, EXECUTABLE, limit, out)
       remaining.delete(name)
     end
-    # Two empty blocks end a tar file; without them, whole members may be missing.
-    require_that(packed.end_with?("\0".b * 1024), "truncated archive")
+    # Two empty blocks follow the last member; without them, whole members may be missing.
+    # They are read at their own place, because a member's data can be empty bytes too.
+    require_that(packed.byteslice(end_of_files, 1024) == "\0".b * 1024, "truncated archive")
     require_that(remaining.empty?, "missing program: #{remaining.sort.join(', ')}")
   end
 

@@ -18,7 +18,7 @@ your application and worker logs for work that started at lookup time.
 New games (`amber new --type game`) use Amber Game Kit 0.1.5. Its toolchain
 steps work again after Homebrew moves past a library version the kit locks.
 A game cannot be called `own_use_tally`, `party_copy_sending` or `save_notes`:
-each is a script of the kit, and the game's main script would replace it.
+each is a script of the kit, and the game's main script would need the same path.
 `amber new` names the file and proposes another name.
 
 `amber --help`, `amber -h` and `amber help` now print the list of commands.

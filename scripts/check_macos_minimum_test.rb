@@ -128,25 +128,53 @@ class CheckMacMinimumTest < Minitest::Test
     end
   end
 
-  # Every cut of a whole number of blocks: one block per header, one per small
-  # program, two for the 600 bytes of checksums.txt, two at the end.
-  def test_an_archive_cut_between_blocks_is_refused_at_every_block
-    bytes = tar([["amber", binary], ["amber-lsp", binary], ["checksums.txt", "x" * 600]])
-    programs = ["amber: macOS #{LIMIT}", "amber-lsp: macOS #{LIMIT}"]
-    refusals = [
-      "truncated archive", "amber: truncated member",
-      "truncated archive", "amber-lsp: truncated member",
-      "truncated archive", "checksums.txt: truncated member", "checksums.txt: truncated member",
-      "truncated archive", "truncated archive"
-    ]
-    assert_equal refusals.length * 512, bytes.bytesize
-    refusals.each_with_index do |refusal, blocks|
+  # Cut the archive after each of its blocks: a header, the member's data, and the
+  # two empty blocks at the end. Data of empty bytes looks like those two blocks.
+  def assert_every_cut_is_refused(entries, refusals_by_block)
+    bytes = tar(entries)
+    assert_equal refusals_by_block.length * 512, bytes.bytesize
+    refusals_by_block.each_with_index do |(programs, refusal), blocks|
       File.binwrite(@input, gzip(bytes[0, blocks * 512]))
-      checked = programs.first(blocks / 2)
+      checked = %w[amber amber-lsp].first(programs).map { |name| "#{name}: macOS #{LIMIT}" }
       assert_check(1, [*checked, "#{@input}: #{refusal}"].join("\n"), "archive", "amber", "amber-lsp")
     end
     File.binwrite(@input, gzip(bytes))
-    assert_check(0, programs.join("\n"), "archive", "amber", "amber-lsp")
+    assert_check(0, "amber: macOS #{LIMIT}\namber-lsp: macOS #{LIMIT}", "archive", "amber", "amber-lsp")
+  end
+
+  def test_an_archive_cut_between_blocks_is_refused_at_every_block
+    ["x", "\0"].each do |byte|
+      assert_every_cut_is_refused(
+        [["amber", binary], ["amber-lsp", binary], ["checksums.txt", byte * 600]],
+        [
+          [0, "truncated archive"], [0, "amber: truncated member"],
+          [1, "truncated archive"], [1, "amber-lsp: truncated member"],
+          [2, "truncated archive"], [2, "checksums.txt: truncated member"], [2, "checksums.txt: truncated member"],
+          [2, "truncated archive"], [2, "truncated archive"]
+        ]
+      )
+    end
+  end
+
+  def test_a_cut_after_a_program_that_ends_in_empty_bytes_is_refused
+    assert_every_cut_is_refused(
+      [["amber", binary], ["amber-lsp", binary + "\0".b * 1024], ["checksums.txt", "x" * 512]],
+      [
+        [0, "truncated archive"], [0, "amber: truncated member"],
+        [1, "truncated archive"], [1, "amber-lsp: truncated member"],
+        [1, "amber-lsp: truncated member"], [1, "amber-lsp: truncated member"],
+        [2, "truncated archive"], [2, "checksums.txt: truncated member"],
+        [2, "truncated archive"], [2, "truncated archive"]
+      ]
+    )
+  end
+
+  # Tar readers skip the rest of a member's last block, whatever it holds.
+  def test_the_rest_of_a_members_last_block_may_hold_any_bytes
+    bytes = tar([["amber", binary], ["checksums.txt", "text"]])
+    bytes.setbyte(3 * 512 + 4, 1)
+    File.binwrite(@input, gzip(bytes))
+    assert_check(0, "amber: macOS #{LIMIT}", "archive", "amber")
   end
 
   def test_a_changed_tar_header_is_refused
