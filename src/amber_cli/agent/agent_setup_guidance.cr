@@ -6,6 +6,10 @@ module AmberCLI::Agent::AgentSetupGuidance
   DOCUMENT_END                 = "<!-- amber-agent-loop:end -->"
   PLAIN_CRYSTAL_READINESS_ITEM = "plain Crystal project: Amber rules do not apply; lookup and Crystal hints are active"
 
+  # Decides what the agent may do, so it stays out of `LIST_OF_COMMANDS`: Claude Code
+  # asks the developer before the agent runs it.
+  CHOOSE_PERMISSIONS = "amber setup:permissions"
+
   # Only queries and format paths vary. Watch is bound to the validated target.
   LIST_OF_COMMANDS = {
     :lookup => "amber-lsp lookup *",
@@ -33,7 +37,7 @@ module AmberCLI::Agent::AgentSetupGuidance
       #{lookup_instruction}
       Each dependency's guides are in `.claude/skills/<shard>--*`. Read them before using that library.
       The SessionStart hook reports readiness. When setup is missing, stop and tell the user to run `#{LIST_OF_COMMANDS[:setup]}` before editing Crystal files.
-      When the user wants to change what Claude Code may run without asking, agree on the choices in the chat, then run `amber setup:permissions --allow NAMES`. `amber setup:permissions --list` shows the names.
+      When the user wants to change what Claude Code may run without asking, agree on the choices in the chat, then run `#{CHOOSE_PERMISSIONS} --allow NAMES`. `#{CHOOSE_PERMISSIONS} --list` shows the names.
       #{DOCUMENT_END}
       MARKDOWN
   end

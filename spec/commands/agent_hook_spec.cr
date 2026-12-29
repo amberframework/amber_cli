@@ -752,6 +752,13 @@ describe "agent command list" do
         guide.scan(/`([^`]+)`/).each do |match|
           example = match[1]
           next if example.starts_with?(".claude/") || example == AmberCLI::Agent::AgentSetupGuidance::VERIFY_OPTION
+          # The guide names this command, and Claude Code asks before the agent runs it.
+          if example.starts_with?(AmberCLI::Agent::AgentSetupGuidance::CHOOSE_PERMISSIONS)
+            list_of_rules = settings.permissions.try(&.list_of_allowed_rules) || [] of String
+            list_of_rules.select(&.includes?("setup:permissions")).should be_empty
+            AmberCLI::Agent::LIST_OF_AGENT_PERMISSIONS.select(&.rule.includes?("setup:permissions")).should be_empty
+            next
+          end
           listed = AmberCLI::Agent::AgentSetupGuidance::LIST_OF_COMMANDS.values.any? do |pattern|
             rule = pattern.sub("__AMBER_MAIN__", "src/amber_cli.cr")
             rule.ends_with?(" *") ? example.starts_with?(rule.rchop("*")) : example == rule
