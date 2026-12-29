@@ -1,58 +1,23 @@
 require "../spec_helper"
 require "../support/deep_routes_files"
 require "../support/list_of_enclosing_pieces"
-require "json"
+require "../support/written_forms"
 
-# Each written form with what the pinned Amber draws for it, or why it does not
-# compile, and what `amber routes` reads in it. scripts/probe_written_routes.rb
-# reads the same table and writes Amber's part from a compiled application.
-private struct WrittenForms
-  include JSON::Serializable
-  getter amber_commit : String
-  getter forms : Array(WrittenForm)
-end
-
-# What is read in a form: its rows and remarks, or the error of the whole file.
-private struct Reading
-  include JSON::Serializable
-  getter rows : Array(Tuple(String, String, String, String, String, String, String?, UInt32))?
-  getter remarks : Array(String)?
-  getter error : String?
-
-  def initialize(@rows, @remarks, @error = nil) : Nil
-  end
-
-  # Whether every route of the form is listed, and none with a note.
-  def complete? : Bool
-    return false unless rows = @rows
-    @remarks == [] of String && rows.all?(&.[6].nil?)
-  end
-end
-
-private struct WrittenForm
-  include JSON::Serializable
-  getter group : String
-  getter source : String
-  getter reads_as : Reading
-  getter routes : Array(Tuple(String, String, String, String, String, String, Bool))?
-  getter compiler_error : String?
-end
-
-private WRITTEN_FORMS = WrittenForms.from_json(File.read(File.join(__DIR__, "../fixtures/written_routes.json")))
+private WRITTEN_FORMS = WrittenForms.read
 
 private def read(source : String) : AmberCLI::Routes::ReadWrittenRoutes
   AmberCLI::Routes::ReadWrittenRoutes.new(source).tap(&.perform)
 end
 
 # The probe draws each form inside `routes :web do`, except whole pipelines.
-private def reading_of(form : WrittenForm) : Reading
+private def reading_of(form : WrittenForm) : WrittenFormReading
   reading = read(form.group == "pipeline" ? form.source : "routes :web do\n#{form.source}\nend")
   rows = reading.list_of_routes.map do |route|
     {route.verb, route.uri_pattern, route.controller_name, route.action_name, route.pipeline_name, route.scope, route.note, route.line_number}
   end
-  Reading.new(rows, reading.list_of_unread_lines)
+  WrittenFormReading.new(rows, reading.list_of_unread_lines)
 rescue ex : AmberCLI::Routes::UnreadableRoutesFileError
-  Reading.new(nil, nil, ex.message)
+  WrittenFormReading.new(nil, nil, ex.message)
 end
 
 # Writes a file of pieces inside each other and says what must be read in it.
@@ -65,14 +30,14 @@ private class NestedFile
   @line_number = 0_u32
 
   def initialize(list_of_pieces : Array(EnclosingPiece)) : Nil
-    enclose(list_of_pieces, "", "", [] of String, is_inside_routes: false, is_inside_a_setup: false)
+    enclose(list_of_pieces, "", "", [] of String)
   end
 
-  private def enclose(list_of_pieces : Array(EnclosingPiece), scope : String, pipeline_name : String, list_of_notes : Array(String), is_inside_routes : Bool, is_inside_a_setup : Bool) : Nil
+  private def enclose(list_of_pieces : Array(EnclosingPiece), scope : String, pipeline_name : String, list_of_notes : Array(String)) : Nil
     unless piece = list_of_pieces.first?
       write_route("/inside", scope, pipeline_name, list_of_notes)
       write("draw_shop")
-      remark("draw_shop") if is_inside_routes || !is_inside_a_setup
+      remark("draw_shop")
       return
     end
 
@@ -81,11 +46,8 @@ private class NestedFile
     if note = piece.note
       list_of_inner_notes << note
     end
-    if unknown_call = piece.unknown_call
-      # Only outside the routes blocks is `configure` known to run its block once.
-      is_the_configuration = unknown_call == "configure" && !is_inside_routes
-      remark(unknown_call) if !is_the_configuration && (is_inside_routes || !is_inside_a_setup)
-      list_of_inner_notes << "inside a block that was not read" if unknown_call == "configure" && is_inside_routes
+    if unread_code = piece.unread_code
+      remark(unread_code)
     end
     inner_scope = scope + piece.scope
     inner_pipeline_name = piece.pipeline_name || pipeline_name
@@ -93,8 +55,7 @@ private class NestedFile
       write_route("/first", inner_scope, inner_pipeline_name, list_of_inner_notes)
       write(second_branch)
     end
-    enclose(list_of_pieces[1..], inner_scope, inner_pipeline_name, list_of_inner_notes,
-      is_inside_routes || !piece.pipeline_name.nil?, is_inside_a_setup || piece.is_a_setup)
+    enclose(list_of_pieces[1..], inner_scope, inner_pipeline_name, list_of_inner_notes)
     write(piece.closing)
     write_route("/after", scope, pipeline_name, list_of_notes)
   end
@@ -151,7 +112,7 @@ describe AmberCLI::Routes::ReadWrittenRoutes do
     it "is compared with the Amber that new applications get, one time for each form" do
       # On a new Amber: ruby scripts/probe_written_routes.rb APPLICATION
       WRITTEN_FORMS.amber_commit.should eq(AmberCLI::AmberRelease::COMMIT)
-      WRITTEN_FORMS.forms.size.should eq(202)
+      WRITTEN_FORMS.forms.size.should eq(210)
       WRITTEN_FORMS.forms.map(&.source).tally.select { |_, count| count > 1 }.should be_empty
     end
 
@@ -163,7 +124,7 @@ describe AmberCLI::Routes::ReadWrittenRoutes do
 
     it "agrees with Amber on every form it reads completely" do
       list_of_complete_forms = WRITTEN_FORMS.forms.select { |form| form.routes && form.reads_as.complete? }
-      list_of_complete_forms.size.should eq(153)
+      list_of_complete_forms.size.should eq(154)
       list_of_complete_forms.each do |form|
         # Amber keeps neither pipeline nor scope for a socket.
         list_of_read_routes = form.reads_as.rows.try &.map { |row| {row[0], row[1], row[2], row[3]} + (row[0] == "websocket" ? {"", ""} : {row[4], row[5]}) }
@@ -255,43 +216,51 @@ describe AmberCLI::Routes::ReadWrittenRoutes do
     end
 
     context "at the boundary" do
-      it "names nothing that only configures the application" do
+      it "names nothing that only sets a setting or plugs a pipe in" do
         read(<<-CRYSTAL).list_of_unread_lines.should be_empty
-          PORT = port_from(ENV)
-          class Shop
-            include JSON::Serializable
-            getter shelf : String
-          end
+          require "amber"
+          PORT = 3000
           Amber::Server.configure do |app|
             app.port = PORT
-            app.session.merge!(secure)
-            settings.name = shop_name
-            settings.session[:key] = "shop"
-            settings.logging.filter.concat(LIST_OF_FILTERS)
-            Amber.settings.port = PORT
-            Colorize.enabled = false
-            LIST_OF_SHOPS.first.port = PORT
-            Amber.settings.logging.filter.concat(LIST_OF_FILTERS)
-            handler.plug(Amber::Pipe::Error.new)
-            router
-            limit = limit_of(app)
-            limit += extra_limit
-            first, last = both_limits
-            count : Int32 = count_of(app)
+            app.session[:key] = "shop"
+            app.server.listen_backlog = -128
             pipeline :web, :api do
               plug Amber::Pipe::Error.new
-              shop_pipes
+              plug Amber::Pipe::Logger.new unless Amber.env.production?
             end
           end
           CRYSTAL
       end
 
-      it "names a call that follows an assignment and a class" do
-        reading = read("Amber::Server.configure do\n  limit = limit_of(1)\n  admin_routes\nend\nclass Shop\n  getter shelf : String\nend\nshop_routes")
-        reading.list_of_unread_lines.should eq([
-          "line 3: `admin_routes` was not read; any routes it draws are missing",
-          "line 8: `shop_routes` was not read; any routes it draws are missing",
-        ])
+      it "keeps the name of the settings when one configuration follows or holds another" do
+        reading = read(<<-CRYSTAL)
+          Amber::Server.configure do |app|
+            ::Amber::Server.configure do |shop|
+              shop.port = 1
+            end
+            app.port = 2
+            Amber::Server.configure do
+              routes :web do
+              end
+            end
+            app.port = 3
+          end
+          Amber::Server.configure do |app|
+            app.port = 4
+          end
+          CRYSTAL
+        reading.list_of_unread_lines.should be_empty
+      end
+
+      it "reads the routes files that amber new and amber generate write without a remark" do
+        sources = [File.read(File.join(__DIR__, "../../src/amber_cli/templates/game/sample_game/relay/config/routes.cr.template"))]
+        commands = File.read(File.join(__DIR__, "../../src/amber_cli/commands/new_command.cr"))
+        sources << commands[/^Amber::Server\.configure do\n.*?^end\n/m]
+        sources.each do |source|
+          reading = read(source)
+          {source, reading.list_of_unread_lines, reading.list_of_routes.compact_map(&.note)}.should eq({source, [] of String, [] of String})
+          reading.list_of_routes.should_not be_empty
+        end
       end
 
       it "says what it could not tell apart when arguments are passed on" do
@@ -300,6 +269,9 @@ describe AmberCLI::Routes::ReadWrittenRoutes do
           [{"get", "arguments not read"}] +
           %w[get get post get get put patch delete].map { |verb| {verb, "filter not read"} } +
           [{"resources", "arguments not read"}])
+        reading.list_of_unread_lines.should eq({2 => "*ARGUMENTS", 3 => "**OPTIONS", 4 => "*ARGUMENTS"}.map do |line_number, code|
+          "line #{line_number}: `#{code}` was not read; any routes it draws are missing"
+        end)
       end
     end
 
@@ -335,10 +307,83 @@ describe AmberCLI::Routes::ReadWrittenRoutes do
             routes :web do
               get "/", HomeController, :index
             end
+            handler.plug(SHOP_PIPE)
+            limit = limit_of(1)
           end
           CRYSTAL
         reading.list_of_routes.map(&.uri_pattern).should eq(["/"])
-        reading.list_of_unread_lines.should eq({1 => "install_shop", 3 => "admin_routes", 4 => "draw_all", 5 => "add", 7 => "shop_routes", 9 => "other_routes"}.map do |line_number, name|
+        reading.list_of_unread_lines.should eq([
+          {1, "install_shop"}, {3, "admin_routes"}, {4, "draw_all"}, {5, "add"}, {5, "router"}, {7, "shop_routes"},
+          {9, "other_routes"}, {13, "plug"}, {13, "handler"}, {14, "limit_of"},
+        ].map { |line_number, code| "line #{line_number}: `#{code}` was not read; any routes it draws are missing" })
+      end
+
+      it "names a call on either side of an operator and in a condition" do
+        ["install_shop && true", "true && install_shop", "install_shop || true", "!install_shop", "if install_shop\nend", "while install_shop\nend"].each do |code|
+          read("routes :web do\n#{code}\nend").list_of_unread_lines.should eq(["line 2: `install_shop` was not read; any routes it draws are missing"])
+        end
+      end
+
+      it "takes configure and draw for Amber's on Amber's own objects only" do
+        reading = read("Shop.configure { true }\nShop.draw(:web) { true }\nServer.configure { true }\nconfigure { true }\nshop.router.draw(:web) { true }\nAmber::Server.configure(1) { true }\nAmber::Server.draw { true }\nrouter(1).draw(:web) { true }\n::router.draw(:web) { true }\nAmber::Server.configure(shop: 1) { true }")
+        reading.list_of_unread_lines.map(&.split(':').first).uniq!.should eq((1..10).map { |line_number| "line #{line_number}" })
+        read("::Amber::Server.configure { true }\nrouter.draw(:web) { true }").list_of_unread_lines.should be_empty
+      end
+
+      it "forgets the name of the settings after the configuration, and when the name gets another value" do
+        [
+          "Amber::Server.configure do |app| end\napp = Shop.new\nCODE",
+          "Amber::Server.configure do |app|\napp = SHOP\nCODE\nend",
+          "Amber::Server.configure do |app|\nwhile true\nCODE\napp = SHOP\nend\nend",
+          "Amber::Server.configure do |app|\nstock do\nCODE\napp = SHOP\nend\nend",
+          "Amber::Server.configure do |app|\napp, shop = SHOP, 1\nCODE\nend",
+          "Amber::Server.configure do |app|\nnamespace \"/a\" do |app|\nCODE\nend\nend",
+          "Amber::Server.configure do\napp = SHOP\nCODE\nend",
+        ].each do |source|
+          {"app.port = 1" => "port=", "app.session[:a] = 1" => "[]="}.each do |code, name|
+            line_number = source.lines.index!("CODE") + 1
+            read(source.sub("CODE", code)).list_of_unread_lines.should contain("line #{line_number}: `#{name}` was not read; any routes it draws are missing")
+          end
+        end
+      end
+
+      it "takes only what writes a setting for one" do
+        ["app.install_shop", "app.shop.port = 1", "app.server(1).port = 1", "app.server { true }.port = 1", "app.port == 1", "app.port >= 1", "app.port != 1", "app[1]", "shop.port = 1", "settings.port = 1", "app.port += 1"].each do |code|
+          read("Amber::Server.configure do |app|\n#{code}\nend").list_of_unread_lines.first?.to_s.should start_with("line 2: ")
+        end
+      end
+
+      it "takes only a question to Amber.env and an object handed to Amber for harmless" do
+        [
+          "Amber.env.production", "Amber.env(1).production?", "Shop.env.production?", "Amber.env.production? { true }", "Amber.production?",
+          "Shop.new", "get \"/a\", PetController, Shop.new", "pipeline(:web) { plug Shop.new { true } }", "pipeline(:web) { plug shop.new }",
+          "pipeline(:web) { plug Shop.build }", "pipeline(:web) { plug SHOP, Shop.new }", "plug Shop.new", "get \"/a\", A, :b, {\"a\" => A}, Shop.new",
+          "pipeline(:web) { plug Shop.new(&SHOP) }", "pipeline(:web) { }; plug SHOP", "constraint(Shop.new) { Shop.new }",
+        ].each do |code|
+          {code, read("\n#{code}").list_of_unread_lines.first?.to_s[0, 8]}.should eq({code, "line 2: "})
+        end
+        read("pipeline(:web) { plug Shop.new(Shop.new) }\nconstraint(A.new) { }\nget \"/a\", A, :b, {\"a\" => A.new}\nresources \"/a\", A, constraints: {\"a\" => A.new}").list_of_unread_lines.should be_empty
+      end
+
+      it "keeps a route whose controller or socket is no type, with a note and a remark" do
+        reading = read(<<-CRYSTAL)
+          get "/pets", controller_for(SHOP), :index
+          get "/pets", Admin::PetController, :index
+          resources "/toys", controller_for(SHOP), only: [:index]
+          websocket "/chat", socket_for(SHOP)
+          websocket "/chat", Admin::ChatSocket
+          CRYSTAL
+        reading.list_of_routes.map { |route| {route.controller_name, route.note} }.should eq([
+          {"controller_for(SHOP)", "controller not read"}, {"Admin::PetController", nil}, {"controller_for(SHOP)", "controller not read"},
+          {"socket_for(SHOP)", "socket not read"}, {"Admin::ChatSocket", nil},
+        ])
+        reading.list_of_unread_lines.should eq({1 => "controller_for", 3 => "controller_for", 4 => "socket_for"}.map do |line_number, name|
+          "line #{line_number}: `#{name}` was not read; any routes it draws are missing"
+        end)
+      end
+
+      it "gives a call in a chain the line of its own name, and names it once" do
+        read("shop\n  .stock\n  .draw_all.draw_all").list_of_unread_lines.should eq({3 => "draw_all", 2 => "stock", 1 => "shop"}.map do |line_number, name|
           "line #{line_number}: `#{name}` was not read; any routes it draws are missing"
         end)
       end
@@ -367,12 +412,12 @@ describe AmberCLI::Routes::ReadWrittenRoutes do
         reading.list_of_unread_lines.should eq([2, 4].map { |line_number| "line #{line_number}: macro code was not read; any routes it draws are missing" })
       end
 
-      it "names a macro expression that may write routes, and no other macro code" do
-        reading = read("routes :web do\n  {{ SHOP }}\n  {% shop = 1 %}\nend\n{{ SHOP }}\nclass Shop\n  {{ SHELF }}\n  routes :web do\n    {{ SHOP }}\n  end\nend")
-        reading.list_of_unread_lines.should eq([2, 5, 9].map { |line_number| "line #{line_number}: macro code was not read; any routes it draws are missing" })
+      it "names macro code wherever it stands, and passes over the conditions of macro tags" do
+        reading = read("routes :web do\n  {{ SHOP }}\n  {% shop = 1 %}\nend\n{% if flag?(:shop) %}\n{% end %}\n{% for shop in shops %}\n{% end %}")
+        reading.list_of_unread_lines.should eq([2, 3].map { |line_number| "line #{line_number}: macro code was not read; any routes it draws are missing" })
       end
 
-      it "names a required file and a macro, and reads past a pipeline and a method" do
+      it "names a required file, a macro, a method and a class, and lists the routes in the last two with a note" do
         reading = read(<<-CRYSTAL)
           require "amber"
           require "./shop_routes"
@@ -380,22 +425,20 @@ describe AmberCLI::Routes::ReadWrittenRoutes do
             get "/shop", ShopController, :index
           end
           def helper
-            get "/helper"
+            get "/helper", ShopController, :index
           end
-          Amber::Server.configure do
-            pipeline :web do
-              plug Amber::Pipe::Logger.new
-            end
+          class Shop
             routes :web do
               get "/", HomeController, :index
             end
           end
           CRYSTAL
-        reading.list_of_routes.map { |route| {route.uri_pattern, route.note, route.line_number} }.should eq([{"/", nil, 14}])
-        reading.list_of_unread_lines.should eq([
-          %(line 2: require "./shop_routes" was not read; any routes it draws are missing),
-          "line 3: the macro shop was not read; any routes it draws are missing",
+        reading.list_of_routes.map { |route| {route.uri_pattern, route.note, route.line_number} }.should eq([
+          {"/helper", "inside code that was not read", 7}, {"/", "inside code that was not read", 11},
         ])
+        reading.list_of_unread_lines.should eq({2 => %(require "./shop_routes"), 3 => "the macro shop", 6 => "`def helper`", 9 => "`class Shop`"}.map do |line_number, code|
+          "line #{line_number}: #{code} was not read; any routes it draws are missing"
+        end)
       end
     end
   end
@@ -483,9 +526,21 @@ describe AmberCLI::Routes::ReadWrittenRoutes do
         end
       end
 
-      it "answers calls inside each other by the tree up to 127, then by the parser" do
-        expect_raises(AmberCLI::Routes::UnreadableRoutesFileError, "line 2: nested more than 120 levels deep") { read("\n#{"a " * 126}1") }
-        expect_raises(AmberCLI::Routes::UnreadableRoutesFileError, "line 2: syntax nesting too deep (exceeds 127)") { read("\n#{"a " * 127}1") }
+      {"" => "", "{% if true %}" => "{% end %}", "{% verbatim do %}" => "{% end %}"}.each do |opening, closing|
+        it "refuses a call or an operator past the parser's limit after #{opening.inspect}" do
+          {
+            "#{"a " * 126}1"  => "nested more than 120 levels deep",
+            "#{"a " * 127}1"  => "syntax nesting too deep (exceeds 127)",
+            "#{"!" * 140}1"   => "syntax nesting too deep (exceeds 128)",
+            "#{"1.." * 140}1" => "syntax nesting too deep (exceeds 128)",
+          }.each do |code, message|
+            expect_raises(AmberCLI::Routes::UnreadableRoutesFileError, /\Aline 2: #{Regex.escape(message)}\z/) { read("#{opening}\n#{code}\n#{closing}") }
+          end
+        end
+      end
+
+      it "refuses macro tags inside each other past the parser's limit" do
+        expect_raises(AmberCLI::Routes::UnreadableRoutesFileError, /\Aline \d+: syntax nesting too deep/) { read("{% if true %}\n" * 5000 + "{% end %}\n" * 5000) }
       end
 
       it "names the line a chain past the limit stands on, in macro code too" do

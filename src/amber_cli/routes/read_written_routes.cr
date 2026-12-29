@@ -14,10 +14,13 @@ module AmberCLI::Routes
   # what the pinned Amber draws for each form, and the spec compares the two.
   #
   # What only the running application can know is never guessed. A route with
-  # such a part is listed with a note, and a line that may draw routes of its
-  # own is named in `#list_of_unread_lines`: a call that is neither the routing
-  # DSL nor configuration, with a block or without, a macro, macro code that is
-  # not Crystal as it stands, and a file that is required.
+  # such a part is listed with a note. The code this class understands is a
+  # closed list: the `LIST_OF_...` constants, a `visit` for each piece that
+  # stands around others, and the calls that `visit(Crystal::Call)` names. Each
+  # child of each piece is read, and a line with anything else on it, wherever
+  # it stands, is named in `#list_of_unread_lines`. Only the conditions of
+  # `{% if %}` and `{% for %}` are passed over, which run in the compiler, and
+  # the text of a macro, which is named as a whole.
   #
   # ```
   # reading = AmberCLI::Routes::ReadWrittenRoutes.new(File.read("config/routes.cr"))
@@ -25,15 +28,30 @@ module AmberCLI::Routes
   # reading.list_of_routes.map(&.uri_pattern) # => ["/pets", "/pets/:id"]
   # ```
   class ReadWrittenRoutes < Crystal::Visitor
-    FILTER_NOT_READ    = "filter not read"
-    PATH_NOT_READ      = "path not read"
-    SCOPE_NOT_READ     = "scope not read"
-    PIPELINE_NOT_READ  = "pipeline not read"
-    ACTION_NOT_READ    = "action not read"
-    ARGUMENTS_NOT_READ = "arguments not read"
-    INSIDE_A_CONDITION = "inside a condition"
-    INSIDE_A_LOOP      = "inside a loop"
-    INSIDE_A_BLOCK     = "inside a block that was not read"
+    FILTER_NOT_READ     = "filter not read"
+    PATH_NOT_READ       = "path not read"
+    SCOPE_NOT_READ      = "scope not read"
+    PIPELINE_NOT_READ   = "pipeline not read"
+    CONTROLLER_NOT_READ = "controller not read"
+    SOCKET_NOT_READ     = "socket not read"
+    ACTION_NOT_READ     = "action not read"
+    ARGUMENTS_NOT_READ  = "arguments not read"
+    INSIDE_A_CONDITION  = "inside a condition"
+    INSIDE_A_LOOP       = "inside a loop"
+    INSIDE_A_BLOCK      = "inside a block that was not read"
+    INSIDE_UNREAD_CODE  = "inside code that was not read"
+
+    # The pieces of Crystal's syntax tree that draw nothing and hold no other.
+    LIST_OF_SILENT_NODES = %w[
+      Nop NilLiteral BoolLiteral NumberLiteral CharLiteral StringLiteral SymbolLiteral
+      Path Var ImplicitObj
+    ]
+
+    # The pieces that draw nothing of their own: what their children draw counts.
+    LIST_OF_NODES_READ_THROUGH = %w[
+      Expressions StringInterpolation RegexLiteral ArrayLiteral HashLiteral NamedTupleLiteral TupleLiteral RangeLiteral
+      Not NamedArgument Arg
+    ]
 
     LIST_OF_VERBS = %w[get post put patch delete options head trace connect]
 
@@ -66,10 +84,15 @@ module AmberCLI::Routes
     # and a release build at 16,000, on the main fiber.
     MAXIMUM_TREE_DEPTH = 120_u8
 
-    # What a routes file calls inside `Amber::Server.configure` that draws no
-    # route: the readers of `Amber::Server`, whose methods and macros the block
-    # sees. `routes` and `pipeline`, its two macros, are read by `#visit`.
-    LIST_OF_SERVER_READERS = %w[settings router handler instance pubsub_adapter all_routes]
+    # The readers of Amber's settings that answer more settings: `app.server.port = 80`.
+    LIST_OF_SETTINGS_READERS = %w[
+      csrf database jobs jobs_v2 logging logging_v2 mailer params pipes pubsub pubsub_v2 secrets
+      security_headers server session session_v2 smtp static websockets
+    ]
+
+    # What the parser's own guards against nesting say. One of them stands
+    # around each place where the parser calls itself.
+    NESTING_ERROR = "syntax nesting too deep"
 
     # Crystal's parser with an end to how deeply it calls itself: a block in a
     # block, a call in a call. crystal-alpha's own parser stops one call later;
@@ -139,7 +162,7 @@ module AmberCLI::Routes
       # Parses one expression, and every expression inside it by calling itself.
       def parse_op_assign(allow_ops : Bool = true, allow_suffix : Bool = true) : Crystal::ASTNode
         if @call_depth == MAXIMUM_CALL_DEPTH
-          ::raise Crystal::SyntaxException.new("syntax nesting too deep (exceeds #{MAXIMUM_CALL_DEPTH})", @token.line_number, @token.column_number, @filename)
+          ::raise UnreadableRoutesFileError.new("line #{@token.line_number}: #{NESTING_ERROR} (exceeds #{MAXIMUM_CALL_DEPTH})")
         end
 
         @call_depth += 1
@@ -152,21 +175,26 @@ module AmberCLI::Routes
     end
 
     getter list_of_routes = [] of WrittenRoute
-    # One sentence for each line that may draw routes and was not read.
-    getter list_of_unread_lines = [] of String
-
+    @list_of_unread_lines = Set(String).new
     @scope = ""
     @pipeline_name = ""
-    @is_inside_routes = false
-    # Whether the call read now stands in the body of a class or in an
-    # assignment, where it sets something up.
-    @is_inside_a_setup = false
-    # The name `configure do |app|` gives the settings.
-    @settings_name : String? = nil
+    @is_inside_a_pipeline = false
+    # Whether `Type.new(...)` is read as an object handed to Amber.
+    @takes_an_object = false
+    # The name each open `configure do |app|` gives the settings, the innermost
+    # last, or nil where that name is not known to mean them.
+    @list_of_settings_names = [] of String?
     @list_of_notes = [] of String
+    # Where the piece read last stands. The parser gives some pieces no place.
+    @line_number = 1_u32
 
     # Takes the text of a routes file.
     def initialize(@source : String) : Nil
+    end
+
+    # One sentence for each line that may draw routes and was not read.
+    def list_of_unread_lines : Array(String)
+      @list_of_unread_lines.to_a
     end
 
     # Reads every declaration. Raises `UnreadableRoutesFileError` for a text
@@ -181,36 +209,64 @@ module AmberCLI::Routes
     end
 
     # Parses *source*, whose first line is line *first_line_number* of the file.
+    # A text nested past a limit is refused here, so macro code that is too deep
+    # is not taken for code that is not Crystal.
     private def parse(source : String, first_line_number : UInt32) : Crystal::ASTNode
       node = BoundedParser.new(source, first_line_number).parse
       if line_number = FindNestingPastLimit.new(node, MAXIMUM_TREE_DEPTH).perform
         raise UnreadableRoutesFileError.new("line #{line_number}: nested more than #{MAXIMUM_TREE_DEPTH} levels deep")
       end
       node
+    rescue ex : Crystal::SyntaxException
+      raise ex unless ex.message.to_s.starts_with?(NESTING_ERROR)
+      raise UnreadableRoutesFileError.new("line #{ex.line_number}: #{ex.message}")
     end
 
-    # Looks for routes inside every other part of the file.
-    def visit(node : Crystal::ASTNode) : Bool
+    # Keeps the line of *node* for the pieces inside it that have none.
+    def visit_any(node : Crystal::ASTNode) : Bool
+      @line_number = line_of(node)
       true
     end
 
-    # A method of a class in the file draws nothing where it is written.
-    def visit(node : Crystal::Def) : Bool
-      false
+    # Names a piece that is not on the list and reads every child of it.
+    def visit(node : Crystal::ASTNode) : Bool
+      leave_unread(node, "`#{node.to_s.lines.first?}`")
+      read_children_of_unread(node)
     end
 
-    # Looks for routes blocks inside: the other calls there set a type or a
-    # value up.
-    def visit(node : Crystal::ClassDef | Crystal::ModuleDef | Crystal::Assign | Crystal::OpAssign | Crystal::MultiAssign | Crystal::TypeDeclaration) : Bool
-      was_inside_a_setup, @is_inside_a_setup = @is_inside_a_setup, true
+    {% for name in LIST_OF_SILENT_NODES %}
+      # Draws nothing.
+      def visit(node : Crystal::{{name.id}}) : Bool
+        false
+      end
+    {% end %}
+
+    {% for name in LIST_OF_NODES_READ_THROUGH %}
+      # Draws what its children draw.
+      def visit(node : Crystal::{{name.id}}) : Bool
+        true
+      end
+    {% end %}
+
+    # Reads the value. The name does not mean the settings from here on.
+    def visit(node : Crystal::Assign) : Bool
       node.accept_children(self)
-      @is_inside_a_setup = was_inside_a_setup
+      target = node.target
+      forget_settings_name(target.name) if target.is_a?(Crystal::Var)
       false
     end
 
     # Names a macro of the file: what a call of it draws was not read.
     def visit(node : Crystal::Macro) : Bool
       leave_unread(node, "the macro #{node.name}")
+      node.args.each(&.accept(self))
+      false
+    end
+
+    # Names `{{ ... }}` and `{% ... %}` where a declaration or a value stands.
+    def visit(node : Crystal::MacroExpression) : Bool
+      leave_unread(node, "macro code")
+      read_children_of_unread(node)
     end
 
     # Names a file of the application that is required here; a shard draws nothing.
@@ -219,8 +275,9 @@ module AmberCLI::Routes
       false
     end
 
-    # Reads both branches and notes the condition with every route.
+    # Reads the condition, then both branches, whose routes get a note.
     def visit(node : Crystal::If | Crystal::Unless) : Bool
+      node.cond.accept(self)
       with_note(INSIDE_A_CONDITION) do
         node.then.accept(self)
         node.else.accept(self)
@@ -228,10 +285,11 @@ module AmberCLI::Routes
       false
     end
 
-    # Reads every branch and notes the condition with every route.
+    # Reads the value, then every `when` and branch, whose routes get a note.
     def visit(node : Crystal::Case) : Bool
+      node.cond.try(&.accept(self))
       with_note(INSIDE_A_CONDITION) do
-        node.whens.each(&.body.accept(self))
+        node.whens.each(&.accept_children(self))
         node.else.try(&.accept(self))
       end
       false
@@ -239,13 +297,16 @@ module AmberCLI::Routes
 
     # Reads `condition && get(...)` as a route inside a condition.
     def visit(node : Crystal::And | Crystal::Or) : Bool
+      node.left.accept(self)
       with_note(INSIDE_A_CONDITION) { node.right.accept(self) }
       false
     end
 
-    # Reads the body once and notes the loop with every route.
+    # Reads the condition and the body once and notes the loop with every route.
+    # The body may give the name of the settings another value for the next round.
     def visit(node : Crystal::While | Crystal::Until) : Bool
-      with_note(INSIDE_A_LOOP) { node.body.accept(self) }
+      forget_every_settings_name
+      with_note(INSIDE_A_LOOP) { node.accept_children(self) }
       false
     end
 
@@ -272,35 +333,145 @@ module AmberCLI::Routes
       false
     end
 
-    # Names `{{ ... }}` where a declaration stands: it may write routes.
-    # `{% ... %}` writes nothing.
-    def visit(node : Crystal::MacroExpression) : Bool
-      leave_unread(node, "macro code") if node.output? && (@is_inside_routes || !@is_inside_a_setup)
+    # Reads the text between two macro tags.
+    def visit(node : Crystal::MacroLiteral) : Bool
+      read_macro_code(node)
       false
     end
 
-    # Reads a call of the routing DSL, and names any other call that may draw routes.
+    # Reads a call of the routing DSL or of the configuration, and names any
+    # other. The arguments of each are read before its block.
     def visit(node : Crystal::Call) : Bool
-      if node.obj
-        node.name == "draw" && node.block ? read_routes_block(node, "valve", "namespace") : read_unknown_call(node)
-        return false
-      end
-
-      case node.name
-      when "routes"      then read_routes_block(node, "valve", "scope")
-      when "resources"   then read_resources(node)
-      when "websocket"   then read_websocket(node)
-      when "namespace"   then read_namespace(node)
-      when "api_version" then read_api_version(node)
-      when "constraint"  then read_block(node)
-      when "route"       then read_route(node)
-      when "pipeline"    then nil
-      when .in?(LIST_OF_VERBS)
-        read_verb(node)
-      else
+      if draws_on_the_router?(node)
+        read_routes_block(node, "valve", "namespace")
+      elsif opens_the_configuration?(node)
+        read_configuration(node)
+      elsif sets_a_setting?(node) || asks_for_the_environment?(node) || @takes_an_object && builds_an_object?(node)
+        read_arguments(node)
+      elsif node.obj || node.global?
         read_unknown_call(node)
+      else
+        read_call_by_name(node)
       end
       false
+    end
+
+    private def read_call_by_name(call : Crystal::Call) : Nil
+      case call.name
+      when "routes"      then read_routes_block(call, "valve", "scope")
+      when "resources"   then read_resources(call)
+      when "websocket"   then read_websocket(call)
+      when "namespace"   then read_namespace(call)
+      when "api_version" then read_api_version(call)
+      when "constraint"  then read_constraint(call)
+      when "route"       then read_route(call)
+      when "pipeline"    then read_pipeline(call)
+      when .in?(LIST_OF_VERBS)
+        read_verb(call)
+      else
+        @is_inside_a_pipeline && call.name == "plug" ? read_plug(call) : read_unknown_call(call)
+      end
+    end
+
+    # `router.draw :api do`, on the router of `Amber::Server`.
+    private def draws_on_the_router?(call : Crystal::Call) : Bool
+      return false unless call.name == "draw" && call.block
+
+      router = call.obj
+      router.is_a?(Crystal::Call) && router.name == "router" && stands_alone?(router)
+    end
+
+    # `Amber::Server.configure do ... end`, which runs its block once and stands
+    # around the routes blocks.
+    private def opens_the_configuration?(call : Crystal::Call) : Bool
+      call.name == "configure" && !call.block.nil? && call.args.empty? && call.named_args.nil? && names?(call.obj, %w[Amber Server])
+    end
+
+    # `app.port = 80`, `app.server.backlog = 80` or `app.session[:key] = "shop"`,
+    # on the name that the innermost configuration block gives the settings.
+    private def sets_a_setting?(call : Crystal::Call) : Bool
+      return false unless call.name == "[]=" || call.name.matches?(/\A\w+=\z/)
+
+      receiver = call.obj
+      while receiver.is_a?(Crystal::Call) && LIST_OF_SETTINGS_READERS.includes?(receiver.name) && takes_nothing?(receiver)
+        receiver = receiver.obj
+      end
+      receiver.is_a?(Crystal::Var) && receiver.name == @list_of_settings_names.last?
+    end
+
+    # `Amber.env.production?`
+    private def asks_for_the_environment?(call : Crystal::Call) : Bool
+      environment = call.obj
+      call.name.ends_with?('?') && has_no_block?(call) && environment.is_a?(Crystal::Call) &&
+        environment.name == "env" && takes_nothing?(environment) && names?(environment.obj, %w[Amber])
+    end
+
+    # `Amber::Pipe::Static.new("./public")`: a constructor is taken to draw no route.
+    private def builds_an_object?(call : Crystal::Call) : Bool
+      call.name == "new" && has_no_block?(call) && call.obj.is_a?(Crystal::Path)
+    end
+
+    private def names?(node : Crystal::ASTNode?, list_of_names : Array(String)) : Bool
+      node.is_a?(Crystal::Path) && node.names == list_of_names
+    end
+
+    private def stands_alone?(call : Crystal::Call) : Bool
+      call.obj.nil? && !call.global? && takes_nothing?(call)
+    end
+
+    private def takes_nothing?(call : Crystal::Call) : Bool
+      call.args.empty? && call.named_args.nil? && has_no_block?(call)
+    end
+
+    private def has_no_block?(call : Crystal::Call) : Bool
+      call.block.nil? && call.block_arg.nil?
+    end
+
+    # Reads every argument of *call* but its block. *object* is the one that
+    # takes an object, `Type.new(...)`.
+    private def read_arguments(call : Crystal::Call, object : Crystal::ASTNode? = nil) : Nil
+      list_of_arguments = call.args + (call.named_args.try(&.map(&.value)) || [] of Crystal::ASTNode)
+      list_of_arguments.each do |argument|
+        takes_an_object = @takes_an_object
+        @takes_an_object = true if argument.same?(object)
+        argument.accept(self)
+        @takes_an_object = takes_an_object
+      end
+    end
+
+    # Reads the block of the configuration, whose argument names the settings.
+    private def read_configuration(call : Crystal::Call) : Nil
+      call.block.try do |block|
+        @list_of_settings_names << block.args.first?.try(&.name)
+        block.body.accept(self)
+        @list_of_settings_names.pop
+      end
+    end
+
+    private def forget_settings_name(name : String) : Nil
+      @list_of_settings_names.map! { |settings_name| settings_name unless settings_name == name }
+    end
+
+    private def forget_every_settings_name : Nil
+      @list_of_settings_names.fill(nil)
+    end
+
+    # `pipeline :web do`, whose block plugs pipes in and may ask first.
+    private def read_pipeline(call : Crystal::Call) : Nil
+      read_arguments(call)
+      was_inside_a_pipeline, @is_inside_a_pipeline = @is_inside_a_pipeline, true
+      read_block(call)
+      @is_inside_a_pipeline = was_inside_a_pipeline
+    end
+
+    private def read_plug(call : Crystal::Call) : Nil
+      read_arguments(call, call.args.first?)
+      read_unknown_block(call)
+    end
+
+    private def read_constraint(call : Crystal::Call) : Nil
+      read_arguments(call, call.args.first?)
+      read_block(call)
     end
 
     # `routes :api, "/api" do` and `router.draw :api, "/api" do`.
@@ -308,22 +479,23 @@ module AmberCLI::Routes
       arguments = arguments_of(call, [valve_name, scope_name])
       valve = arguments.try(&.[valve_name]?)
       scope = arguments.try(&.[scope_name]?)
+      read_arguments(call)
       pipeline_name = valve.is_a?(Crystal::SymbolLiteral) ? valve.value : valve.to_s
       outer_pipeline_name, @pipeline_name = @pipeline_name, pipeline_name
-      was_inside_routes, @is_inside_routes = @is_inside_routes, true
       with_note(valve.is_a?(Crystal::SymbolLiteral) ? nil : PIPELINE_NOT_READ) do
         read_scoped_block(call, scope ? string_of(scope) : "", scope)
       end
       @pipeline_name = outer_pipeline_name
-      @is_inside_routes = was_inside_routes
     end
 
     private def read_namespace(call : Crystal::Call) : Nil
+      read_arguments(call)
       scope = arguments_of(call, ["scoped_namespace"]).try(&.["scoped_namespace"]?)
       read_scoped_block(call, scope && string_of(scope), scope)
     end
 
     private def read_api_version(call : Crystal::Call) : Nil
+      read_arguments(call)
       arguments = arguments_of(call, API_VERSION_PARAMETERS)
       version = arguments.try(&.["version"]?)
       strategy = arguments.try(&.["strategy"]?)
@@ -347,52 +519,34 @@ module AmberCLI::Routes
       @scope = outer_scope
     end
 
-    # Reads the block of *call*, and names one that is written elsewhere.
+    # Reads the block of *call*, which runs once, and names one that is written
+    # elsewhere.
     private def read_block(call : Crystal::Call) : Nil
       if block = call.block
-        block.body.accept(self)
-      elsif call.block_arg
+        block.args.each { |argument| forget_settings_name(argument.name) }
+        block.accept_children(self)
+      elsif block_argument = call.block_arg
         leave_unread(call, "the block of `#{call.name}`")
+        block_argument.accept(self)
       end
     end
 
-    # A call that Amber's DSL does not have. It may be a macro or a method of the
+    # A call that is not on the list. It may be a macro or a method of the
     # application that draws routes, whether or not it takes a block.
     private def read_unknown_call(call : Crystal::Call) : Nil
-      leave_unread(call, "`#{call.name}`") if @is_inside_routes || !(@is_inside_a_setup || configures?(call))
+      leave_unread(call, "`#{call.name}`")
+      call.obj.try(&.accept(self))
+      read_arguments(call)
       read_unknown_block(call)
     end
 
-    # Whether *call*, outside a routes block, reads or changes a setting or a
-    # pipeline: `settings.port = 80`, `app.session.merge!(...)`, `handler.plug(...)`.
-    private def configures?(call : Crystal::Call) : Bool
-      return true if call.name.ends_with?('=') || opens_the_configuration?(call)
-
-      receiver = call.obj
-      return LIST_OF_SERVER_READERS.includes?(call.name) if receiver.nil? || receiver.is_a?(Crystal::Path)
-
-      while receiver.is_a?(Crystal::Call)
-        return true if receiver.name.in?("settings", "handler")
-        receiver = receiver.obj
-      end
-      receiver.is_a?(Crystal::Var) && receiver.name == @settings_name
-    end
-
-    # Whether *call* is `Amber::Server.configure do ... end`, which runs its
-    # block once and stands around the routes blocks.
-    private def opens_the_configuration?(call : Crystal::Call) : Bool
-      call.name == "configure" && !call.block.nil? && !@is_inside_routes
-    end
-
-    # Any call but the configuration may run its block often or never.
+    # Any call but the DSL and the configuration may run its block often or never.
     private def read_unknown_block(call : Crystal::Call) : Nil
-      return unless block = call.block
-      return with_note(INSIDE_A_BLOCK) { read_block(call) } unless opens_the_configuration?(call)
+      call.block_arg.try(&.accept(self))
+      return unless call.block
 
-      if argument = block.args.first?
-        @settings_name = argument.name
-      end
-      read_block(call)
+      forget_every_settings_name
+      with_note(INSIDE_A_BLOCK) { read_block(call) }
     end
 
     private def read_verb(call : Crystal::Call) : Nil
@@ -409,6 +563,7 @@ module AmberCLI::Routes
     end
 
     private def read_drawn_route(call : Crystal::Call, verb : String, arguments : Hash(String, Crystal::ASTNode)?) : Nil
+      read_arguments(call, arguments.try(&.["constraints"]?))
       path = arguments.try(&.["resource"]?)
       controller = arguments.try(&.["controller"]?)
       action = arguments.try(&.["action"]?)
@@ -416,14 +571,18 @@ module AmberCLI::Routes
 
       path_text = string_of(path)
       with_note(path_text ? nil : PATH_NOT_READ) do
-        with_note(action.is_a?(Crystal::SymbolLiteral) ? nil : ACTION_NOT_READ) do
-          list_route(call, verb, "#{@scope}#{path_text || source_of(path)}", controller.to_s, id_of(action) || action.to_s)
+        with_note(controller.is_a?(Crystal::Path) ? nil : CONTROLLER_NOT_READ) do
+          with_note(action.is_a?(Crystal::SymbolLiteral) ? nil : ACTION_NOT_READ) do
+            list_route(call, verb, "#{@scope}#{path_text || source_of(path)}", controller.to_s, id_of(action) || action.to_s)
+          end
         end
       end
+      read_unknown_block(call)
     end
 
     private def read_websocket(call : Crystal::Call) : Nil
       arguments = arguments_of(call, ["path", "app_socket"])
+      read_arguments(call)
       path = arguments.try(&.["path"]?)
       socket = arguments.try(&.["app_socket"]?)
       return list_unread_route(call, "websocket") unless path && socket
@@ -431,12 +590,16 @@ module AmberCLI::Routes
       path_text = string_of(path)
       separator = @scope.empty? ? "" : "/"
       with_note(path_text ? nil : PATH_NOT_READ) do
-        list_route(call, "websocket", "#{@scope}#{separator}#{path_text || source_of(path)}", socket.to_s, "")
+        with_note(socket.is_a?(Crystal::Path) ? nil : SOCKET_NOT_READ) do
+          list_route(call, "websocket", "#{@scope}#{separator}#{path_text || source_of(path)}", socket.to_s, "")
+        end
       end
+      read_unknown_block(call)
     end
 
     private def read_resources(call : Crystal::Call) : Nil
       arguments = arguments_of(call, RESOURCES_PARAMETERS)
+      read_arguments(call, arguments.try(&.["constraints"]?))
       list_of_first_arguments = call.args.first(2).reject { |argument| argument.is_a?(Crystal::Splat | Crystal::DoubleSplat) }
       path = arguments ? arguments["resource"]? : list_of_first_arguments[0]?
       controller = arguments ? arguments["controller"]? : list_of_first_arguments[1]?
@@ -449,11 +612,13 @@ module AmberCLI::Routes
         read_scoped_block(call, is_rooted ? path_text : "/#{path_text}", path)
 
         list_of_actions = arguments && actions_left_by(arguments["only"]?, arguments["except"]?)
-        with_note(list_of_actions ? nil : FILTER_NOT_READ) do
-          (list_of_actions || LIST_OF_ACTIONS).each do |action|
-            list_of_verbs, path_end = VERBS_AND_PATH_BY_ACTION[action]
-            list_of_verbs.each do |verb|
-              list_route(call, verb, "#{@scope}/#{path_text}#{path_end}", controller.to_s, action)
+        with_note(controller.is_a?(Crystal::Path) ? nil : CONTROLLER_NOT_READ) do
+          with_note(list_of_actions ? nil : FILTER_NOT_READ) do
+            (list_of_actions || LIST_OF_ACTIONS).each do |action|
+              list_of_verbs, path_end = VERBS_AND_PATH_BY_ACTION[action]
+              list_of_verbs.each do |verb|
+                list_route(call, verb, "#{@scope}/#{path_text}#{path_end}", controller.to_s, action)
+              end
             end
           end
         end
@@ -542,8 +707,14 @@ module AmberCLI::Routes
       read_unknown_block(call)
     end
 
-    private def leave_unread(node : Crystal::ASTNode, subject : String) : Bool
-      list_of_unread_lines << "line #{line_of(node)}: #{subject} was not read; any routes it draws are missing"
+    private def leave_unread(node : Crystal::ASTNode, subject : String) : Nil
+      @list_of_unread_lines << "line #{line_of(node)}: #{subject} was not read; any routes it draws are missing"
+    end
+
+    # What runs in *node*, how often, and what its names mean there is not known.
+    private def read_children_of_unread(node : Crystal::ASTNode) : Bool
+      forget_every_settings_name
+      with_note(INSIDE_UNREAD_CODE) { node.accept_children(self) }
       false
     end
 
@@ -563,8 +734,11 @@ module AmberCLI::Routes
       leave_unread(body, "macro code")
     end
 
+    # The line of *node*, or of the piece around it. A call in a chain over
+    # several lines stands where its name stands.
     private def line_of(node : Crystal::ASTNode) : UInt32
-      (node.location.try(&.line_number) || 1).to_u32
+      location = (node.name_location if node.is_a?(Crystal::Call)) || node.location
+      location ? location.line_number.to_u32 : @line_number
     end
   end
 end
