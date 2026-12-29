@@ -658,6 +658,12 @@ describe AmberCLI::Routes::ReadWrittenRoutes do
         end
       end
 
+      it "notes the condition of `{% if %}` unless it is `true` by itself" do
+        {"true" => nil, "false" => "inside a condition", "A" => "inside a condition"}.each do |condition, note|
+          {condition, read("{% if #{condition} %}\nget \"/a\", A, :b\n{% end %}").list_of_routes.map(&.note)}.should eq({condition, [note]})
+        end
+      end
+
       it "takes a name with macro code in it for read only outside macro code" do
         read(%({% if A %}\n{% end %}\nget "/{{id}}", A, :"{%b%}")).list_of_routes.map { |route| {route.uri_pattern, route.action_name, route.note} }
           .should eq([{"/{{id}}", "{%b%}", nil}])
