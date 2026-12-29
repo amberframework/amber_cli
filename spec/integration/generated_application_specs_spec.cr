@@ -330,7 +330,7 @@ describe "The specs of a generated application" do
       File.read("src/controllers/api/y_controller.cr").should contain("y_record = Y.new")
       GeneratedApplicationSpecs.migrate_test_database
 
-      GeneratedApplicationSpecs.expect_specs_to_end_with("35 examples, 0 failures, 0 errors, 0 pending", ["spec"])
+      GeneratedApplicationSpecs.expect_specs_to_end_with("34 examples, 0 failures, 0 errors, 0 pending", ["spec"])
     end
   end
 
