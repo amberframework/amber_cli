@@ -2862,7 +2862,8 @@ METHOD
     # Crystal source for a sample `JSON::Any` value in a generated schema spec.
     private def schema_sample_value(field_name : String, field_type : String) : String
       case field_type
-      when "string", "text", "uuid"  then "\"test_value\""
+      when "string", "text"          then "\"test_value\""
+      when "uuid"                    then sample_form_value(field_type).inspect
       when "email"                   then "\"test@example.com\""
       when "integer", "int", "int32" then "1"
       when "int64"                   then "1_i64"

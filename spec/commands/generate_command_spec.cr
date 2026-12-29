@@ -1,3 +1,4 @@
+require "uuid"
 require "../amber_cli_spec"
 require "../../src/amber_cli/amber_release"
 require "../../src/amber_cli/commands/generate"
@@ -70,6 +71,17 @@ describe AmberCLI::Commands::GenerateCommand do
           record_name = File.read("spec/models/#{keyword}_spec.cr")[/^ +(\w+) = #{model_name}\.new$/m, 1]
           Crystal::Parser.parse("#{record_name} = 1").as(Crystal::Assign).target.should eq(Crystal::Var.new(record_name))
           Crystal::Parser.parse("[1].each { |#{record_name}| #{record_name}.to_s }").should be_a(Crystal::Call)
+        end
+      end
+    end
+
+    {"uuid", "uuid:required"}.each do |field_type|
+      it "gives a #{field_type} field a sample that Amber reads as a UUID" do
+        SpecHelper.within_temp_directory do
+          AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["schema", "Entry", "email:string:required", "token:#{field_type}"])
+          schema_spec = File.read("spec/schemas/entry_schema_spec.cr")
+          sample = schema_spec.match!(/"token" => JSON::Any\.new\("([^"]*)"\)/)[1]
+          UUID.parse?(sample).to_s.should eq(sample)
         end
       end
     end

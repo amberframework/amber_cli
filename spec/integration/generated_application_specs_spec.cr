@@ -282,7 +282,7 @@ describe "A generated application" do
         ["auth", "Member"],
         ["job", "SendDigest", "--queue=mailers"],
         ["mailer", "Digest", "--actions=welcome,notify"],
-        ["schema", "Signup", "email:string:required", "age:int32", "fee:money:required"],
+        ["schema", "Signup", "email:string:required", "age:int32", "fee:money:required", "token:uuid"],
         ["channel", "Chat"],
         ["migration", "AddStatusToPets"],
       }.each { |list_of_arguments| GeneratedApplicationSpecs.generate(list_of_arguments) }

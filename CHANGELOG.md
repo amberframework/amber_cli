@@ -12,6 +12,7 @@ A model whose name is vague or a Crystal keyword gets local names with `_record`
 `case_record`. A model named after a type that Crystal already has, such as
 `String` or `Time`, still reopens that type, so give it another name.
 `amber generate schema` without fields now writes a spec that compiles.
+With a `uuid` field its spec now uses a valid UUID, so it passes.
 Files you generated earlier stay as they are. To clear their findings, give them
 the same types and add an example under `describe "#perform"`,
 `"#handle_joined"`, `"#handle_leave"`, `"#handle_message"`, `"#password="` and
