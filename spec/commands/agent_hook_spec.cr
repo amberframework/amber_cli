@@ -5,7 +5,7 @@ require "../../src/amber_cli/commands/setup_agent_command"
 record AgentHookFixture, project_root : String, hook_path : String, lsp_path : String, lsp_log : String, environment : Hash(String, String)
 
 module AgentHookSpecHelper
-  def self.create_ready_project(project_root : String, version : String = "1.0.0", coverage : String = "amber-lsp: covered no diagnostics", coverage_exit : String = "0") : AgentHookFixture
+  def self.create_ready_project(project_root : String, version : String = "1.0.0", coverage : String = "amber-lsp: covered no diagnostics", coverage_exit : String = "0", minimum_version : String = "1.0.0") : AgentHookFixture
     Dir.mkdir_p("src")
     Dir.mkdir_p(".amber/claude-marketplace/.claude-plugin")
     Dir.mkdir_p(".amber/claude-marketplace/amber-lsp/.claude-plugin")
@@ -15,7 +15,7 @@ module AgentHookSpecHelper
     File.write("src/app.cr", "puts :ready\n")
     File.write(".amber/agent_setup.json", AmberCLI::Agent::AgentSetupManifest.new(
       AmberCli::VERSION,
-      "1.0.0",
+      minimum_version,
       AmberCLI::Agent::AgentSetupGuidance::GENERATED_HOOK_VERSION,
     ).to_pretty_json + "\n")
     File.write(".amber/claude-marketplace/.claude-plugin/marketplace.json", <<-JSON)
@@ -308,6 +308,21 @@ describe "amber-agent-hook readiness and preflight" do
         error: IO::Memory.new, env: environment)
 
       status.exit_code.should eq(0)
+    end
+  end
+
+  it "orders dotted prereleases against the setup minimum and ignores build metadata" do
+    %w[2.0.0-beta.26.1 2.0.0-beta.27 2.0.0-rc.1+build-1 2.0.0-rc.2 2.0.0-rc.10 2.0.0].each do |version|
+      SpecHelper.within_temp_directory do |project_root|
+        fixture = AgentHookSpecHelper.create_ready_project(project_root, version: version, minimum_version: "2.0.0-rc.1")
+        check = AgentHookSpecHelper.run_hook(fixture, "check")
+        if version.starts_with?("2.0.0-beta")
+          check[0].should eq(2)
+          check[1].should contain("The amber-lsp version #{version} is below the required 2.0.0-rc.1; update amber-lsp.")
+        else
+          check[0].should eq(0)
+        end
+      end
     end
   end
 

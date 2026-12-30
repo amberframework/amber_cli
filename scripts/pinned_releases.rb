@@ -82,7 +82,11 @@ class PinnedReleases
       next unless release.pin == 'commit'
 
       line = "commit: #{fields['commit']}"
-      list_of_problems << "#{TEMPLATE_PATH}: no `#{line}` for #{release.name}" unless template.include?(line)
+      if !template.include?(line)
+        list_of_problems << "#{TEMPLATE_PATH}: no `#{line}` for #{release.name}"
+      elsif !template.match?(/^[ \t]*#{Regexp.escape(line)} # v?#{Regexp.escape(release.version)}(?:[ \t]|\r?$)/)
+        list_of_problems << "#{TEMPLATE_PATH}: expected # v#{release.version} after the commit for #{release.name}"
+      end
     end
     raise Failure, list_of_problems.join("\n") unless list_of_problems.empty?
 

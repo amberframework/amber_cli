@@ -156,6 +156,16 @@ class CheckTest < Minitest::Test
     assert_equal "#{PinnedReleases::TEMPLATE_PATH}: no `commit: #{BuildsAProject::COMMIT}` for grant", check_failure
   end
 
+  def test_rejects_a_truncated_release_candidate_in_the_template
+    version = '2.0.0-rc.1'
+    put(PinnedReleases::SOURCE_PATH, SOURCE.sub('v0.31.3', "v#{version}"))
+    put_lock(lock_entries.tap { |lock| lock['grant']['version'] = version })
+    put('src/amber_cli/pinned_releases.cr', crystal_modules(grant_version: version))
+    put(PinnedReleases::TEMPLATE_PATH, get(PinnedReleases::TEMPLATE_PATH).sub('v0.31.3', 'v2.0.0'))
+
+    assert_equal "#{PinnedReleases::TEMPLATE_PATH}: expected # v#{version} after the commit for grant", check_failure
+  end
+
 end
 
 class StandaloneVersionTest < Minitest::Test
