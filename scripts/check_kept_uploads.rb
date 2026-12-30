@@ -129,6 +129,15 @@ class CheckKeptUploads
     raise ArgumentError, "expected DATABASE_URL=postgres://user@127.0.0.1:port/database"
   end
 
+  # Returns the same server address on another port. Newer Rubies drop the user
+  # and password when the port changes, so both are set again.
+  def self.address_on_port(url, port)
+    url.dup.tap do |address|
+      address.port = port
+      address.userinfo = url.userinfo
+    end
+  end
+
   def initialize(binary)
     @cli = File.expand_path(binary)
     @gemma = self.class.gemma_source(ENV["GEMMA_SOURCE"])
@@ -220,9 +229,7 @@ class CheckKeptUploads
   def check_lost_answer
     relay = LoseCommitAnswer.new(@postgres.port)
     relay.with_relay do |port|
-      url = @postgres.dup
-      url.port = port
-      with_server(url.to_s) do
+      with_server(self.class.address_on_port(@postgres, port).to_s) do
         check_case("pg lost COMMIT") do
           save_form(nil, "Stored", "first.png")
           raise "COMMIT reply never reached relay" unless relay.answer_lost?

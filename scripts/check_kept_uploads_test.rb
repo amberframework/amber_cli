@@ -93,6 +93,14 @@ class CheckKeptUploadsTest < Minitest::Test
     end
   end
 
+  def test_another_port_keeps_the_user_and_password
+    %w[user user:secret].each do |userinfo|
+      url = CheckKeptUploads.postgres_url("postgres://#{userinfo}@127.0.0.1:5432/db")
+      assert_equal "postgres://#{userinfo}@127.0.0.1:6000/db", CheckKeptUploads.address_on_port(url, 6000).to_s
+      assert_equal 5432, url.port
+    end
+  end
+
   def test_missing_and_damaged_photos
     png = CheckKeptUploads::REPLACEMENT
     intact = {record: "new.png", disk: png, page: true, served: png}
