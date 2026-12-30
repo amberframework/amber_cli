@@ -555,8 +555,10 @@ check_edits() {
 
 # A web app's source files all belong to one program. Native and game apps also
 # keep files for one platform or one build step, which cannot load together.
+# Answers 0 for a web app, 1 for another app, and more when the read fails.
 is_web_app() {
-  [ -f .amber.yml ] && grep -Eq "^type:[[:space:]]*[\"']?web[\"']?[[:space:]]*(#.*)?\$" .amber.yml
+  [ -f .amber.yml ] || return 1
+  grep -Eq "^type:[[:space:]]*[\"']?web[\"']?[[:space:]]*(#.*)?\$" .amber.yml 2>/dev/null
 }
 
 # Both agents read one PostToolUse object. Plain stdout is only a log.
@@ -595,7 +597,7 @@ build_app() {
   # Keep the app's require order and let Crystal deduplicate already loaded files.
   {
     printf 'require "./%s"\n' "$MAIN_FILE"
-    if [ -d src ] && is_web_app; then printf '%s\n' 'require "./src/**"'; fi
+    if [ -d src ] && [ "$web_app" = yes ]; then printf '%s\n' 'require "./src/**"'; fi
   } | "$compiler" build --no-codegen --stdin-filename amber-agent-check.cr
 }
 
@@ -769,10 +771,15 @@ AMBER_LOOKUP_GUIDANCE
   stop|errors)
     first_stop=no
     if [ "$1" = stop ] && is_first_stop_of_the_turn; then first_stop=yes; fi
-    if [ -f .amber.yml ] && [ ! -r .amber.yml ]; then
-      printf 'Cannot read %s.\n' "$PWD/.amber.yml" >&2
-      exit 1
-    fi
+    is_web_app
+    case $? in
+      0) web_app=yes ;;
+      1) web_app=no ;;
+      *)
+        printf 'Cannot read %s.\n' "$PWD/.amber.yml" >&2
+        exit 1
+        ;;
+    esac
     # Shell variables cannot hold a diagnostic containing a zero byte.
     temporary_folder=${TMPDIR:-/tmp}
     report=$(mktemp "$temporary_folder/amber-agent-errors.XXXXXX" 2>/dev/null) || {

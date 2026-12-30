@@ -14,6 +14,7 @@ private def with_stop_hook(& : ->) : Nil
     File.write(".amber/amber-agent-hook", script)
     File.write("compiler", <<-SH, perm: 0o755)
       #!/bin/sh
+      cat > build_input
       echo 'Error: printed by a macro'
       cat diagnostic >&2
       exit "$BUILD_EXIT"
@@ -26,6 +27,7 @@ private def with_stop_hook(& : ->) : Nil
       printf '%s\\n' "$path"
       SH
     File.write("report_path", "")
+    File.write("build_input", "")
     File.write("input", "")
     File.write("diagnostic", "")
     list_of_files = Dir.glob("**/*", match: File::MatchOptions::All).sort
@@ -53,6 +55,19 @@ end
 private def expect_report(diagnostic : String, separator : String) : Nil
   run_check("stop", AgentHookMessages::FIRST_STOP, diagnostic).should eq({2_u8, "", "#{diagnostic}#{separator}#{AgentHookMessages::REPAIR}"})
   run_check("errors", "", diagnostic).should eq({1_u8, "", diagnostic})
+end
+
+private def expect_no_build_while_unreadable(permission : UInt16) : Nil
+  failure = {1_u8, "", "Cannot read #{File.expand_path(".amber.yml")}.\n"}
+  File.write("report_path", "")
+  File.write("build_input", "")
+  {0_u8, 1_u8}.each do |status|
+    { {"stop", AgentHookMessages::FIRST_STOP}, {"stop", "{}"}, {"errors", ""} }.each do |mode, payload|
+      File.chmod(".amber.yml", permission)
+      run_check(mode, payload, status: status).should eq(failure)
+    end
+  end
+  {File.read("report_path"), File.read("build_input")}.should eq({"", ""})
 end
 
 # What each program sent at the end of a turn (Claude Code 2.1.358, Codex 0.180.0),
@@ -222,22 +237,42 @@ describe "amber-agent-hook errors" do
     end
   end
 
-  {"web", "game"}.each do |type|
-    it "names an unreadable .amber.yml of a #{type} app before it builds" do
+  {
+    "web"  => "require \"./src/app.cr\"\nrequire \"./src/**\"\n",
+    "game" => "require \"./src/app.cr\"\n",
+  }.each do |type, build_input|
+    it "names an unreadable .amber.yml of a #{type} app before it builds, also when only the read itself fails" do
       with_stop_hook do
+        Dir.mkdir("src")
         File.write(".amber.yml", "type: #{type}\n", perm: 0o400)
         run_check("errors").should eq({1_u8, "", DIAGNOSTIC})
-        File.write("report_path", "")
-        File.chmod(".amber.yml", 0o000)
-        failure = {1_u8, "", "Cannot read #{File.expand_path(".amber.yml")}.\n"}
-        {0_u8, 1_u8}.each do |status|
-          run_check("stop", AgentHookMessages::FIRST_STOP, status: status).should eq(failure)
-          run_check("stop", "{}", status: status).should eq(failure)
-          run_check("errors", status: status).should eq(failure)
-        end
-        File.read("report_path").should be_empty
+        File.read("build_input").should eq(build_input)
+        expect_no_build_while_unreadable(0o000_u16)
+
+        File.write("programs/grep", <<-SH, perm: 0o755)
+          #!/bin/sh
+          for file; do :; done
+          [ "$file" != .amber.yml ] || chmod 000 .amber.yml
+          exec #{Process.find_executable("grep")} "$@"
+          SH
+        expect_no_build_while_unreadable(0o400_u16)
+        File.delete("programs/grep")
         File.delete(".amber.yml")
+        Dir.delete("src")
       end
+    end
+  end
+
+  it "loads only the main file of a web app without src, and of an app without .amber.yml" do
+    with_stop_hook do
+      File.write(".amber.yml", "type: web\n")
+      run_check("errors").should eq({1_u8, "", DIAGNOSTIC})
+      File.read("build_input").should eq("require \"./src/app.cr\"\n")
+      File.delete(".amber.yml")
+      Dir.mkdir("src")
+      run_check("errors").should eq({1_u8, "", DIAGNOSTIC})
+      File.read("build_input").should eq("require \"./src/app.cr\"\n")
+      Dir.delete("src")
     end
   end
 end
