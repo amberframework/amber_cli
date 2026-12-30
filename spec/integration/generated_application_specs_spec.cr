@@ -261,8 +261,38 @@ private def list_of_table_and_index_names : Array(String)
   end
 end
 
+# Reads the same inventory used by the generator before it writes a file.
+private class ReadReservedNames < AmberCLI::Commands::GenerateCommand
+  # Returns the model names, excluding the controller's route action.
+  def list_of_photo_names : Array(String)
+    list_of_reserved_names("photo") - ["serve_photo"]
+  end
+end
+
 private UPLOAD_EXAMPLES = <<-'CRYSTAL'
   require "log/spec"
+
+  # Subtract the helpers Grant adds to any such column. Keep the column itself.
+  class CompareOrdinaryColumn < Grant::Base
+    connection primary
+    include Gemma::Grant::ModelWithAttachedFiles
+    column id : Int64, primary: true
+    column photo_data : Gemma::StoredFile?, converter: Gemma::Grant::ConvertAttachedFileForDatabaseColumn, column_type: "TEXT"
+  end
+
+  class CompareAttachedFile < Grant::Base
+    connection primary
+    include Gemma::Grant::ModelWithAttachedFiles
+    column id : Int64, primary: true
+    has_one_attached_file :photo
+  end
+
+  it "reserves exactly the names declared by the pinned single-file macro" do
+    list_of_methods = {{ CompareAttachedFile.methods.map(&.name.stringify) }}
+    list_of_column_methods = {{ CompareOrdinaryColumn.methods.map(&.name.stringify) }}
+    list_of_names = list_of_methods - (list_of_column_methods - ["photo_data"])
+    list_of_names.map(&.rstrip("?=")).uniq.sort.should eq(RESERVED_PHOTO_NAMES)
+  end
 
   private def sample_pet_values : Hash(String, String)
     {"first_name" => "Sample", "owner_id" => create_parent_owner.id.to_s, "fee" => "19.99", "fee_currency" => "USD", "price" => "19.99"}
@@ -286,6 +316,46 @@ private UPLOAD_EXAMPLES = <<-'CRYSTAL'
         refused = url == path ? 302 : 404
         get(url, HTTP::Headers{"X-Test-Owner" => "0"}).status_code.should eq(refused)
         get(url).status_code.should eq(refused)
+      end
+    end
+
+    ["0", nil].each do |visitor|
+      %w[edit remove replace invalid destroy].each do |action|
+        it "refuses #{action} for #{visitor ? "another owner" : "an anonymous visitor"} and keeps both files" do
+          form = sample_pet_values
+          form["first_name"] = "Restricted"
+          assert_response_redirect(submit_pet(form, "photo", pet_png))
+          pet = Pet.all.to_a.first
+          path = "/pets/#{pet.id}"
+          owner = HTTP::Headers{"X-Test-Owner" => form["owner_id"]}
+          get("#{path}/edit", owner).body.should contain("sample.png")
+
+          # Use a public form for a valid session even when edit is private.
+          body = IO::Memory.new
+          upload = HTTP::FormData::Builder.new(body)
+          form["first_name"] = "Changed"
+          form["fee"] = "invalid" if action == "invalid"
+          form.each { |key, value| upload.field(key, value) }
+          upload.field("remove_photo", "1") if action == "remove"
+          if action == "replace"
+            upload.file("photo", IO::Memory.new("GIF89achanged"), HTTP::FormData::FileMetadata.new(filename: "new.gif"))
+          end
+          upload.finish
+          headers = action == "destroy" ? csrf_headers("/pets/new") : csrf_headers("/pets/new", upload.content_type)
+          headers["X-Test-Owner"] = visitor if visitor
+          refused = case action
+                    when "edit"    then get("#{path}/edit", headers)
+                    when "destroy" then delete(path, headers)
+                    else                patch(path, body.to_s, headers)
+                    end
+          refused.status_code.should eq(302)
+          refused.redirect_url.should eq("/pets")
+          refused.body.should_not contain("sample.png")
+          preserved = Pet.find(pet.id) || fail "A refused #{action} deleted the record"
+          preserved.first_name.should eq("Restricted")
+          get("#{path}/photo", owner).body.should eq(pet_png)
+          get("#{path}/receipt", owner).body.should eq("GIF89areceipt")
+        end
       end
     end
 
@@ -550,8 +620,9 @@ describe "A generated application" do
         POLICY
       File.write(controller_path, controller.sub(lookup, visitor_policy))
       path = "spec/controllers/pet_controller_spec.cr"
-      File.write(path, "\n" + UPLOAD_EXAMPLES, mode: "a")
-      GeneratedApplicationSpecs.expect_specs_to_end_with("29 examples, 0 failures, 0 errors, 0 pending", [path])
+      list_of_names = ReadReservedNames.new("generate").list_of_photo_names.sort
+      File.write(path, "\nprivate RESERVED_PHOTO_NAMES = #{list_of_names.inspect}\n" + UPLOAD_EXAMPLES, mode: "a")
+      GeneratedApplicationSpecs.expect_specs_to_end_with("40 examples, 0 failures, 0 errors, 0 pending", [path])
     end
   end
 

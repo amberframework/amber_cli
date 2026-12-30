@@ -235,9 +235,10 @@ keep the file, select a replacement, or check **Remove photo**.
 
 The `file` type also works with `amber generate model`. Keep `uploads/` on
 persistent storage outside `public/`. A file scaffold needs one unprefixed
-web route group. Put visitor rules in the controller's `record_for_visitor`
-method. It runs before the show cache and before each file read. Customize
-the list separately if the records are private. Add fields to existing
+web route group. To restrict access, change the controller's `record_for_visitor`
+method and scope the list in `index` to the same visitor. Every record action
+uses that method, including show before it checks the cache, each file read,
+edit, update, the form after a refused update, and destroy. Add fields to existing
 resources with `amber generate migration` and update their code by hand.
 
 ## Build a release binary

@@ -101,6 +101,9 @@ describe <%= controller_name %> do
       get(url).body.should eq(png)
       assert_response_redirect(submit_<%= file_name %>(form_values, "<%= field_name %>", "GIF89areplacement", saved.id))
       get(url).body.should eq("GIF89areplacement")
+      attachment.exists_in_storage?.should be_false
+      replaced = <%= class_name %>.find!(saved.id).<%= field_name %> || fail "Missing replacement"
+      replaced.exists_in_storage?.should be_true
       assert_response_redirect(submit_<%= file_name %>(form_values, "<%= field_name %>", png, saved.id, remove_file: true))
 <% list_of_file_fields.each do |sibling, _| -%>
 <% if sibling != field_name -%>
@@ -108,7 +111,7 @@ describe <%= controller_name %> do
 <% end -%>
 <% end -%>
       <%= class_name %>.find!(saved.id).<%= field_name %>.should be_nil
-      attachment.exists_in_storage?.should be_false
+      replaced.exists_in_storage?.should be_false
       missing = get(url)
       missing.status_code.should eq(404)
       missing.headers["Cache-Control"].should eq("private")

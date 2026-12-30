@@ -435,7 +435,7 @@ describe AmberCLI::Commands::GenerateCommand do
     it "keeps two independent file routes in the plain web group" do
       SpecHelper.within_temp_directory do
         Dir.mkdir("config")
-        File.write("config/routes.cr", "  routes :lean_read do\n  end\n  routes :web do\n  end\n")
+        File.write("config/routes.cr", "  routes :lean_read do\n  end\n  # routes(:web, \"/account\") do\n  routes :web do\n  end\n")
         ExitRaisingGenerateCommand.new("generate").parse_and_execute(%w[scaffold Album owner:reference cover:file receipt:file cover_detail:string])
         routes = File.read("config/routes.cr").split("  routes :web do").last
         routes.should contain(%(resources "/albums", AlbumController))
@@ -443,11 +443,34 @@ describe AmberCLI::Commands::GenerateCommand do
           routes.should contain(%(get "/albums/:id/#{field}", AlbumController, :serve_#{field}))
         end
         controller = File.read("src/controllers/album_controller.cr")
-        controller.scan(/record_for_visitor/).size.should eq(4)
+        controller.scan(/record_for_visitor/).size.should eq(8)
+        controller.should_not contain("Album.find(params[:id])")
       end
     end
 
-    {"missing" => "", "comment" => "  #  routes :web do\n", "mounted" => "  routes :web, \"/account\" do\n  end\n"}.each do |kind, group|
+    it "checks the stored replacement on each side of removal for each upload" do
+      SpecHelper.within_temp_directory do
+        Dir.mkdir("config")
+        File.write("config/routes.cr", "  routes :web do\n  end\n")
+        ExitRaisingGenerateCommand.new("generate").parse_and_execute(%w[scaffold Album cover:file receipt:file])
+        examples = File.read("spec/controllers/album_controller_spec.cr")
+        %w[cover receipt].each do |field|
+          examples.should contain(%(replaced = Album.find!(saved.id).#{field} || fail "Missing replacement"))
+          examples.should contain(%(replaced.exists_in_storage?.should be_true\n      assert_response_redirect(submit_album(form_values, "#{field}", png, saved.id, remove_file: true))))
+          examples.should contain("Album.find!(saved.id).#{field}.should be_nil\n      replaced.exists_in_storage?.should be_false")
+        end
+      end
+    end
+
+    plain = "  routes :web do\n  end\n"
+    {
+      "missing"       => "",
+      "comment"       => "  #  routes :web do\n",
+      "mounted"       => "  routes :web, \"/account\" do\n  end\n",
+      "mixed"         => plain + "  routes :web, \"/account\" do\n  end\n",
+      "parenthesized" => plain + "  routes(:web, \"/account\") do\n  end\n",
+      "spaced"        => plain + "  routes( :web , \"/account\") do\n  end\n",
+    }.each do |kind, group|
       it "refuses a #{kind} web group before editing any files" do
         SpecHelper.within_temp_directory do
           Dir.mkdir("config")
@@ -490,9 +513,51 @@ describe AmberCLI::Commands::GenerateCommand do
       end
     end
 
+    %w[src/models/pet.cr spec/models/pet_spec.cr db/migrations/20000101000000_create_pets.sql].each do |path|
+      it "refuses a file model when only #{path} exists" do
+        SpecHelper.within_temp_directory do
+          Dir.mkdir_p(File.dirname(path))
+          File.write(path, "old")
+          before = Dir.glob("**/*").sort
+          expect_raises(ExitRaisingGenerateCommand::ExitError,
+            "exit 1: Pet already has #{path}. Use amber generate migration to add a field.") do
+            ExitRaisingGenerateCommand.new("generate").parse_and_execute(%w[model Pet photo:file])
+          end
+          Dir.glob("**/*").sort.should eq(before)
+          File.read(path).should eq("old")
+        end
+      end
+    end
+
+    %w[first_name:string photo:file].each do |original|
+      it "refuses a file model after generating #{original} and preserves all three outputs" do
+        SpecHelper.within_temp_directory do
+          ExitRaisingGenerateCommand.new("generate").parse_and_execute(["model", "Pet", original])
+          migration = Dir.glob("db/migrations/*_create_pets.sql").first
+          list_of_paths = ["src/models/pet.cr", "spec/models/pet_spec.cr", migration]
+          before = list_of_paths.map { |path| File.read(path) }
+          expect_raises(ExitRaisingGenerateCommand::ExitError,
+            "exit 1: Pet already has #{list_of_paths.join(", ")}. Use amber generate migration to add a field.") do
+            ExitRaisingGenerateCommand.new("generate").parse_and_execute(%w[model Pet photo:file])
+          end
+          Dir.glob("db/migrations/*").should eq([migration])
+          list_of_paths.map { |path| File.read(path) }.should eq(before)
+        end
+      end
+    end
+
+    it "allows neighboring names and a model without a web group" do
+      SpecHelper.within_temp_directory do
+        ExitRaisingGenerateCommand.new("generate").parse_and_execute(%w[model Pet photo:file photo_urls:string photo_changed_at:time])
+        File.read("src/models/pet.cr").should contain("has_one_attached_file :photo")
+      end
+    end
+
     %w[model scaffold].each do |generator|
-      %w[photo photo_data remove_photo url_of_photo serve_photo _photo_attachment _prepare__photo_attachment _gemma_files_for_photo has_photo_changed].each do |reserved|
-        ["#{reserved}:string", "#{reserved}:file"].each do |other|
+      %w[photo photo_data remove_photo url_of_photo serve_photo _photo_attachment _prepare__photo_attachment _gemma_files_for_photo has_photo_changed photo_url photo_changed].each do |reserved|
+        list_of_types = reserved == "photo_changed" ? %w[string bool file] : %w[string file]
+        list_of_types.each do |type|
+          other = "#{reserved}:#{type}"
           [["photo:file", other], [other, "photo:file"]].each do |pair|
             it "protects #{reserved} in #{generator} #{pair.join(" ")}" do
               SpecHelper.within_temp_directory do

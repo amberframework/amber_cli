@@ -911,8 +911,7 @@ SPEC
 
     # Runs before even the controller require order can change.
     private def check_file_fields : Nil
-      problem = file_field_problem
-      problem ||= file_scaffold_problem if generator_type == "scaffold"
+      problem = file_field_problem || file_generation_problem
       if problem
         error problem
         exit(1)
@@ -944,7 +943,7 @@ SPEC
 
     # Includes the column and methods emitted by Gemma's has_one_attached_file.
     private def list_of_reserved_names(field : String) : Array(String)
-      [field, "#{field}_data", "remove_#{field}", "url_of_#{field}", "serve_#{field}",
+      [field, "#{field}_data", "remove_#{field}", "url_of_#{field}", "serve_#{field}", "#{field}_url", "#{field}_changed",
        "has_#{field}_changed", "_#{field}_attachment", "_prepare__#{field}_attachment", "_gemma_files_for_#{field}"]
     end
 
@@ -952,30 +951,39 @@ SPEC
       line.partition('#').first.strip == "routes :web do"
     end
 
-    private def file_scaffold_problem : String?
+    private def file_generation_problem : String?
+      list_of_conflicts = list_of_output_paths.select { |output_path| File.exists?(output_path) || File.symlink?(output_path) }
+      list_of_conflicts.concat(Dir.glob("#{MIGRATIONS_DIRECTORY}/*_create_#{table_name}.sql").sort)
+      return file_conflict_message(list_of_conflicts) if generator_type == "model"
+
       path = "config/routes.cr"
       routes = File.file?(path) ? File.read(path) : ""
-      if routes.lines.count { |line| plain_web_group?(line) } != 1 || routes.lines.any?(&.matches?(/^\s*routes\s+:web\s*,/))
+      if routes.lines.count { |line| plain_web_group?(line) } != 1 || routes.lines.any?(&.matches?(/^\s*routes(?:\s+|\(\s*):web\s*,/))
         return "Add an unprefixed web group in config/routes.cr before generating #{class_name}:\n  routes :web do\n  end"
       end
 
-      list_of_conflicts = list_of_scaffold_paths.select { |output_path| File.exists?(output_path) || File.symlink?(output_path) }
-      list_of_conflicts.concat(Dir.glob("#{MIGRATIONS_DIRECTORY}/*_create_#{table_name}.sql").sort)
       if routes.lines.any? { |line| line.matches?(/^[ \t]*(?:resources?|get|post|patch|put|delete|head)\s*\(?\s*"\/#{Regex.escape(plural_name)}(?:\/|")/) }
         list_of_conflicts << "#{path} (/#{plural_name})"
       end
+      file_conflict_message(list_of_conflicts)
+    end
+
+    private def file_conflict_message(list_of_conflicts : Array(String)) : String?
       return if list_of_conflicts.empty?
 
       "#{class_name} already has #{list_of_conflicts.join(", ")}. Use amber generate migration to add a field."
     end
 
     # The CSRF helper belongs to the application and is shared by all scaffolds.
-    private def list_of_scaffold_paths : Array(String)
-      list_of_paths = [
-        "src/models/#{file_name}.cr", "spec/models/#{file_name}_spec.cr", "src/schemas/#{file_name}_schema.cr",
+    private def list_of_output_paths : Array(String)
+      list_of_paths = ["src/models/#{file_name}.cr", "spec/models/#{file_name}_spec.cr"]
+      return list_of_paths if generator_type == "model"
+
+      list_of_paths.concat([
+        "src/schemas/#{file_name}_schema.cr",
         "src/controllers/#{file_name}_controller.cr", "spec/controllers/#{file_name}_controller_spec.cr",
         "src/components/#{file_name}_row.cr", "src/components/#{file_name}_details.cr",
-      ]
+      ])
       %w[index show edit new _form _row _details].each do |view|
         list_of_paths << "src/views/#{file_name}/#{view}.ecr"
       end
@@ -1231,7 +1239,8 @@ SCHEMA
       return "" if list_of_file_fields.empty?
 
       lookup = <<-LOOKUP
-          # Apply visitor access here, before show checks its cache or a file is opened.
+          # Scope every record read and write here, including the form after a refused update.
+          # Scope the list in index to the same visitor.
           private def record_for_visitor : #{class_name}?
             record_id = params[:id].to_i64?
             #{class_name}.find(record_id) if record_id
@@ -1274,6 +1283,7 @@ SCHEMA
         "      #{variable_name}.#{field_name} = #{assigned_value_source(field_name, field_type, from_form: true)}#{suffix}"
       end.join("\n")
 
+      record_lookup = list_of_file_fields.empty? ? "#{class_name}.find(params[:id])" : "record_for_visitor"
       if !list_of_file_fields.empty? && list_of_scalar_fields.empty?
         schema_field_assignments = "    # Gemma validates the uploads on save."
         update_field_assignments = "      # Gemma validates the uploads on save."
@@ -1364,7 +1374,7 @@ class #{controller_name} < ApplicationController
 
   # Answers with the form of one record.
   def edit : String | Int32 | Nil
-    if #{variable_name} = #{class_name}.find(params[:id])
+    if #{variable_name} = #{record_lookup}
       @#{variable_name} = #{variable_name}
       render("edit.#{template_ext}")
     else
@@ -1375,7 +1385,7 @@ class #{controller_name} < ApplicationController
 
   # Saves the submitted form to one record, or shows the form again with what is wrong.
   def update : String | Int32 | Nil
-    if #{variable_name} = #{class_name}.find(params[:id])
+    if #{variable_name} = #{record_lookup}
       schema = validated_as(#{class_name}Schema)
 #{update_field_assignments}#{list_of_file_fields.empty? ? "" : "\n      apply_uploads(#{variable_name})"}
 
@@ -1398,7 +1408,7 @@ class #{controller_name} < ApplicationController
 
   # Deletes one record and goes back to the list.
   def destroy : String | Int32 | Nil
-    if #{variable_name} = #{class_name}.find(params[:id])
+    if #{variable_name} = #{record_lookup}
       list_page_number = list_page_number_of(#{variable_name})
       #{variable_name}.destroy
       clear_pages_after_destroy(#{variable_name}, list_page_number)
@@ -1424,7 +1434,7 @@ class #{controller_name} < ApplicationController
       @#{variable_name} = #{class_name}.new
       context.content = render("new.#{template_ext}")
     when :update
-      if #{variable_name} = #{class_name}.find(params[:id])
+      if #{variable_name} = #{record_lookup}
         @#{variable_name} = #{variable_name}
         context.content = render("edit.#{template_ext}")
       else
