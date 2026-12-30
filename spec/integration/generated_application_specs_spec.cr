@@ -297,7 +297,7 @@ describe "A generated application" do
       application = GeneratedApplicationSpecs.compile_application
       fail "the application did not compile:\n#{application.output}" unless application.exit_status == 0
 
-      GeneratedApplicationSpecs.expect_specs_to_end_with("57 examples, 0 failures, 0 errors, 2 pending", ["spec"])
+      GeneratedApplicationSpecs.expect_specs_to_end_with("58 examples, 0 failures, 0 errors, 2 pending", ["spec"])
     end
   end
 
@@ -345,7 +345,7 @@ describe "The specs of a generated application" do
       File.read("src/controllers/api/y_controller.cr").should contain("y_record = Y.new")
       GeneratedApplicationSpecs.migrate_test_database
 
-      GeneratedApplicationSpecs.expect_specs_to_end_with("34 examples, 0 failures, 0 errors, 0 pending", ["spec"])
+      GeneratedApplicationSpecs.expect_specs_to_end_with("36 examples, 0 failures, 0 errors, 0 pending", ["spec"])
     end
   end
 
@@ -368,7 +368,7 @@ describe "The specs of a generated application" do
       GeneratedApplicationSpecs.migrate_test_database
       list_of_table_and_index_names.should eq(["index_pets_on_owner_id", "pets"])
 
-      GeneratedApplicationSpecs.expect_specs_to_end_with("14 examples, 0 failures, 0 errors, 0 pending", ["spec/controllers/pet_controller_spec.cr", "spec/models"])
+      GeneratedApplicationSpecs.expect_specs_to_end_with("15 examples, 0 failures, 0 errors, 0 pending", ["spec/controllers/pet_controller_spec.cr", "spec/models"])
 
       GeneratedApplicationSpecs.run_database_task("rollback")
       list_of_table_and_index_names.should eq([] of String)
@@ -384,7 +384,7 @@ describe "The specs of a generated application" do
       GeneratedApplicationSpecs.check_application.should eq(GeneratedApplicationSpecs::CLEAN_CHECK)
       GeneratedApplicationSpecs.migrate_test_database
 
-      GeneratedApplicationSpecs.expect_specs_to_end_with("21 examples, 0 failures, 0 errors, 0 pending", ["spec/controllers", "spec/models", "spec/schemas"])
+      GeneratedApplicationSpecs.expect_specs_to_end_with("22 examples, 0 failures, 0 errors, 0 pending", ["spec/controllers", "spec/models", "spec/schemas"])
     end
   end
 
@@ -402,7 +402,7 @@ describe "The specs of a generated application" do
       GeneratedApplicationSpecs.generate(["scaffold", "Contact", "email:email"])
       GeneratedApplicationSpecs.migrate_test_database
 
-      GeneratedApplicationSpecs.expect_specs_to_end_with("11 examples, 0 failures, 0 errors, 0 pending", ["spec/controllers/contact_controller_spec.cr", "spec/models"])
+      GeneratedApplicationSpecs.expect_specs_to_end_with("12 examples, 0 failures, 0 errors, 0 pending", ["spec/controllers/contact_controller_spec.cr", "spec/models"])
     end
   end
 end

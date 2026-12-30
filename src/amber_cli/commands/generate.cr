@@ -1438,6 +1438,7 @@ describe #{controller_name} do
       form_body = IO::Memory.new
       form = HTTP::FormData::Builder.new(form_body)
       form_values.each { |name, value| form.field(name, value) }
+      form.file("attached_note", IO::Memory.new("A note"), HTTP::FormData::FileMetadata.new(filename: "note.txt"))
       form.finish
       headers = csrf_headers("/#{plural_name}/new", form.content_type)
       response = post("/#{plural_name}", body: form_body.to_s, headers: headers)
