@@ -43,8 +43,9 @@ Minecart, and the native libraries used by the default web app.
 
 ### Homebrew on macOS or Linux
 
-Tap the compiler and Amber taps, trust the three formulae the install loads,
-then install the released packages:
+Add the compiler and Amber taps, trust the three formulae the install loads,
+then install the tools. On macOS 15, Homebrew builds them from source. That took
+about 15 minutes in our run.
 
 ```bash
 brew tap crimson-knight/agent-crystal
@@ -80,9 +81,11 @@ this tap.
 ### Direct release archive
 
 The CLI `2.0.35` release has `darwin-arm64`, `linux-x86_64`, and
-`linux-arm64` binary archives. A direct archive does not install Minecart or
-the native dependencies, so Homebrew is the beginner path. Windows x86-64 has
-no release archive.
+`linux-arm64` binary archives. The CLI archive alone leaves Minecart and the
+native dependencies to you, so Homebrew is the beginner path. For a faster start
+on macOS 15, follow the
+[three-archive instructions](https://amberframework.org/docs/v2/getting-started/installation#release-archives-for-macos-15).
+Windows x86-64 has no release archive.
 
 ```bash
 version=v2.0.35

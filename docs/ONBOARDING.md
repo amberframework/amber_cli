@@ -22,7 +22,9 @@ the Amber V2 release candidate pinned by the CLI. To move an app you already hav
 ## 1. Install the tools
 
 You need [Homebrew](https://brew.sh) 7 or newer and Git. These lines install the
-released packages. Homebrew checks each download against the SHA-256 in its formula:
+released tools. On macOS 15, Homebrew builds Crystal Alpha, Minecart and Amber CLI
+first, which took about 15 minutes in our run. Homebrew checks each download against
+the SHA-256 in its formula:
 
 ```bash
 brew tap crimson-knight/agent-crystal
