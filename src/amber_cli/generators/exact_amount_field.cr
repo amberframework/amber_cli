@@ -7,7 +7,7 @@ module AmberCLI::Generators
   #
   # ```
   # ExactAmountField.parse("price", "decimal")           # NUMERIC(18,4)
-  # ExactAmountField.parse("price", "decimal", "38,10")  # NUMERIC(38,10)
+  # ExactAmountField.parse("price", "decimal", "12,2")   # NUMERIC(12,2)
   # ExactAmountField.parse("total", "money")             # amount plus a total_currency column
   # ExactAmountField.parse("total", "money", "USD")      # amount only, always USD
   # ExactAmountField.parse("total", "money", "18,2,USD") # NUMERIC(18,2), always USD
@@ -96,7 +96,7 @@ module AmberCLI::Generators
 
     private def self.usage(kind : String) : String
       if kind == "decimal"
-        "write price:decimal{38,10} (precision 1 to 38, scale 0 to the precision)"
+        "write price:decimal{12,2} (precision 1 to 38, scale 0 to the precision)"
       else
         "write total:money, total:money{USD}, total:money{18,4} or total:money{18,4,USD}"
       end
@@ -134,6 +134,15 @@ module AmberCLI::Generators
       when "mysql" then "DECIMAL(#{precision},#{scale})"
       else              precision <= MAXIMUM_SQLITE_INTEGER_PRECISION ? "INTEGER" : "TEXT"
       end
+    end
+
+    # Returns a note for the developer when *database_type* compares this
+    # column's amounts as text (SQLite with more than 18 digits), or nil.
+    def comparison_note(database_type : String) : String?
+      return unless sql_type(database_type) == "TEXT"
+
+      "#{field_name} has #{precision} digits. On SQLite, sorting, ranges and comparisons " \
+      "are right up to #{MAXIMUM_SQLITE_INTEGER_PRECISION} digits."
     end
 
     def currency_sql_type(database_type : String) : String
