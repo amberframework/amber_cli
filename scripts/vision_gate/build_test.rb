@@ -83,6 +83,37 @@ class VisionBuildTest < Minitest::Test
     end
   end
 
+  def test_a_command_finds_its_cache_folder
+    Dir.mktmpdir do |root|
+      sqlite = File.join(root, "cache", "sqlite")
+      # The first folder is new, the second is already there, the third is new beside it.
+      { "first" => sqlite, "again" => sqlite, "beside" => File.join(root, "cache", "pg") }.each do |label, cache|
+        ok, = cache_gate(root).step(root, label, ["sh", "-c", 'test "$CRYSTAL_CACHE_DIR" = "$1" && test -d "$1"', "probe", cache],
+                                    chdir: root, env: { "CRYSTAL_CACHE_DIR" => cache })
+        assert ok, "#{label}: #{File.read(File.join(root, "#{label}.log"))}"
+      end
+      cache_gate(root).step(root, "none", ["true"], chdir: root)
+      assert_equal %w[again.log beside.log cache first.log none.log], Dir.children(root).sort,
+                   "a command without a cache gets no folder"
+    end
+  end
+
+  def test_a_command_does_not_start_when_its_cache_folder_cannot_be_made
+    Dir.mktmpdir do |root|
+      cache = File.join(root, "cache")
+      File.write(cache, "a file in the folder's place")
+      error = assert_raises(Errno::EEXIST) do
+        cache_gate(root).step(root, "probe", ["touch", "started"], chdir: root, env: { "CRYSTAL_CACHE_DIR" => cache })
+      end
+      assert_equal "File exists @ dir_s_mkdir - #{cache}", error.message
+      assert_equal %w[cache], Dir.children(root), "the command did not start"
+    end
+  end
+
+  def cache_gate(root)
+    VisionGate::Gate.new(out: root, work: root, amber: "amber", minecart: "minecart", crystal: "crystal-alpha")
+  end
+
   def test_failed_fixture_library
     Dir.mktmpdir do |root|
       gate = Recorder.new(root, "pull_request")
