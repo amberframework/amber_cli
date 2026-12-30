@@ -20,6 +20,11 @@ releases:
   pin: commit
   crystal_module: GrantRelease
   tag: v0.32.6
+- name: gemma
+  repo: crimson-knight/gemma
+  pin: commit
+  crystal_module: GemmaRelease
+  tag: v0.8.0
 - name: asset_pipeline
   repo: amberframework/asset_pipeline
   pin: commit

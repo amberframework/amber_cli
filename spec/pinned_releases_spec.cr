@@ -2,9 +2,9 @@ require "./spec_helper"
 
 describe "AmberCLI pinned releases" do
   describe ".list_of_pinned_releases_for" do
-    it "holds a SQLite or pg app to Amber, Grant, asset_pipeline, Beryl and Mica" do
+    it "holds a SQLite or pg app to Amber, Grant, asset_pipeline, Beryl, Mica and Gemma" do
       ["sqlite", "pg"].each do |database|
-        AmberCLI.list_of_pinned_releases_for(database).map(&.shard_name).should eq(["amber", "grant", "asset_pipeline", "beryl", "mica"])
+        AmberCLI.list_of_pinned_releases_for(database).map(&.shard_name).should eq(["amber", "grant", "asset_pipeline", "beryl", "mica", "gemma"])
       end
     end
 
@@ -18,6 +18,17 @@ describe "AmberCLI pinned releases" do
       end
     end
 
+    it "pins Gemma in every web app and keeps the native lock independent" do
+      AmberCLI::LIST_OF_PINNED_RELEASES.map(&.shard_name).should_not contain("gemma")
+      %w[sqlite pg mysql].each do |database|
+        release = AmberCLI.list_of_pinned_releases_for(database).find! { |entry| entry.shard_name == "gemma" }
+        release.version.should eq("0.8.0")
+        release.commit.should eq("e9b09976f9030a3e71b29bbe4807b431f889e970")
+        release.tree.should eq("74c4f17be6ec58489c0fdaf0a7a6f2ac5cb4e485")
+        release.checksum.should eq("sha256-v2:433191aa9c06b87af8858d85a78281f8336963bb78947f7cb5a4f6be61238a99")
+      end
+    end
+
     it "raises for a database amber new does not generate" do
       expect_raises(AmberCLI::UnknownDatabaseError, "No pinned releases for database 'oracle'") do
         AmberCLI.list_of_pinned_releases_for("oracle")
@@ -26,11 +37,11 @@ describe "AmberCLI pinned releases" do
 
     it "adds crystal-mysql for a MySQL app" do
       AmberCLI.list_of_pinned_releases_for("mysql").map(&.shard_name)
-        .should eq(["amber", "grant", "asset_pipeline", "beryl", "mica", "mysql"])
+        .should eq(["amber", "grant", "asset_pipeline", "beryl", "mica", "gemma", "mysql"])
     end
   end
 
-  # The CLI depends on every pinned release except Amber, with Mica
+  # The CLI depends on every pinned release except Amber and Gemma, with Mica
   # through Grant, at the same release, and its own shard.lock records each
   # one by its git tree, which Minecart verified when it installed the CLI's
   # dependencies. A COMMIT or VERSION moved without its TREE (or the reverse)
@@ -38,7 +49,7 @@ describe "AmberCLI pinned releases" do
   # and its lock records Beryl at its bare version.
   it "pins each release the CLI also depends on at the release and tree the CLI's shard.lock records" do
     list_of_cli_lock_lines = File.read_lines(File.join(__DIR__, "..", "shard.lock"))
-    AmberCLI.list_of_pinned_releases_for("mysql").reject { |release| release.shard_name == "amber" }.each do |release|
+    AmberCLI.list_of_pinned_releases_for("mysql").reject { |release| %w[amber gemma].includes?(release.shard_name) }.each do |release|
       entry_start = list_of_cli_lock_lines.index("  #{release.shard_name}:")
       fail "the CLI's shard.lock does not lock #{release.display_name}" unless entry_start
 

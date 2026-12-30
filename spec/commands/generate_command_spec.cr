@@ -431,6 +431,46 @@ describe AmberCLI::Commands::GenerateCommand do
     end
   end
 
+  describe "file fields" do
+    %w[sqlite pg mysql].each do |database|
+      %w[model scaffold].each do |generator|
+        it "maps a required file to one nullable TEXT attachment in a #{database} #{generator}" do
+          SpecHelper.within_temp_directory do
+            File.write(".amber.yml", "template: ecr\ndatabase: #{database}\nmodel: grant\n")
+            AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(
+              [generator, "Pet", "first_name:string:required", "photo:file:required", "fee:money", "price:decimal", "owner:reference"])
+            model = File.read("src/models/pet.cr")
+            model.should contain("has_one_attached_file :photo")
+            model.should contain("validates_attached_file_presence_of :photo, on: :create")
+            model.should_not contain("column photo")
+            migration = File.read(Dir.glob("db/migrations/*_create_pets.sql").first)
+            migration.lines.select(&.includes?("photo")).should eq([database == "mysql" ? "  `photo_data` TEXT," : %(  "photo_data" TEXT,)])
+            next if generator == "model"
+
+            File.read("src/schemas/pet_schema.cr").should_not contain("field :photo")
+            form = File.read("src/views/pet/_form.ecr")
+            form.should contain(%(enctype="multipart/form-data"))
+            form.should contain(%(type="file" name="photo"))
+            form.should contain("Remove photo")
+            File.read("src/views/pet/_details.ecr").should contain("/photo")
+          end
+        end
+      end
+    end
+
+    (AmberCLI::Commands::GenerateCommand::VALID_TYPES - %w[model scaffold]).each do |generator|
+      it "stops #{generator} before writing a file field" do
+        SpecHelper.within_temp_directory do
+          expect_raises(ExitRaisingGenerateCommand::ExitError,
+            "exit 1: Use photo:file with generate model or an HTML scaffold.") do
+            ExitRaisingGenerateCommand.new("generate").parse_and_execute([generator, "Pet", "first_name:string", "photo:file"])
+          end
+          Dir.children(".").should be_empty
+        end
+      end
+    end
+  end
+
   describe "#validate_arguments" do
     it "accepts a valid generator name" do
       SpecHelper.within_temp_directory do

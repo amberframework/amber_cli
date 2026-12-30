@@ -24,3 +24,18 @@ The CLI prints a warning before generating a preview surface.
 
 Amber V2 supports ECR only. The CLI ignores legacy Slang settings for new
 output; migrate old `.slang` files before using V2 generators.
+
+## File fields
+
+`amber generate scaffold Pet name:string photo:file` adds a multipart form,
+a nullable `photo_data` TEXT column, and `GET /pets/:id/photo` alongside
+`show`. The action streams images inline and sends PDFs as downloads.
+Gemma detects PNG, JPEG, GIF, WebP, and PDF from the bytes and accepts
+files up to 10,000,000 bytes. `photo:file:required` requires a file on
+create. An empty edit keeps the saved file. **Remove photo** clears it.
+
+`generate model` provides the same attachment and migration. Use an HTML
+scaffold for uploads. The JSON API and other generators reject `file`
+before writing. Web apps configure Gemma in `config/initializers/gemma.cr`.
+Keep `uploads/permanent` on persistent storage. At startup and daily the
+server removes files older than two days from `uploads/temporary`.

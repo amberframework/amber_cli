@@ -12,6 +12,12 @@ grep -F 'commit: #{AmberRelease::COMMIT} # v#{AmberRelease::VERSION}' src/amber_
 grep -F 'COMMIT  = "8a9f1022daa0e9817807888008afb89eb82d6b3b"' src/amber_cli/amber_release.cr
 grep -F 'TREE    = "705bba84b33aa15341a513325312c74f858cafa6"' src/amber_cli/amber_release.cr
 grep -F 'CHECKSUM = "sha256-v2:e2cbf4423ed530ca82c39fa9708dde60dc2053e907d6e24bffd450c1c904f758"' src/amber_cli/amber_release.cr
+ruby scripts/pinned_releases.rb check
+grep -A2 '^  gemma:$' src/amber_cli/commands/new_command.cr | grep -Fx '    github: crimson-knight/gemma'
+grep -A2 '^  gemma:$' src/amber_cli/commands/new_command.cr | grep -Fx '    commit: #{GemmaRelease::COMMIT} # v#{GemmaRelease::VERSION}'
+grep -A2 '^  gemma:$' src/amber_cli/templates/app/shard.yml.ecr | grep -Fx '    github: crimson-knight/gemma'
+grep -A2 '^  gemma:$' src/amber_cli/templates/app/shard.yml.ecr | grep -Fx '    commit: e9b09976f9030a3e71b29bbe4807b431f889e970 # v0.8.0'
+grep -F 'CHECKSUM = "sha256-v2:433191aa9c06b87af8858d85a78281f8336963bb78947f7cb5a4f6be61238a99"' src/amber_cli/pinned_releases.cr
 grep -F 'template: ecr' src/amber_cli/commands/new_command.cr
 grep -F 'model: grant' src/amber_cli/commands/new_command.cr
 grep -F 'database: #{database}' src/amber_cli/commands/new_command.cr
@@ -126,8 +132,8 @@ if grep -Ein 'amberframework/amber-cli|brew install amber-cli|brew install amber
   exit 1
 fi
 
-if grep -Eir 'crimson-knight/(amber|gemma)' src/amber_cli/templates/app src/amber_cli/commands/new_command.cr; then
-  echo "supported web template contains a personal Amber or Gemma dependency" >&2
+if grep -Eir 'crimson-knight/amber' src/amber_cli/templates/app src/amber_cli/commands/new_command.cr; then
+  echo "supported web template contains a personal Amber dependency" >&2
   exit 1
 fi
 

@@ -1,0 +1,59 @@
+require "gemma"
+require "gemma/grant"
+
+upload_root = "uploads"
+{% if @top_level.has_constant?("Spec") %}
+  require "file_utils"
+  upload_root = File.tempname("amber-uploads-", nil)
+  Dir.mkdir(upload_root, 0o700)
+  Spec.after_suite { FileUtils.rm_r(upload_root) }
+{% end %}
+
+Gemma.configure do |config|
+  config.temporary_storage = Gemma::Storage::FileSystem.new(upload_root, subdirectory: "temporary")
+  config.permanent_storage = Gemma::Storage::FileSystem.new(upload_root, subdirectory: "permanent")
+end
+
+module FormUploads
+  INLINE_TYPES   = %w[image/png image/jpeg image/gif image/webp]
+  ACCEPTED_TYPES = INLINE_TYPES + ["application/pdf"]
+  MAXIMUM_BYTES  = 10_000_000_u64
+
+  # Runs once in the parent process. Its fiber ends with the server.
+  def self.start_cleanup : Nil
+    Gemma.delete_temporary_files_older_than(2.days)
+    spawn(name: "daily upload cleanup") do
+      loop do
+        sleep 1.day
+        begin
+          Gemma.delete_temporary_files_older_than(2.days)
+        rescue error : File::Error
+          Log.error(exception: error) { "Could not clean temporary uploads" }
+        end
+      end
+    end
+  end
+
+  # Serves only the attachment on the record selected by the controller.
+  def self.send_file(response : HTTP::Server::Response, attachment : Gemma::StoredFile?) : Nil
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Cache-Control"] = "private"
+    unless attachment
+      response.status_code = 404
+      return
+    end
+
+    attachment.open_for_reading do |source|
+      mime_type = attachment.mime_type || "application/octet-stream"
+      inline = INLINE_TYPES.includes?(mime_type)
+      disposition = inline ? "inline" : "attachment"
+      filename = attachment.original_filename || "download"
+      safe_filename = filename.gsub(/[^a-zA-Z0-9._-]/, "_")
+      response.content_type = inline ? mime_type : "application/octet-stream"
+      response.headers["Content-Disposition"] = %(#{disposition}; filename="#{safe_filename}"; filename*=UTF-8''#{URI.encode_path_segment(filename)})
+      IO.copy(source, response)
+    end
+  rescue Gemma::FileNotFoundInStorageError
+    response.status_code = 404
+  end
+end

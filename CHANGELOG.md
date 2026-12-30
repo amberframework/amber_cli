@@ -2,6 +2,12 @@
 
 ## 2.0.35
 
+New web apps include Gemma. Use `photo:file` with `generate model` or
+`generate scaffold` to attach a PNG, JPEG, GIF, WebP, or PDF up to 10 MB.
+The scaffold serves files through the record's controller and lets you
+replace or remove them on edit. Use `photo:file:required` to require an
+upload on create.
+
 `amber routes` lists the routes written in `config/routes.cr` as plain declarations, and names, with its line, each piece of code it could not read. It leaves out by design, and says so: pipelines, `plug`, constants, `Amber.env.x?`, conditions of macros, and what a `require` of a shard brings in. The running app's table stays with `--check`: "to audit the application's real route table".
 
 Previously it left out a `resources "/..."` line, written without parentheses,

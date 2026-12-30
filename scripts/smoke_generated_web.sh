@@ -46,6 +46,8 @@ grep -F 'AMBER_ENV=test crystal-alpha spec  # or crystal spec with Crystal 1.22.
 
 grep -F "github: amberframework/amber" "$app_path/shard.yml"
 grep -F "commit: 8a9f1022daa0e9817807888008afb89eb82d6b3b # v2.0.0-beta.26.1" "$app_path/shard.yml"
+grep -A2 '^  gemma:$' "$app_path/shard.yml" | grep -Fx '    github: crimson-knight/gemma'
+grep -A2 '^  gemma:$' "$app_path/shard.yml" | grep -Fx '    commit: e9b09976f9030a3e71b29bbe4807b431f889e970 # v0.8.0'
 grep -F "github: crimson-knight/grant" "$app_path/shard.yml"
 grep -F "github: amberframework/asset_pipeline" "$app_path/shard.yml"
 grep -F "commit: f585e791b462632c8d71d28c6afc1273b2b0d1ba # v0.45.0" "$app_path/shard.yml"
@@ -64,7 +66,7 @@ test -s "$app_path/public/assets/manifest.json"
 test ! -e "$app_path/public/css/app.css"
 test ! -e "$app_path/public/js/app.js"
 
-if grep -Eiq 'gemma:|slang' "$app_path/shard.yml" "$app_path/.amber.yml"; then
+if grep -Eiq 'slang' "$app_path/shard.yml" "$app_path/.amber.yml"; then
   echo "generated app contains an unsupported beta dependency or template" >&2
   exit 1
 fi
@@ -89,6 +91,10 @@ else
   minecart install --frozen
 fi
 test -s shard.lock
+gemma_entry="$(grep -A3 '^  gemma:$' shard.lock)"
+grep -Fx '    git: https://github.com/crimson-knight/gemma.git' <<<"$gemma_entry"
+grep -Fx '    version: 0.8.0+git.commit.e9b09976f9030a3e71b29bbe4807b431f889e970' <<<"$gemma_entry"
+grep -Fx '    checksum: sha256-v2:433191aa9c06b87af8858d85a78281f8336963bb78947f7cb5a4f6be61238a99' <<<"$gemma_entry"
 grep -F "version: 0.32.6+git.commit.2d187a4f2e6a9daa7664a34aa90c6786dc3f46b2" shard.lock
 grep -A3 '^  grant:$' shard.lock | grep -qE '^    checksum: (sha256-v2:c29116f168a3e5a4efda8b04d4a27988ac8d15a54de0cf37b5d622a33e706284|git-tree:8ddccce0bef79cff5b9ac6e200aa0b1e591777c6)$'
 grep -F "version: 0.45.0+git.commit.f585e791b462632c8d71d28c6afc1273b2b0d1ba" shard.lock
@@ -120,7 +126,7 @@ fi
 "$cli_path" assets check
 "$crystal_command" spec
 
-"$cli_path" generate scaffold Pet name:string:required species:string:required adopted:bool
+"$cli_path" generate scaffold Pet name:string:required species:string:required adopted:bool photo:file
 "$cli_path" generate job PublishPost --queue=default
 "$cli_path" generate mailer Digest --actions=weekly
 "$cli_path" generate channel Updates --topics=posts
@@ -242,7 +248,11 @@ response_headers="$smoke_root/response-headers.txt"
 
 curl --fail --silent --cookie-jar "$cookie_jar" http://127.0.0.1:3210/pets/new >"$new_page"
 test "$(grep -c '<!DOCTYPE html>' "$new_page")" -eq 1
-grep -F 'form action="/pets" method="POST"' "$new_page"
+grep -F 'form action="/pets" method="POST" enctype="multipart/form-data"' "$new_page"
+grep -F 'type="file" name="photo"' "$new_page"
+# One 1x1 PNG, decoded the same way on macOS and Linux.
+printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' | openssl base64 -d -A >"$smoke_root/pet.png"
+test -s "$smoke_root/pet.png"
 grep -F 'name="adopted"' "$new_page" | grep -F 'value="true"'
 csrf_token="$(sed -n 's/.*name="_csrf" value="\([^"]*\)".*/\1/p' "$new_page" | head -1)"
 test -n "$csrf_token"
@@ -267,16 +277,26 @@ test -n "$csrf_token"
 
 curl --fail --silent --output /dev/null --dump-header "$response_headers" \
   --cookie "$cookie_jar" --request POST \
-  --data-urlencode "_csrf=$csrf_token" \
-  --data-urlencode "name=Ruby" \
-  --data-urlencode "species=Dog" \
+  --form-string "_csrf=$csrf_token" \
+  --form-string "name=Ruby" \
+  --form-string "species=Dog" \
+  --form "photo=@$smoke_root/pet.png;type=image/png" \
   http://127.0.0.1:3210/pets
 grep -F "Location: /pets/1" "$response_headers"
-curl --fail --silent http://127.0.0.1:3210/pets/1 | grep -F "Ruby"
+curl --fail --silent http://127.0.0.1:3210/pets/1 >"$smoke_root/pet.html"
+grep -F "Ruby" "$smoke_root/pet.html"
+grep -F 'src="/pets/1/photo"' "$smoke_root/pet.html"
+curl --fail --silent --dump-header "$response_headers" --output "$smoke_root/saved.png" http://127.0.0.1:3210/pets/1/photo
+grep -iF 'Content-Type: image/png' "$response_headers"
+grep -iF 'Content-Disposition: inline' "$response_headers"
+grep -iF 'Cache-Control: private' "$response_headers"
+grep -iF 'X-Content-Type-Options: nosniff' "$response_headers"
+cmp "$smoke_root/pet.png" "$smoke_root/saved.png"
+echo "Pet photo matched the uploaded PNG"
 
 curl --fail --silent --cookie "$cookie_jar" --cookie-jar "$cookie_jar" \
   http://127.0.0.1:3210/pets/1/edit >"$edit_page"
-grep -F 'form action="/pets/1" method="POST"' "$edit_page"
+grep -F 'form action="/pets/1?_method=PATCH" method="POST"' "$edit_page"
 grep -F 'name="_method"' "$edit_page" | grep -F 'value="PATCH"'
 csrf_token="$(sed -n 's/.*name="_csrf" value="\([^"]*\)".*/\1/p' "$edit_page" | head -1)"
 test -n "$csrf_token"
