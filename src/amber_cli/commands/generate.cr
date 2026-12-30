@@ -1251,7 +1251,7 @@ SCHEMA
         <<-ACTION
             # Streams the file through the same visitor check as show.
             def serve_#{field_name} : Nil
-              FormUploads.send_file(request, response, record_for_visitor.try(&.#{field_name}))
+              FormUploads.respond_with_file(request, response, record_for_visitor.try(&.#{field_name}))
             end
 
           ACTION

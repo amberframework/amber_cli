@@ -70,7 +70,7 @@ module FormUploads
   end
 
   # Opens the selected file to establish existence before checking conditions.
-  def self.send_file(request : HTTP::Request, response : HTTP::Server::Response, attachment : Gemma::StoredFile?) : Nil
+  def self.respond_with_file(request : HTTP::Request, response : HTTP::Server::Response, attachment : Gemma::StoredFile?) : Nil
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Cache-Control"] = "private"
     unless attachment
