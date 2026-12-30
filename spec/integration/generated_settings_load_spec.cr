@@ -1,5 +1,5 @@
 require "../amber_cli_spec"
-require "../../src/amber_cli/commands/new_command"
+require "./spec_helper"
 
 # The settings `amber new` writes into `config/environments/*.yml` must be
 # settings the pinned Amber reads. A key Amber does not know is dropped
@@ -9,7 +9,7 @@ require "../../src/amber_cli/commands/new_command"
 # generated environment file through `Amber::Environment::Loader`, the way
 # the app does at start.
 module GeneratedSettingsLoadSpec
-  ENVIRONMENT_NAMES = %w(development test production)
+  ENVIRONMENT_NAMES = %w[development test production]
 
   # Production ships with an empty `secret_key_base`, which Amber refuses to
   # start with; the deploy sets it through this variable.
@@ -90,13 +90,10 @@ end
 
 describe "Settings written by amber new" do
   it "load into the pinned Amber with every server and TLS value as written" do
-    minecart = Process.find_executable("minecart")
-    fail "Minecart is required to install the pinned Amber for this spec" unless minecart
-
     SpecHelper.within_temp_directory do |temp_dir|
       web_path = File.join(temp_dir, "settings_web")
       tls_path = File.join(temp_dir, "settings_tls")
-      AmberCLI::Commands::NewCommand.new("new").parse_and_execute([web_path, "--type=web", "--skip-agent-setup"])
+      Integration::InstallApplicationDependencies.create_application(web_path)
       AmberCLI::Commands::NewCommand.new("new").parse_and_execute([tls_path, "--type=web", "--tls", "--no-deps", "--skip-agent-setup"])
 
       File.read(File.join(web_path, "shard.lock")).should contain(
