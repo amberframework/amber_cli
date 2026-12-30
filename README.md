@@ -17,7 +17,7 @@
   <a href="https://amberframework.github.io/amber_cli/"><img src="https://img.shields.io/badge/docs-available-brightgreen.svg" alt="Documentation"></a>
 </p>
 
-Amber CLI is the standalone command-line companion for Amber V2. CLI `2.0.34`
+Amber CLI is the standalone command-line companion for Amber V2. CLI `2.0.35`
 creates the supported Amber `2.0.0-beta.26.1` ECR web application and includes
 development, generator, database, and LSP tooling. New web and native apps
 require Crystal 1.22 or later in the 1.x series. Its agent tooling also
@@ -79,13 +79,13 @@ this tap.
 
 ### Direct release archive
 
-The CLI `2.0.34` release has `darwin-arm64`, `linux-x86_64`, and
+The CLI `2.0.35` release has `darwin-arm64`, `linux-x86_64`, and
 `linux-arm64` binary archives. A direct archive does not install Minecart or
 the native dependencies, so Homebrew is the beginner path. Windows x86-64 has
 no release archive.
 
 ```bash
-version=v2.0.34
+version=v2.0.35
 platform=darwin-arm64
 asset="amber_cli-${platform}.tar.gz"
 
@@ -123,7 +123,7 @@ to generate the app without the agent files. With `--no-deps`, the first Minecar
 install and assistant setup are deliberately deferred; run `minecart install
 --strict-pinning` and `minecart assistant init` before frozen installs.
 
-From 2.0.35 on, `amber new` also starts a Git repository when Git is installed,
+Since 2.0.35, `amber new` also starts a Git repository when Git is installed,
 unless a repository above the app tracks its `shard.yml` or would let you add it.
 The first commit is yours, from the app's folder:
 

@@ -54,7 +54,7 @@ amber doctor
 
 `amber new` pins every dependency, writes a `shard.lock` with SHA-256 checksums,
 installs the assistant guides and connects Claude Code and Codex to `amber-lsp`.
-From 2.0.35 on, it also starts a Git repository when Git is installed, unless a
+Since 2.0.35, it also starts a Git repository when Git is installed, unless a
 repository above the app tracks its `shard.yml` or would let you add it. When Git
 fails, a warning says what to run, unless `--skip-git` is given; that option starts
 no repository.

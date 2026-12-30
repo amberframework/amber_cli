@@ -1,6 +1,6 @@
 # Amber V2 Beta Web App
 
-This guide is the consumer smoke test for Amber CLI `2.0.34` and Amber
+This guide is the consumer smoke test for Amber CLI `2.0.35` and Amber
 `2.0.0-beta.26.1`. It is expected to pass on Apple Silicon macOS, x86_64 Linux,
 and ARM64 Linux. Windows x86-64 runs the complete generated-app smoke in CI. A
 `shard.lock` written on Windows records different `sha256-v2:` values from one
@@ -14,7 +14,7 @@ minecart --version
 amber --version
 ```
 
-Crystal must be at least 1.22 and earlier than 2.0. Amber CLI must be 2.0.34 or
+Crystal must be at least 1.22 and earlier than 2.0. Amber CLI must be 2.0.35 or
 newer.
 
 ## 2. Generate the web app
@@ -26,8 +26,8 @@ minecart install --frozen
 ```
 
 The command uses Minecart to install dependencies, write a checksummed
-`shard.lock`, and add `.claude/` assistant files unless `--no-deps` is passed. From 2.0.35
-on, it also starts a Git repository when Git is installed, unless a repository above the app
+`shard.lock`, and add `.claude/` assistant files unless `--no-deps` is passed. Since 2.0.35,
+it also starts a Git repository when Git is installed, unless a repository above the app
 tracks its `shard.yml` or would let you add it. When Git fails, a warning says what to run,
 unless `--skip-git` is given; that option starts no repository. Inspect the contract before
 continuing:
