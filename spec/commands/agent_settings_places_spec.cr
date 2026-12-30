@@ -424,6 +424,19 @@ describe AmberCLI::Commands::SetupLSPCommand do
       end
     end
 
+    context "just past the boundary with no configuration in a folder that takes no new file" do
+      it "names the folder and changes nothing" do
+        within_ready_project do |root|
+          File.chmod(root, 0o555)
+          everything_before = everything_in(".")
+          expect_raises(AmberCLI::Agent::AgentSettingsFileError, ".amber-lsp.yml cannot be written: #{root} is not a folder that you may change.") { AmberCLI::Commands::SetupLSPCommand.new("setup:lsp").check }
+          everything_in(".").should eq(everything_before)
+        ensure
+          File.chmod(root, 0o755) if root
+        end
+      end
+    end
+
     context "just past the boundary with a configuration that leads nowhere" do
       it "names it" do
         within_ready_project do
