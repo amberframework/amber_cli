@@ -151,7 +151,21 @@ class CiCompilerTest
       refute definitions.fetch(setup).key?("if")
       first_use = commands.index { |cmd| cmd.to_s.match?(/minecart install|bash scripts\/build_release_binaries/) }
       assert_operator setup, :<, first_use
-      if file == "release"
+      if file == "docs"
+        assert_equal "ruby scripts/install_ci_compiler.rb", commands.fetch(setup)
+        docs_command = /crystal-alpha[ \t]+docs(?=\s|\z|[;&|])/
+        docs = commands.index { |cmd| cmd.to_s.match?(/\A\s*#{docs_command}/) }
+        refute_nil docs, "generate-docs runs crystal-alpha docs"
+        assert_operator setup, :<, docs
+        refute definitions.fetch(docs).key?("if")
+        assert_equal 1, commands.join("\n").scan(docs_command).size, "one docs command"
+        # Cover package installs and the pinned, released and archive installers.
+        installer = /(?:install|setup).*crystal|install_archives\.sh|install_ci_compiler\.rb/i
+        definitions.each_with_index do |step, index|
+          refute_match installer, step["uses"].to_s, "one compiler installer"
+          refute_match installer, step["run"].to_s, "one compiler installer" unless index == setup
+        end
+      else
         assert_includes commands.fetch(setup), 'echo "CRYSTAL_LIBRARY_PATH=$(tail -1 "$GITHUB_PATH")/../libexec/gc/lib" >> "$GITHUB_ENV"'
         assert_equal "bash", definitions.fetch(setup).fetch("shell")
         assert_includes commands.fetch(setup), "set -o pipefail"
@@ -257,19 +271,23 @@ class CiCompilerTest
         if [ "$RESULT" = 0 ]; then echo CRYSTAL=crystal-alpha >> "$GITHUB_ENV"; fi
         exit "$RESULT"')
       pins = YAML.safe_load(File.read(RELEASE))
+      env = {"GITHUB_JOB" => nil, "RUNNER_TEMP" => root, "GITHUB_PATH" => "#{root}/paths", "GITHUB_ENV" => "#{root}/env"}
+      File.binwrite(env.fetch("GITHUB_ENV"), "EXISTING=value\n")
+      File.binwrite(env.fetch("GITHUB_PATH"), "/existing/bin\n")
       %w[1.22.3-incremental-11 1.22.3-incremental-13 1.22.3-incremental-12_1].each do |version|
         wrong = pins.merge("env" => pins["env"].merge("COMPILER_VERSION" => version))
         File.write("#{root}/.github/workflows/release.yml", YAML.dump(wrong))
-        _, error, status = Open3.capture3("ruby", "#{__dir__}/install_ci_compiler.rb", chdir: root)
+        _, error, status = Open3.capture3(env, "ruby", "#{__dir__}/install_ci_compiler.rb", chdir: root)
         assert_equal 1, status.exitstatus
         assert_equal "unsupported archive version: #{version}\n", error
         refute File.exist?("#{root}/trace")
-        refute File.exist?("#{root}/env")
+        assert_equal "EXISTING=value\n", File.binread(env.fetch("GITHUB_ENV")), "#{version} changed GITHUB_ENV"
+        assert_equal "/existing/bin\n", File.binread(env.fetch("GITHUB_PATH")), "#{version} changed GITHUB_PATH"
       end
+      File.delete(env.fetch("GITHUB_ENV"), env.fetch("GITHUB_PATH"))
       FileUtils.cp(RELEASE, "#{root}/.github/workflows/")
       [42, 0].each do |code|
-        env = {"GITHUB_JOB" => nil, "RUNNER_TEMP" => root, "GITHUB_PATH" => "#{root}/paths", "GITHUB_ENV" => "#{root}/env", "RESULT" => code.to_s}
-        _, status = Open3.capture2e(env, "ruby", "#{__dir__}/install_ci_compiler.rb", chdir: root)
+        _, status = Open3.capture2e(env.merge("RESULT" => code.to_s), "ruby", "#{__dir__}/install_ci_compiler.rb", chdir: root)
         assert_equal code, status.exitstatus
         assert_equal "run", File.read("#{root}/trace").strip
         File.delete("#{root}/trace")
