@@ -70,6 +70,18 @@ A generated form also accepts files. Add `enctype="multipart/form-data"` to the
 scaffold you generated earlier, let its schema accept both kinds:
 `content_type "application/x-www-form-urlencoded", "multipart/form-data"`.
 
+Run `amber setup:agent` once in each app to update its hooks.
+
+If the first Stop build fails, the hook sends the agent back once with the
+compiler's errors. A failed build at a later stop ends the turn. The hook
+sends the agent program a command to repeat the check. `codex exec` omits
+that message, so run `sh .amber/amber-agent-hook errors` from the app root.
+
+Both commands preserve compiler errors in a private temporary file that
+the hook removes on exit. Successful builds print nothing, even when the
+compiler warns. Formatter and `amber-lsp` warnings still reach the agent
+after edits.
+
 ## 2.0.34
 
 The Apple Silicon download runs on macOS 15.0 and newer. In the 2.0.33 download,

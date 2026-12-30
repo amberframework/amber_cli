@@ -1,4 +1,5 @@
 require "../amber_cli_spec"
+require "../support/agent_hook_messages"
 require "../../src/amber_cli/commands/setup_agent_command"
 
 class RecordSetupAgentMessages < AmberCLI::Commands::SetupAgentCommand
@@ -193,7 +194,7 @@ describe "amber setup:agent" do
       compiler = File.join(tools, "crystal-alpha")
       lsp = File.join(tools, "amber-lsp")
       log = File.join(project, "calls.log")
-      File.write(compiler, "#!/bin/sh\nprintf 'compiler %s\\n' \"$*\" >> \"$TEST_COMMAND_LOG\"\n[ \"${TEST_BUILD_EXIT:-0}\" -eq 0 ] || echo 'build failed'\nexit \"${TEST_BUILD_EXIT:-0}\"\n")
+      File.write(compiler, "#!/bin/sh\nprintf 'compiler %s\\n' \"$*\" >> \"$TEST_COMMAND_LOG\"\n[ \"${TEST_BUILD_EXIT:-0}\" -eq 0 ] || echo 'build failed' >&2\nexit \"${TEST_BUILD_EXIT:-0}\"\n")
       File.write(lsp, "#!/bin/sh\nprintf 'lsp %s\\n' \"$*\" >> \"$TEST_COMMAND_LOG\"\nif [ \"${TEST_LSP_EXIT:-0}\" -ne 0 ]; then\n  echo 'lsp violation'\n  exit \"$TEST_LSP_EXIT\"\nfi\n")
       File.chmod(compiler, 0o755)
       File.chmod(lsp, 0o755)
@@ -270,10 +271,10 @@ describe "amber setup:agent" do
       diagnostic_status.exit_code.should eq(2)
       diagnostic_errors.to_s.should contain("lsp violation")
 
-      failed = run_hook.call("stop", "{}", "1")
-      failed.should eq({2, "", "build failed\n"})
-
-      run_hook.call("stop", "{}", "0").should eq({0, "", ""})
+      failed = run_hook.call("stop", AgentHookMessages::FIRST_STOP, "1")
+      failed.should eq({2_u8, "", "build failed\n\n#{AgentHookMessages::REPAIR}"})
+      run_hook.call("errors", "", "1").should eq({1_u8, "", "build failed\n"})
+      run_hook.call("stop", "{}", "0").should eq({0_u8, "", ""})
       File.read(log).should contain("compiler build --no-codegen --stdin-filename amber-agent-check.cr")
       run_hook.call("pre", "{}", "2")[0].should eq(0)
 
@@ -285,8 +286,9 @@ describe "amber setup:agent" do
       ensure
         ENV["CRYSTAL"] = inherited_compiler
       end
-      stock_result[0].should eq(0)
-      stock_result[2].should contain("fast rebuilds need crystal-alpha")
+      stock_result.should eq({0_u8, "", ""})
+      run_hook.call("errors", "", "0").should eq({0_u8, "", ""})
+      run_hook.call("pre", "{}", "0").should eq({0_u8, "", "amber-agent-hook: fast rebuilds need crystal-alpha; using stock crystal\n"})
 
       override_compiler = File.join(tools, "custom-alpha")
       File.write(override_compiler, "#!/bin/sh\nprintf 'override %s\\n' \"$*\" >> \"$TEST_COMMAND_LOG\"\n")

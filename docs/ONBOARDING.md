@@ -135,10 +135,19 @@ amber-lsp lookup 'String#split'
 
 ### In Claude Code and Codex
 
-The generated hooks introduce the rules, format Crystal edits and return each
-warning to the assistant. Errors ask for a repair. At Stop, one compiler pass
-checks the entry file. In a web app it also checks every Crystal file under
-`src/`, including new files the app has yet to require. Run `crystal-alpha spec` for tests. See the
+After a Crystal edit, the assistant receives warnings from the formatter
+and `amber-lsp`. Errors ask for a repair. At Stop, one compiler pass checks
+the entry file. In a web app it also checks every Crystal file under `src/`,
+including new files the app has yet to require. A successful Stop build
+prints nothing, even when the compiler warns.
+
+If the first Stop build fails, the hook sends the assistant back once with
+the compiler's errors. A failed build at a later stop ends the turn. The
+hook sends the agent program a command to print the current errors.
+`codex exec` omits that message, so run
+`sh .amber/amber-agent-hook errors` from the app root.
+
+Run `crystal-alpha spec` for tests. See the
 [agent guide](guides/ai-assistants.md) for command permissions and optional
 continuous builds. Each dependency's guides are in `.claude/skills/`.
 
