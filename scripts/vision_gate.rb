@@ -367,8 +367,13 @@ module VisionGate
       queue = Queue.new
       @cells.each { |cell| queue << [:cell, cell] if cell.pass? }
       queue << [:control, nil]
-      workers = [jobs, queue.size].min
-      log "building #{queue.size} programs, #{workers} at a time"
+      # The first builds of a new computer share one compiler helper, also with a
+      # cache folder each, and can stop with "Permission denied" when they prepare
+      # it at the same time: https://github.com/crimson-knight/crystal/issues/764
+      # So one program is built alone. Build all at once again when that is repaired.
+      workers = [jobs, queue.size - 1].min
+      log "building #{queue.size} programs: one alone, then #{workers} at a time"
+      build_next(*queue.pop)
       threads = Array.new(workers) do
         Thread.new do
           loop do
@@ -377,17 +382,18 @@ module VisionGate
             rescue ThreadError
               break
             end
-            kind, cell = next_build
-            begin
-              kind == :cell ? build(cell) : build_controls
-            rescue StandardError => error
-              log "#{kind} build raised #{error.class}: #{error.message}"
-              cell ? cell.problem("build raised #{error.message}") : @gate_problems << "control build raised #{error.message}"
-            end
+            build_next(*next_build)
           end
         end
       end
       threads.each(&:join)
+    end
+
+    def build_next(kind, cell)
+      kind == :cell ? build(cell) : build_controls
+    rescue StandardError => error
+      log "#{kind} build raised #{error.class}: #{error.message}"
+      cell ? cell.problem("build raised #{error.message}") : @gate_problems << "control build raised #{error.message}"
     end
 
     def build(cell)
