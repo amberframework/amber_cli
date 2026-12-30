@@ -6,8 +6,10 @@ module Integration::InstallApplicationDependencies
   # the longest interval from install start to assistant setup was 19.53 s
   # (52669786523). Allow just over three times that per command.
   TIME_LIMIT = 60.seconds
-  private TAIL_BYTES = 4096_u16
-  private TAIL_LINES =    10_u8
+  # A killed group is gone within milliseconds. Past this limit the message
+  # says that it was not, so a process the kernel holds cannot hang CI.
+  STOP_TIME_LIMIT = 5.seconds
+  TAIL_LINES      = 10_u8
 
   # Reports which installation step failed.
   class DependencyCommandFailed < Exception
@@ -20,10 +22,26 @@ module Integration::InstallApplicationDependencies
     Stop
   end
 
-  # Accepts completion through the deadline and stops the group past it.
+  # Accepts completion through the limit and gives up past it. Both the
+  # command and the stopping of its group follow this rule.
   def self.next_action(elapsed : Time::Span, time_limit : Time::Span, has_finished : Bool) : Action
     return Action::Stop if elapsed > time_limit
     has_finished ? Action::Finish : Action::Wait
+  end
+
+  # Names the phase, the command and the limit, then shows the last lines.
+  # `remaining_group` is the process group that outlived STOP_TIME_LIMIT.
+  def self.time_limit_message(phase : String, list_of_words : Array(String), time_limit : Time::Span,
+                              output : String, remaining_group : Int64? = nil) : String
+    message = "#{phase} exceeded #{time_limit.total_seconds} seconds running #{list_of_words.join(" ")}"
+    message += "\nProcess group #{remaining_group} was not gone in time after KILL" if remaining_group
+    "#{message}\n#{last_lines(output)}"
+  end
+
+  # Returns the last TAIL_LINES lines. A command stopped in the middle of a
+  # character leaves invalid bytes, which are shown as the replacement mark.
+  def self.last_lines(output : String) : String
+    output.scrub.lines.last(TAIL_LINES).join("\n")
   end
 
   # Creates the same web application and verifies both Minecart results.
@@ -53,7 +71,8 @@ module Integration::InstallApplicationDependencies
   # Returns the exit status and combined output. A file keeps inherited pipes
   # from blocking the wait when a fetch outlives its parent.
   def self.run_command(application_path : String, phase : String, list_of_words : Array(String),
-                       expected_file : String, time_limit : Time::Span = TIME_LIMIT) : {Process::Status, String}
+                       expected_file : String, time_limit : Time::Span = TIME_LIMIT,
+                       stop_time_limit : Time::Span = STOP_TIME_LIMIT) : {Process::Status, String}
     log = File.tempfile
     log.delete
     # Crystal's Process.new has no process group option. exec keeps the
@@ -75,12 +94,9 @@ module Integration::InstallApplicationDependencies
         end
         return {status, output}
       in .stop?
-        stopped = stop_process_group(process)
-        log.pos = log.size > TAIL_BYTES ? log.size - TAIL_BYTES : 0
-        tail = log.gets_to_end.scrub.lines.last(TAIL_LINES).join("\n")
-        message = "#{phase} exceeded #{time_limit.total_seconds} seconds running #{list_of_words.join(" ")}"
-        message += "\nProcess group #{process.pid} survived repeated KILL" unless stopped
-        raise DependencyCommandFailed.new("#{message}\n#{tail}")
+        remaining_group = process.pid unless stop_process_group(process, stop_time_limit)
+        log.rewind
+        raise DependencyCommandFailed.new(time_limit_message(phase, list_of_words, time_limit, log.gets_to_end, remaining_group))
       end
     end
   ensure
@@ -91,22 +107,25 @@ module Integration::InstallApplicationDependencies
     process.terminated? && !Process.exists?(-process.pid)
   end
 
-  private def self.stop_process_group(process : Process) : Bool
-    # A single signal can miss a starting descendant. Keep checking even
-    # after the leader exits. The launcher itself may still be before setpgrp.
+  # Returns whether the group was gone within the limit.
+  private def self.stop_process_group(process : Process, time_limit : Time::Span) : Bool
     started_at = Time.instant
-    until group_has_finished?(process)
+    loop do
+      # A single signal can miss a starting descendant, so it is repeated even
+      # after the leader exits. The launcher itself may still be before setpgrp.
       send_kill(-process.pid)
       send_kill(process.pid) unless process.terminated?
-      sleep 20.milliseconds
-      # Surface a stuck kernel wait or an unreaped orphan instead of hanging CI.
-      if Time.instant - started_at > 5.seconds
+      case next_action(Time.instant - started_at, time_limit, group_has_finished?(process))
+      in .wait?
+        sleep 20.milliseconds
+      in .finish?
+        process.wait
+        return true
+      in .stop?
         process.wait if process.terminated?
         return false
       end
     end
-    process.wait
-    true
   end
 
   # macOS answers EPERM while the last member of a group waits to be reaped.
