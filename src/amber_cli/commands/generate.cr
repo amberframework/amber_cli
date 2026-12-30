@@ -1,7 +1,9 @@
+require "compiler/crystal/syntax"
 require "../core/base_command"
 require "../config"
 require "../generators/exact_amount_field"
 require "../generators/choose_next_migration_version"
+require "../../amber_lsp/rules/library/support/vague_name"
 
 # The `generate` command creates models, controllers, migrations, scaffolds,
 # jobs, mailers, schemas, and channels for an Amber V2 application.
@@ -375,7 +377,8 @@ class #{class_name} < Amber::Jobs::Job
   def initialize
   end
 
-  def perform
+  # Does the job's work. The worker calls it again when a failed job is retried.
+  def perform : Nil
     # Implement your job logic here
   end
 #{queue_override}
@@ -404,6 +407,13 @@ describe #{class_name} do
     envelope = job.enqueue
     envelope.job_class.should eq("#{class_name}")
     envelope.queue.should eq("#{expected_queue}")
+  end
+
+  # collar: none, the job takes no input yet; give each input its limits here
+  describe "#perform" do
+    it "finishes without an error" do
+      #{class_name}.new.perform.should be_nil
+    end
   end
 end
 SPEC
@@ -596,29 +606,64 @@ SCHEMA
         end.join("\n")
       end
 
+      valid_data = valid_data_entries.empty? ? "{} of String => JSON::Any" : "{\n#{valid_data_entries}\n    }"
+
       <<-SPEC
 require "../spec_helper"
 
 describe #{class_name}Schema do
   it "validates with valid data" do
-    data = {
-#{valid_data_entries}
-    }
+    data = #{valid_data}
     schema = #{class_name}Schema.new(data)
     result = schema.validate
     result.success?.should be_true
   end
 
-  it "fails validation when required fields are missing" do
-    data = {} of String => JSON::Any
-    schema = #{class_name}Schema.new(data)
-    result = schema.validate
-    # If you have required fields, this should fail:
-    # result.failure?.should be_true
-    result.should_not be_nil
-  end
+#{schema_boundary_example(valid_data)}
 end
 SPEC
+    end
+
+    # Tests required fields together and one at a time, or the least the schema accepts.
+    private def schema_boundary_example(valid_data : String) : String
+      list_of_required_names = schema_fields.select(&.[2]).flat_map do |field_name, _, _|
+        amount_field = exact_amount_fields[field_name]?
+        amount_field && amount_field.has_a_currency_column? ? [field_name, amount_field.currency_column_name] : [field_name]
+      end
+
+      if !list_of_required_names.empty?
+        <<-EXAMPLE
+  it "names each required field that is missing" do
+    result = #{class_name}Schema.new({} of String => JSON::Any).validate
+    result.failure?.should be_true
+    result.errors.map(&.field).should eq(#{list_of_required_names})
+  end
+
+  #{list_of_required_names}.each do |missing_field|
+    it "rejects valid data missing only \#{missing_field}" do
+      data = #{valid_data.gsub("\n", "\n  ")}
+      data.delete(missing_field).should_not be_nil
+      result = #{class_name}Schema.new(data).validate
+      result.failure?.should be_true
+      result.errors.map(&.field).should eq([missing_field])
+    end
+  end
+EXAMPLE
+      elsif schema_fields.empty?
+        <<-EXAMPLE
+  it "accepts any data while it declares no field" do
+    schema = #{class_name}Schema.new({"undeclared" => JSON::Any.new("sample")})
+    schema.validate.success?.should be_true
+  end
+EXAMPLE
+      else
+        <<-EXAMPLE
+  it "accepts data without its fields while none is required" do
+    schema = #{class_name}Schema.new({} of String => JSON::Any)
+    schema.validate.success?.should be_true
+  end
+EXAMPLE
+      end
     end
 
     # =========================================================================
@@ -658,17 +703,17 @@ SPEC
 #
 # See: https://github.com/amberframework/amber/blob/v2.0.0-beta.26/docs/guides/websockets.md
 class #{class_name}Channel < Amber::WebSockets::Channel
-  # Called when a client subscribes to this channel.
+  # Runs when a client subscribes to this channel.
   # Use this for authorization or sending initial state. To refuse the join:
   #   raise Amber::WebSockets::JoinRefused.new
   def handle_joined(client_socket, message) : Nil
   end
 
-  # Called when a client unsubscribes from this channel.
-  def handle_leave(client_socket)
+  # Runs when a client unsubscribes from this channel.
+  def handle_leave(client_socket : Amber::WebSockets::ClientSocket) : Nil
   end
 
-  # Called when a client sends a message to this channel.
+  # Runs when a client sends a message to this channel.
   # Implement your message handling logic here.
   def handle_message(client_socket, msg) : Nil
     # Rebroadcast to all subscribers:
@@ -711,14 +756,124 @@ SOCKET
       <<-SPEC
 require "../spec_helper"
 
+private #{file_name.upcase}_LOBBY  = "#{file_name}:lobby"
+private #{file_name.upcase}_OFFICE = "#{file_name}:office"
+
+# Connects *count* clients and yields each one's socket with the bytes the server
+# sends it. Afterward these clients leave both topics and disconnect, also when a
+# later one failed to connect. Clients that something else connected stay as they are.
+private def with_#{file_name}_clients(count : UInt8, & : Array({#{class_name}Socket, IO::Memory}) -> Nil) : Nil
+  list_of_clients = [] of {#{class_name}Socket, IO::Memory}
+  begin
+    count.times do
+      sent_bytes = IO::Memory.new
+      context = Amber::Testing::ContextBuilder.new.path("/#{file_name}").build
+      client_socket = #{class_name}Socket.new(HTTP::WebSocket.new(sent_bytes), context)
+      list_of_clients << {client_socket, sent_bytes}
+      Amber::WebSockets::ClientSockets.add_client_socket(client_socket)
+    end
+    yield list_of_clients
+  ensure
+    list_of_clients.each do |client_socket, _|
+      [#{file_name.upcase}_LOBBY, #{file_name.upcase}_OFFICE].each { |topic| send_#{file_name}_event(client_socket, "leave", topic) }
+      Amber::WebSockets::ClientSockets.remove_client_socket(client_socket)
+      client_socket.socket.close
+    end
+  end
+end
+
+# Hands the server what a browser sends to join or leave *topic*.
+private def send_#{file_name}_event(client_socket : #{class_name}Socket, event : String, topic : String) : Nil
+  client_socket.on_text_bytes({event: event, topic: topic}.to_json.to_slice)
+end
+
+# The bytes that one client receives when the server sends it *text*.
+private def #{file_name}_frame(text : String) : Bytes
+  frame = IO::Memory.new
+  HTTP::WebSocket.new(frame).send(text)
+  frame.to_slice
+end
+
+private def in_#{file_name}_topic?(client_socket : #{class_name}Socket, topic : String) : Bool
+  Amber::WebSockets::ClientSockets.get_subscribers_for_topic(topic).values.any? do |subscriber|
+    subscriber.connection_id == client_socket.connection_id
+  end
+end
+
 describe #{class_name}Channel do
-  it "can be instantiated" do
-    channel = #{class_name}Channel.new("#{file_name}:lobby")
-    channel.should_not be_nil
+  # collar: none, every client may join until you refuse one with JoinRefused
+  describe "#handle_joined" do
+    it "lets a client join the topic" do
+      with_#{file_name}_clients(1_u8) do |list_of_clients|
+        client_socket, _ = list_of_clients[0]
+        in_#{file_name}_topic?(client_socket, #{file_name.upcase}_LOBBY).should be_false
+        send_#{file_name}_event(client_socket, "join", #{file_name.upcase}_LOBBY)
+        in_#{file_name}_topic?(client_socket, #{file_name.upcase}_LOBBY).should be_true
+      end
+    end
+  end
+
+  # collar: none, leaving takes no input
+  describe "#handle_leave" do
+    it "lets a client leave the topic" do
+      with_#{file_name}_clients(1_u8) do |list_of_clients|
+        client_socket, _ = list_of_clients[0]
+        send_#{file_name}_event(client_socket, "join", #{file_name.upcase}_LOBBY)
+        in_#{file_name}_topic?(client_socket, #{file_name.upcase}_LOBBY).should be_true
+        send_#{file_name}_event(client_socket, "leave", #{file_name.upcase}_LOBBY)
+        in_#{file_name}_topic?(client_socket, #{file_name.upcase}_LOBBY).should be_false
+      end
+    end
+  end
+
+  describe "#handle_message" do
+    it "sends the message to every client in the topic" do
+      with_#{file_name}_clients(2_u8) do |list_of_clients|
+        list_of_clients.each { |client_socket, _| send_#{file_name}_event(client_socket, "join", #{file_name.upcase}_LOBBY) }
+        list_of_clients.each { |_, sent_bytes| sent_bytes.clear }
+        message = Amber::WebSockets::Message.new("message", #{file_name.upcase}_LOBBY, {"text" => "hello"})
+
+        #{class_name}Channel.new("#{file_name}").handle_message(list_of_clients[0][0], message)
+
+        list_of_clients.each { |_, sent_bytes| sent_bytes.to_slice.should eq(#{file_name}_frame(message.to_json)) }
+      end
+    end
+
+    context "at the boundary: a message without a payload" do
+      it "sends it as it is" do
+        with_#{file_name}_clients(1_u8) do |list_of_clients|
+          sender, bytes_to_sender = list_of_clients[0]
+          send_#{file_name}_event(sender, "join", #{file_name.upcase}_LOBBY)
+          bytes_to_sender.clear
+          #{class_name}Channel.new("#{file_name}").handle_message(sender, Amber::WebSockets::Message.new("ping", #{file_name.upcase}_LOBBY))
+          bytes_to_sender.to_slice.should eq(#{file_name}_frame(%({"event":"ping","topic":"#{file_name}:lobby"})))
+        end
+      end
+    end
+
+    context "just past the boundary: a client in another topic" do
+      it "sends that client nothing" do
+        with_#{file_name}_clients(2_u8) do |list_of_clients|
+          sender, bytes_to_sender = list_of_clients[0]
+          other_client, bytes_to_other_client = list_of_clients[1]
+          send_#{file_name}_event(sender, "join", #{file_name.upcase}_LOBBY)
+          send_#{file_name}_event(other_client, "join", #{file_name.upcase}_OFFICE)
+          in_#{file_name}_topic?(other_client, #{file_name.upcase}_OFFICE).should be_true
+          in_#{file_name}_topic?(other_client, #{file_name.upcase}_LOBBY).should be_false
+          list_of_clients.each { |_, sent_bytes| sent_bytes.clear }
+          #{class_name}Channel.new("#{file_name}").handle_message(sender, Amber::WebSockets::Message.new("ping", #{file_name.upcase}_LOBBY))
+          bytes_to_sender.to_slice.should eq(#{file_name}_frame(%({"event":"ping","topic":"#{file_name}:lobby"})))
+          bytes_to_other_client.to_slice.should be_empty
+        end
+      end
+    end
   end
 end
 SPEC
     end
+
+    # What the generated account spec signs in with. It is not a secret.
+    private SAMPLE_PHRASE = "correct horse"
 
     # =========================================================================
     # Model Generator
@@ -828,7 +983,8 @@ SPEC
 
       methods = action_methods.map do |action|
         <<-METHOD
-  def #{action}
+  # Answers with the #{action} page.
+  def #{action} : String | Int32 | Nil
     render("#{action}.#{template_ext}")
   end
 METHOD
@@ -987,12 +1143,14 @@ class #{controller_name} < ApplicationController
   @errors = [] of Amber::Schema::Error
   @list_of_save_error_messages = [] of String
 
+  # Answers with one page of the list, newest first.
+  #
   # Everything built inside `Components::Cache.page_cache.answer` is the same for every
   # visitor, and the page cache holds exactly that. To mark a page per-visitor (a name,
   # a flash message, a form with a CSRF token), move its route to `routes :web` in
   # config/routes.cr and replace its `answer` block with a plain `render`. Nothing is
   # stored for that page then.
-  def index
+  def index : String | Int32 | Nil
     page_number = requested_page_number
     Components::Cache.page_cache.answer(context, list_page_key(page_number)) do |build|
       first_row = (page_number - 1) * ROWS_PER_PAGE
@@ -1007,7 +1165,8 @@ class #{controller_name} < ApplicationController
     end
   end
 
-  def show
+  # Answers with one record, or goes back to the list when there is none.
+  def show : String | Int32 | Nil
     record_id = params[:id].to_i64?
     return redirect_to("/#{plural_name}") unless record_id
 
@@ -1023,12 +1182,14 @@ class #{controller_name} < ApplicationController
     redirect_to("/#{plural_name}")
   end
 
-  def new
+  # Answers with an empty form.
+  def new : String | Int32 | Nil
     @#{variable_name} = #{class_name}.new
     render("new.#{template_ext}")
   end
 
-  def create
+  # Saves the submitted form as a new record, or shows the form again with what is wrong.
+  def create : String | Int32 | Nil
     schema = validated_as(#{class_name}Schema)
     #{variable_name} = #{class_name}.new
 #{schema_field_assignments}
@@ -1046,7 +1207,8 @@ class #{controller_name} < ApplicationController
     end
   end
 
-  def edit
+  # Answers with the form of one record.
+  def edit : String | Int32 | Nil
     if #{variable_name} = #{class_name}.find(params[:id])
       @#{variable_name} = #{variable_name}
       render("edit.#{template_ext}")
@@ -1056,7 +1218,8 @@ class #{controller_name} < ApplicationController
     end
   end
 
-  def update
+  # Saves the submitted form to one record, or shows the form again with what is wrong.
+  def update : String | Int32 | Nil
     if #{variable_name} = #{class_name}.find(params[:id])
       schema = validated_as(#{class_name}Schema)
 #{update_field_assignments}
@@ -1078,7 +1241,8 @@ class #{controller_name} < ApplicationController
     end
   end
 
-  def destroy
+  # Deletes one record and goes back to the list.
+  def destroy : String | Int32 | Nil
     if #{variable_name} = #{class_name}.find(params[:id])
       list_page_number = list_page_number_of(#{variable_name})
       #{variable_name}.destroy
@@ -1142,7 +1306,7 @@ class #{controller_name} < ApplicationController
   end
 
   private def show_page_key(record_id : Int64?) : String
-    "#{variable_name}:\#{record_id}"
+    "#{file_name}:\#{record_id}"
   end
 
   private def list_page_key(page_number : Int32) : String
@@ -1171,7 +1335,7 @@ CONTROLLER
       <<-SPEC
 
     it "shows the change on the next read of a stored page" do
-      saved = create_sample_#{variable_name}
+      saved = create_sample_#{file_name}
       get("/#{plural_name}/\#{saved.id}")
       get("/#{plural_name}/\#{saved.id}")
       headers = csrf_headers("/#{plural_name}/\#{saved.id}/edit")
@@ -1208,7 +1372,7 @@ CHECK
 require "../spec_helper"
 require "../support/csrf_helpers"
 
-#{parent_helpers_source}def create_sample_#{variable_name} : #{class_name}
+#{parent_helpers_source}def create_sample_#{file_name} : #{class_name}
   saved = #{class_name}.new
 #{fields.map { |field_name, field_type| "  saved.#{field_name} = #{sample_expression(field_name, field_type)}" }.join("\n")}
   saved.save.should be_true
@@ -1229,8 +1393,8 @@ describe #{controller_name} do
     end
 
     it "lists the newest #{plural_name} first" do
-      older = create_sample_#{variable_name}
-      newer = create_sample_#{variable_name}
+      older = create_sample_#{file_name}
+      newer = create_sample_#{file_name}
       #{class_name}.order(id: :desc).to_a.map(&.id).should eq([newer.id, older.id])
     end
   end
@@ -1244,7 +1408,7 @@ describe #{controller_name} do
 
   describe "GET /#{plural_name}/:id" do
     it "responds successfully" do
-      saved = create_sample_#{variable_name}
+      saved = create_sample_#{file_name}
       response = get("/#{plural_name}/\#{saved.id}")
       assert_response_success(response)
     end
@@ -1252,7 +1416,7 @@ describe #{controller_name} do
 
   describe "GET /#{plural_name}/:id/edit" do
     it "responds successfully" do
-      saved = create_sample_#{variable_name}
+      saved = create_sample_#{file_name}
       response = get("/#{plural_name}/\#{saved.id}/edit")
       assert_response_success(response)
     end
@@ -1276,7 +1440,7 @@ describe #{controller_name} do
 
   describe "PUT /#{plural_name}/:id" do
     it "updates the #{class_name.underscore}" do
-      saved = create_sample_#{variable_name}
+      saved = create_sample_#{file_name}
       headers = csrf_headers("/#{plural_name}/\#{saved.id}/edit")
       response = put("/#{plural_name}/\#{saved.id}", body: HTTP::Params.encode(#{updated_hash}), headers: headers)
       assert_response_redirect(response)
@@ -1287,7 +1451,7 @@ describe #{controller_name} do
 
   describe "DELETE /#{plural_name}/:id" do
     it "deletes the #{class_name.underscore}" do
-      saved = create_sample_#{variable_name}
+      saved = create_sample_#{file_name}
       headers = csrf_headers("/#{plural_name}/\#{saved.id}/edit")
       response = delete("/#{plural_name}/\#{saved.id}", headers: headers)
       assert_response_redirect(response)
@@ -1314,7 +1478,7 @@ struct #{class_name}#{suffix} < Components::StatelessView
   end
 
   def cache_key : String
-    "#{key_prefix}:#{variable_name}:\#{@#{variable_name}.id}"
+    "#{key_prefix}:#{file_name}:\#{@#{variable_name}.id}"
   end
 
   ECR.def_to_s "src/views/#{file_name}/#{view_name}.ecr"
@@ -1450,12 +1614,14 @@ module Api
     schema :create, #{class_name}Schema
     schema :update, #{class_name}Schema
 
-    def index
+    # Answers with every record, newest first.
+    def index : String | Int32 | Nil
       #{plural_variable_name} = #{class_name}.order(id: :desc).to_a
       respond_with { json #{plural_variable_name}.to_json }
     end
 
-    def show
+    # Answers with one record, or 404 when there is none.
+    def show : String | Int32 | Nil
       if #{variable_name} = #{class_name}.find(params[:id])
         respond_with { json #{variable_name}.to_json }
       else
@@ -1463,7 +1629,8 @@ module Api
       end
     end
 
-    def create
+    # Saves the body as a new record: 201 when saved, 422 when it cannot be saved.
+    def create : String | Int32 | Nil
       schema = validated_as(#{class_name}Schema)
       #{variable_name} = #{class_name}.new
 #{schema_field_assignments}
@@ -1475,7 +1642,8 @@ module Api
       end
     end
 
-    def update
+    # Saves the body to one record: 404 when there is none, 422 when it cannot be saved.
+    def update : String | Int32 | Nil
       if #{variable_name} = #{class_name}.find(params[:id])
         schema = validated_as(#{class_name}Schema)
 #{update_field_assignments}
@@ -1490,7 +1658,8 @@ module Api
       end
     end
 
-    def destroy
+    # Deletes one record, or answers 404 when there is none.
+    def destroy : String | Int32 | Nil
       if #{variable_name} = #{class_name}.find(params[:id])
         #{variable_name}.destroy
         respond_with { json({message: "#{class_name} deleted"}.to_json) }
@@ -1555,7 +1724,7 @@ RECORD
 require "../spec_helper"
 
 #{api_record_source(changed_field)}
-#{parent_helpers_source}def create_sample_#{variable_name} : #{class_name}
+#{parent_helpers_source}def create_sample_#{file_name} : #{class_name}
   saved = #{class_name}.new
 #{sample_assignments}  saved.save.should be_true
   saved
@@ -1568,8 +1737,8 @@ describe Api::#{controller_name} do
 
   describe "GET /api/#{plural_name}" do
     it "responds with a JSON list, newest first" do
-      older = create_sample_#{variable_name}
-      newer = create_sample_#{variable_name}
+      older = create_sample_#{file_name}
+      newer = create_sample_#{file_name}
       response = get("/api/#{plural_name}")
       assert_response_success(response)
       assert_json_content_type(response)
@@ -1579,7 +1748,7 @@ describe Api::#{controller_name} do
 
   describe "GET /api/#{plural_name}/:id" do
     it "responds with the record" do
-      saved = create_sample_#{variable_name}
+      saved = create_sample_#{file_name}
       response = get("/api/#{plural_name}/\#{saved.id}")
       assert_response_success(response)
       assert_json_content_type(response)
@@ -1605,7 +1774,7 @@ describe Api::#{controller_name} do
 
   describe "PUT /api/#{plural_name}/:id" do
     it "updates the #{class_name.underscore}" do
-      saved = create_sample_#{variable_name}
+      saved = create_sample_#{file_name}
       response = put_json("/api/#{plural_name}/\#{saved.id}", #{put_body})
       assert_response_success(response)
       assert_json_content_type(response)
@@ -1615,7 +1784,7 @@ describe Api::#{controller_name} do
 
   describe "DELETE /api/#{plural_name}/:id" do
     it "deletes the #{class_name.underscore}" do
-      saved = create_sample_#{variable_name}
+      saved = create_sample_#{file_name}
       response = delete("/api/#{plural_name}/\#{saved.id}")
       assert_response_success(response)
       #{class_name}.find(saved.id).should be_nil
@@ -1711,7 +1880,7 @@ class #{class_name} < Grant::Base
     plain_text.nil? || plain_text.size >= MINIMUM_PASSWORD_LENGTH
   end
 
-  # Returns the #{variable_name} when the email and password match, otherwise nil.
+  # Returns the #{file_name} when the email and password match, otherwise nil.
   def self.authenticate(email : String?, password : String?) : #{class_name}?
     return nil if email.nil? || password.nil?
 
@@ -1733,7 +1902,7 @@ MODEL
       <<-SPEC
 require "../spec_helper"
 
-def create_#{variable_name}(email = "person@example.com", password = "correct horse") : #{class_name}
+def create_#{file_name}(email = "person@example.com", password = "#{SAMPLE_PHRASE}") : #{class_name}
   #{variable_name} = #{class_name}.new
   #{variable_name}.email = email
   #{variable_name}.password = password
@@ -1750,46 +1919,70 @@ describe #{class_name} do
     #{class_name}.table_name.should eq("#{table_name}")
   end
 
-  it "stores a bcrypt digest and never the plain-text password" do
-    #{variable_name} = create_#{variable_name}
-    #{variable_name}.password_digest.to_s.should_not contain("correct horse")
-    #{variable_name}.password_digest.to_s.should start_with("$2")
+  describe "#password=" do
+    it "stores a bcrypt digest and never the plain-text password" do
+      #{variable_name} = create_#{file_name}
+      #{variable_name}.password_digest.to_s.should_not contain("correct horse")
+      #{variable_name}.password_digest.to_s.should start_with("$2")
+    end
+
+    context "at the boundary: the shortest password" do
+      it "saves the #{file_name}" do
+        create_#{file_name}(password: "p" * #{class_name}::MINIMUM_PASSWORD_LENGTH)
+        #{class_name}.count.should eq(1)
+      end
+    end
+
+    context "just past the boundary: one character less" do
+      it "does not save the #{file_name}" do
+        #{variable_name} = #{class_name}.new
+        #{variable_name}.email = "short@example.com"
+        #{variable_name}.password = "p" * (#{class_name}::MINIMUM_PASSWORD_LENGTH - 1)
+        #{variable_name}.save.should be_false
+        #{variable_name}.errors[:password].should eq(["is too short"])
+      end
+    end
   end
 
-  it "authenticates with the right email and password" do
-    created = create_#{variable_name}
-    found = #{class_name}.authenticate("person@example.com", "correct horse")
-    found.should_not be_nil
-    found.try(&.id).should eq(created.id)
-  end
+  describe ".authenticate" do
+    it "authenticates with the right email and password" do
+      created = create_#{file_name}
+      found = #{class_name}.authenticate("person@example.com", "correct horse")
+      found.should_not be_nil
+      found.try(&.id).should eq(created.id)
+    end
 
-  it "rejects a wrong password" do
-    create_#{variable_name}
-    #{class_name}.authenticate("person@example.com", "wrong password").should be_nil
-  end
+    context "at the boundary: the shortest password" do
+      it "authenticates" do
+        shortest_password = "p" * #{class_name}::MINIMUM_PASSWORD_LENGTH
+        created = create_#{file_name}(password: shortest_password)
+        #{class_name}.authenticate("person@example.com", shortest_password).try(&.id).should eq(created.id)
+      end
+    end
 
-  it "rejects an unknown email" do
-    #{class_name}.authenticate("nobody@example.com", "correct horse").should be_nil
-  end
+    context "just past the boundary: an email or password that does not match" do
+      it "rejects a wrong password" do
+        create_#{file_name}
+        #{class_name}.authenticate("person@example.com", "wrong password").should be_nil
+      end
 
-  it "rejects a missing email or password" do
-    #{class_name}.authenticate(nil, "correct horse").should be_nil
-    #{class_name}.authenticate("person@example.com", nil).should be_nil
+      it "rejects an unknown email" do
+        #{class_name}.authenticate("nobody@example.com", "correct horse").should be_nil
+      end
+
+      it "rejects a missing email or password" do
+        #{class_name}.authenticate(nil, "correct horse").should be_nil
+        #{class_name}.authenticate("person@example.com", nil).should be_nil
+      end
+    end
   end
 
   it "does not save a duplicate email" do
-    create_#{variable_name}
+    create_#{file_name}
     duplicate = #{class_name}.new
     duplicate.email = "person@example.com"
     duplicate.password = "another password"
     duplicate.save.should be_false
-  end
-
-  it "does not save a password that is too short" do
-    #{variable_name} = #{class_name}.new
-    #{variable_name}.email = "short@example.com"
-    #{variable_name}.password = "short"
-    #{variable_name}.save.should be_false
   end
 end
 SPEC
@@ -1798,16 +1991,18 @@ SPEC
     private def session_controller_template(template_ext : String)
       <<-CONTROLLER
 class SessionController < ApplicationController
-  def new
+  # Answers with the login form.
+  def new : String | Int32 | Nil
     render("new.#{template_ext}")
   end
 
-  def create
+  # Logs in with the submitted email and password, or shows the form again.
+  def create : String | Int32 | Nil
     #{variable_name} = #{class_name}.authenticate(params["email"]?, params["password"]?)
 
     if #{variable_name}
       context.regenerate_session!
-      session[:#{variable_name}_id] = #{variable_name}.id.to_s
+      session[:#{file_name}_id] = #{variable_name}.id.to_s
       flash[:success] = "Welcome back!"
       redirect_to "/"
     else
@@ -1817,7 +2012,8 @@ class SessionController < ApplicationController
     end
   end
 
-  def destroy
+  # Logs out and goes to the home page.
+  def destroy : String | Int32 | Nil
     session.destroy
     flash[:info] = "You have been logged out"
     redirect_to "/"
@@ -1829,11 +2025,13 @@ CONTROLLER
     private def registration_controller_template(template_ext : String)
       <<-CONTROLLER
 class RegistrationController < ApplicationController
-  def new
+  # Answers with the form for a new account.
+  def new : String | Int32 | Nil
     render("new.#{template_ext}")
   end
 
-  def create
+  # Saves a new account and logs it in, or shows the form again.
+  def create : String | Int32 | Nil
     password = params["password"]?.to_s
 
     #{variable_name} = #{class_name}.new
@@ -1842,7 +2040,7 @@ class RegistrationController < ApplicationController
 
     if #{variable_name}.save
       context.regenerate_session!
-      session[:#{variable_name}_id] = #{variable_name}.id.to_s
+      session[:#{file_name}_id] = #{variable_name}.id.to_s
       flash[:success] = "Welcome! Your account has been created."
       redirect_to "/"
     else
@@ -2311,12 +2509,21 @@ VIEW
       pluralize(name.underscore)
     end
 
-    private def variable_name
-      name.underscore
+    # The local variable that holds one record: `pet` for a `Pet`. A model such
+    # as `Item` or `Case` holds it in `item_record` or `case_record`.
+    private def variable_name : String
+      [file_name, plural_name].any? { |local_name| needs_record_suffix?(local_name) } ? "#{file_name}_record" : file_name
     end
 
-    private def plural_variable_name
-      pluralize(name.underscore)
+    # Returns whether *local_name* is a Crystal keyword, most of which the
+    # compiler refuses as a variable, or a name `amber-lsp check` reports as vague.
+    private def needs_record_suffix?(local_name : String) : Bool
+      Crystal::Keyword.values.any? { |keyword| keyword.to_s == local_name } ||
+        AmberLSP::Rules::Library::Support::VagueName.vague?(local_name)
+    end
+
+    private def plural_variable_name : String
+      pluralize(variable_name)
     end
 
     private def plural_name
@@ -2655,10 +2862,11 @@ METHOD
     # Crystal source for a sample `JSON::Any` value in a generated schema spec.
     private def schema_sample_value(field_name : String, field_type : String) : String
       case field_type
-      when "string", "text", "uuid"  then "\"test_value\""
+      when "string", "text"          then "\"test_value\""
+      when "uuid"                    then sample_form_value(field_type).inspect
       when "email"                   then "\"test@example.com\""
       when "integer", "int", "int32" then "1"
-      when "int64"                   then "1_i64"
+      when "int64", "reference"      then "1_i64"
       when "float", "float64"        then "1.0"
       when "decimal", "money"        then exact_amount_field_of(field_name, field_type).sample_amount.inspect
       when "bool", "boolean"         then "false"

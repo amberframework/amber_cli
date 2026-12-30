@@ -1,3 +1,4 @@
+require "uuid"
 require "../amber_cli_spec"
 require "../../src/amber_cli/amber_release"
 require "../../src/amber_cli/commands/generate"
@@ -43,11 +44,132 @@ describe AmberCLI::Commands::GenerateCommand do
       end
     end
 
+    {
+      "Pet"  => "pet = Pet.new",
+      "Item" => "item_record = Item.new",
+      "y"    => "y_record = Y.new",
+      "Re"   => "re_record = Re.new", # its plural, res, is the vague one
+      "Case" => "case_record = Case.new",
+      "Alia" => "alia_record = Alia.new", # its plural, alias, is the keyword
+      "Cast" => "cast = Cast.new",
+    }.each do |name, assignment|
+      it "names the record of #{name} so that the compiler and library/vague-internal-name accept it" do
+        SpecHelper.within_temp_directory do
+          AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["model", name])
+          File.read("spec/models/#{name.downcase}_spec.cr").should contain("    #{assignment}\n")
+        end
+      end
+    end
+
+    it "names the record of every Crystal keyword so that the parser reads a variable" do
+      list_of_keywords = Crystal::Keyword.values.map(&.to_s).reject(&.ends_with?('?'))
+      list_of_keywords.should contain("case")
+      SpecHelper.within_temp_directory do
+        list_of_keywords.each do |keyword|
+          model_name = keyword.camelcase
+          AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["model", model_name])
+          record_name = File.read("spec/models/#{keyword}_spec.cr")[/^ +(\w+) = #{model_name}\.new$/m, 1]
+          Crystal::Parser.parse("#{record_name} = 1").as(Crystal::Assign).target.should eq(Crystal::Var.new(record_name))
+          Crystal::Parser.parse("[1].each { |#{record_name}| #{record_name}.to_s }").should be_a(Crystal::Call)
+        end
+      end
+    end
+
+    {"uuid", "uuid:required"}.each do |field_type|
+      it "gives a #{field_type} field a sample that Amber reads as a UUID" do
+        SpecHelper.within_temp_directory do
+          AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["schema", "Entry", "email:string:required", "token:#{field_type}"])
+          schema_spec = File.read("spec/schemas/entry_schema_spec.cr")
+          sample = schema_spec.match!(/"token" => JSON::Any\.new\("([^"]*)"\)/)[1]
+          UUID.parse?(sample).to_s.should eq(sample)
+        end
+      end
+    end
+
+    AmberCLI::Commands::GenerateCommand::SCHEMA_TYPE_MAP.each do |field_type, schema_field|
+      it "gives a #{field_type} field of a schema a sample of the type #{schema_field[:type]}" do
+        SpecHelper.within_temp_directory do
+          AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["schema", "Entry", "subject:#{field_type}"])
+          sample = File.read("spec/schemas/entry_schema_spec.cr").match!(/"subject(?:_id)?" +=> JSON::Any\.new\((.+)\),\n/)[1]
+          form = {"Int32" => /\A1\z/, "Int64" => /\A1_i64\z/, "Float64" => /\A1\.0\z/, "Bool" => /\Afalse\z/}[schema_field[:type]]? || /\A"[^"]+"\z/
+          sample.should match(form)
+        end
+      end
+    end
+
+    it "names the list of an API's records so that library/vague-internal-name accepts it" do
+      SpecHelper.within_temp_directory do
+        AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["api", "Re"])
+        File.read("src/controllers/api/re_controller.cr").should contain("    re_records = Re.order(id: :desc).to_a\n")
+      end
+    end
+
+    {
+      [] of String                           => %(schema = EntrySchema.new({"undeclared" => JSON::Any.new("sample")})\n    schema.validate.success?.should be_true),
+      ["age:int32"]                          => %(schema = EntrySchema.new({} of String => JSON::Any)\n    schema.validate.success?.should be_true),
+      ["email:string:required", "age:int32"] => %(result.failure?.should be_true\n    result.errors.map(&.field).should eq(["email"])),
+      ["fee:money:required", "note:string"]  => %(result.failure?.should be_true\n    result.errors.map(&.field).should eq(["fee", "fee_currency"])),
+      ["fee:money{USD}:required"]            => %(result.failure?.should be_true\n    result.errors.map(&.field).should eq(["fee"])),
+      ["price:decimal:required"]             => %(result.failure?.should be_true\n    result.errors.map(&.field).should eq(["price"])),
+    }.each do |list_of_fields, assertion|
+      it "writes a schema spec that says what the fields #{list_of_fields} require" do
+        SpecHelper.within_temp_directory do
+          AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["schema", "Entry"] + list_of_fields)
+          schema_spec = File.read("spec/schemas/entry_schema_spec.cr")
+          schema_spec.should contain("    #{assertion}\n  end\n")
+          Crystal::Parser.parse(schema_spec).should be_a(Crystal::Expressions)
+        end
+      end
+    end
+
     it "gives the channel hooks that return Nil, as Amber declares them" do
       SpecHelper.within_temp_directory do
         AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["channel", "Chat"])
-        list_of_hooks = File.read_lines("src/channels/chat_channel.cr").select(/def handle_(joined|message)/)
-        list_of_hooks.should eq ["  def handle_joined(client_socket, message) : Nil", "  def handle_message(client_socket, msg) : Nil"]
+        list_of_hooks = File.read_lines("src/channels/chat_channel.cr").select(/def handle_/)
+        list_of_hooks.should eq [
+          "  def handle_joined(client_socket, message) : Nil",
+          "  def handle_leave(client_socket : Amber::WebSockets::ClientSocket) : Nil",
+          "  def handle_message(client_socket, msg) : Nil",
+        ]
+      end
+    end
+
+    {
+      "job"     => {"spec/jobs/pet_spec.cr", ["#perform"]},
+      "channel" => {"spec/channels/pet_channel_spec.cr", ["#handle_joined", "#handle_leave", "#handle_message"]},
+      "auth"    => {"spec/models/pet_spec.cr", ["#password=", ".authenticate"]},
+    }.each do |generator_type, (spec_path, list_of_selectors)|
+      it "writes a spec for each public method of a new #{generator_type}" do
+        SpecHelper.within_temp_directory do
+          AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute([generator_type, "Pet"])
+          File.read(spec_path).scan(/describe "([#.][^"]+)" do/).map(&.[1]).should eq(list_of_selectors)
+        end
+      end
+    end
+
+    it "gives a job's perform the return type Nil" do
+      SpecHelper.within_temp_directory do
+        AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["job", "Publish"])
+        File.read_lines("src/jobs/publish.cr").should contain("  def perform : Nil")
+      end
+    end
+
+    {
+      {"controller", "src/controllers/pet_controller.cr", %w[index archive]},
+      {"scaffold", "src/controllers/pet_controller.cr", %w[index show new create edit update destroy]},
+      {"api", "src/controllers/api/pet_controller.cr", %w[index show create update destroy]},
+      {"auth", "src/controllers/session_controller.cr", %w[new create destroy]},
+      {"auth", "src/controllers/registration_controller.cr", %w[new create]},
+    }.each do |generator_type, controller_path, list_of_actions|
+      it "gives every action in #{controller_path} from the #{generator_type} generator one return type" do
+        SpecHelper.within_temp_directory do
+          list_of_arguments = [generator_type, "Pet"]
+          list_of_arguments.concat(list_of_actions) if generator_type == "controller"
+          AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(list_of_arguments)
+
+          list_of_definitions = File.read_lines(controller_path).map(&.strip).select(&.starts_with?("def "))
+          list_of_definitions.should eq(list_of_actions.map { |action| "def #{action} : String | Int32 | Nil" })
+        end
       end
     end
 
@@ -691,6 +813,7 @@ describe AmberCLI::Commands::GenerateCommand do
       model.should contain(%(require "crypto/bcrypt/password"))
       model.should contain("column password_digest : String?")
       model.should contain("def password=(value : String)")
+      model.should contain("  MINIMUM_PASSWORD_LENGTH = 8\n")
       model.should contain("def self.authenticate(email : String?, password : String?) : User?")
       model.should contain("Crypto::Bcrypt::Password.create(value)")
 
@@ -742,6 +865,20 @@ describe AmberCLI::Commands::GenerateCommand do
       File.read("src/models/member.cr").should contain("class Member < Grant::Base")
       File.read("src/controllers/session_controller.cr").should contain("Member.authenticate(")
       File.exists?("src/models/user.cr").should be_false
+    end
+  end
+
+  it "gives an account named with a vague word a local name with _record and keeps its table and session key" do
+    SpecHelper.within_temp_directory do
+      File.write(".amber.yml", "template: ecr\ndatabase: sqlite\nmodel: grant\n")
+
+      AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["auth", "Item"])
+
+      File.read("src/models/item.cr").should contain("do |item_record|\n    plain_text = item_record.password\n")
+      File.read("src/models/item.cr").should contain("  table items\n")
+      %w[session registration].each do |controller|
+        File.read("src/controllers/#{controller}_controller.cr").should contain("      session[:item_id] = item_record.id.to_s\n")
+      end
     end
   end
 
