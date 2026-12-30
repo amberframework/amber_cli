@@ -156,16 +156,26 @@ class CheckTest < Minitest::Test
     assert_equal "#{PinnedReleases::TEMPLATE_PATH}: no `commit: #{BuildsAProject::COMMIT}` for grant", check_failure
   end
 
-  def test_rejects_a_truncated_release_candidate_in_the_template
+  def test_rejects_incomplete_or_longer_release_comments
     version = '2.0.0-rc.1'
     put(PinnedReleases::SOURCE_PATH, SOURCE.sub('v0.31.3', "v#{version}"))
     put_lock(lock_entries.tap { |lock| lock['grant']['version'] = version })
     put('src/amber_cli/pinned_releases.cr', crystal_modules(grant_version: version))
-    put(PinnedReleases::TEMPLATE_PATH, get(PinnedReleases::TEMPLATE_PATH).sub('v0.31.3', 'v2.0.0'))
-
-    assert_equal "#{PinnedReleases::TEMPLATE_PATH}: expected # v#{version} after the commit for grant", check_failure
+    template = get(PinnedReleases::TEMPLATE_PATH)
+    [' # v2.0.0', ' # v2.0.0-rc.10', ' # v2.0.0-rc.1.1', ''].each do |comment|
+      put(PinnedReleases::TEMPLATE_PATH, template.sub(' # v0.31.3', comment))
+      assert_equal "#{PinnedReleases::TEMPLATE_PATH}: expected # v#{version} after the commit for grant", check_failure, comment.inspect
+    end
   end
 
+  def test_accepts_a_bare_version_with_a_note_and_crlf
+    template = get(PinnedReleases::TEMPLATE_PATH)
+    ["0.31.3 (note)\n", "v0.31.3\r\n"].each do |ending|
+      put(PinnedReleases::TEMPLATE_PATH, template.sub("v0.31.3\n", ending))
+      output, = capture_io { pinned_releases.check }
+      assert_equal "pinned releases: 2 agree with #{PinnedReleases::LOCK_PATH}\n", output
+    end
+  end
 end
 
 class StandaloneVersionTest < Minitest::Test

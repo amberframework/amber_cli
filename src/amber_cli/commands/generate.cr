@@ -1352,6 +1352,11 @@ SPEC
       changed_field = fields.find { |_, type| %w[string text email].includes?(type) }
       updated_value = changed_field ? updated_text_value(changed_field[1]) : nil
       sample_hash = form_hash_literal
+      file_part = "attached_note"
+      while fields.any? { |field_name, _| field_name == file_part }
+        file_part += "_"
+      end
+      saved_values = saved_form_checks
       updated_hash = if changed_field && updated_value
                        form_hash_literal(changed_field[0], updated_value)
                      else
@@ -1427,10 +1432,11 @@ describe #{controller_name} do
 
   describe "POST /#{plural_name}" do
     it "creates a new #{class_name.underscore}" do
+      form_values = #{sample_hash}
       headers = csrf_headers("/#{plural_name}/new")
-      response = post("/#{plural_name}", body: HTTP::Params.encode(#{sample_hash}), headers: headers)
+      response = post("/#{plural_name}", body: HTTP::Params.encode(form_values), headers: headers)
       assert_response_redirect(response)
-      #{class_name}.all.to_a.size.should eq(1)
+#{saved_values}
     end
 
     it "accepts the form when a browser sends files with it" do
@@ -1438,12 +1444,12 @@ describe #{controller_name} do
       form_body = IO::Memory.new
       form = HTTP::FormData::Builder.new(form_body)
       form_values.each { |name, value| form.field(name, value) }
-      form.file("attached_note", IO::Memory.new("A note"), HTTP::FormData::FileMetadata.new(filename: "note.txt"))
+      form.file(#{file_part.inspect}, IO::Memory.new("A note"), HTTP::FormData::FileMetadata.new(filename: "note.txt"))
       form.finish
       headers = csrf_headers("/#{plural_name}/new", form.content_type)
       response = post("/#{plural_name}", body: form_body.to_s, headers: headers)
       assert_response_redirect(response)
-      #{class_name}.all.to_a.size.should eq(1)
+#{saved_values}
     end
 
     it "rejects a request without a CSRF token" do
@@ -2614,6 +2620,20 @@ include CsrfSpecHelpers
 SUPPORT
     end
 
+    # Both encodings must save the same typed values. Reuse each submitted
+    # parent ID because evaluating its sample expression creates a new parent.
+    private def saved_form_checks : String
+      checks = ["      list_of_records = #{class_name}.all.to_a", "      list_of_records.size.should eq(1)"]
+      unless fields.empty?
+        checks << "      created = list_of_records.first"
+        fields.each do |field_name, field_type|
+          expected = field_type == "reference" ? %(form_values[#{field_name.inspect}].to_i64) : sample_expression(field_name, field_type)
+          checks << "      created.#{field_name}.should eq(#{expected})"
+        end
+      end
+      checks.join("\n")
+    end
+
     # A Crystal Hash(String, String) literal of sample form values, used to
     # build request bodies in generated specs.
     private def form_hash_literal(override_field : String? = nil, override_value : String? = nil) : String
@@ -2828,7 +2848,8 @@ SOURCE
         list_of_methods << <<-METHOD
 # The text the form posted for one field, before any number parsing.
 private def submitted_text(field_name : String) : String?
-  request.params.form_params[field_name]?
+  form = request.params.url_encoded_form? ? request.params.form_params : request.params.multipart_form_params
+  form[field_name]?
 end
 METHOD
       end

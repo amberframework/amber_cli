@@ -212,12 +212,22 @@ $1"
 
 version_is_at_least() {
   LC_ALL=C awk -v actual="$1" -v required="$2" '
-    function core(value) { sub(/[-+].*$/, "", value); return value }
+    function core(value) {
+      sub(/[-+].*$/, "", value)
+      if (value !~ /^[0-9]+(\.[0-9]+)*$/) exit 1
+      return value
+    }
     function prerelease(value) {
       sub(/\+.*/, "", value)
-      return sub(/^[^-]*-/, "", value) ? value : ""
+      if (!sub(/^[^-]*-/, "", value)) return ""
+      if (value !~ /^[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*$/) exit 1
+      if (value ~ /(^|\.)0[0-9]+(\.|$)/) exit 1
+      return value
     }
     BEGIN {
+      # An unreadable prerelease on either side invalidates even a different core.
+      a = prerelease(actual)
+      b = prerelease(required)
       actual_version = core(actual)
       required_version = core(required)
       actual_count = split(actual_version, actual_parts, ".")
@@ -228,8 +238,6 @@ version_is_at_least() {
         if ((actual_parts[part] + 0) < (required_parts[part] + 0)) exit 1
       }
       # Stable follows every prerelease. Compare dotted identifiers in order.
-      a = prerelease(actual)
-      b = prerelease(required)
       if (a == "") exit 0
       if (b == "") exit 1
       na = split(a, left, ".")

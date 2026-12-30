@@ -54,7 +54,8 @@ for driver in amberframework/micrate will/crystal-pg crystal-lang/crystal-sqlite
   fi
 done
 grep -F 'info "  2. Bind it in a controller: schema :create, #{class_name}Schema"' src/amber_cli/commands/generate.cr
-grep -F 'content_type "#{content_type}"' src/amber_cli/commands/generate.cr
+grep -F 'FORM_CONTENT_TYPES = ["application/x-www-form-urlencoded", "multipart/form-data"]' src/amber_cli/commands/generate.cr
+grep -F 'content_type #{accepted_content_types.map(&.inspect).join(", ")}' src/amber_cli/commands/generate.cr
 grep -F 'schema :create, #{class_name}Schema' src/amber_cli/commands/generate.cr
 grep -F 'schema :update, #{class_name}Schema' src/amber_cli/commands/generate.cr
 grep -F 'schema = validated_as(#{class_name}Schema)' src/amber_cli/commands/generate.cr

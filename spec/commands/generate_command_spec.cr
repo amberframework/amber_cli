@@ -1025,9 +1025,39 @@ describe AmberCLI::Commands::GenerateCommand do
         controller = File.read("src/controllers/product_controller.cr")
         controller.should contain(%(product.price = exact_decimal(submitted_text("price"))))
         controller.should contain(%(product.total = exact_money(submitted_text("total"), submitted_text("total_currency"))))
-        controller.should contain("request.params.form_params[field_name]?")
+        controller.should contain("form = request.params.url_encoded_form? ? request.params.form_params : request.params.multipart_form_params")
+        controller.should contain("form[field_name]?")
         controller.should contain("Grant::Decimal128.parse(trimmed_text)")
         controller.should contain("Grant::Money.new(amount, currency_code.strip.upcase)")
+      end
+    end
+
+    it "checks required and optional amounts after both form submissions" do
+      SpecHelper.within_temp_directory do
+        File.write(".amber.yml", "template: ecr\ndatabase: sqlite\nmodel: grant\n")
+        AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute([
+          "scaffold", "Invoice", "subtotal:decimal:required", "discount:decimal{2,1}", "total:money:required", "fee:money{3,2}",
+        ])
+        spec = File.read("spec/controllers/invoice_controller_spec.cr")
+        ordinary, _, multipart = spec.partition(%(it "accepts the form when a browser sends files with it"))
+        [ordinary, multipart.partition(%(it "rejects a request without a CSRF token")).first].each do |submission|
+          submission.should contain(%(created.subtotal.should eq(Grant::Decimal128.parse("19.99"))))
+          submission.should contain(%(created.discount.should eq(Grant::Decimal128.parse("9.9"))))
+          submission.should contain(%(created.total.should eq(Grant::Money.new(Grant::Decimal128.parse("19.99"), "USD"))))
+          submission.should contain(%(created.fee.should eq(Grant::Money.new(Grant::Decimal128.parse("9.99"), "USD"))))
+        end
+      end
+    end
+
+    it "keeps the file part separate from similarly named text columns" do
+      SpecHelper.within_temp_directory do
+        File.write(".amber.yml", "template: ecr\ndatabase: sqlite\nmodel: grant\n")
+        AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute([
+          "scaffold", "Memo", "attached_note:string", "attached_note_:string",
+        ])
+        spec = File.read("spec/controllers/memo_controller_spec.cr")
+        spec.should contain("form.file(\"attached_note__\",")
+        spec.should contain(%(created.attached_note.should eq("Sample")))
       end
     end
 

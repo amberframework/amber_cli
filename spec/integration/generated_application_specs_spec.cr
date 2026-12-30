@@ -397,6 +397,16 @@ describe "The specs of a generated application" do
     end
   end
 
+  it "save required and optional decimals and money with and without a file" do
+    GeneratedApplicationSpecs.within_new_application do
+      GeneratedApplicationSpecs.generate([
+        "scaffold", "Invoice", "subtotal:decimal:required", "discount:decimal{2,1}", "total:money:required", "fee:money{3,2}",
+      ])
+      GeneratedApplicationSpecs.migrate_test_database
+      GeneratedApplicationSpecs.expect_specs_to_end_with("11 examples, 0 failures, 0 errors, 0 pending", ["spec/controllers/invoice_controller_spec.cr"])
+    end
+  end
+
   it "compile and pass for a scaffold with an email field" do
     GeneratedApplicationSpecs.within_new_application do
       GeneratedApplicationSpecs.generate(["scaffold", "Contact", "email:email"])

@@ -85,8 +85,12 @@ class VisionBuildTest < Minitest::Test
 
   # A gate that writes down when each build starts and ends.
   class Timeline < Recorder
-    attr_reader :events
+    attr_reader :events, :list_of_messages
     attr_accessor :raising
+
+    def log(line)
+      (@list_of_messages ||= []) << line
+    end
 
     def build(cell)
       note(cell.name)
@@ -119,6 +123,30 @@ class VisionBuildTest < Minitest::Test
     running = 0
     most = events.drop(2).map { |kind, _| running += kind == :start ? 1 : -1 }.max || 0
     [events.select { |kind, _| kind == :start }.map(&:last), most, gate]
+  end
+
+  def test_refuses_nonpositive_jobs
+    %w[0 -1].each do |jobs|
+      _, message = capture_io do
+        error = assert_raises(SystemExit) { VisionGate.parse(%W[--amber a --minecart m --out o --jobs #{jobs}]) }
+        assert_equal 1, error.status
+      end
+      assert_equal "--jobs must be at least 1, got #{jobs}\n", message
+    end
+  end
+
+  def test_accepts_one_or_two_jobs
+    [1, 2].each do |jobs|
+      assert_equal jobs, VisionGate.parse(%W[--amber a --minecart m --out o --jobs #{jobs}])[:jobs]
+    end
+  end
+
+  def test_logs_a_single_control_build
+    started, _, gate = timeline(0, 1)
+    assert_equal ["controls"], started
+    assert_equal ["building 1 program"], gate.list_of_messages
+    _, _, gate = timeline(1, 2)
+    assert_equal ["building 2 programs: one alone, then 1 at a time"], gate.list_of_messages
   end
 
   def test_one_program_is_built_alone_before_the_others

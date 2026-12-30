@@ -58,9 +58,7 @@ file that Git tracks already or that an ignore rule with `!` keeps. A wrong opti
 named once: `Error: Invalid option: --skip-gits`.
 
 Codex runs the checks of an app that lies below another Git repository. Through
-2.0.34 it looked for them in that repository's folder and failed. Run
-`amber setup:agent` in the app, then trust `.codex/hooks.json` in Codex again: the
-command in that file is a new one.
+2.0.34 it looked for them in that repository's folder and failed.
 
 The README and guides now name `crystal-alpha` in the commands that build, test or
 format an app.
@@ -70,7 +68,9 @@ A generated form also accepts files. Add `enctype="multipart/form-data"` to the
 scaffold you generated earlier, let its schema accept both kinds:
 `content_type "application/x-www-form-urlencoded", "multipart/form-data"`.
 
-Run `amber setup:agent` once in each app to update its hooks.
+Run `amber setup:agent` once in each app to pick up the Codex subfolder fix and
+the Stop limit. Then trust `.codex/hooks.json` again in Codex because its
+command has changed.
 
 If the first Stop build fails, the hook sends the agent back once with the
 compiler's errors. A failed build at a later stop ends the turn. The hook
