@@ -5,7 +5,7 @@ Homebrew formula pins Amber and Minecart source archives and checksums.
 
 ## 1. Framework prerequisite
 
-1. Confirm the published `v2.0.0-beta.26` prerelease has its source archive and
+1. Confirm the published `v2.0.0-beta.26.1` prerelease has its source archive and
    checksum and matches the generated app's exact framework pin.
 2. Check the framework's migration and support-matrix links.
 
@@ -14,7 +14,7 @@ Homebrew formula pins Amber and Minecart source archives and checksums.
 1. Confirm `shard.yml` and `AmberCLI::VERSION` both say `2.0.34`, committed on
    `release/X.Y.Z` or merged to `main`: that commit is the release commit.
 2. Generate a web app and verify it pins the framework prerelease.
-3. Verify the generated app pins Grant `0.32.5` and Asset Pipeline `0.44.3`
+3. Verify the generated app pins Grant `0.32.6` and Asset Pipeline `0.45.0`
    by commit, has a Minecart SHA-256 checksum for every dependency, and has
    assistant files. Confirm SQLite uses Grant's own engine without `crystal-sqlite3`.
 4. On macOS, x86-64 Linux, and ARM64 Linux, run `minecart install --frozen`; run

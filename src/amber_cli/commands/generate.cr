@@ -367,7 +367,7 @@ RETRIES
 #   #{class_name}.new.enqueue(delay: 5.minutes)
 #   #{class_name}.new.enqueue(queue: "critical")
 #
-# See: https://github.com/amberframework/amber/blob/v2.0.0-beta.26/docs/guides/background-jobs.md
+# See: https://github.com/amberframework/amber/blob/v2.0.0-beta.26.1/docs/guides/background-jobs.md
 class #{class_name} < Amber::Jobs::Job
   include JSON::Serializable
 
@@ -473,7 +473,7 @@ METHOD
 #     .subject("Welcome!")
 #     .deliver
 #
-# See: https://github.com/amberframework/amber/blob/v2.0.0-beta.26/docs/guides/mailer.md
+# See: https://github.com/amberframework/amber/blob/v2.0.0-beta.26.1/docs/guides/mailer.md
 class #{class_name}Mailer < Amber::Mailer::Base
   def initialize(@user_name : String, @user_email : String)
   end
@@ -701,7 +701,7 @@ EXAMPLE
 # Clients subscribe to this channel through a ClientSocket.
 # Messages sent to this channel are handled by `handle_message`.
 #
-# See: https://github.com/amberframework/amber/blob/v2.0.0-beta.26/docs/guides/websockets.md
+# See: https://github.com/amberframework/amber/blob/v2.0.0-beta.26.1/docs/guides/websockets.md
 class #{class_name}Channel < Amber::WebSockets::Channel
   # Runs when a client subscribes to this channel.
   # Use this for authorization or sending initial state. To refuse the join:
@@ -736,7 +736,7 @@ CHANNEL
 # A browser page on another origin gets 403 unless websockets.allowed_origins
 # lists that origin.
 #
-# See: https://github.com/amberframework/amber/blob/v2.0.0-beta.26/docs/guides/websockets.md
+# See: https://github.com/amberframework/amber/blob/v2.0.0-beta.26.1/docs/guides/websockets.md
 struct #{class_name}Socket < Amber::WebSockets::ClientSocket
   channel "#{file_name}:*", #{class_name}Channel
 

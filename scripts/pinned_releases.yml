@@ -14,27 +14,27 @@ releases:
   repo: amberframework/amber
   pin: commit
   crystal_module: AmberRelease
-  tag: v2.0.0-beta.26
+  tag: v2.0.0-beta.26.1
 - name: grant
   repo: crimson-knight/grant
   pin: commit
   crystal_module: GrantRelease
-  tag: v0.32.5
+  tag: v0.32.6
 - name: asset_pipeline
   repo: amberframework/asset_pipeline
   pin: commit
   crystal_module: AssetPipelineRelease
-  tag: v0.44.3
+  tag: v0.45.0
 - name: mysql
   repo: crimson-knight/crystal-mysql
   pin: commit
   crystal_module: CrystalMysqlRelease
-  tag: v0.22.0
+  tag: v0.22.2
 - name: beryl
   repo: amberframework/beryl
   pin: version
   crystal_module: BerylRelease
-  tag: v0.2.10
+  tag: v0.2.14
 - name: mica
   repo: amberframework/mica
   pin: version

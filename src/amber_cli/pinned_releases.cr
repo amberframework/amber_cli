@@ -27,38 +27,38 @@ module AmberCLI
     end
   end
 
-  # The Grant release that `amber new` pins (tag `v0.32.5`).
+  # The Grant release that `amber new` pins (tag `v0.32.6`).
   module GrantRelease
-    VERSION  = "0.32.5"
-    COMMIT   = "5e6e3dbd77194c699ac4da30b0fc57a4cb7dba4b"
-    TREE     = "c2ec349f37a0cdb6bf83f4f5a3aabeb335c5a532"
-    CHECKSUM = "sha256-v2:785fdd77cc8b05ba3171326f577379a5acaa6c8caf0d41ed0c28faa84918239b"
+    VERSION  = "0.32.6"
+    COMMIT   = "2d187a4f2e6a9daa7664a34aa90c6786dc3f46b2"
+    TREE     = "8ddccce0bef79cff5b9ac6e200aa0b1e591777c6"
+    CHECKSUM = "sha256-v2:c29116f168a3e5a4efda8b04d4a27988ac8d15a54de0cf37b5d622a33e706284"
   end
 
-  # The asset_pipeline release that `amber new` pins (tag `v0.44.3`).
+  # The asset_pipeline release that `amber new` pins (tag `v0.45.0`).
   module AssetPipelineRelease
-    VERSION  = "0.44.3"
-    COMMIT   = "8cf6749bfc6df133d0fcc646a37216141e97906d"
-    TREE     = "54a57793cb3724e0a3ce2973a28251ccdd824582"
-    CHECKSUM = "sha256-v2:b1a8a42f52a0c13ab4dc0b2818be37726a70c1273221f900a851e2c0b121ca0a"
+    VERSION  = "0.45.0"
+    COMMIT   = "f585e791b462632c8d71d28c6afc1273b2b0d1ba"
+    TREE     = "f55fd65a0c28c667daca538950cef872a74e4414"
+    CHECKSUM = "sha256-v2:4eeca3dc5c99a2094f5f33b1d4545c87a847401f0b9994932f03f547d6a876f0"
   end
 
-  # The crystal-mysql release `amber new -d mysql` pins (0.22.0, on Beryl
-  # 0.2.10); Grant ships its own PostgreSQL and SQLite drivers.
+  # The crystal-mysql release `amber new -d mysql` pins (0.22.2, on Beryl
+  # 0.2.14); Grant ships its own PostgreSQL and SQLite drivers.
   module CrystalMysqlRelease
-    VERSION  = "0.22.0"
-    COMMIT   = "ab5128bfe473618e9c86d6303fbf486d61430e8a"
-    TREE     = "dbf6d7d5897af44652f4454627861e87ff94d596"
-    CHECKSUM = "sha256-v2:c539936370710e91293f99442be2e5f0f8ed9370c4a998de683de0e44d20d35b"
+    VERSION  = "0.22.2"
+    COMMIT   = "afe68eb535ab65347aaf4ad1b46409a05f6214d5"
+    TREE     = "d4e22cc8b0ff9e23157f3a58355f508c8ed97bee"
+    CHECKSUM = "sha256-v2:0e45be4225673089b5674125d4025aed59c69c8394aebcf411ca8b50dca74ab0"
   end
 
-  # The Beryl release Amber depends on (tag `v0.2.10`), and crystal-mysql with
+  # The Beryl release Amber depends on (tag `v0.2.14`), and crystal-mysql with
   # it, so every generated app's lock records it.
   module BerylRelease
-    VERSION  = "0.2.10"
-    COMMIT   = "9a21a4b6ec97c81e07bc89ec1089742b19578eb5"
-    TREE     = "95187b723dab7cd67823a5ddb38dd6919933370c"
-    CHECKSUM = "sha256-v2:f7edf663b1b7dc537e60662ff7aa039b1186d636ae974696dd90523a435b11ad"
+    VERSION  = "0.2.14"
+    COMMIT   = "af2e750604e45348df12811db25b1655908d11b4"
+    TREE     = "bc8ff748aaefb2223edb96c7e114de9433172de2"
+    CHECKSUM = "sha256-v2:3a8f5e5f371e3b407eb89e41dea8ebdc6aeeae0c48af4a550aa4fcc85e2492e2"
   end
 
   # The Mica release Amber depends on (tag `v0.10.6`), so every generated
