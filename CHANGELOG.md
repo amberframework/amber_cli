@@ -65,6 +65,11 @@ command in that file is a new one.
 The README and guides now name `crystal-alpha` in the commands that build, test or
 format an app.
 
+A generated form also accepts files. Add `enctype="multipart/form-data"` to the
+`<form>` tag and a file field; Amber used to answer with status 415. In a
+scaffold you generated earlier, let its schema accept both kinds:
+`content_type "application/x-www-form-urlencoded", "multipart/form-data"`.
+
 ## 2.0.34
 
 The Apple Silicon download runs on macOS 15.0 and newer. In the 2.0.33 download,

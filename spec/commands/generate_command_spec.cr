@@ -243,7 +243,8 @@ describe AmberCLI::Commands::GenerateCommand do
 
       File.read("config/routes.cr").should contain(%(resources "/pets", PetController))
       schema = File.read("src/schemas/pet_schema.cr")
-      schema.should contain(%(content_type "application/x-www-form-urlencoded"))
+      schema.should contain(%(content_type "application/x-www-form-urlencoded", "multipart/form-data"\n))
+      File.read("spec/controllers/pet_controller_spec.cr").should contain(%(it "accepts the form when a browser sends files with it" do))
 
       controller = File.read("src/controllers/pet_controller.cr")
       controller.should contain("schema :create, PetSchema")
@@ -288,7 +289,7 @@ describe AmberCLI::Commands::GenerateCommand do
       ])
 
       schema = File.read("src/schemas/pet_schema.cr")
-      schema.should contain(%(content_type "application/json"))
+      schema.should contain(%(content_type "application/json"\n))
 
       controller = File.read("src/controllers/api/pet_controller.cr")
       controller.should contain("schema :create, PetSchema")

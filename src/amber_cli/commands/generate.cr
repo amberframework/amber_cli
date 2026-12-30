@@ -1072,7 +1072,10 @@ SPEC
       info "Run 'amber database migrate' before opening /#{plural_name}."
     end
 
-    private def generate_scaffold_schema(content_type = "application/x-www-form-urlencoded")
+    # A browser sends a form with a file field as `multipart/form-data`.
+    FORM_CONTENT_TYPES = ["application/x-www-form-urlencoded", "multipart/form-data"]
+
+    private def generate_scaffold_schema(accepted_content_types : Array(String) = FORM_CONTENT_TYPES)
       schema_path = "src/schemas/#{file_name}_schema.cr"
 
       field_definitions = schema_fields.map do |field_name, field_type, is_required|
@@ -1090,7 +1093,7 @@ SPEC
 #
 # See: https://amberframework.org/docs/v2/guides/schema-api/
 class #{class_name}Schema < Amber::Schema::Definition
-  content_type "#{content_type}"
+  content_type #{accepted_content_types.map(&.inspect).join(", ")}
 
 #{field_definitions}
 #{exact_amount_validations_source}end
@@ -1430,6 +1433,18 @@ describe #{controller_name} do
       #{class_name}.all.to_a.size.should eq(1)
     end
 
+    it "accepts the form when a browser sends files with it" do
+      form_values = #{sample_hash}
+      form_body = IO::Memory.new
+      form = HTTP::FormData::Builder.new(form_body)
+      form_values.each { |name, value| form.field(name, value) }
+      form.finish
+      headers = csrf_headers("/#{plural_name}/new", form.content_type)
+      response = post("/#{plural_name}", body: form_body.to_s, headers: headers)
+      assert_response_redirect(response)
+      #{class_name}.all.to_a.size.should eq(1)
+    end
+
     it "rejects a request without a CSRF token" do
       headers = HTTP::Headers{"Content-Type" => "application/x-www-form-urlencoded"}
       response = post("/#{plural_name}", body: HTTP::Params.encode(#{sample_hash}), headers: headers)
@@ -1577,7 +1592,7 @@ SQL
       generate_model
 
       # Generate schema for API validation
-      generate_scaffold_schema("application/json")
+      generate_scaffold_schema(["application/json"])
 
       # API controller (JSON only)
       api_dir = "src/controllers/api"
