@@ -705,6 +705,7 @@ describe AmberCLI::Commands::NewCommand do
 
           home = File.read(File.join(destination, "src/controllers/home_controller.cr"))
           home.should contain("Components::Cache.page_cache.answer")
+          home.should contain("  def index : String | Int32 | Nil\n")
 
           File.read(File.join(destination, "db/seeds.cr")).should contain(%(require "../src/pipes/**"))
 
