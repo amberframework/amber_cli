@@ -5,6 +5,7 @@ require "../generators/game_app"
 require "../generators/application_name"
 require "../generators/yaml_scalar"
 require "../static_assets"
+require "../git/start_git_repository"
 require "./setup_agent_command"
 require "./check_amber_agent_setup_command"
 
@@ -110,12 +111,18 @@ module AmberCLI::Commands
     TLS_KEY_EXCHANGE_GROUPS  = ["x25519", "secp256r1"]
     TLS_SESSION_TICKET_COUNT = 1
 
+    # What Codex does with no `.git` in the app or above it, tried with Codex 0.180.0:
+    # it looks for the project's hooks only in the folder it starts in.
+    CODEX_WITHOUT_GIT = "Without Git, Codex runs Amber's checks only when you start it in the app's own folder, " \
+                        "and `codex exec` also needs `--skip-git-repo-check`. `git init` lifts both limits."
+
     getter database : String = "sqlite"
     getter template : String = "ecr"
     getter app_type : String = "web"
     getter should_assume_yes : Bool = false
     getter should_skip_dependency_installation : Bool = false
     getter should_skip_agent_setup : Bool = false
+    getter? should_skip_git : Bool = false
     getter should_serve_tls : Bool = false
     getter application_name : String = ""
 
@@ -176,6 +183,11 @@ module AmberCLI::Commands
         @should_skip_agent_setup = true
       end
 
+      option_parser.on("--skip-git", "Don't start a Git repository (started by default when Git is installed)") do
+        @parsed_options["skip_git"] = true
+        @should_skip_git = true
+      end
+
       option_parser.separator ""
       option_parser.separator "Usage: amber new [NAME] [options]"
       option_parser.separator ""
@@ -187,6 +199,12 @@ module AmberCLI::Commands
       option_parser.separator "  game    Co-op browser game on the Amber Game Kit: Crystal rules in"
       option_parser.separator "          WebAssembly, an Amber V2 relay, invites, device saves,"
       option_parser.separator "          a performance budget and a 3-minute playtest."
+      option_parser.separator ""
+      option_parser.separator "Git:"
+      option_parser.separator "  By default a new app gets its own Git repository when Git is installed,"
+      option_parser.separator "  unless a repository above it tracks the app's shard.yml or would let you"
+      option_parser.separator "  add it. Nothing is committed. When Git fails, a warning says what to run,"
+      option_parser.separator "  unless --skip-git is given."
       option_parser.separator ""
       option_parser.separator "Examples:"
       option_parser.separator "  amber new my_app"
@@ -239,6 +257,8 @@ module AmberCLI::Commands
       info "Native manifest: config/native.yml"
       info "Generator-owned Apple shell files: mobile/apple/generated/"
 
+      set_up_agents_and_git(full_path_name)
+
       success "Successfully created #{project_name}!"
       puts ""
       info "To get started:"
@@ -255,7 +275,7 @@ module AmberCLI::Commands
       info "Test suite:"
       info "  ./mobile/run_all_tests.sh          # L1 + L2 tests"
       info "  ./mobile/run_all_tests.sh --e2e    # Full E2E tests"
-      setup_project_agent_loop(full_path_name)
+      show_doctor_summary(full_path_name)
     end
 
     # The options given that only a web app uses, as typed, so `--type game`
@@ -319,6 +339,8 @@ module AmberCLI::Commands
       info "Location: #{full_path_name}"
       generator.generate
 
+      set_up_agents_and_git(full_path_name)
+
       success "Successfully created #{generator.identity.snake_name}!"
       puts ""
       info "To play it:"
@@ -327,7 +349,7 @@ module AmberCLI::Commands
       puts ""
       info "README.md says how to install the pinned toolchain, play with a friend,"
       info "change the rules, page, relay messages and budget, and run the 3-minute playtest."
-      setup_project_agent_loop(full_path_name)
+      show_doctor_summary(full_path_name)
     end
 
     private def execute_web(full_path_name : String, project_name : String)
@@ -349,13 +371,15 @@ module AmberCLI::Commands
         Dir.cd(cwd)
       end
 
+      set_up_agents_and_git(full_path_name)
+
       success "Successfully created #{project_name}!"
       puts ""
       info "To get started:"
       NewCommand.list_of_getting_started_lines(application_name, should_skip_dependency_installation).each do |line|
         info line
       end
-      setup_project_agent_loop(full_path_name)
+      show_doctor_summary(full_path_name)
     end
 
     # The commands `amber new` prints after "To get started:", ending with how
@@ -377,21 +401,37 @@ module AmberCLI::Commands
       list_of_lines
     end
 
-    private def setup_project_agent_loop(project_path : String) : Nil
-      previous_directory = Dir.current
-      Dir.cd(project_path)
-      begin
-        if should_skip_agent_setup
-          info "Skipped Claude Code and Codex setup (--skip-agent-setup)."
-        else
-          AmberCLI::Commands::SetupAgentCommand.new("setup:agent").execute
-        end
+    # Writes the agents' files, starts the repository, and asks Git about the agents'
+    # settings once the app has its repository.
+    private def set_up_agents_and_git(project_path : String) : Nil
+      agent_setup = AmberCLI::Commands::SetupAgentCommand.new("setup:agent")
+      if should_skip_agent_setup
+        info "Skipped Claude Code and Codex setup (--skip-agent-setup)."
+      else
+        Dir.cd(project_path) { agent_setup.write_agent_files }
+      end
 
+      start_git_repository(project_path)
+      return if should_skip_agent_setup
+
+      Dir.cd(project_path) { agent_setup.list_of_ignore_rule_warnings }.each { |message| warning message }
+    end
+
+    private def start_git_repository(project_path : String) : Nil
+      report = AmberCLI::Git::StartGitRepository.new(project_path, is_wanted: !should_skip_git?).perform
+      if report.outcome.as_wished?
+        info report.message
+      else
+        warning report.message
+      end
+      warning CODEX_WITHOUT_GIT unless report.has_a_git_folder? || should_skip_agent_setup
+    end
+
+    private def show_doctor_summary(project_path : String) : Nil
+      Dir.cd(project_path) do
         info ""
         info "Amber doctor summary:"
         puts AmberCLI::Commands::CheckAmberAgentSetupCommand.new("doctor").perform
-      ensure
-        Dir.cd(previous_directory)
       end
     end
 
@@ -634,7 +674,10 @@ amber watch
 ```
 
 `amber new` uses Minecart to write a `shard.lock` with `sha256-v2:` checksums and
-install `.claude/` assistant files. Commit the lock and `.minecart-policy.yml`.
+install `.claude/` assistant files. It also starts a Git repository when Git is
+installed, unless a repository above the app tracks its `shard.yml` or would let you
+add it, or `--skip-git` is given. The first commit is yours. Commit the lock and
+`.minecart-policy.yml`.
 For later installs, use `minecart install --frozen`. If the project was created
 with `--no-deps`, first run `minecart install --strict-pinning` and
 `minecart assistant init`, then commit the lock.
@@ -784,10 +827,11 @@ Thumbs.db
 /tmp/
 /public/assets/
 
-# SQLite databases (WAL mode also writes -wal and -shm files)
+# SQLite databases (WAL mode also writes -wal and -shm files, a migration leaves a lock file)
 *.db
 *.db-wal
 *.db-shm
+*.db.grant-lock-*
 GITIGNORE
 
       write_text(File.join(path, ".gitignore"), gitignore_content)

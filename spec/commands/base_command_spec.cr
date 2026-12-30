@@ -49,6 +49,25 @@ class TestNewCommand < AmberCLI::Core::BaseCommand
   end
 end
 
+# Keeps what the command says, and raises where the program would end.
+class RefusingGenerateCommand < TestGenerateCommand
+  class Ended < Exception
+  end
+
+  getter list_of_errors = [] of String
+
+  protected def error(message : String)
+    list_of_errors << message
+  end
+
+  private def puts(help : OptionParser) : Nil
+  end
+
+  private def exit(status : Int32) : NoReturn
+    raise Ended.new("status #{status}")
+  end
+end
+
 describe AmberCLI::Core::BaseCommand do
   describe "#initialize" do
     it "sets up basic command structure" do
@@ -60,6 +79,39 @@ describe AmberCLI::Core::BaseCommand do
   end
 
   describe "#parse_and_execute" do
+    it "takes the options and hands the other words to the command" do
+      command = RefusingGenerateCommand.new("generate")
+
+      command.parse_and_execute(["model", "User", "--force"])
+
+      command.parsed_options.should eq({"force" => true})
+      command.remaining_arguments.should eq(["model", "User"])
+      command.list_of_errors.should be_empty
+    end
+
+    context "at the boundary: the shortest word that is an option" do
+      it "takes `-f`" do
+        command = RefusingGenerateCommand.new("generate")
+
+        command.parse_and_execute(["model", "-f"])
+
+        command.parsed_options.should eq({"force" => true})
+        command.list_of_errors.should be_empty
+      end
+    end
+
+    context "just past the boundary: one letter more" do
+      it "names the wrong option once and ends with status 1" do
+        command = RefusingGenerateCommand.new("generate")
+
+        expect_raises(RefusingGenerateCommand::Ended, "status 1") do
+          command.parse_and_execute(["model", "--forces"])
+        end
+
+        command.list_of_errors.should eq(["Invalid option: --forces"])
+      end
+    end
+
     context "with valid arguments" do
       it "parses simple flags correctly" do
         command = TestGenerateCommand.new("generate")

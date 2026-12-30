@@ -108,8 +108,18 @@ module AmberCLI::Agent
     CLAUDE_POST_MATCHER   = "Edit|Write"
     CODEX_POST_MATCHER    = "apply_patch|Bash"
     CLAUDE_COMMAND_PREFIX = %("$CLAUDE_PROJECT_DIR"/.amber/amber-agent-hook )
-    CODEX_COMMAND_PREFIX  = %(sh -c 'root=$(git rev-parse --show-toplevel 2>/dev/null || pwd) && exec "$root/.amber/amber-agent-hook" )
-    LEGACY_CODEX_PREFIX   = CODEX_COMMAND_PREFIX.sub(" || pwd", "")
+
+    # Runs the hook of the nearest app, from the current folder upward. The app may
+    # lie below another Git repository, or in none. The walk ends where a step leaves
+    # the folder as it was, as in `C:/`.
+    CODEX_COMMAND_PREFIX = %(sh -c 'root=$PWD; while [ -n "$root" ] && [ ! -f "$root/.amber/amber-agent-hook" ]; do [ "$root" = "${root%/*}" ] && break; root=${root%/*}; done; exec "$root/.amber/amber-agent-hook" )
+
+    # What `amber setup:agent` wrote for Codex before: it took the folder of the Git
+    # repository for the app's. Setup replaces both forms.
+    LIST_OF_EARLIER_CODEX_PREFIXES = [
+      %(sh -c 'root=$(git rev-parse --show-toplevel 2>/dev/null) && exec "$root/.amber/amber-agent-hook" ),
+      %(sh -c 'root=$(git rev-parse --show-toplevel 2>/dev/null || pwd) && exec "$root/.amber/amber-agent-hook" ),
+    ]
 
     def self.generated_command_for(mode : String, is_claude_settings : Bool) : String
       if is_claude_settings
@@ -157,10 +167,10 @@ module AmberCLI::Agent
       }.each do |mode, groups|
         list_of_generated_commands = [
           ".amber/amber-agent-hook #{mode}",
-          "#{LEGACY_CODEX_PREFIX}#{mode}'",
           self.class.generated_command_for(mode, true),
           self.class.generated_command_for(mode, false),
         ]
+        LIST_OF_EARLIER_CODEX_PREFIXES.each { |prefix| list_of_generated_commands << "#{prefix}#{mode}'" }
         groups.each do |group|
           group.list_of_hooks = group.list_of_hooks.reject do |handler|
             handler.handler_type == "command" && list_of_generated_commands.any? { |command| handler.command == command }

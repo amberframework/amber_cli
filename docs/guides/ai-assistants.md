@@ -47,7 +47,10 @@ amber setup:agent
 amber doctor
 ```
 
-`amber new` runs `setup:agent` for you. Run it again after you upgrade Amber
+`amber new` runs `setup:agent` for you. From 2.0.35 on, it also starts a Git repository
+when Git is installed, unless a repository above the app tracks its `shard.yml` or would
+let you add it. When Git fails, a warning says what to run, unless `--skip-git` is given;
+that option starts no repository. Run `amber setup:agent` again after you upgrade Amber
 CLI, because it refreshes the generated files. It merges settings and refreshes the marked
 Agent loop section of each instruction file. Keep your own instructions outside
 those markers.
@@ -58,8 +61,12 @@ Then trust the project once in each agent:
   Project hooks and the bundled `amber-lsp` plugin load only in trusted
   folders.
 - **Codex** loads trusted project hooks. Open the app root and review
-  `.codex/hooks.json`. The commands resolve the Git root when available and
-  otherwise use the session directory. Review changed hooks again after an upgrade.
+  `.codex/hooks.json`. Codex looks for that file from the folder where you
+  start it up to the top of the Git repository; without a repository, only in
+  that folder. Each command in the file then runs the nearest
+  `.amber/amber-agent-hook`, from the current folder upward, so an app inside a
+  larger repository runs its own checks. Review changed hooks again after an
+  upgrade.
 
 `amber doctor` reports both trust states, and it ends with exit 0 when
 everything is ready.
@@ -112,7 +119,7 @@ amber-lsp lookup 'Dir.mkdir_p'           # a class method
 amber-lsp lookup 'String#split'          # an instance method
 amber-lsp lookup 'MyApp::Invoice'        # a type
 amber-lsp lookup 'Array#map' --json     # JSON for scripts
-crystal build src/my_app.cr 2>&1 | amber-lsp hint
+crystal-alpha build src/my_app.cr 2>&1 | amber-lsp hint
 amber-lsp --help
 ```
 
