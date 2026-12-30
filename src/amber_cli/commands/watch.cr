@@ -30,18 +30,28 @@ require "../static_assets"
 # amber watch -v
 # ```
 module AmberCLI::Commands
+  # Runs the development server and rebuilds it when watched files change.
   class WatchCommand < AmberCLI::Core::BaseCommand
     getter name : String = ""
     getter build_command : String = ""
     getter run_command : String = ""
-    getter watch_files : Array(String) = [] of String
-    getter show_info : Bool = false
+    private alias FilePatterns = Array(String)
 
+    @list_of_watch_files : FilePatterns = [] of String
+    getter? show_info : Bool = false
+
+    # Returns the file patterns that trigger a rebuild.
+    def watch_files : FilePatterns
+      @list_of_watch_files
+    end
+
+    # Describes the command in the CLI help.
     def help_description : String
       "Starts Amber development server and rebuilds on file changes"
     end
 
-    def setup_command_options
+    # Registers the watch options.
+    def setup_command_options : Nil
       option_parser.on("-n NAME", "--name=NAME", "Sets the name of the app process") do |app_name|
         @parsed_options["name"] = app_name
         @name = app_name
@@ -59,7 +69,7 @@ module AmberCLI::Commands
 
       option_parser.on("-w FILES", "--watch=FILES", "Overrides default files to watch (comma-separated)") do |files|
         @parsed_options["watch"] = files
-        @watch_files = files.split(",").map(&.strip)
+        @list_of_watch_files = files.split(",").map(&.strip)
       end
 
       option_parser.on("-i", "--info", "Shows the values for build/run commands, and watched files") do
@@ -77,11 +87,12 @@ module AmberCLI::Commands
       option_parser.separator "  amber watch --build 'crystal-alpha build src/my_app.cr' --run './my_app'  # or crystal build with Crystal 1.22.3 or later"
     end
 
-    def execute
+    # Prints the configuration or runs the watcher.
+    def execute : Nil
       # Load defaults from config if available
       load_defaults
 
-      if show_info
+      if show_info?
         print_info
         return
       end
@@ -104,8 +115,8 @@ module AmberCLI::Commands
         @run_command = get_default_run_command
       end
 
-      if @watch_files.empty?
-        @watch_files = get_default_watch_files
+      if @list_of_watch_files.empty?
+        @list_of_watch_files = get_default_watch_files
       end
     end
 
@@ -119,7 +130,7 @@ module AmberCLI::Commands
     end
 
     private def read_project_file(path : String) : ProjectFile?
-      return nil unless File.exists?(path)
+      return unless File.exists?(path)
 
       ProjectFile.from_yaml(File.read(path))
     rescue ex : YAML::ParseException
@@ -147,7 +158,7 @@ module AmberCLI::Commands
       Process.quote("./bin/#{@name}")
     end
 
-    private def get_default_watch_files
+    private def get_default_watch_files : FilePatterns
       [
         "src/**/*.cr",
         "src/**/*.ecr",
@@ -158,33 +169,33 @@ module AmberCLI::Commands
       ]
     end
 
-    private def print_info
-      puts <<-INFO
-      Watch Configuration:
-        name:       #{@name}
-        build:      #{@build_command}
-        run:        #{@run_command}
-        assets:     amber assets build (runs in-process before application compile)
-        files:      #{@watch_files.join(", ")}
-      INFO
+    private def print_info(output : IO = STDOUT) : Nil
+      output.puts <<-INFO
+        Watch Configuration:
+          name:       #{@name}
+          build:      #{@build_command}
+          run:        #{@run_command}
+          assets:     amber assets build (runs in-process before application compile)
+          files:      #{@list_of_watch_files.join(", ")}
+        INFO
     end
 
     private def start_watch_process
       build_commands = {"run" => @build_command}
       run_commands = {"run" => @run_command}
-      includes = {"run" => @watch_files}
+      includes = {"run" => @list_of_watch_files}
       excludes = Hash(String, Array(String)).new
 
       process_runner = Sentry::ProcessRunner.new(
         process_name: @name,
-        before_build: -> { build_static_assets },
+        before_build: ->build_static_assets,
         build_commands: build_commands,
         run_commands: run_commands,
         includes: includes,
         excludes: excludes
       )
 
-      info "Watching files: #{@watch_files.join(", ")}"
+      info "Watching files: #{@list_of_watch_files.join(", ")}"
       info "Asset step: amber assets build (before application compile)"
       info "Build command: #{@build_command}"
       info "Run command: #{@run_command}"
@@ -194,12 +205,12 @@ module AmberCLI::Commands
       # create it.
       Dir.mkdir_p("bin")
 
-      # Handle interrupt signal
-      Signal::INT.trap do
-        puts "\nStopping watch process..."
-        exit(0)
-      end
-
+      {% if flag?(:win32) %}
+        Process.on_terminate { process_runner.request_stop }
+      {% else %}
+        Signal::INT.trap { process_runner.request_stop }
+        Signal::TERM.trap { process_runner.request_stop }
+      {% end %}
       process_runner.run
     end
 

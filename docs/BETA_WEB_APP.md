@@ -155,6 +155,11 @@ That one scaffold command creates:
 - `spec/models/pet_spec.cr` and `spec/controllers/pet_controller_spec.cr`
 - `resources "/pets", PetController` inside `config/routes.cr`
 
+To stop `amber watch` on macOS or Linux, press Ctrl+C or send INT or TERM to
+the watcher. It waits for the build and app to exit, including commands run
+through a shell. After five seconds it sends KILL to any remaining processes
+in their groups. When the watcher exits, you can reuse the port.
+
 Restart `amber watch`, open <http://127.0.0.1:3000/pets/new>, and create a
 record. The create form posts to `/pets`; the edit form sends `_method=PATCH`
 to `/pets/:id`.
