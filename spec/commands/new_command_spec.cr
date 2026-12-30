@@ -18,7 +18,7 @@ describe AmberCLI::Commands::NewCommand do
 
     it "returns nil rather than selecting an unverified installer" do
       executable = AmberCLI::Commands::NewCommand.find_minecart_executable(
-        ->(command : String) { nil }
+        ->(_command : String) { nil }
       )
 
       executable.should be_nil
@@ -39,6 +39,13 @@ describe AmberCLI::Commands::NewCommand do
       version: #{AmberCLI::GrantRelease::VERSION}+git.commit.#{AmberCLI::GrantRelease::COMMIT}
       checksum: #{AmberCLI::GrantRelease::CHECKSUM}
   LOCK
+
+    gemma_lock_entry = <<-LOCK
+        gemma:
+          git: https://github.com/crimson-knight/gemma.git
+          version: #{AmberCLI::GemmaRelease::VERSION}+git.commit.#{AmberCLI::GemmaRelease::COMMIT}
+          checksum: #{AmberCLI::GemmaRelease::CHECKSUM}
+      LOCK
 
     asset_pipeline_lock_entry = <<-LOCK
     asset_pipeline:
@@ -63,17 +70,29 @@ describe AmberCLI::Commands::NewCommand do
       checksum: #{AmberCLI::MicaRelease::CHECKSUM}
   LOCK
 
-    pinned_entries = [amber_lock_entry, grant_lock_entry, asset_pipeline_lock_entry, beryl_lock_entry, mica_lock_entry].join("\n")
+    pinned_entries = [amber_lock_entry, grant_lock_entry, gemma_lock_entry, asset_pipeline_lock_entry, beryl_lock_entry, mica_lock_entry].join("\n")
 
-    it "accepts a lock with Amber, Grant, asset_pipeline, Beryl and Mica at their pinned releases and checksums" do
-      lock = "version: 2.0\nshards:\n#{pinned_entries}\n"
-      AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "sqlite").should be_nil
+    mysql_lock_entry = <<-LOCK
+        mysql:
+          git: https://github.com/crimson-knight/crystal-mysql.git
+          version: #{AmberCLI::CrystalMysqlRelease::VERSION}+git.commit.#{AmberCLI::CrystalMysqlRelease::COMMIT}
+          checksum: #{AmberCLI::CrystalMysqlRelease::CHECKSUM}
+      LOCK
+
+    mysql_entries = "#{pinned_entries}\n#{mysql_lock_entry}"
+
+    context "at the boundary: exact versions and checksums" do
+      it "accepts a lock with Amber, Grant, Gemma, asset_pipeline, Beryl and Mica at their pinned releases and checksums" do
+        lock = "version: 2.0\nshards:\n#{pinned_entries}\n"
+        AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "sqlite").should be_nil
+      end
     end
 
     it "accepts the git-tree checksums an older Minecart records" do
       older_entries = pinned_entries
         .sub(AmberCLI::AmberRelease::CHECKSUM, "git-tree:#{AmberCLI::AmberRelease::TREE}")
         .sub(AmberCLI::GrantRelease::CHECKSUM, "git-tree:#{AmberCLI::GrantRelease::TREE}")
+        .sub(AmberCLI::GemmaRelease::CHECKSUM, "git-tree:#{AmberCLI::GemmaRelease::TREE}")
         .sub(AmberCLI::AssetPipelineRelease::CHECKSUM, "git-tree:#{AmberCLI::AssetPipelineRelease::TREE}")
         .sub(AmberCLI::BerylRelease::CHECKSUM, "git-tree:#{AmberCLI::BerylRelease::TREE}")
         .sub(AmberCLI::MicaRelease::CHECKSUM, "git-tree:#{AmberCLI::MicaRelease::TREE}")
@@ -99,7 +118,7 @@ describe AmberCLI::Commands::NewCommand do
     end
 
     it "rejects a lock that leaves out Amber" do
-      lock = "version: 2.0\nshards:\n#{[grant_lock_entry, asset_pipeline_lock_entry, beryl_lock_entry, mica_lock_entry].join("\n")}\n"
+      lock = "version: 2.0\nshards:\n#{[grant_lock_entry, gemma_lock_entry, asset_pipeline_lock_entry, beryl_lock_entry, mica_lock_entry].join("\n")}\n"
       AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "sqlite").should eq("Minecart did not lock Amber")
     end
 
@@ -123,15 +142,45 @@ describe AmberCLI::Commands::NewCommand do
     end
 
     it "rejects a lock that leaves out Grant" do
-      lock = "version: 2.0\nshards:\n#{[amber_lock_entry, asset_pipeline_lock_entry, beryl_lock_entry, mica_lock_entry].join("\n")}\n"
+      lock = "version: 2.0\nshards:\n#{[amber_lock_entry, gemma_lock_entry, asset_pipeline_lock_entry, beryl_lock_entry, mica_lock_entry].join("\n")}\n"
       AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "sqlite").should eq("Minecart did not lock Grant")
     end
 
     it "rejects a lock that leaves out Beryl or Mica" do
-      without_beryl = [amber_lock_entry, grant_lock_entry, asset_pipeline_lock_entry, mica_lock_entry].join("\n")
+      without_beryl = [amber_lock_entry, grant_lock_entry, gemma_lock_entry, asset_pipeline_lock_entry, mica_lock_entry].join("\n")
       AmberCLI::Commands::NewCommand.minecart_lock_problem("version: 2.0\nshards:\n#{without_beryl}\n", "sqlite").should eq("Minecart did not lock Beryl")
-      without_mica = [amber_lock_entry, grant_lock_entry, asset_pipeline_lock_entry, beryl_lock_entry].join("\n")
+      without_mica = [amber_lock_entry, grant_lock_entry, gemma_lock_entry, asset_pipeline_lock_entry, beryl_lock_entry].join("\n")
       AmberCLI::Commands::NewCommand.minecart_lock_problem("version: 2.0\nshards:\n#{without_mica}\n", "pg").should eq("Minecart did not lock Mica")
+    end
+
+    context "just past the boundary: Gemma differs by one commit digit" do
+      it "rejects a one-digit Gemma change on every platform" do
+        commit = AmberCLI::GemmaRelease::COMMIT
+        other_commit = commit[0...-1] + (commit.ends_with?('0') ? "1" : "0")
+        problem = "Minecart locked Gemma at a revision other than v#{AmberCLI::GemmaRelease::VERSION} (commit #{commit}, checksum #{AmberCLI::GemmaRelease::CHECKSUM})"
+        %w[sqlite pg mysql].each do |database|
+          entries = database == "mysql" ? mysql_entries : pinned_entries
+          lock = "version: 2.0\nshards:\n#{entries}\n"
+          AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, database).should be_nil
+          refusal = AmberCLI::Commands::NewCommand.minecart_lock_problem(lock.sub(commit, other_commit), database)
+          refusal.should_not be_nil
+          refusal.should eq(problem)
+        end
+      end
+
+      it "requires Gemma at its exact commit and checksum" do
+        lock = "version: 2.0\nshards:\n#{pinned_entries}\n"
+        missing = lock.sub(gemma_lock_entry, "")
+        AmberCLI::Commands::NewCommand.minecart_lock_problem(missing, "sqlite").should eq("Minecart did not lock Gemma")
+        commit = AmberCLI::GemmaRelease::COMMIT
+        checksum = AmberCLI::GemmaRelease::CHECKSUM
+        problem = "Minecart locked Gemma at a revision other than v#{AmberCLI::GemmaRelease::VERSION} (commit #{commit}, checksum #{checksum})"
+        AmberCLI::Commands::NewCommand.minecart_lock_problem(lock.sub(commit, "0" * 40), "pg").should eq(problem)
+        AmberCLI::Commands::NewCommand.minecart_lock_problem(lock.sub("+git.commit.#{commit}", ""), "pg").should eq(problem)
+        {% unless flag?(:win32) %}
+          AmberCLI::Commands::NewCommand.minecart_lock_problem(lock.sub(checksum, "sha256-v2:#{"0" * 64}"), "sqlite").should eq(problem)
+        {% end %}
+      end
     end
 
     it "rejects a lock with asset_pipeline at another commit" do
@@ -197,15 +246,6 @@ describe AmberCLI::Commands::NewCommand do
     end
 
     describe "for a MySQL application" do
-      mysql_lock_entry = <<-LOCK
-      mysql:
-        git: https://github.com/crimson-knight/crystal-mysql.git
-        version: #{AmberCLI::CrystalMysqlRelease::VERSION}+git.commit.#{AmberCLI::CrystalMysqlRelease::COMMIT}
-        checksum: #{AmberCLI::CrystalMysqlRelease::CHECKSUM}
-    LOCK
-
-      mysql_entries = "#{pinned_entries}\n#{mysql_lock_entry}"
-
       it "accepts a lock with crystal-mysql at its pinned commit and checksum" do
         lock = "version: 2.0\nshards:\n#{mysql_entries}\n"
         AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "mysql").should be_nil
@@ -405,11 +445,20 @@ describe AmberCLI::Commands::NewCommand do
 
         shard = File.read(File.join(destination, "shard.yml"))
         shard.should contain("github: amberframework/amber")
-        YAML.parse(shard)["crystal"].as_s.should eq(">= 1.22.0, < 2.0")
+        YAML.parse(shard)["crystal"].as_s.should eq(">= 1.22.3, < 2.0")
         shard.should contain("commit: #{AmberCLI::AmberRelease::COMMIT} # v#{AmberCLI::AmberRelease::VERSION}")
         shard.should contain("grant:")
         shard.should contain("github: crimson-knight/grant")
         shard.should contain("commit: #{AmberCLI::GrantRelease::COMMIT} # v#{AmberCLI::GrantRelease::VERSION}")
+        shard.should contain("github: crimson-knight/gemma\n    commit: #{AmberCLI::GemmaRelease::COMMIT} # v#{AmberCLI::GemmaRelease::VERSION}")
+        File.read(File.join(destination, ".gitignore")).lines.should contain("/uploads/")
+        %w[CLAUDE.md AGENTS.md README.md].each do |guide|
+          File.read(File.join(destination, guide)).should contain("Gemma")
+        end
+        initializer = File.read(File.join(destination, "config/initializers/gemma.cr"))
+        initializer.should contain("Gemma.delete_temporary_files_older_than(2.days)")
+        initializer.should contain("run_daily_cleanup do |interval|")
+        File.read(File.join(destination, "src/beta_smoke.cr")).should contain("FormUploads.start_cleanup")
         shard.should contain("asset_pipeline:")
         shard.should contain("github: amberframework/asset_pipeline")
         shard.should contain("commit: #{AmberCLI::AssetPipelineRelease::COMMIT} # v#{AmberCLI::AssetPipelineRelease::VERSION}")
@@ -503,7 +552,7 @@ describe AmberCLI::Commands::NewCommand do
         manifest = JSON.parse(File.read(manifest_path))
         manifest["schema_version"].as_i.should eq(1)
         assets = manifest["assets"].as_h
-        assets.keys.sort.should eq([
+        assets.keys.sort!.should eq([
           "images/amber-crystal.svg",
           "images/favicon.svg",
           "javascript/app.js",
@@ -858,7 +907,7 @@ describe AmberCLI::Commands::NewCommand do
 
         initializers_directory = File.join(destination, "config/initializers")
         Dir.exists?(initializers_directory).should be_true
-        Dir.children(initializers_directory).sort.should eq([".keep", "page_cache.cr"])
+        Dir.children(initializers_directory).sort.should eq([".keep", "gemma.cr", "page_cache.cr"])
         File.read(File.join(initializers_directory, ".keep")).should be_empty
 
         application_config = File.read(File.join(destination, "config/application.cr"))

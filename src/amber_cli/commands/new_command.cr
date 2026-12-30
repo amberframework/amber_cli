@@ -119,11 +119,35 @@ module AmberCLI::Commands
     getter database : String = "sqlite"
     getter template : String = "ecr"
     getter app_type : String = "web"
-    getter should_assume_yes : Bool = false
-    getter should_skip_dependency_installation : Bool = false
-    getter should_skip_agent_setup : Bool = false
+    getter? should_assume_yes : Bool = false
+
+    # Preserves the command's existing option reader.
+    def should_assume_yes : Bool
+      should_assume_yes?
+    end
+
+    getter? should_skip_dependency_installation : Bool = false
+
+    # Preserves the command's existing option reader.
+    def should_skip_dependency_installation : Bool
+      should_skip_dependency_installation?
+    end
+
+    getter? should_skip_agent_setup : Bool = false
+
+    # Preserves the command's existing option reader.
+    def should_skip_agent_setup : Bool
+      should_skip_agent_setup?
+    end
+
     getter? should_skip_git : Bool = false
-    getter should_serve_tls : Bool = false
+    getter? should_serve_tls : Bool = false
+
+    # Preserves the command's existing option reader.
+    def should_serve_tls : Bool
+      should_serve_tls?
+    end
+
     getter application_name : String = ""
 
     # :nodoc:
@@ -322,10 +346,10 @@ module AmberCLI::Commands
     private def execute_game(full_path_name : String, project_name : String)
       begin
         generator = AmberCLI::Generators::GameApp.new(full_path_name, project_name)
-      rescue refusal : AmberCLI::Generators::GameApp::InvalidGameName
-        refuse(with_folder_name_advice("#{refusal.message}."))
-      rescue refusal : AmberCLI::Generators::GameApp::GenerationRefused
-        refuse(refusal.message.to_s)
+      rescue error : AmberCLI::Generators::GameApp::InvalidGameName
+        refuse(with_folder_name_advice("#{error.message}."))
+      rescue error : AmberCLI::Generators::GameApp::GenerationRefused
+        refuse(error.message.to_s)
       end
 
       list_of_ignored_options = list_of_options_the_game_ignores
@@ -453,7 +477,7 @@ module AmberCLI::Commands
         error "Minecart assistant setup did not create .claude/CLAUDE.md; the project files were kept."
         exit!(error: true)
       end
-    rescue ex : File::NotFoundError
+    rescue File::NotFoundError
       error "Minecart disappeared during project setup; the project files were kept."
       exit!(error: true)
     end
@@ -491,7 +515,7 @@ module AmberCLI::Commands
     # Describes what is wrong with the `shard.lock` of an application generated
     # for `database`, or returns nil when each dependency entry carries exactly
     # one checksum and every release in `list_of_pinned_releases_for(database)`
-    # (Amber, Grant, asset_pipeline, Beryl and Mica; crystal-mysql as well for
+    # (Amber, Grant, Gemma, asset_pipeline, Beryl and Mica; crystal-mysql as well for
     # `mysql`) is locked at its version and commit with its `sha256-v2:`
     # checksum, or with its `git-tree:` checksum from a Minecart older than
     # 2025.11.25.9. A release that every dependency asks for by version only
@@ -517,8 +541,8 @@ module AmberCLI::Commands
       return "Minecart did not lock #{release.display_name}" unless entry_lines
 
       locks_the_version = entry_lines.includes?(release.version_line_with_commit) ||
-                          entry_lines.includes?(release.version_line_without_commit)
-      return nil if locks_the_version && records_the_release_checksum?(entry_lines, release)
+                          (release.shard_name != "gemma" && entry_lines.includes?(release.version_line_without_commit))
+      return if locks_the_version && records_the_release_checksum?(entry_lines, release)
 
       "Minecart locked #{release.display_name} at a revision other than v#{release.version} " \
       "(commit #{release.commit}, checksum #{release.checksum})"
@@ -526,7 +550,8 @@ module AmberCLI::Commands
 
     # A Windows checkout can rewrite line endings and has no executable bit, so it
     # hashes differently from the release. There the version line is the pin, and
-    # the entry still has to carry exactly one checksum.
+    # the entry still has to carry exactly one checksum. As in 07e176f, this
+    # exception covers checkout bytes only. Gemma always needs its exact commit.
     private def self.records_the_release_checksum?(entry_lines : Array(String), release : PinnedRelease) : Bool
       {% if flag?(:win32) %}
         true
@@ -615,7 +640,7 @@ version: 0.1.0
 authors:
   - Your Name <your.email@example.com>
 
-crystal: ">= 1.22.0, < 2.0"
+crystal: ">= 1.22.3, < 2.0"
 
 license: UNLICENSED
 
@@ -630,6 +655,9 @@ dependencies:
   grant:
     github: crimson-knight/grant
     commit: #{GrantRelease::COMMIT} # v#{GrantRelease::VERSION}
+  gemma:
+    github: crimson-knight/gemma
+    commit: #{GemmaRelease::COMMIT} # v#{GemmaRelease::VERSION}
   asset_pipeline:
     github: amberframework/asset_pipeline
     commit: #{AssetPipelineRelease::COMMIT} # v#{AssetPipelineRelease::VERSION}
@@ -660,6 +688,9 @@ AMBER
 
 An ECR web application generated by Amber CLI for the Amber V2 release candidate `#{AmberRelease::VERSION}`
 with Grant `#{GrantRelease::VERSION}`.
+
+Add a photo:file field to a scaffold to store a Gemma attachment under uploads/
+and serve it through the record’s controller.
 
 ## Run it
 
@@ -826,6 +857,7 @@ Thumbs.db
 # Build artifacts
 /tmp/
 /public/assets/
+/uploads/
 
 # SQLite databases (WAL mode also writes -wal and -shm files, a migration leaves a lock file)
 *.db
@@ -849,7 +881,7 @@ POLICY
     end
 
     private def create_main_file(path : String, name : String)
-      main_content = <<-MAIN
+      main_content = <<-'MAIN'
 require "../config/*"
 require "./pipes/**"
 require "./components/**"
@@ -871,9 +903,10 @@ Amber.settings.logging.apply_severity_to_log
 # Stateless views render once here, before the server accepts traffic.
 warm_report = Components::StatelessView.warm_all
 Log.for("boot").info do
-  "warmed \#{warm_report.list_of_warmed_view_names.size} stateless views (\#{warm_report.held_bytes} bytes, \#{warm_report.list_of_failed_view_names.size} failed)"
+  "warmed #{warm_report.list_of_warmed_view_names.size} stateless views (#{warm_report.held_bytes} bytes, #{warm_report.list_of_failed_view_names.size} failed)"
 end
 
+FormUploads.start_cleanup if Amber::Cluster.master?
 Amber::Server.start
 MAIN
 
@@ -913,6 +946,8 @@ connections_in_pool = (ENV["DB_POOL_SIZE"]? || "4").to_i
 CONFIG
 
       write_text(File.join(path, "config/database.cr"), database_config)
+
+      write_text(File.join(path, "config/initializers/gemma.cr"), {{ read_file("#{__DIR__}/../templates/app/config/initializers/gemma.cr.ecr") }})
 
       page_cache_config = <<-CONFIG
 require "asset_pipeline/components/base/stateless_view"

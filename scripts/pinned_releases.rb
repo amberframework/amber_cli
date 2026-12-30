@@ -93,6 +93,23 @@ class PinnedReleases
     puts "pinned releases: #{@list_of_releases.size} agree with #{LOCK_PATH}"
   end
 
+  # Both web writers support exactly the intersection of the pinned lower bounds.
+  def check_web_compiler
+    lock = recorded_lock
+    floor = @list_of_releases.map do |release|
+      version = lock.fetch(release.name).fetch('minimum_crystal')
+      raise Failure, "#{release.name}: invalid Crystal floor" unless version.match?(/\A\d+\.\d+\.\d+\z/)
+
+      version.split('.').map(&:to_i)
+    end.max.join('.')
+    expected = %(crystal: ">= #{floor}, < 2.0")
+    [TEMPLATE_PATH, 'src/amber_cli/commands/new_command.cr'].each do |path|
+      declarations = read(path).lines.map(&:strip).grep(/\Acrystal:/)
+      raise Failure, "#{path}: expected #{expected}" unless declarations == [expected]
+    end
+    puts "web Crystal minimum: #{floor}"
+  end
+
   private
 
   def problems_in_module(crystal, release, fields)
@@ -117,7 +134,8 @@ class PinnedReleases
     lock = {}
     @list_of_releases.each do |release|
       commit = commit_of(release)
-      lock[release.name] = { 'version' => release.version, 'commit' => commit, 'tree' => tree_of(release, commit) }
+      tree, floor = tree_and_compiler_floor(release, commit)
+      lock[release.name] = { 'version' => release.version, 'commit' => commit, 'tree' => tree, 'minimum_crystal' => floor }
     end
     checksums_and_versions = minecart_lock(lock)
     @list_of_releases.each do |release|
@@ -141,11 +159,17 @@ class PinnedReleases
       raise(Failure, "#{release.repo} has no tag #{release.tag}")
   end
 
-  def tree_of(release, commit)
+  def tree_and_compiler_floor(release, commit)
     Dir.mktmpdir('pinned-release-') do |dir|
       run('git', 'init', '--quiet', '--bare', dir)
       run('git', '-C', dir, 'fetch', '--quiet', '--depth', '1', '--filter=tree:0', release.url, commit)
-      run('git', '-C', dir, 'rev-parse', "#{commit}^{tree}").strip
+      tree = run('git', '-C', dir, 'rev-parse', "#{commit}^{tree}").strip
+      manifest = YAML.safe_load(run('git', '-C', dir, 'show', "#{commit}:shard.yml"))
+      requirement = manifest.fetch('crystal')
+      floor = requirement[/\A>=\s*(\d+\.\d+\.\d+)(?:\s*,|\z)/, 1]
+      raise Failure, "#{release.name}: expected a Crystal minimum in #{requirement.inspect}" unless floor
+
+      [tree, floor]
     end
   end
 

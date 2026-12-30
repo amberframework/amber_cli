@@ -7,11 +7,23 @@ test "$shard_version" = "2.0.35"
 test "$cli_version" = "$shard_version"
 
 grep -F 'github: amberframework/amber' src/amber_cli/commands/new_command.cr
-grep -Fx 'crystal: ">= 1.22.0, < 2.0"' src/amber_cli/templates/app/shard.yml.ecr
+ruby -r ./scripts/pinned_releases -e 'PinnedReleases.new(Dir.pwd).check_web_compiler'
 grep -F 'commit: #{AmberRelease::COMMIT} # v#{AmberRelease::VERSION}' src/amber_cli/commands/new_command.cr
 grep -F 'COMMIT  = "8a9f1022daa0e9817807888008afb89eb82d6b3b"' src/amber_cli/amber_release.cr
 grep -F 'TREE    = "705bba84b33aa15341a513325312c74f858cafa6"' src/amber_cli/amber_release.cr
 grep -F 'CHECKSUM = "sha256-v2:e2cbf4423ed530ca82c39fa9708dde60dc2053e907d6e24bffd450c1c904f758"' src/amber_cli/amber_release.cr
+ruby scripts/pinned_releases.rb check
+ruby <<'RUBY'
+{
+  'src/amber_cli/commands/new_command.cr' => 'commit: #{GemmaRelease::COMMIT} # v#{GemmaRelease::VERSION}',
+  'src/amber_cli/templates/app/shard.yml.ecr' => 'commit: 351b45fd6d10249a66e43c07400b50b1404f9502 # v0.8.0'
+}.each do |path, pin|
+  expected = ['gemma:', 'github: crimson-knight/gemma', pin]
+  blocks = File.readlines(path).map(&:strip).each_cons(3).select { |lines| lines.first == 'gemma:' }
+  abort "#{path}: expected one Gemma dependency with #{pin}" unless blocks == [expected]
+end
+RUBY
+grep -F 'CHECKSUM = "sha256-v2:d8ce1bf451d981f75708d0895f049c6bfc6529014b4e7e722ef3e5f879d024a2"' src/amber_cli/pinned_releases.cr
 grep -F 'template: ecr' src/amber_cli/commands/new_command.cr
 grep -F 'model: grant' src/amber_cli/commands/new_command.cr
 grep -F 'database: #{database}' src/amber_cli/commands/new_command.cr
@@ -135,8 +147,8 @@ if grep -Ein 'amberframework/amber-cli|brew install amber-cli|brew install amber
   exit 1
 fi
 
-if grep -Eir 'crimson-knight/(amber|gemma)' src/amber_cli/templates/app src/amber_cli/commands/new_command.cr; then
-  echo "supported web template contains a personal Amber or Gemma dependency" >&2
+if grep -Eir 'crimson-knight/amber' src/amber_cli/templates/app src/amber_cli/commands/new_command.cr; then
+  echo "supported web template contains a personal Amber dependency" >&2
   exit 1
 fi
 

@@ -43,11 +43,16 @@ grep -F 'Amber V2 release candidate' "$app_path/README.md"
 grep -F '[Amber V2 guide](https://github.com/amberframework/amber/blob/v2.0.0-beta.26.1/docs/release-candidate-1/first-app.md)' "$app_path/README.md"
 grep -Fx 'crystal-alpha spec  # or crystal spec with Crystal 1.22.3 or later' "$app_path/README.md"
 grep -F 'sha256-v2:' "$app_path/README.md"
-! grep -F 'crystal-alpha' "$app_path/.amber.yml"
+if grep -F 'crystal-alpha' "$app_path/.amber.yml"; then
+  echo "generated .amber.yml names one compiler" >&2
+  exit 1
+fi
 grep -F 'AMBER_ENV=test crystal-alpha spec  # or crystal spec with Crystal 1.22.3 or later' "$script_dir/../src/amber_cli/templates/app/.amber.yml.ecr"
 
 grep -F "github: amberframework/amber" "$app_path/shard.yml"
 grep -F "commit: 8a9f1022daa0e9817807888008afb89eb82d6b3b # v2.0.0-beta.26.1" "$app_path/shard.yml"
+grep -A2 '^  gemma:$' "$app_path/shard.yml" | grep -Fx '    github: crimson-knight/gemma'
+grep -A2 '^  gemma:$' "$app_path/shard.yml" | grep -Fx '    commit: 351b45fd6d10249a66e43c07400b50b1404f9502 # v0.8.0'
 grep -F "github: crimson-knight/grant" "$app_path/shard.yml"
 grep -F "github: amberframework/asset_pipeline" "$app_path/shard.yml"
 grep -F "commit: f585e791b462632c8d71d28c6afc1273b2b0d1ba # v0.45.0" "$app_path/shard.yml"
@@ -66,7 +71,7 @@ test -s "$app_path/public/assets/manifest.json"
 test ! -e "$app_path/public/css/app.css"
 test ! -e "$app_path/public/js/app.js"
 
-if grep -Eiq 'gemma:|slang' "$app_path/shard.yml" "$app_path/.amber.yml"; then
+if grep -Eiq 'slang' "$app_path/shard.yml" "$app_path/.amber.yml"; then
   echo "generated app contains a dependency or template unsupported in this release candidate" >&2
   exit 1
 fi
@@ -83,7 +88,10 @@ test -s .claude/CLAUDE.md
 assistant_kib="$(du -sk .claude | awk '{print $1}')"
 test "$assistant_kib" -lt 10240
 grep -F 'require_exact: true' .minecart-policy.yml
-! grep -F "shard.lock" .gitignore
+if grep -F "shard.lock" .gitignore; then
+  echo "generated .gitignore leaves out shard.lock" >&2
+  exit 1
+fi
 "$cli_path" assets check
 if [[ -n "$framework_commit" ]]; then
   minecart install --strict-pinning
@@ -91,6 +99,10 @@ else
   minecart install --frozen
 fi
 test -s shard.lock
+gemma_entry="$(grep -A3 '^  gemma:$' shard.lock)"
+grep -Fx '    git: https://github.com/crimson-knight/gemma.git' <<<"$gemma_entry"
+grep -Fx '    version: 0.8.0+git.commit.351b45fd6d10249a66e43c07400b50b1404f9502' <<<"$gemma_entry"
+grep -Fx '    checksum: sha256-v2:d8ce1bf451d981f75708d0895f049c6bfc6529014b4e7e722ef3e5f879d024a2' <<<"$gemma_entry"
 grep -F "version: 0.32.6+git.commit.2d187a4f2e6a9daa7664a34aa90c6786dc3f46b2" shard.lock
 grep -A3 '^  grant:$' shard.lock | grep -qE '^    checksum: (sha256-v2:c29116f168a3e5a4efda8b04d4a27988ac8d15a54de0cf37b5d622a33e706284|git-tree:8ddccce0bef79cff5b9ac6e200aa0b1e591777c6)$'
 grep -F "version: 0.45.0+git.commit.f585e791b462632c8d71d28c6afc1273b2b0d1ba" shard.lock
@@ -122,7 +134,7 @@ fi
 "$cli_path" assets check
 "$crystal_command" spec
 
-"$cli_path" generate scaffold Pet name:string:required species:string:required adopted:bool
+"$cli_path" generate scaffold Pet name:string:required species:string:required adopted:bool photo:file
 "$cli_path" generate job PublishPost --queue=default
 "$cli_path" generate mailer Digest --actions=weekly
 "$cli_path" generate channel Updates --topics=posts
@@ -193,6 +205,9 @@ test -n "$logo_url"
 test -n "$favicon_url"
 grep -F "$logo_url" "public/${css_url#/}"
 
+umask 022
+mkdir -p uploads/temporary uploads/permanent
+chmod 755 uploads uploads/temporary uploads/permanent
 AMBER_SERVER_PORT=3210 ./bin/amber_beta_smoke >server.log 2>&1 &
 server_pid="$!"
 
@@ -245,7 +260,11 @@ response_headers="$smoke_root/response-headers.txt"
 
 curl --fail --silent --cookie-jar "$cookie_jar" http://127.0.0.1:3210/pets/new >"$new_page"
 test "$(grep -c '<!DOCTYPE html>' "$new_page")" -eq 1
-grep -F 'form action="/pets" method="POST"' "$new_page"
+grep -F 'form action="/pets" method="POST" enctype="multipart/form-data"' "$new_page"
+grep -F 'type="file" name="photo"' "$new_page"
+# One 1x1 PNG, decoded the same way on macOS and Linux.
+printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' | openssl base64 -d -A >"$smoke_root/pet.png"
+test -s "$smoke_root/pet.png"
 grep -F 'name="adopted"' "$new_page" | grep -F 'value="true"'
 csrf_token="$(sed -n 's/.*name="_csrf" value="\([^"]*\)".*/\1/p' "$new_page" | head -1)"
 test -n "$csrf_token"
@@ -270,16 +289,41 @@ test -n "$csrf_token"
 
 curl --fail --silent --output /dev/null --dump-header "$response_headers" \
   --cookie "$cookie_jar" --request POST \
-  --data-urlencode "_csrf=$csrf_token" \
-  --data-urlencode "name=Ruby" \
-  --data-urlencode "species=Dog" \
+  --form-string "_csrf=$csrf_token" \
+  --form-string "name=Ruby" \
+  --form-string "species=Dog" \
+  --form "photo=@$smoke_root/pet.png;type=image/png" \
   http://127.0.0.1:3210/pets
 grep -F "Location: /pets/1" "$response_headers"
-curl --fail --silent http://127.0.0.1:3210/pets/1 | grep -F "Ruby"
+curl --fail --silent http://127.0.0.1:3210/pets/1 >"$smoke_root/pet.html"
+grep -F "Ruby" "$smoke_root/pet.html"
+grep -F 'src="/pets/1/photo"' "$smoke_root/pet.html"
+curl --fail --silent --dump-header "$response_headers" --output "$smoke_root/saved.png" http://127.0.0.1:3210/pets/1/photo
+grep -iF 'Content-Type: image/png' "$response_headers"
+grep -iF 'Content-Disposition: inline' "$response_headers"
+grep -iF 'Cache-Control: private' "$response_headers"
+grep -iF 'X-Content-Type-Options: nosniff' "$response_headers"
+cmp "$smoke_root/pet.png" "$smoke_root/saved.png"
+echo "Pet photo matched the uploaded PNG"
+photo_url=http://127.0.0.1:3210/pets/1/photo
+curl --fail --silent --head "$photo_url" > "$response_headers"
+grep -iF 'Cache-Control: private' "$response_headers"
+grep -iF 'X-Content-Type-Options: nosniff' "$response_headers"
+test "$(curl --silent --header 'If-None-Match: *' --output /dev/null --write-out '%{http_code} %{size_download}' "$photo_url")" = "304 0"
+ruby -e '
+  paths = %w[uploads uploads/temporary uploads/permanent]
+  files = Dir.glob("uploads/permanent/**/*").select { |path| File.file?(path) }
+  abort "Expected one saved file" unless files.size == 1
+  (paths + files).each do |path|
+    mode = File.stat(path).mode & 0777
+    puts "%04o %s" % [mode, path]
+    abort "Unexpected upload permissions" unless mode == (File.directory?(path) ? 0700 : 0600)
+  end
+'
 
 curl --fail --silent --cookie "$cookie_jar" --cookie-jar "$cookie_jar" \
   http://127.0.0.1:3210/pets/1/edit >"$edit_page"
-grep -F 'form action="/pets/1" method="POST"' "$edit_page"
+grep -F 'form action="/pets/1?_method=PATCH" method="POST"' "$edit_page"
 grep -F 'name="_method"' "$edit_page" | grep -F 'value="PATCH"'
 csrf_token="$(sed -n 's/.*name="_csrf" value="\([^"]*\)".*/\1/p' "$edit_page" | head -1)"
 test -n "$csrf_token"

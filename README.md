@@ -155,7 +155,7 @@ The web template is deliberately small:
 - branded homepage, controller spec, and fingerprinted CSS, JavaScript, SVG,
   font, image, and general static-file support
 - a browser-native import map with a local JavaScript module entry point
-- Grant `v0.32.6` and asset_pipeline `v0.45.0`, pinned by commit and checked
+- Grant `v0.32.6`, Gemma `v0.8.0`, and asset_pipeline `v0.45.0`, pinned by commit and checked
   in `shard.lock` the same way, so the built app links no PCRE2; built with
   `-Dwithout_zlib -Dwithout_openssl`, it also links no libz and no OpenSSL
 - `src/<app>.cr` applies `logging.severity` from the environment file to
@@ -225,6 +225,21 @@ The generator writes the Grant model to `src/models/pet.cr`, the request schema
 to `src/schemas/pet_schema.cr`, the controller to
 `src/controllers/pet_controller.cr`, ECR views to `src/views/pet/`, a Micrate
 SQL migration to `db/migrations/`, and the resource route to `config/routes.cr`.
+
+To include a photo, add `photo:file` to the scaffold command above before
+running it. Open `/pets/new`, choose a file, and save. The Pet page shows
+PNG, JPEG, GIF, and WebP images and links to PDF downloads. Gemma checks
+the file's bytes and accepts up to 10,000,000 bytes. Use `photo:file:required`
+to require a photo when creating a pet. On edit, leave the input empty to
+keep the file, select a replacement, or check **Remove photo**.
+
+The `file` type also works with `amber generate model`. Keep `uploads/` on
+persistent storage outside `public/`. A file scaffold needs one unprefixed
+web route group. To restrict access, change the controller's `record_for_visitor`
+method and scope the list in `index` to the same visitor. Every record action
+uses that method, including show before it checks the cache, each file read,
+edit, update, the form after a refused update, and destroy. Add fields to existing
+resources with `amber generate migration` and update their code by hand.
 
 ## Build a release binary
 

@@ -22,6 +22,11 @@ module AmberCLI::Agent::AgentSetupGuidance
 
   # Renders the managed block for both agent instruction files.
   def self.instructions(main_file : String, lookup_instruction : String) : String
+    upload_guidance = if File.file?("config/initializers/gemma.cr")
+                        "Use Gemma for file fields, keep uploads/ private, and serve each file through its record’s controller.\n"
+                      else
+                        ""
+                      end
     <<-MARKDOWN
       #{DOCUMENT_START}
       ## Agent loop
@@ -31,7 +36,7 @@ module AmberCLI::Agent::AgentSetupGuidance
       `#{LIST_OF_COMMANDS[:watch].sub("__AMBER_MAIN__", main_file)}` once if needed.
       The hooks format and check edits, then type-check the app at Stop. In a web app that covers every Crystal file under src/.
       #{lookup_instruction}
-      Each dependency's guides are in `.claude/skills/<shard>--*`. Read them before using that library.
+      #{upload_guidance}Each dependency's guides are in `.claude/skills/<shard>--*`. Read them before using that library.
       The SessionStart hook reports readiness. When setup is missing, stop and tell the user to run `#{LIST_OF_COMMANDS[:setup]}` before editing Crystal files.
       #{DOCUMENT_END}
       MARKDOWN

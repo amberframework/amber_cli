@@ -106,7 +106,8 @@ check_binary_is_pcre2_free() {
 
 "$CRYSTAL" --version | head -1
 
-"$CRYSTAL" build "$script_dir/linkage/regex_control.cr" -o "$output_directory/regex_control"
+# crystal-alpha defaults to Mica. Select PCRE2 only for the positive control.
+"$CRYSTAL" build -Duse_pcre2 "$script_dir/linkage/regex_control.cr" -o "$output_directory/regex_control"
 control_library_count="$(count_pcre2_libraries "$output_directory/regex_control")"
 control_symbol_count="$(count_pcre2_symbols "$output_directory/regex_control")"
 if [[ "$control_library_count" -eq 0 && "$control_symbol_count" -eq 0 ]]; then

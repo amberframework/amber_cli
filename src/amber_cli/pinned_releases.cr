@@ -35,6 +35,14 @@ module AmberCLI
     CHECKSUM = "sha256-v2:c29116f168a3e5a4efda8b04d4a27988ac8d15a54de0cf37b5d622a33e706284"
   end
 
+  # Only web applications use Gemma.
+  module GemmaRelease
+    VERSION  = "0.8.0"
+    COMMIT   = "351b45fd6d10249a66e43c07400b50b1404f9502"
+    TREE     = "50d625ecae6abca00b6e2cf89fe1a3d023e4f628"
+    CHECKSUM = "sha256-v2:d8ce1bf451d981f75708d0895f049c6bfc6529014b4e7e722ef3e5f879d024a2"
+  end
+
   # The asset_pipeline release that `amber new` pins (tag `v0.45.0`).
   module AssetPipelineRelease
     VERSION  = "0.45.0"
@@ -94,6 +102,10 @@ module AmberCLI
     PinnedRelease.new("mica", "Mica", MicaRelease::VERSION, MicaRelease::COMMIT, MicaRelease::TREE, MicaRelease::CHECKSUM),
   ]
 
+  LIST_OF_WEB_PINNED_RELEASES = LIST_OF_PINNED_RELEASES + [
+    PinnedRelease.new("gemma", "Gemma", GemmaRelease::VERSION, GemmaRelease::COMMIT, GemmaRelease::TREE, GemmaRelease::CHECKSUM),
+  ]
+
   # The release a MySQL application's `shard.lock` records on top of
   # `LIST_OF_PINNED_RELEASES`: crystal-mysql, which `amber new -d mysql` pins.
   # A native app's lock is held to it whenever it carries an entry for it.
@@ -111,8 +123,8 @@ module AmberCLI
   # `UnknownDatabaseError` for any other database.
   def self.list_of_pinned_releases_for(database : String) : Array(PinnedRelease)
     case database
-    when "mysql"        then LIST_OF_PINNED_RELEASES + LIST_OF_MYSQL_PINNED_RELEASES
-    when "pg", "sqlite" then LIST_OF_PINNED_RELEASES
+    when "mysql"        then LIST_OF_WEB_PINNED_RELEASES + LIST_OF_MYSQL_PINNED_RELEASES
+    when "pg", "sqlite" then LIST_OF_WEB_PINNED_RELEASES
     else
       raise UnknownDatabaseError.new("No pinned releases for database '#{database}' (expected pg, mysql or sqlite)")
     end
