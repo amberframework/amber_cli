@@ -110,18 +110,36 @@ amber new my_app --type web -y
 cd my_app
 minecart install --frozen
 amber assets check
-crystal spec
-crystal build src/my_app.cr -o bin/my_app
+crystal-alpha spec  # or crystal spec with Crystal 1.22.3 or later
+crystal-alpha build src/my_app.cr -o bin/my_app  # or crystal build with Crystal 1.22.3 or later
 amber watch
 ```
 
 `amber new` runs Minecart by default. It writes exact root dependency pins,
 a `shard.lock` with SHA-256 checksums, `.minecart-policy.yml`, and `.claude/`
-assistant files, plus each dependency's guides, then installs the Claude Code and Codex hooks and prints an
-`amber doctor` summary. Commit the generated files. With `--no-deps`, the first
-Minecart install and assistant setup are deliberately deferred; run `minecart
-install --strict-pinning` and `minecart assistant init` before frozen installs. Pass `--skip-agent-setup` to generate
-the app without the agent files.
+assistant files, plus each dependency's guides, then installs the Claude Code
+and Codex hooks and prints an `amber doctor` summary. Pass `--skip-agent-setup`
+to generate the app without the agent files. With `--no-deps`, the first Minecart
+install and assistant setup are deliberately deferred; run `minecart install
+--strict-pinning` and `minecart assistant init` before frozen installs.
+
+From 2.0.35 on, `amber new` also starts a Git repository when Git is installed,
+unless a repository above the app tracks its `shard.yml` or would let you add it.
+The first commit is yours, from the app's folder:
+
+```bash
+git add -- .
+git status
+git commit -m "New Amber app" -- .
+```
+
+Pass `--skip-git` to start none. When Git is missing, fails or cannot read a
+repository, the app is still made, and a warning says what to run unless
+`--skip-git` is given. Amber checks neither history nor objects of a repository;
+`git fsck` does. With no `.git` in the app's folder or above it, Codex runs Amber's
+checks only when you start it in the app's own folder, and `codex exec` needs
+`--skip-git-repo-check`.
+
 TLS is opt-in: a generated app links no OpenSSL. Pass `--tls` when the app
 serves HTTPS itself (`server.ssl`) or sends mail over SMTP STARTTLS; it adds
 `require "amber/tls"` to `config/application.cr`.
@@ -199,7 +217,7 @@ Create the first complete resource and its database table:
 amber generate scaffold Pet name:string:required species:string:required adopted:bool
 amber database migrate
 AMBER_ENV=test amber database migrate
-crystal spec
+crystal-alpha spec  # or crystal spec with Crystal 1.22.3 or later
 amber watch
 ```
 
@@ -322,7 +340,7 @@ The agent then looks up each library method before calling it:
 ```bash
 amber-lsp lookup 'Dir.mkdir_p'      # class method
 amber-lsp lookup 'String#split'     # instance method
-crystal build src/my_app.cr 2>&1 | amber-lsp hint
+crystal-alpha build src/my_app.cr 2>&1 | amber-lsp hint
 ```
 
 Lookup answers from the project's own code, every shard in `lib/`, and the

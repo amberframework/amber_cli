@@ -328,7 +328,7 @@ describe "amber doctor" do
         DoctorCommandSpecHelper.restore_environment("PATH", previous_path)
         DoctorCommandSpecHelper.restore_environment("AMBER_LSP_BIN", previous_lsp)
       end
-      codex_settings.should contain("git rev-parse --show-toplevel")
+      codex_settings.scan("root=$PWD; while").size.should eq(4_u8)
     end
   end
 
@@ -389,7 +389,7 @@ describe "amber doctor" do
         DoctorCommandSpecHelper.restore_environment("PATH", previous_path)
         DoctorCommandSpecHelper.restore_environment("AMBER_LSP_BIN", previous_lsp)
       end
-      codex_settings.should contain("git rev-parse --show-toplevel")
+      codex_settings.scan("root=$PWD; while").size.should eq(4_u8)
     end
   end
 

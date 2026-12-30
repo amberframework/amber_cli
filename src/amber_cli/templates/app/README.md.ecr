@@ -15,7 +15,10 @@ amber watch
 ```
 
 `amber new` uses Minecart to write a checksum-verified `shard.lock` and install
-assistant files. Commit the lock and `.minecart-policy.yml` with the application.
+assistant files. It also starts a Git repository when Git is installed, unless a
+repository above the app tracks its `shard.yml` or would let you add it, or
+`--skip-git` is given. The first commit is yours. Commit the lock and
+`.minecart-policy.yml` with the application.
 Minecart also installs each dependency's assistant guides under `.claude/skills/`.
 
 Open <http://127.0.0.1:3000>. Authored CSS, JavaScript, images, fonts, and other

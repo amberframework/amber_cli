@@ -29,9 +29,16 @@ module AmberCLI::Commands
     def setup_command_options : Nil
     end
 
+    # Writes the agents' files into the current project, then warns about each Git
+    # ignore rule that keeps a settings file out of worktrees.
+    def execute : Nil
+      write_agent_files
+      list_of_ignore_rule_warnings.each { |message| warning message }
+    end
+
     # Writes the hooks, their settings and the instructions of both agents into
     # the current project. Raises `ArgumentError` when it finds no main file.
-    def execute : Nil
+    def write_agent_files : Nil
       main_file = find_project_main_file
       uses_amber_stack = Guidance.uses_amber_v2_stack?(Dir.current)
       required_lookup_instruction = Guidance.required_lookup_instruction_for(Dir.current)
@@ -48,11 +55,18 @@ module AmberCLI::Commands
       end
       write_hook_script(main_file)
       write_setup_manifest
-      warn_about_ignored_agent_hook_settings
       ["CLAUDE.md", "AGENTS.md"].each do |path|
         write_agent_loop_instructions(path, Guidance.instructions(main_file, required_lookup_instruction))
       end
       success "Amber agent loop installed."
+    end
+
+    # One warning for each settings file of an agent that a Git ignore rule matches.
+    # The answer depends on the repository around the current project.
+    def list_of_ignore_rule_warnings : Array(String)
+      AmberCLI::Agent::FindAgentHookIgnoreRules.new(Dir.current).perform.map do |ignored_setting|
+        "Git ignore rule #{ignored_setting.matching_line} matches #{ignored_setting.path}; agent worktrees will run without those hooks."
+      end
     end
 
     private def find_project_main_file : String
@@ -85,13 +99,6 @@ module AmberCLI::Commands
       Dir.mkdir_p(File.dirname(path))
       File.write(path, merged_json)
       info "Updated: #{path}"
-    end
-
-    private def warn_about_ignored_agent_hook_settings : Nil
-      list_of_ignored_agent_hook_settings = AmberCLI::Agent::FindAgentHookIgnoreRules.new(Dir.current).perform
-      list_of_ignored_agent_hook_settings.each do |ignored_setting|
-        warning "Git ignore rule #{ignored_setting.matching_line} matches #{ignored_setting.path}; agent worktrees will run without those hooks."
-      end
     end
 
     private def write_hook_script(main_file : String) : Nil

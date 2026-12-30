@@ -26,8 +26,11 @@ minecart install --frozen
 ```
 
 The command uses Minecart to install dependencies, write a checksummed
-`shard.lock`, and add `.claude/` assistant files unless `--no-deps` is passed. Inspect the
-contract before continuing:
+`shard.lock`, and add `.claude/` assistant files unless `--no-deps` is passed. From 2.0.35
+on, it also starts a Git repository when Git is installed, unless a repository above the app
+tracks its `shard.yml` or would let you add it. When Git fails, a warning says what to run,
+unless `--skip-git` is given; that option starts no repository. Inspect the contract before
+continuing:
 
 ```bash
 grep -A2 'amber:' shard.yml
@@ -77,8 +80,8 @@ downloads in `app/assets/files/`.
 ```bash
 amber assets build
 amber assets check
-crystal spec
-crystal build src/amber_beta_smoke.cr -o bin/amber_beta_smoke
+crystal-alpha spec  # or crystal spec with Crystal 1.22.3 or later
+crystal-alpha build src/amber_beta_smoke.cr -o bin/amber_beta_smoke  # or crystal build with Crystal 1.22.3 or later
 ```
 
 `amber new` already performs the first asset build. Running both commands here
@@ -142,7 +145,7 @@ amber generate scaffold Pet name:string:required species:string:required adopted
 amber database migrate
 AMBER_ENV=test amber database migrate
 amber database status
-crystal spec
+crystal-alpha spec  # or crystal spec with Crystal 1.22.3 or later
 ```
 
 That one scaffold command creates:
@@ -172,7 +175,7 @@ amber generate migration CreatePosts
 ```
 
 Review generated files before adding them to an application. Run
-`amber database migrate`, `crystal tool format --check src spec`, and
-`crystal spec` after generation. The release smoke test generates, migrates,
+`amber database migrate`, `crystal-alpha tool format --check src spec`, and
+`crystal-alpha spec` after generation. The release smoke test generates, migrates,
 compiles, and exercises a Pet create/update flow. See
 [Generator support](GENERATOR_SUPPORT.md) for the remaining preview surfaces.

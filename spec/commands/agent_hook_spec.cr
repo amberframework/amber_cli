@@ -675,7 +675,7 @@ describe "generated agent contracts" do
       before = run.call(root)
       before[0].should eq(0)
       before[1].should contain("Amber agent setup is OK.")
-      Process.run("git", ["init", "-q"]).success?.should be_true
+      SpecHelper.git(Dir.current, "init", "-q")
       run.call("src").should eq(before)
       File.chmod(fixture.hook_path, 0o644)
       missing = run.call("src")
@@ -718,9 +718,33 @@ describe "agent command list" do
       command = AmberCLI::Commands::SetupAgentCommand.new("setup:agent")
       command.execute
       codex = File.read(".codex/hooks.json")
-      File.write(".codex/hooks.json", codex.gsub(" || pwd", ""))
-      command.execute
-      File.read(".codex/hooks.json").should eq(codex)
+      current_start = %(root=$PWD; while [ -n \\"$root\\" ] && [ ! -f \\"$root/.amber/amber-agent-hook\\" ]; do [ \\"$root\\" = \\"${root%/*}\\" ] && break; root=${root%/*}; done; exec)
+      codex.scan(current_start).size.should eq(4_u8)
+      # Both forms that earlier versions wrote give way to today's, once each.
+      ["", " || pwd"].each do |fallback|
+        File.write(".codex/hooks.json", codex.gsub(current_start, "root=$(git rev-parse --show-toplevel 2>/dev/null#{fallback}) && exec"))
+        File.read(".codex/hooks.json").should_not eq(codex)
+        command.execute
+        File.read(".codex/hooks.json").should eq(codex)
+      end
+      # A command of the person's own stays, also when it begins with a generated one.
+      AmberCLI::Agent::MergeAgentHooksIntoSettings::LIST_OF_EARLIER_CODEX_PREFIXES.each do |prefix|
+        earlier = AmberCLI::Agent::HookSettings.from_json(codex)
+        events = earlier.agent_hook_events || raise "Missing Codex events"
+        generated = events.list_of_pre_tool_use_hook_groups.first.list_of_hooks.first
+        current_command = generated.command
+        generated.command = "#{prefix}pre'"
+        own_command = "#{prefix}pre' && echo done"
+        events.list_of_pre_tool_use_hook_groups.first.list_of_hooks << AmberCLI::Agent::HookHandler.new("command", own_command)
+        File.write(".codex/hooks.json", earlier.to_pretty_json)
+        2.times do
+          command.execute
+          refreshed = AmberCLI::Agent::HookSettings.from_json(File.read(".codex/hooks.json"))
+          events = refreshed.agent_hook_events || raise "Missing Codex events"
+          events.list_of_pre_tool_use_hook_groups.flat_map(&.list_of_hooks).map(&.command).should eq([own_command, current_command])
+        end
+      end
+      File.write(".codex/hooks.json", codex)
       hook = File.read(".amber/amber-agent-hook")
       hook.should contain(AmberCLI::Agent::AgentSetupGuidance::LIST_OF_COMMANDS[:setup])
       hook.should contain(AmberCLI::Agent::AgentSetupGuidance::LOOKUP)

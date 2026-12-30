@@ -592,6 +592,22 @@ describe AmberCLI::Commands::NewCommand do
       list_of_lines.last.should contain("openssl rand -hex 32")
     end
 
+    it "keeps a SQLite database and the files beside it out of the first commit" do
+      SpecHelper.within_temp_directory do |temp_dir|
+        destination = File.join(temp_dir, "ignored_database_app")
+        AmberCLI::Commands::NewCommand.new("new").parse_and_execute([destination, "--type=web", "--no-deps", "--skip-agent-setup"])
+        ["", "-wal", "-shm", ".grant-lock-0123456789ab"].each do |ending|
+          File.write(File.join(destination, "db", "shop_development.db#{ending}"), "")
+        end
+        File.write(File.join(destination, "db", "shop_development.sql"), "")
+
+        output = IO::Memory.new
+        status = Process.run("git", ["ls-files", "--others", "--exclude-standard", "--", "db"], output: output, chdir: destination)
+        status.success?.should be_true
+        output.to_s.lines.should eq(["db/seeds.cr", "db/shop_development.sql"])
+      end
+    end
+
     it "keeps the encryption key out of version control" do
       SpecHelper.within_temp_directory do |temp_dir|
         destination = File.join(temp_dir, "ignored_key_app")

@@ -38,6 +38,33 @@ module SpecHelper
     template_path
   end
 
+  # Runs Git for a fixture and returns what it wrote. The Git settings around the test
+  # run are cleared; *settings* are the ones that the fixture wants. A command that
+  # fails, fails the example.
+  def self.git(folder_path : String, *arguments : String, settings : Hash(String, String) = {} of String => String) : String
+    is_success, output, errors = run_git(folder_path, arguments, settings)
+    fail "git #{arguments.join(' ')} failed in #{folder_path}: #{errors}" unless is_success
+    output
+  end
+
+  # What Git itself says when it refuses a command.
+  def self.refusal_of_git(folder_path : String, *arguments : String, settings : Hash(String, String) = {} of String => String) : String
+    is_success, output, errors = run_git(folder_path, arguments, settings)
+    fail "git #{arguments.join(' ')} worked in #{folder_path}: #{output}" if is_success
+    errors.should start_with("fatal: ")
+    errors
+  end
+
+  private def self.run_git(folder_path : String, arguments : Enumerable(String), settings : Hash(String, String)) : Tuple(Bool, String, String)
+    environment = {} of String => String?
+    ENV.keys.each { |name| environment[name] = nil if name.starts_with?("GIT_") }
+    environment.merge!(settings)
+    output = IO::Memory.new
+    errors = IO::Memory.new
+    status = Process.run("git", arguments.to_a, env: environment, chdir: folder_path, output: output, error: errors)
+    {status.success?, output.to_s, errors.to_s.strip}
+  end
+
   def self.within_temp_directory(&block)
     temp_dir = create_temp_directory
     original_dir = Dir.current
