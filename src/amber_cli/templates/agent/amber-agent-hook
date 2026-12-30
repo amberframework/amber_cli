@@ -15,7 +15,10 @@ elif command -v crystal-alpha >/dev/null 2>&1; then
   compiler=crystal-alpha
 elif command -v crystal >/dev/null 2>&1; then
   compiler=crystal
-  echo 'amber-agent-hook: fast rebuilds need crystal-alpha; using stock crystal' >&2
+  case "${1:-}" in
+    stop|errors) ;;
+    *) echo 'amber-agent-hook: fast rebuilds need crystal-alpha; using stock crystal' >&2 ;;
+  esac
 else
   compiler=''
 fi
@@ -552,8 +555,10 @@ check_edits() {
 
 # A web app's source files all belong to one program. Native and game apps also
 # keep files for one platform or one build step, which cannot load together.
+# Answers 0 for a web app, 1 for another app, and more when the read fails.
 is_web_app() {
-  [ -f .amber.yml ] && grep -Eq "^type:[[:space:]]*[\"']?web[\"']?[[:space:]]*(#.*)?\$" .amber.yml
+  [ -f .amber.yml ] || return 1
+  grep -Eq "^type:[[:space:]]*[\"']?web[\"']?[[:space:]]*(#.*)?\$" .amber.yml 2>/dev/null
 }
 
 # Both agents read one PostToolUse object. Plain stdout is only a log.
@@ -574,6 +579,26 @@ post_context() {
     }
     END { print "\"}}" }
   '
+}
+
+# Both agents send this flag once. Inside a JSON string every quote is
+# backslash-escaped, so a message cannot contain the literal quoted key.
+is_first_stop_of_the_turn() {
+  LC_ALL=C tr '\n\r\t' '   ' |
+    grep -v '"stop_hook_active" *: *true' |
+    grep -q '"stop_hook_active" *: *false[ ,}]'
+}
+
+build_app() {
+  if ! command -v "$compiler" >/dev/null 2>&1; then
+    printf 'Compiler not found: %s\n' "${compiler:-crystal-alpha}" >&2
+    return 127
+  fi
+  # Keep the app's require order and let Crystal deduplicate already loaded files.
+  {
+    printf 'require "./%s"\n' "$MAIN_FILE"
+    if [ -d src ] && [ "$web_app" = yes ]; then printf '%s\n' 'require "./src/**"'; fi
+  } | "$compiler" build --no-codegen --stdin-filename amber-agent-check.cr
 }
 
 # Keep preflight and post-edit file detection on one payload parser.
@@ -743,21 +768,48 @@ AMBER_LOOKUP_GUIDANCE
     fi
     [ -z "$feedback" ] || printf '%s\n' "$feedback" | post_context
     ;;
-  stop)
-    # Keep the app's require order and let Crystal deduplicate already loaded files.
-    output=$({
-      printf 'require "./%s"\n' "$MAIN_FILE"
-      if [ -d src ] && is_web_app; then printf '%s\n' 'require "./src/**"'; fi
-    } | "$compiler" build --no-codegen --stdin-filename amber-agent-check.cr 2>&1)
+  stop|errors)
+    first_stop=no
+    if [ "$1" = stop ] && is_first_stop_of_the_turn; then first_stop=yes; fi
+    is_web_app
+    case $? in
+      0) web_app=yes ;;
+      1) web_app=no ;;
+      *)
+        printf 'Cannot read %s.\n' "$PWD/.amber.yml" >&2
+        exit 1
+        ;;
+    esac
+    # Shell variables cannot hold a diagnostic containing a zero byte.
+    temporary_folder=${TMPDIR:-/tmp}
+    report=$(mktemp "$temporary_folder/amber-agent-errors.XXXXXX" 2>/dev/null) || {
+      printf 'Cannot create a temporary file in %s.\n' "$temporary_folder" >&2
+      exit 1
+    }
+    trap 'rm -f "$report"' EXIT
+    trap 'exit 1' HUP INT TERM
+    build_app >/dev/null 2>"$report"
     status=$?
-    if [ "$status" -ne 0 ]; then
-      [ -z "$output" ] || printf '%s\n' "$output" >&2
+    [ "$status" -ne 0 ] || exit 0
+    if [ "$(LC_ALL=C tr -d '[:space:]' < "$report" | wc -c)" -eq 0 ]; then
+      printf 'The compiler stopped with status %s and no message.\n' "$status" > "$report"
+    fi
+    if [ "$1" = errors ]; then
+      cat "$report" >&2
+      exit 1
+    fi
+    if [ "$first_stop" = yes ]; then
+      cat "$report" >&2
+      [ "$(tail -c 1 "$report" | wc -l)" -eq 1 ] || printf '\n' >&2
+      printf '\n%s\n%s\n' \
+        'Repair this now: the next stop ends the turn. If you cannot repair it, say in your answer that the app does not compile and name the error that is left. After each repair, repeat this check from the app root until it prints nothing:' \
+        'sh .amber/amber-agent-hook errors' >&2
       exit 2
     fi
-    [ -z "$output" ] || printf '%s\n' "$output"
+    echo '{"systemMessage":"The app does not compile. To read the errors, run this in the app: sh .amber/amber-agent-hook errors"}'
     ;;
   *)
-    echo 'Usage: amber-agent-hook check|session|pre|post|stop' >&2
+    echo 'Usage: amber-agent-hook check|session|pre|post|stop|errors' >&2
     exit 2
     ;;
 esac

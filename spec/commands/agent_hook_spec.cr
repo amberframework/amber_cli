@@ -1,8 +1,20 @@
 require "../amber_cli_spec"
+require "../support/agent_hook_messages"
 require "digest/sha256"
 require "../../src/amber_cli/commands/setup_agent_command"
 
 record AgentHookFixture, project_root : String, hook_path : String, lsp_path : String, lsp_log : String, environment : Hash(String, String)
+
+# Compiler formatting varies by version. The first stop must show every byte
+# that the developer sees when repeating the same check in the terminal.
+private def expect_compile_error(fixture : AgentHookFixture, environment : Hash(String, String), path : String) : Nil
+  status, output, diagnostic = AgentHookSpecHelper.run_hook(fixture, "errors", "", environment)
+  {status, output}.should eq({1_u8, ""})
+  diagnostic.should contain(path)
+  diagnostic.should contain("undefined constant MissingBaseClass")
+  first = AgentHookSpecHelper.run_hook(fixture, "stop", AgentHookMessages::FIRST_STOP, environment)
+  first.should eq({2_u8, "", "#{diagnostic.rchop('\n')}\n\n#{AgentHookMessages::REPAIR}"})
+end
 
 module AgentHookSpecHelper
   def self.create_ready_project(project_root : String, version : String = "1.0.0", coverage : String = "amber-lsp: covered no diagnostics", coverage_exit : String = "0") : AgentHookFixture
@@ -557,13 +569,9 @@ describe "generated agent contracts" do
       Dir.mkdir_p("src/pricing")
       path = "src/pricing/parts price.cr"
       File.write(path, "class PartsPrice < Price\nend\n")
-      AgentHookSpecHelper.run_hook(fixture, "stop", "{}", environment)[0].should eq(0)
+      AgentHookSpecHelper.run_hook(fixture, "stop", AgentHookMessages::FIRST_STOP, environment).should eq({0_u8, "", ""})
       File.write(path, "class PartsPrice < MissingBaseClass\nend\n")
-      status, output, errors = AgentHookSpecHelper.run_hook(fixture, "stop", "{}", environment)
-      status.should eq(2)
-      output.should eq("")
-      errors.should contain(path)
-      errors.should contain("undefined constant MissingBaseClass")
+      expect_compile_error(fixture, environment, path)
     end
   end
 
@@ -582,12 +590,10 @@ describe "generated agent contracts" do
         environment = {"CRYSTAL" => compiler, "PATH" => ENV["PATH"]? || ""}
         File.write(".amber.yml", configuration) if configuration
         File.write("src/other_platform.cr", "class OtherPlatform < MissingBaseClass\nend\n")
-        AgentHookSpecHelper.run_hook(fixture, "stop", "{}", environment).should eq({0, "", ""})
+        AgentHookSpecHelper.run_hook(fixture, "stop", AgentHookMessages::FIRST_STOP, environment).should eq({0_u8, "", ""})
 
         File.write("src/app.cr", "require \"./other_platform\"\n")
-        status, output, errors = AgentHookSpecHelper.run_hook(fixture, "stop", "{}", environment)
-        {status, output}.should eq({2, ""})
-        errors.should contain("undefined constant MissingBaseClass")
+        expect_compile_error(fixture, environment, "src/other_platform.cr")
       end
     end
   end
@@ -600,10 +606,7 @@ describe "generated agent contracts" do
         environment = {"CRYSTAL" => compiler, "PATH" => ENV["PATH"]? || ""}
         File.write(".amber.yml", "app: hook_app\n#{line}\ndatabase: sqlite\n")
         File.write("src/unrequired.cr", "class Unrequired < MissingBaseClass\nend\n")
-        status, output, errors = AgentHookSpecHelper.run_hook(fixture, "stop", "{}", environment)
-        {status, output}.should eq({2, ""})
-        errors.should contain("src/unrequired.cr")
-        errors.should contain("undefined constant MissingBaseClass")
+        expect_compile_error(fixture, environment, "src/unrequired.cr")
       end
     end
   end

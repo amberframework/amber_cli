@@ -47,7 +47,7 @@ amber setup:agent
 amber doctor
 ```
 
-`amber new` runs `setup:agent` for you. Run it again after you upgrade Amber
+`amber new` runs `setup:agent` by default. Run it again after you upgrade Amber
 CLI, because it refreshes the generated files. It merges settings and refreshes the marked
 Agent loop section of each instruction file. Keep your own instructions outside
 those markers.
@@ -86,8 +86,24 @@ When `.gitignore` or `.git/info/exclude` hides `.claude` or `.codex`,
 |---|---|
 | Session start | The agent reads whether setup is ready, the `amber-lsp` version, and the instruction to look up methods first. |
 | Before a `.cr` edit | The edit is refused if `amber-lsp` is missing, older than the recorded minimum, or fails its checksum. The refusal tells the agent to ask you to run `amber setup:agent`. |
-| After a `.cr` edit | The hook formats the file and checks Amber rules where applicable. Warnings reach the agent as context so it can continue. Errors ask it to repair the edit. |
-| When the agent stops | One `--no-codegen` build loads the main file. In a web app (`type: web` in `.amber.yml`) it then loads every Crystal file under `src/`, so a file that nothing requires yet is checked too. Native, game and plain Crystal projects keep files for one platform or build step under `src/`, so only what the main file requires is checked. A compiler error goes back to the agent with its location. |
+| After a `.cr` edit | The hook formats the file and checks Amber rules where applicable. Formatter and `amber-lsp` warnings reach the agent as context. Errors ask it to repair the edit. |
+| When the agent stops | A successful build prints nothing, even when the compiler warns. If the first Stop build fails, the hook sends the agent back once with the compiler's errors. A failed build at a later stop ends the turn. The hook sends the agent program a command to print the current errors. |
+
+`codex exec` omits that message. To repeat the check yourself, run
+`sh .amber/amber-agent-hook errors` from the app root. It exits silently
+with status 0 on success. On failure it copies the compiler's standard
+error byte for byte and exits 1. If the compiler writes only whitespace
+or nothing, the hook reports the exit status instead.
+
+Both commands use one private temporary file for compiler diagnostics
+and remove it on exit. If the file cannot be created, the hook names the
+folder and exits 1 before starting the build.
+
+Stop and `errors` each run one `--no-codegen` build. In a web app (`type: web`
+in `.amber.yml`), the build loads the main file and then every Crystal file
+under `src/`, including files the app has yet to require. Native, game and
+plain Crystal projects can keep files for other platforms or build steps
+under `src/`, so the build checks only the main file and what it requires.
 
 Use `crystal-alpha spec` to run tests. For optional continuous builds, run
 `crystal-alpha watch src/my_app.cr` with your app's entry file. Stop works
