@@ -381,6 +381,8 @@ class ReleaseMacTest < Minitest::Test
       'ruby scripts/vision_gate/linkage.rb --kind tool "$binary" linkage-evidence || status=1',
       'exit "$status"',
       "scripts/smoke_generated_web.sh ./amber",
+      "ruby scripts/check_kept_uploads_test.rb",
+      "ruby scripts/check_kept_uploads.rb ./amber",
       'bash scripts/package_binaries.sh "${{ matrix.target }}" . dist',
       "actions/upload-artifact amber_cli-${{ matrix.target }} dist/amber_cli-${{ matrix.target }}.tar.gz " \
       "dist/amber_cli-${{ matrix.target }}.tar.gz.sha256"
@@ -414,7 +416,8 @@ class ReleaseMacTest < Minitest::Test
       'bash scripts/release_macos.sh verify dist/amber_cli-darwin-arm64.tar.gz "$EXPECTED"',
       "tar xzf dist/amber_cli-darwin-arm64.tar.gz amber amber-lsp share",
       'ruby scripts/install_ci_compiler.rb | tee "$RUNNER_TEMP/compiler-install.txt"',
-      "scripts/smoke_generated_web.sh ./amber"
+      "scripts/smoke_generated_web.sh ./amber",
+      "ruby scripts/check_kept_uploads.rb ./amber"
     ],
     "package-source" => [
       "actions/checkout",
@@ -454,6 +457,12 @@ class ReleaseMacTest < Minitest::Test
   LINK = "${{ needs.macos-link.outputs."
   JOB_SETTINGS = {
     "build" => {
+      "services" => { "postgres" => {
+        "image" => "postgres:17.12@sha256:87c8b42f423b45d5247e6aa8fdb2e7762fec164c68a50fe3eb07e7bfcaf4dbcf",
+        "env" => { "POSTGRES_USER" => "gemma", "POSTGRES_PASSWORD" => "gemma-spec" }, # secret-scan-gate:allow (local test credential, thrown away with the CI container)
+        "ports" => ["5432:5432"],
+        "options" => '--health-cmd "pg_isready -h 127.0.0.1 -U gemma" --health-interval 2s --health-timeout 2s --health-retries 45'
+      } },
       "runs-on" => "${{ matrix.os }}",
       "strategy" => { "fail-fast" => false, "matrix" => { "include" => [
         { "target" => "linux-x86_64", "os" => "ubuntu-24.04", "runner_arch" => "x86_64", "baseline_cpu" => "x86-64" },
@@ -522,10 +531,10 @@ class ReleaseMacTest < Minitest::Test
   # its new digest from the failure goes here.
   WORKFLOW_DIGESTS = {
     "outside the jobs" => "2432e5d284c118474d8923f7fa9bb897287aef7acedbc5cce80cba59e72f39fc",
-    "build" => "9573ecb44a85cdbb1cf67b9855d04956a00085d01a69fa9097207e40247a160b",
+    "build" => "046f716cf2ed33fa98f701d68a6e75507db461988841eb9c1c9e310ee17348f6",
     "macos-objects" => "97ac3dcc31bf8f7571a6ee723742e48366577aa09a72ae5821b674e81fab2e43",
     "macos-link" => "5df4619c2393ad1339fe0addb07b04c57c7bfe4f596a6e3e936aa41e94bca1a0",
-    "macos-smoke" => "52d6f221ba31b6e9d93a0fd43091617e41173124097eb533384ffa9e54dc4de2",
+    "macos-smoke" => "7ed3f6ab44692053e097cad8490a18e8a14ac003aae7b20d7613de1e16d8a016",
     "package-source" => "32c26fae2a32c4abc2191a35c671224061dd7cec601e8a368096f1991256744d",
     "upload-assets" => "fdea4cce84e329c529b7a030a7912f5b7e8764303e80763cb91145c4e7a578d7"
   }.freeze
