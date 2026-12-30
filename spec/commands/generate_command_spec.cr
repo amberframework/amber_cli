@@ -11,6 +11,11 @@ private class ExitRaisingGenerateCommand < AmberCLI::Commands::GenerateCommand
   end
 
   @last_error_message = ""
+  getter list_of_warnings = [] of String
+
+  protected def warning(message : String) : Nil
+    list_of_warnings << message
+  end
 
   protected def error(message : String) : Nil
     @last_error_message = message
@@ -243,6 +248,7 @@ describe AmberCLI::Commands::GenerateCommand do
 
       File.read("config/routes.cr").should contain(%(resources "/pets", PetController))
       schema = File.read("src/schemas/pet_schema.cr")
+      schema.should contain("https://github.com/amberframework/amber/blob/v#{AmberCLI::AmberRelease::VERSION}/docs/guides/schema-api.md")
       schema.should contain(%(content_type "application/x-www-form-urlencoded", "multipart/form-data"\n))
       File.read("spec/controllers/pet_controller_spec.cr").should contain(%(it "accepts the form when a browser sends files with it" do))
 
@@ -267,6 +273,7 @@ describe AmberCLI::Commands::GenerateCommand do
       command.parse_and_execute(["schema", "Post", "title:string:required"])
 
       schema = File.read("src/schemas/post_schema.cr")
+      schema.should contain("https://github.com/amberframework/amber/blob/v#{AmberCLI::AmberRelease::VERSION}/docs/guides/schema-api.md")
       schema.should contain("schema :create, PostSchema")
       schema.should contain("validated_as(PostSchema)")
       schema.should_not contain("PostSchema.new(data)")
@@ -280,13 +287,14 @@ describe AmberCLI::Commands::GenerateCommand do
     SpecHelper.within_temp_directory do
       File.write(".amber.yml", "template: ecr\ndatabase: sqlite\nmodel: grant\n")
 
-      command = AmberCLI::Commands::GenerateCommand.new("generate")
+      command = ExitRaisingGenerateCommand.new("generate")
       command.parse_and_execute([
         "api",
         "Pet",
         "name:string:required",
         "adopted:bool",
       ])
+      command.list_of_warnings.should contain("api generation is a preview surface in this release candidate.")
 
       schema = File.read("src/schemas/pet_schema.cr")
       schema.should contain(%(content_type "application/json"\n))
@@ -807,8 +815,9 @@ describe AmberCLI::Commands::GenerateCommand do
       Dir.mkdir_p("config")
       File.write("config/routes.cr", "Amber::Server.configure do\n  routes :web do\n  end\nend\n")
 
-      command = AmberCLI::Commands::GenerateCommand.new("generate")
+      command = ExitRaisingGenerateCommand.new("generate")
       command.parse_and_execute(["auth"])
+      command.list_of_warnings.should contain("auth generation is a preview surface in this release candidate.")
 
       model = File.read("src/models/user.cr")
       model.should contain(%(require "crypto/bcrypt/password"))

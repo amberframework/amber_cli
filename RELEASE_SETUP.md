@@ -67,7 +67,7 @@ Set `version:` in `shard.yml` to the release version you want to publish, then r
 ruby scripts/version_references.rb write
 ```
 
-It updates `AmberCLI::VERSION`, the beta contract check, the README and the
+It updates `AmberCLI::VERSION`, the release candidate contract check, the README and the
 guides listed in [`scripts/version_references.yml`](scripts/version_references.yml).
 CI runs `ruby scripts/version_references.rb check` on every pull request. It also
 finds the version typed by hand in a guide; `docs/ONBOARDING.md` names none, because

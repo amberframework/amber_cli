@@ -39,12 +39,19 @@ $shardPath = Join-Path $appPath "shard.yml"
 $amberConfigPath = Join-Path $appPath ".amber.yml"
 $manifest = [System.IO.File]::ReadAllText($shardPath)
 $amberConfig = [System.IO.File]::ReadAllText($amberConfigPath)
+$readme = [System.IO.File]::ReadAllText((Join-Path $appPath "README.md"))
+
+foreach ($expected in @("Amber V2 release candidate", "[Amber V2 guide](https://github.com/amberframework/amber/blob/v2.0.0-beta.26.1/docs/release-candidate-1/first-app.md)")) {
+  if (-not $readme.Contains($expected)) {
+    throw "Generated README.md is missing $expected"
+  }
+}
 
 if (-not $manifest.Contains("github: amberframework/amber")) {
   throw "Generated shard.yml does not include Amber"
 }
 if (-not $manifest.Contains("commit: 8a9f1022daa0e9817807888008afb89eb82d6b3b # v2.0.0-beta.26.1")) {
-  throw "Generated shard.yml does not pin the supported Amber beta"
+  throw "Generated shard.yml does not pin the supported Amber release candidate"
 }
 if (-not $manifest.Contains("github: crimson-knight/grant")) {
   throw "Generated shard.yml does not include Grant"
@@ -82,7 +89,7 @@ if ($FrameworkCommit) {
     throw "Generated shard.yml does not contain the expected Amber repository"
   }
   if (-not $manifest.Contains($releasedFramework)) {
-    throw "Generated shard.yml does not contain the expected Amber beta pin"
+    throw "Generated shard.yml does not contain the expected Amber release candidate pin"
   }
   $manifest = $manifest.Replace(
       $releasedRepository,
@@ -226,7 +233,7 @@ try {
       $serverOutput = if (Test-Path $serverErrorLog) { [System.IO.File]::ReadAllText($serverErrorLog) } else { "" }
       throw "Generated Windows app did not serve its homepage. $serverOutput"
     }
-    foreach ($expected in @("Your new idea", $css.path, $javascript.path, $logo.path, $favicon.path, 'integrity="sha256-')) {
+    foreach ($expected in @("Your new idea", "Amber V2 release candidate", $css.path, $javascript.path, $logo.path, $favicon.path, 'integrity="sha256-')) {
       if (-not $homepage.Content.Contains($expected)) {
         throw "Generated homepage did not contain expected asset/page content: $expected"
       }

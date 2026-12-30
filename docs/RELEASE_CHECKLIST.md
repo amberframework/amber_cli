@@ -1,4 +1,4 @@
-# Amber V2 Beta Release Checklist
+# Amber V2 Release Candidate Checklist
 
 Release order matters because generated apps pin a framework version and the
 Homebrew formula pins Amber and Minecart source archives and checksums.
@@ -89,7 +89,7 @@ Homebrew formula pins Amber and Minecart source archives and checksums.
 3. Download each platform artifact (`vision-gate-<target>`) and keep its
    `gate/summary.md` with the release record.
 
-Do not mark the beta complete if macOS, x86-64 Linux, or ARM64 Linux cannot
+Do not mark the release candidate complete if macOS, x86-64 Linux, or ARM64 Linux cannot
 install the CLI and complete the generated web-app and asset smoke, or if the
 vision gate is red on any of them. Record a
 Windows CI failure as a failed generated-app release gate; Windows packaging

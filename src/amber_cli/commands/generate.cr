@@ -263,7 +263,7 @@ module AmberCLI::Commands
 
     def execute
       if PREVIEW_TYPES.includes?(generator_type)
-        warning "#{generator_type} generation is a preview surface in the Amber V2 beta."
+        warning "#{generator_type} generation is a preview surface in this release candidate."
         warning "Review the generated authentication or API behavior before production use."
       end
 
@@ -574,7 +574,7 @@ SPEC
 #   input = validated_as(#{class_name}Schema)
 #
 # Direct construction remains useful in this schema's isolated unit spec.
-# See: https://amberframework.org/docs/v2/guides/schema-api/
+# See: https://github.com/amberframework/amber/blob/v2.0.0-beta.26.1/docs/guides/schema-api.md
 class #{class_name}Schema < Amber::Schema::Definition
 #{field_definitions}
 #{exact_amount_validations_source}end
@@ -1091,7 +1091,7 @@ SPEC
 #
 # Used by #{controller_name} for request validation.
 #
-# See: https://amberframework.org/docs/v2/guides/schema-api/
+# See: https://github.com/amberframework/amber/blob/v2.0.0-beta.26.1/docs/guides/schema-api.md
 class #{class_name}Schema < Amber::Schema::Definition
   content_type #{accepted_content_types.map(&.inspect).join(", ")}
 

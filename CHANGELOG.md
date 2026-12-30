@@ -2,6 +2,8 @@
 
 ## 2.0.35
 
+New web apps identify the Amber V2 release candidate on the first page and link to its first-app guide in the README.
+
 `amber routes` lists the routes written in `config/routes.cr` as plain declarations, and names, with its line, each piece of code it could not read. It leaves out by design, and says so: pipelines, `plug`, constants, `Amber.env.x?`, conditions of macros, and what a `require` of a shard brings in. The running app's table stays with `--check`: "to audit the application's real route table".
 
 Previously it left out a `resources "/..."` line, written without parentheses,
