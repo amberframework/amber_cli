@@ -827,6 +827,23 @@ describe AmberCLI::Commands::GenerateCommand do
       end
     end
 
+    it "shows how to quote a field whose braces the shell expanded" do
+      {"price:decimal12", "total:money18"}.each do |argument|
+        SpecHelper.within_temp_directory do
+          File.write(".amber.yml", "template: ecr\ndatabase: sqlite\nmodel: grant\n")
+          field_name, _, type_text = argument.partition(':')
+
+          error = expect_raises(ExitRaisingGenerateCommand::ExitError) do
+            ExitRaisingGenerateCommand.new("generate").parse_and_execute(["model", "Product", argument])
+          end
+          error.message.to_s.should contain(
+            "#{field_name}: #{type_text} is not a field type; the shell expanded the braces, " \
+            "so quote the field: 'price:decimal{12,2}'")
+          Dir.glob("db/migrations/*").should be_empty
+        end
+      end
+    end
+
     it "notes a column wider than 18 digits on SQLite and still generates it" do
       {"sqlite" => 1, "pg" => 0, "mysql" => 0}.each do |database, expected_notes|
         SpecHelper.within_temp_directory do

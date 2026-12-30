@@ -136,8 +136,8 @@ module AmberCLI::Generators
       end
     end
 
-    # What to tell the developer when the database compares this column's amounts
-    # as text: SQLite with more digits than an INTEGER column keeps. Otherwise nil.
+    # Returns a note for the developer when *database_type* compares this
+    # column's amounts as text (SQLite with more than 18 digits), or nil.
     def comparison_note(database_type : String) : String?
       return unless sql_type(database_type) == "TEXT"
 
