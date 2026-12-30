@@ -2866,7 +2866,7 @@ METHOD
       when "uuid"                    then sample_form_value(field_type).inspect
       when "email"                   then "\"test@example.com\""
       when "integer", "int", "int32" then "1"
-      when "int64"                   then "1_i64"
+      when "int64", "reference"      then "1_i64"
       when "float", "float64"        then "1.0"
       when "decimal", "money"        then exact_amount_field_of(field_name, field_type).sample_amount.inspect
       when "bool", "boolean"         then "false"

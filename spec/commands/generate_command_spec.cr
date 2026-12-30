@@ -86,6 +86,17 @@ describe AmberCLI::Commands::GenerateCommand do
       end
     end
 
+    AmberCLI::Commands::GenerateCommand::SCHEMA_TYPE_MAP.each do |field_type, schema_field|
+      it "gives a #{field_type} field of a schema a sample of the type #{schema_field[:type]}" do
+        SpecHelper.within_temp_directory do
+          AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["schema", "Entry", "subject:#{field_type}"])
+          sample = File.read("spec/schemas/entry_schema_spec.cr").match!(/"subject(?:_id)?" +=> JSON::Any\.new\((.+)\),\n/)[1]
+          form = {"Int32" => /\A1\z/, "Int64" => /\A1_i64\z/, "Float64" => /\A1\.0\z/, "Bool" => /\Afalse\z/}[schema_field[:type]]? || /\A"[^"]+"\z/
+          sample.should match(form)
+        end
+      end
+    end
+
     it "names the list of an API's records so that library/vague-internal-name accepts it" do
       SpecHelper.within_temp_directory do
         AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["api", "Re"])

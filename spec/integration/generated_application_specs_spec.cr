@@ -282,7 +282,7 @@ describe "A generated application" do
         ["auth", "Member"],
         ["job", "SendDigest", "--queue=mailers"],
         ["mailer", "Digest", "--actions=welcome,notify"],
-        ["schema", "Signup", "email:string:required", "age:int32", "fee:money:required", "token:uuid"],
+        ["schema", "Signup", "email:string:required", "age:int32", "fee:money:required", "token:uuid", "owner:reference"],
         ["channel", "Chat"],
         ["migration", "AddStatusToPets"],
       }.each { |list_of_arguments| GeneratedApplicationSpecs.generate(list_of_arguments) }
@@ -297,7 +297,7 @@ describe "A generated application" do
       application = GeneratedApplicationSpecs.compile_application
       fail "the application did not compile:\n#{application.output}" unless application.exit_status == 0
 
-      GeneratedApplicationSpecs.expect_specs_to_end_with("56 examples, 0 failures, 0 errors, 2 pending", ["spec"])
+      GeneratedApplicationSpecs.expect_specs_to_end_with("57 examples, 0 failures, 0 errors, 2 pending", ["spec"])
     end
   end
 
