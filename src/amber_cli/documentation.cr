@@ -203,12 +203,14 @@ module AmberCLI::Documentation
   # shell expands the braces into two arguments:
   # ```bash
   # amber generate scaffold Product price:decimal total:money
-  # amber generate scaffold Product 'price:decimal{38,10}' total:money{USD}
+  # amber generate scaffold Product 'price:decimal{12,2}' total:money{USD}
   # amber generate model Order 'total:money{18,2,USD}:required'
   # ```
   #
   # Storage matches Grant's on each database: PostgreSQL `NUMERIC(p,s)`, MySQL
   # `DECIMAL(p,s)`, and SQLite `INTEGER` up to 18 digits or `TEXT` from 19 to 38.
+  # On SQLite, sorting, ranges and comparisons are right up to 18 digits, so the
+  # generator prints a note for a wider column there.
   # Forms post amounts as text and JSON APIs take them as JSON strings, so every
   # digit reaches the model; the generated schema answers 422 for text that is not
   # an exact decimal or a currency code that is not ISO 4217.

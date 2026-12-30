@@ -1130,7 +1130,8 @@ describe AmberCLI::Commands::GenerateCommand do
     it "lists money and the brace options in the help text" do
       help = AmberCLI::Commands::GenerateCommand.new("generate").help_description
       help.should contain("decimal, money, bool")
-      help.should contain("'price:decimal{38,10}'")
+      help.should contain("'price:decimal{12,2}'")
+      help.should contain("On SQLite, sorting, ranges and comparisons are right up to 18 digits.")
       help.should contain("total:money{USD}")
     end
 
@@ -1162,6 +1163,39 @@ describe AmberCLI::Commands::GenerateCommand do
           migration = File.read(Dir.glob("db/migrations/*_create_products.sql").first)
           expected_columns.each { |column_sql| migration.should contain("  #{column_sql},") }
           migration.should_not contain("DECIMAL(10,2)")
+        end
+      end
+    end
+
+    it "shows how to quote a field whose braces the shell expanded" do
+      {"price:decimal12", "total:money18"}.each do |argument|
+        SpecHelper.within_temp_directory do
+          File.write(".amber.yml", "template: ecr\ndatabase: sqlite\nmodel: grant\n")
+          field_name, _, type_text = argument.partition(':')
+
+          error = expect_raises(ExitRaisingGenerateCommand::ExitError) do
+            ExitRaisingGenerateCommand.new("generate").parse_and_execute(["model", "Product", argument])
+          end
+          error.message.to_s.should contain(
+            "#{field_name}: #{type_text} is not a field type; the shell expanded the braces, " \
+            "so quote the field: 'price:decimal{12,2}'")
+          Dir.glob("db/migrations/*").should be_empty
+        end
+      end
+    end
+
+    it "notes a column wider than 18 digits on SQLite and still generates it" do
+      {"sqlite" => 1, "pg" => 0, "mysql" => 0}.each do |database, expected_notes|
+        SpecHelper.within_temp_directory do
+          File.write(".amber.yml", "template: ecr\ndatabase: #{database}\nmodel: grant\n")
+
+          command = ExitRaisingGenerateCommand.new("generate")
+          command.parse_and_execute(["model", "Ledger", "small:decimal{18,2}", "large:decimal{19,2}"])
+
+          list_of_notes = command.list_of_warnings.select(&.includes?("digits"))
+          list_of_notes.size.should eq(expected_notes)
+          list_of_notes.each(&.should(start_with("large has 19 digits.")))
+          File.read(Dir.glob("db/migrations/*_create_ledgers.sql").first).should contain("large")
         end
       end
     end

@@ -146,10 +146,11 @@ module AmberCLI::Commands
 
       Exact amounts (quote braces that hold a comma, or the shell expands them):
         price:decimal               Grant::Decimal128, NUMERIC(18,4)
-        'price:decimal{38,10}'      precision 1 to 38, scale 0 to the precision
+        'price:decimal{12,2}'       precision 1 to 38, scale 0 to the precision
         total:money                 Grant::Money, NUMERIC(18,4) plus a total_currency column
         total:money{USD}            always USD, no currency column
         'total:money{18,2,USD}'     precision, scale, and a fixed currency
+        On SQLite, sorting, ranges and comparisons are right up to 18 digits.
 
       Examples:
         amber generate model User name:string email:string
@@ -241,7 +242,7 @@ module AmberCLI::Commands
       exit(1)
     end
 
-    # The field type before any braces. `decimal{38,10}` and `money{18,4,USD}`
+    # The field type before any braces. `decimal{12,2}` and `money{18,4,USD}`
     # record their options in `exact_amount_fields`.
     private def read_field_type(field_name : String, type_text : String) : String
       field_type, brace, options_text = type_text.partition('{')
@@ -259,9 +260,9 @@ module AmberCLI::Commands
         error "Use #{field_name}:file with generate model or an HTML scaffold."
         exit(1)
       elsif field_type.matches?(/\A(decimal|money)\d+\z/)
-        # An unquoted `price:decimal{38,10}` reaches us as `price:decimal38 price:decimal10`.
+        # An unquoted `price:decimal{12,2}` reaches us as `price:decimal12 price:decimal2`.
         raise AmberCLI::Generators::ExactAmountField::InvalidOptionsError.new(
-          "#{field_name}: #{type_text} is not a field type; the shell expanded the braces, so quote the field: 'price:decimal{38,10}'")
+          "#{field_name}: #{type_text} is not a field type; the shell expanded the braces, so quote the field: 'price:decimal{12,2}'")
       end
 
       field_type
@@ -3120,6 +3121,10 @@ METHOD
     # The migration lines for an amount column and, for money without a fixed
     # currency, its companion currency column.
     private def exact_amount_column_sql(amount_field : AmberCLI::Generators::ExactAmountField, nullability : String) : String
+      if note = amount_field.comparison_note(database_type)
+        warning note
+      end
+
       column_sql = "  #{quoted_identifier(amount_field.field_name)} #{amount_field.sql_type(database_type)}#{nullability}"
       if amount_field.has_a_currency_column?
         column_sql += ",\n  #{quoted_identifier(amount_field.currency_column_name)} #{amount_field.currency_sql_type(database_type)}#{nullability}"
