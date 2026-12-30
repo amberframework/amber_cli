@@ -31,6 +31,11 @@ class ActionPinsTest < Minitest::Test
     YAML
     assert_empty in_workflow(source, ->(*args) { calls << args; PIN })
     assert_equal [["https://github.com/actions/cache.git", TAG]], calls
+    calls.clear
+    source += "  - uses: #{REF} # v6.1.1\n  - uses: actions/checkout@#{PIN} # #{TAG}\n"
+    assert_empty in_workflow(source, ->(*args) { calls << args; PIN })
+    assert_equal [["https://github.com/actions/cache.git", TAG], ["https://github.com/actions/cache.git", "v6.1.1"],
+                  ["https://github.com/actions/checkout.git", TAG]], calls
     [39, 41].map { |size| "a" * size }.concat(["A" * 40, "g" + "a" * 39, TAG, ""]).each do |value|
       assert_equal ["ci.yml:2: x/y@#{value} expected full SHA"], in_workflow("steps:\n- uses: x/y@#{value} # #{TAG}")
     end
@@ -61,6 +66,59 @@ class ActionPinsTest < Minitest::Test
     end
     ["  - entry", "  key: value", "  #{REF} # #{TAG}"].each do |nested|
       assert_equal ["ci.yml:1: expected single-line uses value"], in_workflow("uses:\n#{nested}\n")
+    end
+  end
+
+  def test_yaml_line_endings
+    other = "b" * 40
+    ["\n", "\r\n", "\r", "\u0085", "\u2028", "\u2029"].each do |separator|
+      ["", separator].each do |ending|
+        step = "steps:#{separator}- uses: #{REF}"
+        labeled = "#{step} # #{TAG}#{ending}"
+        assert_empty in_workflow(labeled), separator.inspect
+        assert_equal ["ci.yml:2: #{REF} # #{TAG} resolves to #{other}"], in_workflow(labeled, ->(*) { other })
+        assert_equal ["ci.yml:2: #{REF} expected version # vX.Y.Z"], in_workflow(step + ending)
+      end
+    end
+  end
+
+  def test_invalid_encoding_keeps_checking_other_files
+    Dir.mktmpdir do |root|
+      bad = File.join(root, "a.yml")
+      wrong = File.join(root, "b.yml")
+      File.write(wrong, "steps:\n- uses: x/y@main\n")
+      ["# invalid \xFF\n".b, "\xFF\xFEa\x00".b, "\xFE\xFF\x00a".b, "# \xC3".b].each do |bytes|
+        File.binwrite(bad, bytes)
+        assert_equal ["#{bad}: invalid UTF-8", "#{wrong}:2: x/y@main expected full SHA"],
+                     ActionPins.check([bad, wrong])
+      end
+    end
+  end
+
+  def test_utf8_under_c_locale
+    Dir.mktmpdir do |root|
+      File.binwrite(File.join(root, "ci.yml"), "name: caf\u00e9\u2028uses: #{REF} # #{TAG}\n")
+      command = 'abort "wrong external encoding" unless Encoding.default_external == Encoding::US_ASCII; ' \
+                'abort "unexpected refusal" unless ActionPins.check(["ci.yml"], ->(*) { "a" * 40 }).empty?'
+      ["-EUS-ASCII", "-EUS-ASCII:US-ASCII"].each do |encoding|
+        output, status = Open3.capture2e({"LANG" => "C", "LC_ALL" => "C"}, RbConfig.ruby, encoding,
+                                        "-r", File.join(__dir__, "action_pins.rb"), "-e", command, chdir: root)
+        assert status.success?, "the same UTF-8 workflow passes with #{encoding}: #{output}"
+      end
+    end
+  end
+
+  def test_local_errors_prevent_all_lookups
+    Dir.mktmpdir do |root|
+      first = File.join(root, "z.yml")
+      second = File.join(root, "a.yml")
+      File.write(first, "steps:\n- uses: #{REF} # #{TAG}\n- uses: x/y@main\n- uses: #{REF}\n")
+      File.write(second, "steps:\n- uses: []\n- uses: #{REF} # v6.1.1\n")
+      list_of_calls = []
+      errors = ActionPins.check([first, second], ->(*args) { list_of_calls << args; PIN })
+      assert_equal ["#{first}:3: x/y@main expected full SHA", "#{first}:4: #{REF} expected version # vX.Y.Z",
+                    "#{second}:2: expected single-line uses value"], errors
+      assert_empty list_of_calls
     end
   end
 

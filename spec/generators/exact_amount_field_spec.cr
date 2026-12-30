@@ -27,10 +27,12 @@ describe AmberCLI::Generators::ExactAmountField do
       amount_field.scale.should eq(10)
     end
 
-    it "accepts the edges of the range" do
-      parse_amount("price", "decimal", "1,0").precision.should eq(1)
-      parse_amount("price", "decimal", "38,38").scale.should eq(38)
-      parse_amount("price", "decimal", " 12 , 2 ").scale.should eq(2)
+    context "at the boundary: a precision of 1 or 38 and a scale of 0 or the precision" do
+      it "accepts the edges of the range" do
+        parse_amount("price", "decimal", "1,0").precision.should eq(1)
+        parse_amount("price", "decimal", "38,38").scale.should eq(38)
+        parse_amount("price", "decimal", " 12 , 2 ").scale.should eq(2)
+      end
     end
 
     it "defaults money to precision 18, scale 4, and a currency column" do
@@ -56,14 +58,22 @@ describe AmberCLI::Generators::ExactAmountField do
       {amount_field.precision, amount_field.scale, amount_field.fixed_currency_code}.should eq({12, 3, nil})
     end
 
-    it "refuses a precision outside 1 to 38" do
-      parse_error_message("price", "decimal", "0,0").should contain("precision 0 is outside 1 to 38")
-      parse_error_message("price", "decimal", "39,2").should contain("precision 39 is outside 1 to 38")
-    end
+    context "just past the boundary: one step outside the precision or the scale" do
+      it "raises InvalidOptionsError one digit past the largest precision" do
+        expect_raises(AmberCLI::Generators::ExactAmountField::InvalidOptionsError, "price: precision 39 is outside 1 to 38") do
+          parse_amount("price", "decimal", "39,2")
+        end
+      end
 
-    it "refuses a scale outside 0 to the precision" do
-      parse_error_message("price", "decimal", "10,11").should contain("scale 11 is outside 0 to the precision (10)")
-      parse_error_message("price", "decimal", "10,-1").should contain("scale -1 is outside 0 to the precision (10)")
+      it "refuses a precision outside 1 to 38" do
+        parse_error_message("price", "decimal", "0,0").should contain("precision 0 is outside 1 to 38")
+        parse_error_message("price", "decimal", "39,2").should contain("precision 39 is outside 1 to 38")
+      end
+
+      it "refuses a scale outside 0 to the precision" do
+        parse_error_message("price", "decimal", "10,11").should contain("scale 11 is outside 0 to the precision (10)")
+        parse_error_message("price", "decimal", "10,-1").should contain("scale -1 is outside 0 to the precision (10)")
+      end
     end
 
     it "refuses options that are not a precision and a scale" do
@@ -72,6 +82,13 @@ describe AmberCLI::Generators::ExactAmountField do
       parse_error_message("price", "decimal", "").should contain("decimal{} is empty")
       parse_error_message("price", "decimal", "18,4,USD").should contain("decimal takes a precision and a scale")
       parse_error_message("total", "money", "18,4,US").should contain("money takes a precision and a scale")
+    end
+
+    it "shows how to write a decimal when its options cannot be read" do
+      usage = "write price:decimal{12,2} (precision 1 to 38, scale 0 to the precision)"
+      parse_error_message("price", "decimal", "").should eq("price: decimal{} is empty; #{usage}")
+      parse_error_message("price", "decimal", "10").should eq("price: decimal takes a precision and a scale; #{usage}")
+      parse_error_message("price", "decimal", "ten,2").should eq("price: precision and scale must be whole numbers; #{usage}")
     end
   end
 
@@ -94,6 +111,48 @@ describe AmberCLI::Generators::ExactAmountField do
       amount_field.currency_sql_type("pg").should eq("VARCHAR(3)")
       amount_field.currency_sql_type("mysql").should eq("VARCHAR(3)")
       amount_field.currency_sql_type("sqlite").should eq("TEXT")
+    end
+  end
+
+  describe "#comparison_note" do
+    context "at the boundary: 18 digits" do
+      it "is nil for every database name" do
+        %w[sqlite pg mysql unknown].push("").each do |database_type|
+          parse_amount("price", "decimal", "18,2").comparison_note(database_type).should be_nil
+        end
+      end
+    end
+
+    context "just past the boundary: 19 digits" do
+      it "names the field, its digits and the limit on SQLite" do
+        parse_amount("price", "decimal", "19,2").comparison_note("sqlite").should eq(
+          "price has 19 digits. On SQLite, sorting, ranges and comparisons are right up to 18 digits.")
+      end
+
+      it "is nil on PostgreSQL and MySQL" do
+        parse_amount("price", "decimal", "19,2").comparison_note("pg").should be_nil
+        parse_amount("price", "decimal", "19,2").comparison_note("mysql").should be_nil
+      end
+
+      it "treats an empty or unknown database name as SQLite, as #sql_type does" do
+        amount_field = parse_amount("price", "decimal", "19,2")
+        {"", "unknown"}.each do |database_type|
+          amount_field.sql_type(database_type).should eq("TEXT")
+          amount_field.comparison_note(database_type).should eq(amount_field.comparison_note("sqlite"))
+        end
+      end
+    end
+
+    it "notes text comparison only for SQLite columns over 18 digits" do
+      %w[decimal money].each do |kind|
+        (1..38).each do |precision|
+          amount_field = parse_amount("price", kind, "#{precision},0")
+          amount_field.comparison_note("pg").should be_nil
+          amount_field.comparison_note("mysql").should be_nil
+          expected_note = "price has #{precision} digits. On SQLite, sorting, ranges and comparisons are right up to 18 digits."
+          amount_field.comparison_note("sqlite").should eq(precision > 18 ? expected_note : nil)
+        end
+      end
     end
   end
 
