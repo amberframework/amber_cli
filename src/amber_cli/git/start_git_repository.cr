@@ -130,19 +130,20 @@ module AmberCLI::Git
 
     # Asks Git for `shard.yml`, which also reads the index, and then for the repository
     # that gave the answer: its words when it failed, and its top folder. In that folder
-    # Git prints an empty prefix. Git passes over a `.git` folder without content and
-    # may then answer from a repository farther up.
+    # the way up is an empty line, elsewhere only `../` steps, so no folder's name can
+    # change the first line. Git passes over a `.git` folder without content and may
+    # then answer from a repository farther up.
     private def ask_about(place : Place) : Tuple(Inclusion, String, String?)
       return {Inclusion::NotTaken, "", nil} if place.nowhere?
 
       listing = run_git(["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "shard.yml"])
-      top = listing.ending.worked? ? run_git(["rev-parse", "--show-prefix", "--show-toplevel"]) : listing
+      top = listing.ending.worked? ? run_git(["rev-parse", "--show-cdup", "--show-toplevel"]) : listing
       return {Inclusion::GitMissing, "", nil} if top.ending.missing?
       return {Inclusion::Unreadable, top.words, nil} unless top.ending.worked?
 
-      prefix, _, root_path = top.output.chomp.partition('\n')
+      way_up, _, root_path = top.output.rchop('\n').partition('\n')
       if place.own_folder?
-        return {Inclusion::Taken, "", root_path} if prefix.empty?
+        return {Inclusion::Taken, "", root_path} if way_up.empty?
         return {Inclusion::NotTaken, "it reads a repository above instead", root_path}
       end
 

@@ -840,6 +840,44 @@ describe AmberCLI::Git::StartGitRepository do
           Dir.children(File.join(project_path, ".git")).should be_empty
         end
       end
+
+      {"a line feed at its start" => "\nlead", "a line feed inside" => "a\nb", "a carriage return at its end" => "end\r"}.each do |situation, folder_name|
+        context "when the folder above the app has #{situation} in its name" do
+          it "warns that Git passes over the app's own emptied `.git` folder" do
+            StartGitRepositorySpec.with_an_application do |first_path|
+              outer_path = File.dirname(first_path)
+              SpecHelper.git(outer_path, "init", "--quiet")
+              File.write(File.join(outer_path, ".gitignore"), "my_app/\n")
+              Dir.mkdir(File.join(outer_path, folder_name))
+              project_path = File.join(outer_path, folder_name, "my_app")
+              File.rename(first_path, project_path)
+              Dir.mkdir(File.join(project_path, ".git"))
+              File.symlink(folder_name, File.join(outer_path, "alias"))
+
+              report = AmberCLI::Git::StartGitRepository.new(File.join(outer_path, "alias", "my_app")).perform
+
+              report.outcome.repository_unreadable?.should be_true
+              report.message.should eq(StartGitRepositorySpec.own_unreadable_message(project_path, "it reads a repository above instead"))
+            end
+          end
+
+          it "names the whole path of the repository above that takes the app" do
+            StartGitRepositorySpec.with_an_application do |first_path|
+              outer_path = File.dirname(first_path)
+              inner_path = File.join(outer_path, folder_name)
+              project_path = File.join(inner_path, "my_app")
+              Dir.mkdir(inner_path)
+              File.rename(first_path, project_path)
+              [inner_path, outer_path].each do |repository_path|
+                SpecHelper.git(repository_path, "init", "--quiet")
+
+                StartGitRepositorySpec.expect_report(project_path, :already_in_a_repository, StartGitRepositorySpec.kept_message(repository_path), "nothing")
+                FileUtils.rm_r(File.join(repository_path, ".git"))
+              end
+            end
+          end
+        end
+      end
     end
 
     context "at the boundary: the time limit of one call of Git" do
