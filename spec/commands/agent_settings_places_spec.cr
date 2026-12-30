@@ -175,6 +175,40 @@ describe "setup output paths" do
     end
   end
 
+  it "tells linked from separate Codex hooks while another command keeps replacing Claude settings" do
+    within_ready_project do
+      Dir.mkdir(".codex")
+      File.write("elsewhere/separate.json", "{}")
+      {"../.claude/settings.json" => true, "../elsewhere/separate.json" => false}.each do |target, is_refused|
+        File.delete?(".codex/hooks.json")
+        File.symlink(target, ".codex/hooks.json")
+        # A rename puts each new file in place, as `setup:lsp` does it.
+        replacing = Process.new("sh", ["-c", "while cp .claude/settings.json .claude/next && mv -f .claude/next .claude/settings.json; do echo; done"], output: Process::Redirect::Pipe)
+        list_of_answers = Set(String?).new
+        begin
+          # The first line says that a replacement has happened.
+          replacing.output.gets
+          spawn { replacing.output.skip_to_end }
+          started_at = Time.instant
+          while Time.instant - started_at < 2.seconds
+            problem = begin
+              AmberCLI::Agent::AgentSettingsFiles.new(Dir.current).check_output_paths([".codex/hooks.json"])
+            rescue ex : AmberCLI::Agent::AgentSettingsFileError
+              ex.message
+            end
+            list_of_answers << problem
+            Fiber.yield
+          end
+          replacing.terminated?.should be_false
+          list_of_answers.should eq(Set{is_refused ? ".codex/hooks.json resolves to .claude/settings.json. Give each file its own path and try again." : nil})
+        ensure
+          replacing.terminate unless replacing.terminated?
+          replacing.wait
+        end
+      end
+    end
+  end
+
   it "keeps only Read in Claude settings and merges the separate hooks and guides" do
     within_ready_project do
       File.write(".claude/settings.json", %({"permissions":{"allow":["Bash(minecart install *)","Read"]}}))

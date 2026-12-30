@@ -38,28 +38,29 @@ module AmberCLI::Agent
         end
 
         file_info = info_of(path)
-        next if file_info.nil? || (file_info.file? && has_one_hard_link?(path))
+        next if file_info.nil? || (file_info.file? && has_no_second_hard_link?(path))
         raise AgentSettingsFileError.new("#{path} must be an ordinary file, not a link and without a second hard link: put one there and try again.")
       end
     end
 
     # Checks all destinations before any merge. A later write through a link
     # could otherwise undo a settings rename. The two guides may share a file.
+    # Compares where the paths lead, which stays the same when another command
+    # puts a new file in the place of an old one meanwhile.
     def check_output_paths(list_of_paths : Array(String)) : Nil
       check_places
       list_of_paths.each do |path|
         place = full_path(path)
-        target = File.info?(place, follow_symlinks: true)
-        unless target
+        unless File.exists?(place)
           # A dangling link could become live when setup creates the settings.
           if File.symlink?(place)
             raise AgentSettingsFileError.new("#{path} cannot be written: it is not a file that you may change.")
           end
           next
         end
+        real_path = real_path_of(path)
         MANAGED_PATHS.each do |managed_path|
-          managed = info_of(managed_path)
-          if managed && target.same_file?(managed)
+          if is_there?(full_path(managed_path)) && real_path == real_path_of(managed_path)
             raise AgentSettingsFileError.new("#{path} resolves to #{managed_path}. Give each file its own path and try again.")
           end
         end
@@ -201,14 +202,19 @@ module AmberCLI::Agent
       naming(path, "read") { File.info?(full_path(path), follow_symlinks: false) }
     end
 
+    private def real_path_of(path : String) : String
+      naming(path, "read") { File.realpath(full_path(path)) }
+    end
+
     # Crystal does not offer the number of hard links on Windows, so it is not checked there.
-    private def has_one_hard_link?(path : String) : Bool
+    # A file that another command has just replaced has no link left.
+    private def has_no_second_hard_link?(path : String) : Bool
       {% if flag?(:windows) %}
         true
       {% else %}
         naming(path, "read") do
           raise IO::Error.from_errno("lstat") unless LibC.lstat(full_path(path), out stat) == 0
-          stat.st_nlink == 1
+          stat.st_nlink < 2
         end
       {% end %}
     end
