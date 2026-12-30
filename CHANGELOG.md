@@ -18,6 +18,11 @@ the same types and add an example under `describe "#perform"`,
 `"#handle_joined"`, `"#handle_leave"`, `"#handle_message"`, `"#password="` and
 `".authenticate"`, as the generated specs now do.
 
+A generated form also accepts files. Add `enctype="multipart/form-data"` to the
+`<form>` tag and a file field; Amber used to answer with status 415. In a
+scaffold you generated earlier, let its schema accept both kinds:
+`content_type "application/x-www-form-urlencoded", "multipart/form-data"`.
+
 ## 2.0.34
 
 Run `amber setup:agent` again to refresh both agents' hooks and instructions.
