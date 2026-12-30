@@ -32,9 +32,15 @@ module ActionPins
     errors = []
     pins = []
     files.each do |file|
-      source = File.read(file)
-      lines = source.lines
-      Psych.parse_stream(source).each do |node|
+      # Read bytes so a caller's internal encoding cannot transcode the file.
+      source = File.binread(file).force_encoding(Encoding::UTF_8)
+      unless source.valid_encoding?
+        errors << "#{file}: invalid UTF-8"
+        next
+      end
+      stream = Psych.parse_stream(source)
+      lines = source.split(/\r\n|[\r\n\u0085\u2028\u2029]/, -1)
+      stream.each do |node|
         next unless node.mapping?
         node.children.each_slice(2) do |key, value|
           next unless key.scalar? && key.value == "uses"
@@ -60,6 +66,8 @@ module ActionPins
     rescue Psych::SyntaxError, SystemCallError => error
       errors << "#{file}: cannot read workflow (#{error.class})"
     end
+    return errors unless errors.empty?
+
     pins.group_by { |_, repo, _, tag| [repo, tag] }.each do |(repo, tag), sites|
       commit = lookup.call("https://github.com/#{repo}.git", tag)
       sites.each do |where, _, pin, _|
