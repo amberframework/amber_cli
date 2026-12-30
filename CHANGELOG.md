@@ -2,8 +2,6 @@
 
 ## 2.0.35
 
-New web apps identify the Amber V2 release candidate on the first page and link to its first-app guide in the README.
-
 New web apps include Gemma. Use `photo:file` with `generate model` or
 `generate scaffold` to attach a PNG, JPEG, GIF, WebP, or PDF up to 10 MB.
 The scaffold serves files through the record's controller and lets you

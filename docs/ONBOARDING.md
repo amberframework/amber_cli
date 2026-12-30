@@ -2,8 +2,8 @@
 
 This page takes a new developer from a bare machine to an Amber V2 app with
 checksum-verified dependencies, and with editor and coding-assistant rules active
-from the first edit, on Apple Silicon macOS and Linux. New web and native apps use
-the Amber V2 release candidate pinned by the CLI. To move an app you already have, follow
+from the first edit, on Apple Silicon macOS and Linux. New apps use
+the newest Amber 2.0 beta that the CLI knows. To move an app you already have, follow
 [Upgrade an existing app](#upgrade-an-existing-app).
 
 ## What you get
@@ -187,7 +187,7 @@ end
   `AMBER_SERVER_SECRET_KEY_BASE`, the same value for every process and host.
   Amber signs login cookies with it.
 - Set `AMBER_ENV=production` and run `amber database migrate` as a release step.
-- Amber V2 is a release candidate. See [Generator support](GENERATOR_SUPPORT.md) for which
+- Amber V2 is a beta. See [Generator support](GENERATOR_SUPPORT.md) for which
   generators are release-gated and which are previews.
 
 ## Upgrade an existing app

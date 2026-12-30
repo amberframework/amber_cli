@@ -1,6 +1,6 @@
-# Amber V2 Release Candidate Web App
+# Amber V2 Beta Web App
 
-This guide is the release candidate smoke test for Amber CLI `2.0.35` and Amber
+This guide is the consumer smoke test for Amber CLI `2.0.35` and Amber
 `2.0.0-beta.26.1`. It is expected to pass on Apple Silicon macOS, x86_64 Linux,
 and ARM64 Linux. Windows x86-64 runs the complete generated-app smoke in CI. A
 `shard.lock` written on Windows records different `sha256-v2:` values from one

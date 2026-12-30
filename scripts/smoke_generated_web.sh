@@ -39,8 +39,7 @@ trap cleanup EXIT
 test -s "$app_path/shard.lock"
 
 grep -F 'minecart install --frozen' "$app_path/README.md"
-grep -F 'Amber V2 release candidate' "$app_path/README.md"
-grep -F '[Amber V2 guide](https://github.com/amberframework/amber/blob/v2.0.0-beta.26.1/docs/release-candidate-1/first-app.md)' "$app_path/README.md"
+grep -F '[Amber V2 beta guide](https://github.com/amberframework/amber/blob/v2.0.0-beta.26.1/docs/beta-installation.md)' "$app_path/README.md"
 grep -Fx 'crystal-alpha spec  # or crystal spec with Crystal 1.22.3 or later' "$app_path/README.md"
 grep -F 'sha256-v2:' "$app_path/README.md"
 if grep -F 'crystal-alpha' "$app_path/.amber.yml"; then
@@ -72,7 +71,7 @@ test ! -e "$app_path/public/css/app.css"
 test ! -e "$app_path/public/js/app.js"
 
 if grep -Eiq 'slang' "$app_path/shard.yml" "$app_path/.amber.yml"; then
-  echo "generated app contains a dependency or template unsupported in this release candidate" >&2
+  echo "generated app contains a dependency or template unsupported in the Amber V2 beta" >&2
   exit 1
 fi
 
@@ -219,7 +218,6 @@ for _ in {1..30}; do
 done
 
 curl --fail --silent http://127.0.0.1:3210/ | grep -F "Your new idea"
-curl --fail --silent http://127.0.0.1:3210/ | grep -F "Amber V2 release candidate"
 curl --fail --silent http://127.0.0.1:3210/ | grep -F "Ready to customize"
 curl --fail --silent http://127.0.0.1:3210/ | grep -F 'type="importmap"'
 curl --fail --silent http://127.0.0.1:3210/ | grep -F "$css_url"
@@ -381,4 +379,4 @@ kill "$server_pid"
 wait "$server_pid" || true
 server_pid=""
 
-echo "Amber V2 release candidate web-app smoke test passed"
+echo "Amber V2 beta web-app smoke test passed"

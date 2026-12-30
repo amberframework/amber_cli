@@ -12,7 +12,7 @@ references:
   - {path: README.md, text: "companion for Amber V2. CLI `{version}`"}
   - {path: README.md, text: "The CLI `{version}` release has"}
   - {path: README.md, text: "\nversion=v{version}\n"}
-  - {path: docs/BETA_WEB_APP.md, text: "release candidate smoke test for Amber CLI `{version}`"}
+  - {path: docs/BETA_WEB_APP.md, text: "smoke test for Amber CLI `{version}`"}
   - {path: docs/BETA_WEB_APP.md, text: "Amber CLI must be {version} or"}
   - {path: docs/RELEASE_CHECKLIST.md, text: "`AmberCLI::VERSION` both say `{version}`"}
   - {path: docs/RELEASE_CHECKLIST.md, text: "Tag `v{version}`, publish"}

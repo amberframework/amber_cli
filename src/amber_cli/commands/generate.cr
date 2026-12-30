@@ -275,7 +275,7 @@ module AmberCLI::Commands
 
     private def prepare_generation : Nil
       if PREVIEW_TYPES.includes?(generator_type)
-        warning "#{generator_type} generation is a preview surface in this release candidate."
+        warning "#{generator_type} generation is a preview surface in the Amber V2 beta."
         warning "Review the generated authentication or API behavior before production use."
       end
 

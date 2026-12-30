@@ -408,24 +408,16 @@ describe AmberCLI::Commands::NewCommand do
   end
 
   describe "#execute" do
-    it "introduces the Amber V2 release candidate and its guide in a new web app" do
+    it "introduces the Amber V2 beta and its guide in a new web app" do
       SpecHelper.within_temp_directory do
         command = AmberCLI::Commands::NewCommand.new("new")
         command.parse_and_execute(["pet_tracker", "--type=web", "--no-deps", "--skip-git"])
 
         File.read("pet_tracker/src/views/layouts/application.ecr").should contain("<%= SiteHeader.new.cached_html %>")
-        File.read("pet_tracker/src/views/components/site_header.ecr").should contain("Amber V2 release candidate</span>")
+        File.read("pet_tracker/src/views/components/site_header.ecr").should contain("Amber V2 beta</span>")
         readme = File.read("pet_tracker/README.md")
-        readme.should contain("Amber V2 release candidate")
-        guide_url = "https://github.com/amberframework/amber/blob/v#{AmberCLI::AmberRelease::VERSION}/docs/release-candidate-1/first-app.md"
-        readme.should contain("[Amber V2 guide](#{guide_url})")
-
-        Dir.glob("pet_tracker/**/*", match: File::MatchOptions::DotFiles) do |file_path|
-          next unless File.file?(file_path)
-          # The asset build also writes compressed files. Keep readable text around binary bytes.
-          text_without_versions = File.read(file_path).scrub.gsub(/\bv?\d+\.\d+\.\d+-beta\.\d+(\.\d+)*\b/, "")
-          text_without_versions.should_not match(/\bbeta\b/i), "Unexpected release label in #{file_path}"
-        end
+        guide_url = "https://github.com/amberframework/amber/blob/v#{AmberCLI::AmberRelease::VERSION}/docs/beta-installation.md"
+        readme.should contain("[Amber V2 beta guide](#{guide_url})")
       end
     end
 
