@@ -86,6 +86,17 @@ records them in `scripts/pinned_releases.lock.yml`, and rewrites the files the
 source lists. CI runs `ruby scripts/pinned_releases.rb check`; `verify` resolves
 the tags again and compares without writing.
 
+When the Amber pin moves, draw the route table again. Use the CLI you just built
+and the Crystal Alpha compiler:
+
+```bash
+amber new /tmp/shop --assume-yes --skip-agent-setup
+ruby scripts/probe_written_routes.rb /tmp/shop
+```
+
+It records in `spec/fixtures/written_routes.json` what that Amber's router holds
+for each route form. The specs fail until the table names the pinned Amber.
+
 ### 2. Run the local release build
 
 From the CLI repo:
