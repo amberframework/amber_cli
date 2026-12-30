@@ -727,7 +727,8 @@ describe AmberCLI::Commands::NewCommand do
           database_config = File.read(File.join(destination, "config/database.cr"))
           database_config.should contain(%(ENV["DB_POOL_SIZE"]? || "4"))
           database_config.should contain("pool_size: connections_in_pool")
-          database_config.should contain(%({"cache_size" => "-8000"}))
+          database_config.should contain(%({"cache_size" => "-8000", "synchronous" => "full"}))
+          File.read(File.join(destination, "README.md")).should contain("synchronous=full")
 
           production = YAML.parse(File.read(File.join(destination, "config/environments/production.yml")))
           production["database"]["url"].as_s.should eq("sqlite3:./db/tuned_sqlite_production.db")

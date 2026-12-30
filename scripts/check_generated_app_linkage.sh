@@ -167,6 +167,17 @@ else
   echo "FAIL: no sqlite3 tool to check the migrated database"
   status=1
 fi
+# The running connection answers 2 for "full" and 1 for Grant's own default.
+cat > spec/kept_uploads_setting_spec.cr <<'CRYSTAL'
+require "./spec_helper"
+
+describe "the primary database" do
+  it "writes each commit through to storage" do
+    primary = Grant::Connections["primary"] || raise "Expected a connection named primary"
+    primary[:writer].open { |database| database.scalar("PRAGMA synchronous") }.should eq(2)
+  end
+end
+CRYSTAL
 AMBER_ENV=test "$CRYSTAL" spec
 
 exit $status

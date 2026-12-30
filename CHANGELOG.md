@@ -8,6 +8,10 @@ The scaffold serves files through the record's controller and lets you
 replace or remove them on edit. Use `photo:file:required` to require an
 upload on create.
 
+New SQLite apps connect with `synchronous=full`, so a power cut does not undo a
+save whose old upload is already gone. In an app you already have, add
+`"synchronous" => "full"` beside `"cache_size"` in `config/database.cr`.
+
 Earlier web apps lack the Gemma dependency and initializer. Their generators
 treated `file` as a string. To upgrade, compare with a fresh web app, copy its
 Gemma pin and initializer, load the initializer and start cleanup as in that

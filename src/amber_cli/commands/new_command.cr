@@ -1908,7 +1908,10 @@ ROBOTS
         "Set `DATABASE_URL` to use a database on another machine."
       when "sqlite"
         "SQLite gets an 8 MiB page cache per connection (`cache_size=-8000`). It is set in\n" \
-        "`config/database.cr`; a `cache_size` written in the URL takes its place."
+        "`config/database.cr`; a `cache_size` written in the URL takes its place.\n\n" \
+        "Every commit is written through to storage before it is reported as saved\n" \
+        "(`synchronous=full`, also in `config/database.cr`), so that a power cut does not\n" \
+        "undo a saved record whose old upload is already gone. Keep it in an app that takes files."
       else
         "Set `DATABASE_URL` to the production MySQL server."
       end
@@ -1920,10 +1923,12 @@ ROBOTS
       end
 
       <<-SOURCE
-      # An 8 MiB page cache per connection; a cache_size in the URL takes its place.
+      # An 8 MiB page cache per connection. With synchronous=full a commit reaches storage
+      # before it counts as saved, which an app that keeps uploads needs in a power cut.
+      # A cache_size or synchronous in the URL takes the place of the value here.
       connection_url = Grant::Adapter::Sqlite.url_with_pragmas(
         ENV["DATABASE_URL"]? || Amber.settings.database_url,
-        {"cache_size" => "-8000"}
+        {"cache_size" => "-8000", "synchronous" => "full"}
       )
 
 
