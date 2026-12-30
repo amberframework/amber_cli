@@ -24,7 +24,7 @@ require Crystal 1.22 or later in the 1.x series. Its agent tooling also
 works in plain Crystal apps and shards; see
 [Agent tooling](#agent-tooling-for-any-crystal-project).
 
-Amber V2 is a beta. The release-gated path is a web application on Apple
+Amber V2 is a release candidate. The release-gated path is a web application on Apple
 Silicon macOS, x86_64 Linux, or ARM64 Linux. Windows x86-64 passes the complete
 generated-app smoke in CI, but has no release archive yet, and its `shard.lock`
 checksums differ from those written on macOS and Linux. See
@@ -285,7 +285,7 @@ flowchart LR
 
 | Command | Status | Purpose |
 |---|---|---|
-| `amber new APP --type web` | Supported | Create the beta web application |
+| `amber new APP --type web` | Supported | Create a web application with the Amber V2 release candidate |
 | `amber watch` | Supported | Rebuild and restart during development |
 | `amber build` | Supported | Build the release binary with crystal-alpha; `--target-tier` tunes it for a known deploy CPU |
 | `amber routes` | Supported | `amber routes` lists the routes written in `config/routes.cr` as plain declarations, and names, with its line, each piece of code it could not read. It leaves out by design, and says so: pipelines, `plug`, constants, `Amber.env.x?`, conditions of macros, and what a `require` of a shard brings in. The running app's table stays with `--check`: "to audit the application's real route table". `--check` exits 1 when a route can never be reached and 2 when the audit could not run (needs Amber 2.0.0-beta.18) |
@@ -294,7 +294,7 @@ flowchart LR
 | `amber database` | Supported | Apply, roll back, inspect, redo, and seed the generated database |
 | `amber assets build` | Supported | Fingerprint `app/assets/` into generated `public/assets/` output |
 | `amber assets check` | Supported | Verify manifest, bytes, integrity, MIME, and compressed output without changing it |
-| `amber new APP --type native` | Preview | Not part of the beta platform guarantee |
+| `amber new APP --type native` | Preview | Outside the release candidate’s platform guarantees |
 | `amber new APP --type game` | Preview | Co-op browser game on the [Amber Game Kit](https://github.com/amberframework/amber_game_kit); see the [game guide](docs/guides/game.md) |
 | `amber setup:lsp` | Available | Register only the project-local Claude `amber-lsp` plugin |
 | `amber setup:agent` (`amber agent`) | Available | Set up Claude Code and Codex in any Crystal project |

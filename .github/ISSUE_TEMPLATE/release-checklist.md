@@ -25,7 +25,7 @@ assignees: []
 - [ ] Confirm `Build darwin-arm64` passed
 - [ ] Confirm `Build linux-x86_64` passed
 - [ ] Confirm `Build linux-arm64` passed
-- [ ] Record Windows x86-64 generated-app compile status (compatibility signal; not a beta gate)
+- [ ] Confirm the Windows x86-64 generated-app smoke test passed for the release candidate
 
 ## Publish
 
