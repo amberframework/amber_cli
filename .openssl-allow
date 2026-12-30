@@ -1,0 +1,3 @@
+src/amber_lsp/lookup/build_layered_api_index.cr  Digest::SHA256 is Beryl's code in Crystal Alpha and links nothing.
+src/amber_lsp/lookup/lock_api_index_build.cr  Digest::SHA256 is Beryl's code in Crystal Alpha and links nothing.
+src/amber_lsp/lookup/index_cache.cr  Digest::SHA256 is Beryl's code in Crystal Alpha and links nothing.
