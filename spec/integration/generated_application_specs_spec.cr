@@ -1,5 +1,5 @@
 require "../amber_cli_spec"
-require "../../src/amber_cli/commands/new_command"
+require "./spec_helper"
 require "../../src/amber_cli/commands/generate"
 require "../../src/amber_cli/database/run_database_task"
 
@@ -23,11 +23,9 @@ module GeneratedApplicationSpecs
   # Makes a new SQLite application with its dependencies installed and yields
   # with its folder as the current directory.
   def self.within_new_application(& : -> Nil) : Nil
-    fail "Minecart is required to install the pinned Amber for this spec" unless Process.find_executable("minecart")
-
     SpecHelper.within_temp_directory do |temp_dir|
       application_path = File.join(temp_dir, "generated_app")
-      AmberCLI::Commands::NewCommand.new("new").parse_and_execute([application_path, "--type=web", "--skip-agent-setup"])
+      Integration::InstallApplicationDependencies.create_application(application_path)
       Dir.cd(application_path) { yield }
     end
   end
