@@ -5,34 +5,41 @@ amber:
   version: 2.0.0-beta.26.1
   commit: 8a9f1022daa0e9817807888008afb89eb82d6b3b
   tree: 705bba84b33aa15341a513325312c74f858cafa6
+  minimum_crystal: 1.22.0
   checksum: sha256-v2:e2cbf4423ed530ca82c39fa9708dde60dc2053e907d6e24bffd450c1c904f758
 grant:
   version: 0.32.6
   commit: 2d187a4f2e6a9daa7664a34aa90c6786dc3f46b2
   tree: 8ddccce0bef79cff5b9ac6e200aa0b1e591777c6
+  minimum_crystal: 1.19.0
   checksum: sha256-v2:c29116f168a3e5a4efda8b04d4a27988ac8d15a54de0cf37b5d622a33e706284
 gemma:
   version: 0.8.0
-  commit: e9b09976f9030a3e71b29bbe4807b431f889e970
-  tree: 74c4f17be6ec58489c0fdaf0a7a6f2ac5cb4e485
-  checksum: sha256-v2:433191aa9c06b87af8858d85a78281f8336963bb78947f7cb5a4f6be61238a99
+  commit: 7073551350a7a35ddbe95ede87282908e72fe298
+  tree: 4f3ef1e97545776c9e3cd2e4980d279395720247
+  minimum_crystal: 1.22.3
+  checksum: sha256-v2:ddf0cdb0957d9a0d00fd8448fedc7695846274ecf8eb6dd533ff95afdfc36a49
 asset_pipeline:
   version: 0.45.0
   commit: f585e791b462632c8d71d28c6afc1273b2b0d1ba
   tree: f55fd65a0c28c667daca538950cef872a74e4414
+  minimum_crystal: 1.19.0
   checksum: sha256-v2:4eeca3dc5c99a2094f5f33b1d4545c87a847401f0b9994932f03f547d6a876f0
 mysql:
   version: 0.22.2
   commit: afe68eb535ab65347aaf4ad1b46409a05f6214d5
   tree: d4e22cc8b0ff9e23157f3a58355f508c8ed97bee
+  minimum_crystal: 1.21.0
   checksum: sha256-v2:0e45be4225673089b5674125d4025aed59c69c8394aebcf411ca8b50dca74ab0
 beryl:
   version: 0.2.14
   commit: af2e750604e45348df12811db25b1655908d11b4
   tree: bc8ff748aaefb2223edb96c7e114de9433172de2
+  minimum_crystal: 1.19.0
   checksum: sha256-v2:3a8f5e5f371e3b407eb89e41dea8ebdc6aeeae0c48af4a550aa4fcc85e2492e2
 mica:
   version: 0.10.6
   commit: 6ca707ab9a78413087b37b6c9863f72c37ccea9c
   tree: 22bacb5f899d9ba095c6fdd5f0a56bec6594ba7c
+  minimum_crystal: 1.19.0
   checksum: sha256-v2:a4d4122ca665db1ee2a15699b2aba8134ac1e8b1e15720e0940b8bbb81d4e58d

@@ -1,6 +1,106 @@
 require "gemma"
 require "gemma/grant"
 
+# Keeps form attachments private, clears abandoned uploads and serves authorized reads.
+module FormUploads
+  # Four image types, shared by the page and the response.
+  INLINE_TYPES   = %w[image/png image/jpeg image/gif image/webp]
+  ACCEPTED_TYPES = INLINE_TYPES + ["application/pdf"]
+  MAXIMUM_BYTES  = 10_000_000_u64
+
+  # Secures existing roots too. Gemma rejects symlinks under the parent.
+  def self.private_store(root : String, folder : String) : Gemma::Storage::FileSystem
+    raise ArgumentError.new("Upload root #{root} is a symlink") if File.symlink?(root)
+    Dir.mkdir_p(root, mode: 0o700)
+    File.chmod(root, 0o700)
+    store = Gemma::Storage::FileSystem.new(root, subdirectory: folder, directory_permissions: 0o700_u16, file_permissions: 0o600_u16)
+    File.chmod(store.absolute_storage_directory, 0o700)
+    store
+  end
+
+  # Names the three possible edits to one attachment.
+  enum Edit : UInt8
+    Keep
+    Replace
+    Remove
+  end
+
+  # Gives an explicit removal precedence over an uploaded replacement.
+  def self.edit_action(control : String?, has_upload : Bool) : Edit
+    return Edit::Remove if control == "1"
+    has_upload ? Edit::Replace : Edit::Keep
+  end
+
+  # Starts once in the parent process. The fiber ends with the server.
+  def self.start_cleanup : Nil
+    Gemma.delete_temporary_files_older_than(2.days)
+    spawn(name: "daily upload cleanup") do
+      run_daily_cleanup do |interval|
+        sleep interval
+        Time.utc
+      end
+    end
+  end
+
+  # Waits for each daily tick. A failed sweep leaves the next tick scheduled.
+  def self.run_daily_cleanup(& : Time::Span -> Time?) : Nil
+    while now = yield 1.day
+      begin
+        Gemma.find_storage_named("temporary").delete_files_modified_before(now - 2.days)
+      rescue error : File::Error
+        Log.error(exception: error) { "Could not clean temporary uploads" }
+      end
+    end
+  end
+
+  # Evaluates entity tags before dates, using strong comparison for If-Match.
+  def self.read_status(request : HTTP::Request, tag : String, modified : Time?) : Int32
+    if matches = request.if_match
+      return 412 unless matches.any? { |candidate| candidate == "*" || candidate == tag }
+    elsif modified && (value = request.headers["If-Unmodified-Since"]?) && (date = HTTP.parse_time(value))
+      return 412 if modified.to_unix > date.to_unix
+    end
+
+    if excluded = request.if_none_match
+      return 304 if excluded.any? { |candidate| candidate == "*" || candidate.lchop("W/") == tag }
+    elsif modified && (value = request.headers["If-Modified-Since"]?) && (date = HTTP.parse_time(value))
+      return 304 if modified.to_unix <= date.to_unix
+    end
+    200
+  end
+
+  # Opens the selected file to establish existence before checking conditions.
+  def self.send_file(request : HTTP::Request, response : HTTP::Server::Response, attachment : Gemma::StoredFile?) : Nil
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Cache-Control"] = "private"
+    unless attachment
+      response.status_code = 404
+      return
+    end
+
+    attachment.open_for_reading do |source|
+      # Gemma gives every replacement a new random location.
+      tag = %("#{attachment.storage_location}")
+      modified = source.info.modification_time if source.is_a?(File)
+      response.headers["ETag"] = tag
+      response.headers["Last-Modified"] = HTTP.format_time(modified) if modified
+      response.status_code = read_status(request, tag, modified)
+      next unless response.status_code == 200
+
+      mime_type = attachment.mime_type || "application/octet-stream"
+      inline = INLINE_TYPES.includes?(mime_type)
+      disposition = inline ? "inline" : "attachment"
+      filename = attachment.original_filename || "download"
+      safe_filename = filename.gsub(/[^a-zA-Z0-9._-]/, "_")
+      response.content_type = inline ? mime_type : "application/octet-stream"
+      response.headers["Content-Disposition"] = %(#{disposition}; filename="#{safe_filename}"; filename*=UTF-8''#{URI.encode_path_segment(filename)})
+      IO.copy(source, response) unless request.method == "HEAD"
+    end
+  rescue Gemma::FileNotFoundInStorageError
+    response.status_code = 404
+  end
+end
+
 upload_root = "uploads"
 {% if @top_level.has_constant?("Spec") %}
   require "file_utils"
@@ -10,50 +110,6 @@ upload_root = "uploads"
 {% end %}
 
 Gemma.configure do |config|
-  config.temporary_storage = Gemma::Storage::FileSystem.new(upload_root, subdirectory: "temporary")
-  config.permanent_storage = Gemma::Storage::FileSystem.new(upload_root, subdirectory: "permanent")
-end
-
-module FormUploads
-  INLINE_TYPES   = %w[image/png image/jpeg image/gif image/webp]
-  ACCEPTED_TYPES = INLINE_TYPES + ["application/pdf"]
-  MAXIMUM_BYTES  = 10_000_000_u64
-
-  # Runs once in the parent process. Its fiber ends with the server.
-  def self.start_cleanup : Nil
-    Gemma.delete_temporary_files_older_than(2.days)
-    spawn(name: "daily upload cleanup") do
-      loop do
-        sleep 1.day
-        begin
-          Gemma.delete_temporary_files_older_than(2.days)
-        rescue error : File::Error
-          Log.error(exception: error) { "Could not clean temporary uploads" }
-        end
-      end
-    end
-  end
-
-  # Serves only the attachment on the record selected by the controller.
-  def self.send_file(response : HTTP::Server::Response, attachment : Gemma::StoredFile?) : Nil
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["Cache-Control"] = "private"
-    unless attachment
-      response.status_code = 404
-      return
-    end
-
-    attachment.open_for_reading do |source|
-      mime_type = attachment.mime_type || "application/octet-stream"
-      inline = INLINE_TYPES.includes?(mime_type)
-      disposition = inline ? "inline" : "attachment"
-      filename = attachment.original_filename || "download"
-      safe_filename = filename.gsub(/[^a-zA-Z0-9._-]/, "_")
-      response.content_type = inline ? mime_type : "application/octet-stream"
-      response.headers["Content-Disposition"] = %(#{disposition}; filename="#{safe_filename}"; filename*=UTF-8''#{URI.encode_path_segment(filename)})
-      IO.copy(source, response)
-    end
-  rescue Gemma::FileNotFoundInStorageError
-    response.status_code = 404
-  end
+  config.temporary_storage = FormUploads.private_store(upload_root, "temporary")
+  config.permanent_storage = FormUploads.private_store(upload_root, "permanent")
 end

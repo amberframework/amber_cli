@@ -2,42 +2,45 @@ require "./spec_helper"
 
 describe "AmberCLI pinned releases" do
   describe ".list_of_pinned_releases_for" do
-    it "holds a SQLite or pg app to Amber, Grant, asset_pipeline, Beryl, Mica and Gemma" do
-      ["sqlite", "pg"].each do |database|
-        AmberCLI.list_of_pinned_releases_for(database).map(&.shard_name).should eq(["amber", "grant", "asset_pipeline", "beryl", "mica", "gemma"])
-      end
-    end
-
-    it "pins Grant to the same release in every database configuration" do
-      %w[sqlite pg mysql].each do |database|
-        grant = AmberCLI.list_of_pinned_releases_for(database).find! { |release| release.shard_name == "grant" }
-        grant.version.should eq("0.32.6")
-        grant.commit.should eq("2d187a4f2e6a9daa7664a34aa90c6786dc3f46b2")
-        grant.tree.should eq("8ddccce0bef79cff5b9ac6e200aa0b1e591777c6")
-        grant.checksum.should eq("sha256-v2:c29116f168a3e5a4efda8b04d4a27988ac8d15a54de0cf37b5d622a33e706284")
-      end
-    end
-
     it "pins Gemma in every web app and keeps the native lock independent" do
       AmberCLI::LIST_OF_PINNED_RELEASES.map(&.shard_name).should_not contain("gemma")
       %w[sqlite pg mysql].each do |database|
         release = AmberCLI.list_of_pinned_releases_for(database).find! { |entry| entry.shard_name == "gemma" }
         release.version.should eq("0.8.0")
-        release.commit.should eq("e9b09976f9030a3e71b29bbe4807b431f889e970")
-        release.tree.should eq("74c4f17be6ec58489c0fdaf0a7a6f2ac5cb4e485")
-        release.checksum.should eq("sha256-v2:433191aa9c06b87af8858d85a78281f8336963bb78947f7cb5a4f6be61238a99")
+        release.commit.should eq("7073551350a7a35ddbe95ede87282908e72fe298")
+        release.tree.should eq("4f3ef1e97545776c9e3cd2e4980d279395720247")
+        release.checksum.should eq("sha256-v2:ddf0cdb0957d9a0d00fd8448fedc7695846274ecf8eb6dd533ff95afdfc36a49")
       end
     end
 
-    it "raises for a database amber new does not generate" do
-      expect_raises(AmberCLI::UnknownDatabaseError, "No pinned releases for database 'oracle'") do
-        AmberCLI.list_of_pinned_releases_for("oracle")
+    context "at the boundary: supported databases" do
+      it "holds a SQLite or pg app to Amber, Grant, asset_pipeline, Beryl, Mica and Gemma" do
+        ["sqlite", "pg"].each do |database|
+          AmberCLI.list_of_pinned_releases_for(database).map(&.shard_name).should eq(["amber", "grant", "asset_pipeline", "beryl", "mica", "gemma"])
+        end
+      end
+
+      it "pins Grant to the same release in every database configuration" do
+        %w[sqlite pg mysql].each do |database|
+          grant = AmberCLI.list_of_pinned_releases_for(database).find! { |release| release.shard_name == "grant" }
+          grant.version.should eq("0.32.6")
+          grant.commit.should eq("2d187a4f2e6a9daa7664a34aa90c6786dc3f46b2")
+          grant.tree.should eq("8ddccce0bef79cff5b9ac6e200aa0b1e591777c6")
+          grant.checksum.should eq("sha256-v2:c29116f168a3e5a4efda8b04d4a27988ac8d15a54de0cf37b5d622a33e706284")
+        end
+      end
+
+      it "adds crystal-mysql for a MySQL app" do
+        AmberCLI.list_of_pinned_releases_for("mysql").map(&.shard_name)
+          .should eq(["amber", "grant", "asset_pipeline", "beryl", "mica", "gemma", "mysql"])
       end
     end
-
-    it "adds crystal-mysql for a MySQL app" do
-      AmberCLI.list_of_pinned_releases_for("mysql").map(&.shard_name)
-        .should eq(["amber", "grant", "asset_pipeline", "beryl", "mica", "gemma", "mysql"])
+    context "just past the boundary: unsupported database" do
+      it "raises for a database amber new does not generate" do
+        expect_raises(AmberCLI::UnknownDatabaseError, "No pinned releases for database 'oracle'") do
+          AmberCLI.list_of_pinned_releases_for("oracle")
+        end
+      end
     end
   end
 

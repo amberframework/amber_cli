@@ -234,8 +234,11 @@ to require a photo when creating a pet. On edit, leave the input empty to
 keep the file, select a replacement, or check **Remove photo**.
 
 The `file` type also works with `amber generate model`. Keep `uploads/` on
-persistent storage outside `public/`. Apply the same access rules to the
-file action and `show` when customizing a scaffold.
+persistent storage outside `public/`. A file scaffold needs one unprefixed
+web route group. Put visitor rules in the controller's `record_for_visitor`
+method. It runs before the show cache and before each file read. Customize
+the list separately if the records are private. Add fields to existing
+resources with `amber generate migration` and update their code by hand.
 
 ## Build a release binary
 

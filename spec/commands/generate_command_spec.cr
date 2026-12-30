@@ -218,11 +218,11 @@ describe AmberCLI::Commands::GenerateCommand do
       File.write(".amber.yml", "template: ecr\ndatabase: sqlite\nmodel: grant\n")
       Dir.mkdir_p("config")
       File.write("config/routes.cr", <<-CRYSTAL)
-      Amber::Server.configure do |app|
-        routes :web do
+        Amber::Server.configure do |app|
+          routes :web do
+          end
         end
-      end
-      CRYSTAL
+        CRYSTAL
 
       command = AmberCLI::Commands::GenerateCommand.new("generate")
       command.parse_and_execute([
@@ -365,14 +365,14 @@ describe AmberCLI::Commands::GenerateCommand do
       File.write(".amber.yml", "template: ecr\ndatabase: sqlite\nmodel: grant\n")
       Dir.mkdir_p("config")
       File.write("config/routes.cr", <<-CRYSTAL)
-      Amber::Server.configure do
-        routes :lean_read do
-        end
+        Amber::Server.configure do
+          routes :lean_read do
+          end
 
-        routes :web do
+          routes :web do
+          end
         end
-      end
-      CRYSTAL
+        CRYSTAL
 
       AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["scaffold", "Pet", "name:string"])
 
@@ -432,11 +432,99 @@ describe AmberCLI::Commands::GenerateCommand do
   end
 
   describe "file fields" do
+    it "keeps two independent file routes in the plain web group" do
+      SpecHelper.within_temp_directory do
+        Dir.mkdir("config")
+        File.write("config/routes.cr", "  routes :lean_read do\n  end\n  routes :web do\n  end\n")
+        ExitRaisingGenerateCommand.new("generate").parse_and_execute(%w[scaffold Album owner:reference cover:file receipt:file cover_detail:string])
+        routes = File.read("config/routes.cr").split("  routes :web do").last
+        routes.should contain(%(resources "/albums", AlbumController))
+        %w[cover receipt].each do |field|
+          routes.should contain(%(get "/albums/:id/#{field}", AlbumController, :serve_#{field}))
+        end
+        controller = File.read("src/controllers/album_controller.cr")
+        controller.scan(/record_for_visitor/).size.should eq(4)
+      end
+    end
+
+    {"missing" => "", "comment" => "  #  routes :web do\n", "mounted" => "  routes :web, \"/account\" do\n  end\n"}.each do |kind, group|
+      it "refuses a #{kind} web group before editing any files" do
+        SpecHelper.within_temp_directory do
+          Dir.mkdir("config")
+          original = "  routes :lean_read do\n  end\n#{group}"
+          File.write("config/routes.cr", original)
+          expect_raises(ExitRaisingGenerateCommand::ExitError,
+            "exit 1: Add an unprefixed web group in config/routes.cr before generating Pet:\n  routes :web do\n  end") do
+            ExitRaisingGenerateCommand.new("generate").parse_and_execute(%w[scaffold Pet photo:file])
+          end
+          Dir.children(".").should eq(["config"])
+          File.read("config/routes.cr").should eq(original)
+        end
+      end
+    end
+
+    %w[src/models/pet.cr spec/models/pet_spec.cr src/schemas/pet_schema.cr src/controllers/pet_controller.cr
+      spec/controllers/pet_controller_spec.cr src/components/pet_row.cr src/components/pet_details.cr
+      src/views/pet/index.ecr src/views/pet/show.ecr src/views/pet/edit.ecr src/views/pet/new.ecr
+      src/views/pet/_form.ecr src/views/pet/_row.ecr src/views/pet/_details.ecr db/migrations/20000101000000_create_pets.sql route].each do |path|
+      it "preserves an existing #{path} and refuses the whole scaffold" do
+        SpecHelper.within_temp_directory do
+          Dir.mkdir("config")
+          route = path == "route" ? "    get \"/pets/:id/photo\", PetController, :serve_photo\n" : ""
+          original = "  routes :web do\n#{route}  end\n"
+          File.write("config/routes.cr", original)
+          if route.empty?
+            Dir.mkdir_p(File.dirname(path))
+            File.write(path, "old")
+          end
+          conflict = route.empty? ? path : "config/routes.cr (/pets)"
+          before = Dir.glob("**/*").sort
+          expect_raises(ExitRaisingGenerateCommand::ExitError,
+            "exit 1: Pet already has #{conflict}. Use amber generate migration to add a field.") do
+            ExitRaisingGenerateCommand.new("generate").parse_and_execute(%w[scaffold Pet photo:file])
+          end
+          Dir.glob("**/*").sort.should eq(before)
+          File.read("config/routes.cr").should eq(original)
+          File.read(path).should eq("old") if route.empty?
+        end
+      end
+    end
+
+    %w[model scaffold].each do |generator|
+      %w[photo photo_data remove_photo url_of_photo serve_photo _photo_attachment _prepare__photo_attachment _gemma_files_for_photo has_photo_changed].each do |reserved|
+        ["#{reserved}:string", "#{reserved}:file"].each do |other|
+          [["photo:file", other], [other, "photo:file"]].each do |pair|
+            it "protects #{reserved} in #{generator} #{pair.join(" ")}" do
+              SpecHelper.within_temp_directory do
+                expect_raises(ExitRaisingGenerateCommand::ExitError,
+                  "exit 1: photo:file needs #{reserved}, which conflicts with another field.") do
+                  ExitRaisingGenerateCommand.new("generate").parse_and_execute([generator, "Pet"] + pair)
+                end
+                Dir.children(".").should be_empty
+              end
+            end
+          end
+        end
+      end
+    end
+
+    it "reserves the resource edit path" do
+      SpecHelper.within_temp_directory do
+        expect_raises(ExitRaisingGenerateCommand::ExitError,
+          "exit 1: edit:file conflicts with the resource path /pets/:id/edit.") do
+          ExitRaisingGenerateCommand.new("generate").parse_and_execute(%w[scaffold Pet edit:file])
+        end
+        Dir.children(".").should be_empty
+      end
+    end
+
     %w[sqlite pg mysql].each do |database|
       %w[model scaffold].each do |generator|
         it "maps a required file to one nullable TEXT attachment in a #{database} #{generator}" do
           SpecHelper.within_temp_directory do
             File.write(".amber.yml", "template: ecr\ndatabase: #{database}\nmodel: grant\n")
+            Dir.mkdir("config")
+            File.write("config/routes.cr", "  routes :web do\n  end\n")
             AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(
               [generator, "Pet", "first_name:string:required", "photo:file:required", "fee:money", "price:decimal", "owner:reference"])
             model = File.read("src/models/pet.cr")
@@ -452,6 +540,11 @@ describe AmberCLI::Commands::GenerateCommand do
             form.should contain(%(enctype="multipart/form-data"))
             form.should contain(%(type="file" name="photo"))
             form.should contain("Remove photo")
+            examples = File.read("spec/controllers/pet_controller_spec.cr")
+            examples.should contain("10_000_000_u32 - png.bytesize.to_u32")
+            examples.should contain("[1_u32, 1_000_000_u32]")
+            examples.should contain("refuses a missing owner")
+            examples.should contain("deletes the record and its files")
             File.read("src/views/pet/_details.ecr").should contain("/photo")
           end
         end
@@ -692,18 +785,18 @@ describe AmberCLI::Commands::GenerateCommand do
       File.write(".amber.yml", "template: ecr\ndatabase: sqlite\nmodel: grant\n")
       Dir.mkdir_p("config")
       File.write("config/routes.cr", <<-CRYSTAL)
-      Amber::Server.configure do
-        routes :web do
-        end
+        Amber::Server.configure do
+          routes :web do
+          end
 
-        # routes :api do
-        # end
+          # routes :api do
+          # end
 
-        routes :static do
-          get "/*", Amber::Controller::Static, :index
+          routes :static do
+            get "/*", Amber::Controller::Static, :index
+          end
         end
-      end
-      CRYSTAL
+        CRYSTAL
 
       command = AmberCLI::Commands::GenerateCommand.new("generate")
       command.parse_and_execute(["api", "Product", "name:string"])
@@ -1167,12 +1260,12 @@ describe AmberCLI::Commands::GenerateCommand do
         File.write(".amber.yml", "template: ecr\ndatabase: sqlite\nmodel: grant\n")
         Dir.mkdir_p("src/models")
         File.write("src/models/account.cr", <<-CRYSTAL)
-        class Account < Grant::Base
-          column balance : Grant::Decimal128, precision: 18, scale: 4
-          column limit_amount : Grant::Money, precision: 18, scale: 2, currency: "EUR"
-          column note : Grant::Decimal128?, precision: 18, scale: 4
-        end
-        CRYSTAL
+          class Account < Grant::Base
+            column balance : Grant::Decimal128, precision: 18, scale: 4
+            column limit_amount : Grant::Money, precision: 18, scale: 2, currency: "EUR"
+            column note : Grant::Decimal128?, precision: 18, scale: 4
+          end
+          CRYSTAL
 
         AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["scaffold", "Payment", "account:reference"])
 

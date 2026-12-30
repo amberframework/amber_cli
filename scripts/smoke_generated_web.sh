@@ -47,7 +47,7 @@ grep -F 'AMBER_ENV=test crystal-alpha spec  # or crystal spec with Crystal 1.22.
 grep -F "github: amberframework/amber" "$app_path/shard.yml"
 grep -F "commit: 8a9f1022daa0e9817807888008afb89eb82d6b3b # v2.0.0-beta.26.1" "$app_path/shard.yml"
 grep -A2 '^  gemma:$' "$app_path/shard.yml" | grep -Fx '    github: crimson-knight/gemma'
-grep -A2 '^  gemma:$' "$app_path/shard.yml" | grep -Fx '    commit: e9b09976f9030a3e71b29bbe4807b431f889e970 # v0.8.0'
+grep -A2 '^  gemma:$' "$app_path/shard.yml" | grep -Fx '    commit: 7073551350a7a35ddbe95ede87282908e72fe298 # v0.8.0'
 grep -F "github: crimson-knight/grant" "$app_path/shard.yml"
 grep -F "github: amberframework/asset_pipeline" "$app_path/shard.yml"
 grep -F "commit: f585e791b462632c8d71d28c6afc1273b2b0d1ba # v0.45.0" "$app_path/shard.yml"
@@ -93,8 +93,8 @@ fi
 test -s shard.lock
 gemma_entry="$(grep -A3 '^  gemma:$' shard.lock)"
 grep -Fx '    git: https://github.com/crimson-knight/gemma.git' <<<"$gemma_entry"
-grep -Fx '    version: 0.8.0+git.commit.e9b09976f9030a3e71b29bbe4807b431f889e970' <<<"$gemma_entry"
-grep -Fx '    checksum: sha256-v2:433191aa9c06b87af8858d85a78281f8336963bb78947f7cb5a4f6be61238a99' <<<"$gemma_entry"
+grep -Fx '    version: 0.8.0+git.commit.7073551350a7a35ddbe95ede87282908e72fe298' <<<"$gemma_entry"
+grep -Fx '    checksum: sha256-v2:ddf0cdb0957d9a0d00fd8448fedc7695846274ecf8eb6dd533ff95afdfc36a49' <<<"$gemma_entry"
 grep -F "version: 0.32.6+git.commit.2d187a4f2e6a9daa7664a34aa90c6786dc3f46b2" shard.lock
 grep -A3 '^  grant:$' shard.lock | grep -qE '^    checksum: (sha256-v2:c29116f168a3e5a4efda8b04d4a27988ac8d15a54de0cf37b5d622a33e706284|git-tree:8ddccce0bef79cff5b9ac6e200aa0b1e591777c6)$'
 grep -F "version: 0.45.0+git.commit.f585e791b462632c8d71d28c6afc1273b2b0d1ba" shard.lock
@@ -197,6 +197,9 @@ test -n "$logo_url"
 test -n "$favicon_url"
 grep -F "$logo_url" "public/${css_url#/}"
 
+umask 022
+mkdir -p uploads/temporary uploads/permanent
+chmod 755 uploads uploads/temporary uploads/permanent
 AMBER_SERVER_PORT=3210 ./bin/amber_beta_smoke >server.log 2>&1 &
 server_pid="$!"
 
@@ -293,6 +296,21 @@ grep -iF 'Cache-Control: private' "$response_headers"
 grep -iF 'X-Content-Type-Options: nosniff' "$response_headers"
 cmp "$smoke_root/pet.png" "$smoke_root/saved.png"
 echo "Pet photo matched the uploaded PNG"
+photo_url=http://127.0.0.1:3210/pets/1/photo
+curl --fail --silent --head "$photo_url" > "$response_headers"
+grep -iF 'Cache-Control: private' "$response_headers"
+grep -iF 'X-Content-Type-Options: nosniff' "$response_headers"
+test "$(curl --silent --header 'If-None-Match: *' --output /dev/null --write-out '%{http_code} %{size_download}' "$photo_url")" = "304 0"
+ruby -e '
+  paths = %w[uploads uploads/temporary uploads/permanent]
+  files = Dir.glob("uploads/permanent/**/*").select { |path| File.file?(path) }
+  abort "Expected one saved file" unless files.size == 1
+  (paths + files).each do |path|
+    mode = File.stat(path).mode & 0777
+    puts "%04o %s" % [mode, path]
+    abort "Unexpected upload permissions" unless mode == (File.directory?(path) ? 0700 : 0600)
+  end
+'
 
 curl --fail --silent --cookie "$cookie_jar" --cookie-jar "$cookie_jar" \
   http://127.0.0.1:3210/pets/1/edit >"$edit_page"

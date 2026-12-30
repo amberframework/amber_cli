@@ -110,6 +110,23 @@ end
 class CheckTest < Minitest::Test
   include BuildsAProject
 
+  def test_both_web_writers_follow_the_highest_numeric_compiler_floor
+    entries = lock_entries
+    entries['grant']['minimum_crystal'] = '1.22.9'
+    entries['mica']['minimum_crystal'] = '1.22.10'
+    put_lock(entries)
+    command = 'src/amber_cli/commands/new_command.cr'
+    [command, PinnedReleases::TEMPLATE_PATH].each { |path| put(path, 'crystal: ">= 1.22.10, < 2.0"') }
+    output, = capture_io { pinned_releases.check_web_compiler }
+    assert_equal "web Crystal minimum: 1.22.10\n", output
+    [command, PinnedReleases::TEMPLATE_PATH].each do |path|
+      put(path, 'crystal: ">= 1.22.9, < 2.0"')
+      error = assert_raises(PinnedReleases::Failure) { pinned_releases.check_web_compiler }
+      assert_equal %(#{path}: expected crystal: ">= 1.22.10, < 2.0"), error.message
+      put(path, 'crystal: ">= 1.22.10, < 2.0"')
+    end
+  end
+
   def test_passes_when_code_template_and_lock_agree
     output, = capture_io { pinned_releases.check }
 

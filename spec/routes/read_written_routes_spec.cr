@@ -211,7 +211,7 @@ describe AmberCLI::Routes::ReadWrittenRoutes do
           source = %(resources "/pets", PetController#{filter_argument("only", only)}#{filter_argument("except", except)})
           list_of_routes = read(source).list_of_routes
           {source, list_of_routes.map(&.action_name).uniq!}.should eq({source, only || list_of_actions - (except || [] of String)})
-          list_of_routes.map(&.note).compact.should be_empty
+          list_of_routes.compact_map(&.note).should be_empty
           count += 1
         end
       end
@@ -306,8 +306,23 @@ describe AmberCLI::Routes::ReadWrittenRoutes do
 
       it "reads the routes files that amber new and amber generate write without a remark" do
         sources = [File.read(File.join(__DIR__, "../../src/amber_cli/templates/game/sample_game/relay/config/routes.cr.template"))]
-        commands = File.read(File.join(__DIR__, "../../src/amber_cli/commands/new_command.cr"))
-        sources << commands[/^Amber::Server\.configure do\n.*?^end\n/m]
+        # Read the file users run, including the added file route.
+        folder = File.tempname("written-routes-", nil)
+        Dir.mkdir(folder)
+        begin
+          app = File.join(folder, "shelter")
+          AmberCLI::Commands::NewCommand.new("new").parse_and_execute([app, "--no-deps", "--skip-agent-setup", "--skip-git"])
+          Dir.cd(app) do
+            sources << File.read("config/routes.cr")
+            AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(%w[scaffold Pet photo:file])
+            routes = File.read("config/routes.cr")
+            sources << routes
+            read(routes).list_of_routes.map { |route| {route.uri_pattern, route.pipeline_name, route.action_name} }
+              .should contain({"/pets/:id/photo", "web", "serve_photo"})
+          end
+        ensure
+          FileUtils.rm_r(folder)
+        end
         sources.each do |source|
           reading = read(source)
           {source, reading.list_of_unread_lines, reading.list_of_routes.compact_map(&.note)}.should eq({source, [] of String, [] of String})

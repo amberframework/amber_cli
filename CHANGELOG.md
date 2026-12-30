@@ -8,6 +8,14 @@ The scaffold serves files through the record's controller and lets you
 replace or remove them on edit. Use `photo:file:required` to require an
 upload on create.
 
+Earlier web apps lack the Gemma dependency and initializer. Their generators
+treated `file` as a string. To upgrade, compare with a fresh web app, copy its
+Gemma pin and initializer, load the initializer and start cleanup as in that
+app, ignore `uploads/`, and regenerate and verify the lock. Use Crystal 1.22.3
+or later. For existing tables use `amber generate migration` to add a nullable
+`photo_data` TEXT column and migrate any old values explicitly. Add the model
+and form changes by hand. Keep the existing create migration.
+
 `amber routes` lists the routes written in `config/routes.cr` as plain declarations, and names, with its line, each piece of code it could not read. It leaves out by design, and says so: pipelines, `plug`, constants, `Amber.env.x?`, conditions of macros, and what a `require` of a shard brings in. The running app's table stays with `--check`: "to audit the application's real route table".
 
 Previously it left out a `resources "/..."` line, written without parentheses,

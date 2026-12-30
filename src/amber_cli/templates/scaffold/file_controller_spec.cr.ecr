@@ -6,18 +6,18 @@ require "base64"
   Base64.decode_string("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
 end
 
-private def submit_<%= file_name %>(form_values : Hash(String, String), field : String, contents : String?, record_id : Int64? = nil, remove_file : Bool = false, send_csrf : Bool = true) : Amber::Testing::TestResponse
+private def submit_<%= file_name %>(form_values : Hash(String, String), field : String, contents : String?, record_id : Int64? = nil, remove_file : Bool = false, send_csrf : Bool = true, client_filename : String? = nil) : Amber::Testing::TestResponse
   body = IO::Memory.new
   form = HTTP::FormData::Builder.new(body)
   form_values.each { |key, value| form.field(key, value) }
   form.field("remove_#{field}", "1") if remove_file
 <% list_of_file_fields.each do |field_name, _| -%>
   if field == "<%= field_name %>"
-    filename = record_id ? "replacement.png" : "sample.png"
+    filename = client_filename || (record_id ? "replacement.png" : "sample.png")
     filename = "" unless contents
-    form.file(field, IO::Memory.new(contents || ""), HTTP::FormData::FileMetadata.new(filename: filename))
+    form.file(field, IO::Memory.new(contents || ""), HTTP::FormData::FileMetadata.new(filename: filename), HTTP::Headers{"Content-Type" => "text/plain"})
   elsif !record_id
-    form.file("<%= field_name %>", IO::Memory.new(<%= file_name %>_png), HTTP::FormData::FileMetadata.new(filename: "other.png"))
+    form.file("<%= field_name %>", IO::Memory.new("GIF89a<%= field_name %>"), HTTP::FormData::FileMetadata.new(filename: "other.png"))
   end
 <% end -%>
   form.finish
@@ -31,6 +31,44 @@ describe <%= controller_name %> do
   before_each do
     <%= class_name %>.clear
 <%= parent_clear_source %>    Components::Cache.configure(&.use_memory_cache)
+  end
+<% first_file = list_of_file_fields.first.first -%>
+<% references.each do |association| -%>
+
+  it "refuses a missing <%= association %>" do
+    response = submit_<%= file_name %>(<%= form_hash_literal("#{association}_id", "0") %>, "<%= first_file %>", <%= file_name %>_png)
+    response.status_code.should eq(422)
+    response.body.should contain("must exist")
+    <%= class_name %>.all.to_a.should be_empty
+  end
+<% end -%>
+<% if changed = list_of_scalar_fields.find { |_, type| %w[string text email].includes?(type) } -%>
+
+  it "refreshes the list and detail pages after a scalar edit" do
+    form_values = <%= form_hash_literal %>
+    assert_response_redirect(submit_<%= file_name %>(form_values, "<%= first_file %>", <%= file_name %>_png))
+    saved = <%= class_name %>.all.to_a.first
+    pages = ["/<%= plural_name %>", "/<%= plural_name %>/#{saved.id}"]
+    pages.each { |page| get(page).status_code.should eq(200) }
+    form_values["<%= changed[0] %>"] = <%= updated_text_value(changed[1]).inspect %>
+    assert_response_redirect(submit_<%= file_name %>(form_values, "<%= first_file %>", nil, saved.id))
+    <%= class_name %>.find!(saved.id).<%= changed[0] %>.should eq(<%= updated_text_value(changed[1]).inspect %>)
+    warmed = pages.map { |page| get(page).body }
+    Components::Cache.configure(&.use_memory_cache)
+    warmed.should eq(pages.map { |page| get(page).body })
+    warmed.each { |body| body.should contain(<%= updated_text_value(changed[1]).inspect %>) }
+  end
+<% end -%>
+
+  it "deletes the record and its files" do
+    assert_response_redirect(submit_<%= file_name %>(<%= form_hash_literal %>, "<%= first_file %>", <%= file_name %>_png))
+    saved = <%= class_name %>.all.to_a.first
+    path = "/<%= plural_name %>/#{saved.id}"
+    assert_response_redirect(delete(path, headers: csrf_headers("#{path}/edit")))
+    <%= class_name %>.find(saved.id).should be_nil
+<% list_of_file_fields.each do |attachment_name, _| -%>
+    (saved.<%= attachment_name %> || fail "Missing <%= attachment_name %>").exists_in_storage?.should be_false
+<% end -%>
   end
 <% list_of_file_fields.each do |field_name, _| -%>
 
@@ -55,9 +93,20 @@ describe <%= controller_name %> do
       response.headers["Content-Disposition"].should contain(%(filename="sample.png"))
       response.headers["X-Content-Type-Options"].should eq("nosniff")
       response.headers["Cache-Control"].should eq("private")
+      head(url).body.should be_empty
+      conditional = get(url, HTTP::Headers{"If-None-Match" => "*"})
+      conditional.status_code.should eq(304)
+      conditional.body.should be_empty
       assert_response_redirect(submit_<%= file_name %>(form_values, "<%= field_name %>", nil, saved.id))
       get(url).body.should eq(png)
-      assert_response_redirect(submit_<%= file_name %>(form_values, "<%= field_name %>", nil, saved.id, remove_file: true))
+      assert_response_redirect(submit_<%= file_name %>(form_values, "<%= field_name %>", "GIF89areplacement", saved.id))
+      get(url).body.should eq("GIF89areplacement")
+      assert_response_redirect(submit_<%= file_name %>(form_values, "<%= field_name %>", png, saved.id, remove_file: true))
+<% list_of_file_fields.each do |sibling, _| -%>
+<% if sibling != field_name -%>
+      get("#{path}/<%= sibling %>").body.should eq("GIF89a<%= sibling %>")
+<% end -%>
+<% end -%>
       <%= class_name %>.find!(saved.id).<%= field_name %>.should be_nil
       attachment.exists_in_storage?.should be_false
       missing = get(url)
@@ -71,16 +120,32 @@ describe <%= controller_name %> do
       saved = <%= class_name %>.all.to_a.first
       attachment = saved.<%= field_name %> || fail "Missing saved attachment"
       attachment.delete_from_storage
+      head("/<%= plural_name %>/#{saved.id}/<%= field_name %>", HTTP::Headers{"If-None-Match" => "*"}).status_code.should eq(404)
       get("/<%= plural_name %>/#{saved.id}/<%= field_name %>").status_code.should eq(404)
+    end
+
+    it "keeps every file when a replacement is refused" do
+      form_values = <%= form_hash_literal %>
+      assert_response_redirect(submit_<%= file_name %>(form_values, "<%= field_name %>", <%= file_name %>_png))
+      saved = <%= class_name %>.all.to_a.first
+      response = submit_<%= file_name %>(form_values, "<%= field_name %>", "plain text", saved.id)
+      response.status_code.should eq(422)
+      response.body.should contain("has an invalid content type")
+      get("/<%= plural_name %>/#{saved.id}/<%= field_name %>").body.should eq(<%= file_name %>_png)
+<% list_of_file_fields.each do |sibling, _| -%>
+<% if sibling != field_name -%>
+      get("/<%= plural_name %>/#{saved.id}/<%= sibling %>").body.should eq("GIF89a<%= sibling %>")
+<% end -%>
+<% end -%>
     end
 
     it "accepts exactly 10 MB and refuses larger replacements" do
       form_values = <%= form_hash_literal %>
       png = <%= file_name %>_png
-      limit = png + "x" * (10_000_000 - png.bytesize)
+      limit = png + "x" * (10_000_000_u32 - png.bytesize.to_u32)
       assert_response_redirect(submit_<%= file_name %>(form_values, "<%= field_name %>", limit))
       saved = <%= class_name %>.all.to_a.first
-      [1, 1_000_000].each do |extra|
+      [1_u32, 1_000_000_u32].each do |extra|
         response = submit_<%= file_name %>(form_values, "<%= field_name %>", limit + "x" * extra, saved.id)
         response.status_code.should eq(422)
         response.body.should contain("is too large (maximum is 10000000 bytes)")

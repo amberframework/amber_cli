@@ -261,7 +261,300 @@ private def list_of_table_and_index_names : Array(String)
   end
 end
 
+private UPLOAD_EXAMPLES = <<-'CRYSTAL'
+  require "log/spec"
+
+  private def sample_pet_values : Hash(String, String)
+    {"first_name" => "Sample", "owner_id" => create_parent_owner.id.to_s, "fee" => "19.99", "fee_currency" => "USD", "price" => "19.99"}
+  end
+
+  describe "Two uploads on one record" do
+    before_each do
+      Pet.clear
+      Owner.clear
+      Components::Cache.configure(&.use_memory_cache)
+    end
+
+    it "checks the visitor even after the owner warms show" do
+      form = sample_pet_values
+      form["first_name"] = "Restricted"
+      assert_response_redirect(submit_pet(form, "photo", pet_png))
+      pet = Pet.all.to_a.first
+      path = "/pets/#{pet.id}"
+      [path, "#{path}/photo", "#{path}/receipt"].each do |url|
+        get(url, HTTP::Headers{"X-Test-Owner" => form["owner_id"]}).status_code.should eq(200)
+        refused = url == path ? 302 : 404
+        get(url, HTTP::Headers{"X-Test-Owner" => "0"}).status_code.should eq(refused)
+        get(url).status_code.should eq(refused)
+      end
+    end
+
+    it "keeps both attachments and their pages on an invalid parent edit" do
+      form = sample_pet_values
+      assert_response_redirect(submit_pet(form, "photo", pet_png))
+      pet = Pet.all.to_a.first
+      path = "/pets/#{pet.id}"
+      pages = ["/pets", path]
+      original = pages.map { |url| get(url).body }
+      form["owner_id"] = "0"
+      refused = submit_pet(form, "photo", nil, pet.id, remove_file: true)
+      refused.status_code.should eq(422)
+      refused.body.should contain("must exist")
+      get("#{path}/photo").body.should eq(pet_png)
+      get("#{path}/receipt").body.should eq("GIF89areceipt")
+      pages.map { |url| get(url).body }.should eq(original)
+      Components::Cache.configure(&.use_memory_cache)
+      pages.map { |url| get(url).body }.should eq(original)
+    end
+
+    it "uses bytes for every supported signature and rejects a truncated or empty file" do
+      form = sample_pet_values
+      assert_response_redirect(submit_pet(form, "photo", pet_png))
+      pet = Pet.all.to_a.first
+      url = "/pets/#{pet.id}/photo"
+      {pet_png => "image/png", "\xff\xd8\xff" => "image/jpeg", "GIF87a" => "image/gif",
+       "RIFF1234WEBP" => "image/webp", "%PDF-1.5" => "application/octet-stream"}.each do |bytes, expected|
+        assert_response_redirect(submit_pet(form, "photo", bytes, pet.id))
+        response = get(url)
+        response.body.should eq(bytes)
+        response.headers["Content-Type"].should eq(expected)
+        response.headers["Content-Disposition"].should start_with(expected == "application/octet-stream" ? "attachment;" : "inline;")
+        ["", "\x89PNG\r\n\x1a"].each do |invalid|
+          refused = submit_pet(form, "photo", invalid, pet.id)
+          refused.status_code.should eq(422)
+          refused.body.should contain("has an invalid content type")
+          get(url).body.should eq(bytes)
+        end
+      end
+    end
+
+    it "preserves the extension and quotes at 255 and 256 UTF-8 bytes" do
+      form = sample_pet_values
+      assert_response_redirect(submit_pet(form, "photo", pet_png))
+      pet = Pet.all.to_a.first
+      stem = "\"" + "a" * 248_u32
+      {stem + "é.png" => stem + "é.png", stem + "aé.png" => stem + "a.png"}.each do |sent, expected|
+        assert_response_redirect(submit_pet(form, "photo", pet_png, pet.id, client_filename: sent))
+        attachment = Pet.find!(pet.id).photo || fail "Missing photo"
+        attachment.original_filename.should eq(expected)
+        response = get("/pets/#{pet.id}/photo")
+        response.body.should eq(pet_png)
+        ascii = expected.gsub(/[^a-zA-Z0-9._-]/, "_")
+        response.headers["Content-Disposition"].should eq(%(inline; filename="#{ascii}"; filename*=UTF-8''#{URI.encode_path_segment(expected)}))
+      end
+    end
+
+    it "returns private misses through the Int64 boundary" do
+      assert_response_redirect(submit_pet(sample_pet_values, "photo", pet_png))
+      %w[0 9223372036854775807 9223372036854775808].each do |id|
+        response = get("/pets/#{id}/photo")
+        response.status_code.should eq(404)
+        response.headers["Cache-Control"].should eq("private")
+        response.headers["X-Content-Type-Options"].should eq("nosniff")
+      end
+      get("/pets//photo").status_code.should eq(404)
+      get("/pets/-9223372036854775809/photo").status_code.should eq(404)
+    end
+
+    it "applies preconditions before streaming and changes the validator on replacement" do
+      form = sample_pet_values
+      assert_response_redirect(submit_pet(form, "photo", pet_png))
+      pet = Pet.all.to_a.first
+      url = "/pets/#{pet.id}/photo"
+      original = get(url)
+      tag = original.headers["ETag"]
+      date = original.headers["Last-Modified"]
+      old = "Thu, 01 Jan 1970 00:00:00 GMT"
+      head(url).headers["ETag"].should eq(tag)
+      head(url).body.should be_empty
+      {
+        HTTP::Headers{"If-None-Match" => "*"}                                          => 304,
+        HTTP::Headers{"If-None-Match" => %("other", W/#{tag})}                        => 304,
+        HTTP::Headers{"If-Modified-Since" => date}                                     => 304,
+        HTTP::Headers{"If-None-Match" => %("old"), "If-Modified-Since" => date}        => 200,
+        HTTP::Headers{"If-Match" => "W/#{tag}"}                                        => 412,
+        HTTP::Headers{"If-Match" => %("other"), "If-None-Match" => "*"}                 => 412,
+        HTTP::Headers{"If-Unmodified-Since" => old}                                    => 412,
+        HTTP::Headers{"If-Match" => tag, "If-Unmodified-Since" => old}                 => 200,
+        HTTP::Headers{"If-Match" => "*", "If-Modified-Since" => "invalid"}             => 200,
+      }.each do |headers, status|
+        response = get(url, headers)
+        response.status_code.should eq(status)
+        response.body.should eq(status == 200 ? pet_png : "")
+        response.headers["Cache-Control"].should eq("private")
+        response.headers["X-Content-Type-Options"].should eq("nosniff")
+        head(url, headers).status_code.should eq(status)
+        head(url, headers).body.should be_empty
+      end
+      assert_response_redirect(submit_pet(form, "photo", "GIF89a", pet.id))
+      replacement = get(url, HTTP::Headers{"If-None-Match" => tag})
+      replacement.headers["ETag"].should_not eq(tag)
+      replacement.body.should eq("GIF89a")
+    end
+
+    it "enforces the multipart parser budget before model validation" do
+      limits = Amber::Configuration::ParamsConfig.new
+      limits.max_file_bytes.should eq(67_108_864_i64)
+      limits.max_multipart_body_bytes.should eq(134_217_728_i64)
+      limits.max_file_bytes = 6_i64
+      ["GIF89a", "GIF89a!"].each do |bytes|
+        body = IO::Memory.new
+        form = HTTP::FormData::Builder.new(body)
+        form.file("photo", IO::Memory.new(bytes), HTTP::FormData::FileMetadata.new(filename: "p.gif"))
+        form.finish
+        request = HTTP::Request.new("POST", "/", HTTP::Headers{"Content-Type" => form.content_type}, body.to_s)
+        request.param_budget = Amber::Router::Parsers::ParamBudget.new(limits)
+        begin
+          if bytes == "GIF89a"
+            request.params.files["photo"]?.should_not be_nil
+          else
+            expect_raises(Amber::Exceptions::ParameterLimitExceeded, "Request parameters exceed the max_file_bytes limit of 6.") do
+              request.params.files
+            end
+          end
+        ensure
+          request.params.delete_uploaded_files
+        end
+      end
+    end
+  end
+
+  # ENOTDIR counts as a missing path in Crystal. Use a definite disk error.
+  private class UnavailableUploadStore < Gemma::Storage::FileSystem
+    def delete_files_modified_before(cutoff : Time) : UInt64
+      raise File::Error.new("Temporary store unavailable", file: absolute_storage_directory)
+    end
+  end
+
+  describe FormUploads do
+    it "chooses each field independently for every pair of edits" do
+      edits = {
+        {nil, false} => FormUploads::Edit::Keep,
+        {nil, true}  => FormUploads::Edit::Replace,
+        {"1", false} => FormUploads::Edit::Remove,
+        {"1", true}  => FormUploads::Edit::Remove,
+        {"0", false} => FormUploads::Edit::Keep,
+        {"0", true}  => FormUploads::Edit::Replace,
+      }
+      edits.each do |left, expected_left|
+        edits.each do |right, expected_right|
+          {FormUploads.edit_action(*left), FormUploads.edit_action(*right)}.should eq({expected_left, expected_right})
+        end
+      end
+    end
+
+    it "secures old and fresh directories and both stored files" do
+      {% unless flag?(:win32) %}
+        root = File.tempname("mode-check-", nil)
+        begin
+          %w[temporary permanent].each do |folder|
+            path = File.join(root, folder)
+            FormUploads.private_store(root, folder)
+            File.info(path).permissions.value.should eq(0o700)
+            File.chmod(root, 0o755)
+            File.chmod(path, 0o755)
+            store = FormUploads.private_store(root, folder)
+            File.info(root).permissions.value.should eq(0o700)
+            File.info(path).permissions.value.should eq(0o700)
+            store.write_file(IO::Memory.new("bytes"), "folder/test")
+            File.info(File.join(path, "folder")).permissions.value.should eq(0o700)
+            File.info(File.join(path, "folder/test")).permissions.value.should eq(0o600)
+          end
+        ensure
+          FileUtils.rm_r(root)
+        end
+      {% end %}
+    end
+
+    it "sweeps at startup and on each tick with a strict two-day cutoff" do
+      store = Gemma.find_storage_named("temporary")
+      permanent = Gemma.find_storage_named("permanent")
+      unless store.is_a?(Gemma::Storage::FileSystem) && permanent.is_a?(Gemma::Storage::FileSystem)
+        fail "Expected the two configured disk stores"
+      end
+      folder = store.absolute_storage_directory
+      saved = File.join(permanent.absolute_storage_directory, "keep")
+      stamp = Time.utc(2020, 1, 1)
+      File.touch(saved, stamp)
+      startup = File.join(folder, "startup")
+      File.touch(startup, stamp)
+      FormUploads.start_cleanup
+      File.exists?(startup).should be_false
+      File.exists?(saved).should be_true
+
+      older = File.join(folder, "older")
+      exact = File.join(folder, "exact")
+      younger = File.join(folder, "younger")
+      File.touch(older, stamp - 1.second)
+      File.touch(exact, stamp)
+      File.touch(younger, stamp + 1.second)
+      ticks = [stamp + 2.days, stamp + 3.days]
+      FormUploads.run_daily_cleanup do |interval|
+        interval.should eq(1.day)
+        if ticks.size == 1
+          File.exists?(older).should be_false
+          File.exists?(exact).should be_true
+          File.exists?(younger).should be_true
+        end
+        ticks.shift?
+      end
+      File.exists?(exact).should be_false
+      File.exists?(younger).should be_false
+      File.exists?(saved).should be_true
+    end
+
+    it "reports a file error and sweeps again the next day" do
+      store = Gemma.find_storage_named("temporary")
+      fail "Expected a disk store" unless store.is_a?(Gemma::Storage::FileSystem)
+      folder = store.absolute_storage_directory
+      path = File.join(folder, "retry")
+      stamp = Time.utc(2020, 1, 1)
+      File.touch(path, stamp)
+      ticks = [stamp + 3.days, stamp + 4.days]
+      unavailable = UnavailableUploadStore.new(folder)
+      begin
+        Gemma.settings.temporary_storage = unavailable
+        Log.capture(:error) do |logs|
+          FormUploads.run_daily_cleanup do |_interval|
+            if ticks.size == 1
+              logs.check(:error, "Could not clean temporary uploads")
+              File.exists?(path).should be_true
+              Gemma.settings.temporary_storage = store
+            end
+            ticks.shift?
+          end
+        end
+        File.exists?(path).should be_false
+      ensure
+        Gemma.settings.temporary_storage = store
+      end
+    end
+  end
+  CRYSTAL
+
 describe "A generated application" do
+  it "serves two independent uploads with one record policy and a daily sweep" do
+    GeneratedApplicationSpecs.within_new_application do
+      GeneratedApplicationSpecs.generate(%w[model Owner first_name:string:required])
+      GeneratedApplicationSpecs.generate(%w[scaffold Pet first_name:string:required owner:reference fee:money price:decimal photo:file:required receipt:file])
+      GeneratedApplicationSpecs.migrate_test_database
+      controller_path = "src/controllers/pet_controller.cr"
+      controller = File.read(controller_path)
+      lookup = "Pet.find(record_id) if record_id"
+      controller.should contain(lookup)
+      visitor_policy = <<-POLICY
+        pet = Pet.find(record_id) if record_id
+            return unless pet
+            return if pet.first_name == "Restricted" && request.headers["X-Test-Owner"]? != pet.owner_id.to_s
+            pet
+        POLICY
+      File.write(controller_path, controller.sub(lookup, visitor_policy))
+      path = "spec/controllers/pet_controller_spec.cr"
+      File.write(path, "\n" + UPLOAD_EXAMPLES, mode: "a")
+      GeneratedApplicationSpecs.expect_specs_to_end_with("29 examples, 0 failures, 0 errors, 0 pending", [path])
+    end
+  end
+
   it "has no finding of amber-lsp check --all before anything is generated" do
     SpecHelper.within_temp_directory do |temp_dir|
       application_path = File.join(temp_dir, "generated_app")
