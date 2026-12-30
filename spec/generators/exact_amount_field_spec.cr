@@ -89,6 +89,18 @@ describe AmberCLI::Generators::ExactAmountField do
       parse_amount("price", "decimal", "38,10").sql_type("pg").should eq("NUMERIC(38,10)")
     end
 
+    it "notes text comparison only for SQLite columns over 18 digits" do
+      %w[decimal money].each do |kind|
+        (1..38).each do |precision|
+          amount_field = parse_amount("price", kind, "#{precision},0")
+          amount_field.comparison_note("pg").should be_nil
+          amount_field.comparison_note("mysql").should be_nil
+          expected_note = "price has #{precision} digits. On SQLite, sorting, ranges and comparisons are right up to 18 digits."
+          amount_field.comparison_note("sqlite").should eq(precision > 18 ? expected_note : nil)
+        end
+      end
+    end
+
     it "gives the currency column three characters" do
       amount_field = parse_amount("total", "money")
       amount_field.currency_sql_type("pg").should eq("VARCHAR(3)")

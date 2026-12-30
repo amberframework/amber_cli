@@ -10,6 +10,11 @@ private class ExitRaisingGenerateCommand < AmberCLI::Commands::GenerateCommand
   end
 
   @last_error_message = ""
+  getter list_of_warnings = [] of String
+
+  protected def warning(message : String) : Nil
+    list_of_warnings << message
+  end
 
   protected def error(message : String) : Nil
     @last_error_message = message
@@ -785,7 +790,8 @@ describe AmberCLI::Commands::GenerateCommand do
     it "lists money and the brace options in the help text" do
       help = AmberCLI::Commands::GenerateCommand.new("generate").help_description
       help.should contain("decimal, money, bool")
-      help.should contain("'price:decimal{38,10}'")
+      help.should contain("'price:decimal{12,2}'")
+      help.should contain("On SQLite, sorting, ranges and comparisons are right up to 18 digits.")
       help.should contain("total:money{USD}")
     end
 
@@ -817,6 +823,22 @@ describe AmberCLI::Commands::GenerateCommand do
           migration = File.read(Dir.glob("db/migrations/*_create_products.sql").first)
           expected_columns.each { |column_sql| migration.should contain("  #{column_sql},") }
           migration.should_not contain("DECIMAL(10,2)")
+        end
+      end
+    end
+
+    it "notes a column wider than 18 digits on SQLite and still generates it" do
+      {"sqlite" => 1, "pg" => 0, "mysql" => 0}.each do |database, expected_notes|
+        SpecHelper.within_temp_directory do
+          File.write(".amber.yml", "template: ecr\ndatabase: #{database}\nmodel: grant\n")
+
+          command = ExitRaisingGenerateCommand.new("generate")
+          command.parse_and_execute(["model", "Ledger", "small:decimal{18,2}", "large:decimal{19,2}"])
+
+          list_of_notes = command.list_of_warnings.select(&.includes?("digits"))
+          list_of_notes.size.should eq(expected_notes)
+          list_of_notes.each(&.should(start_with("large has 19 digits.")))
+          File.read(Dir.glob("db/migrations/*_create_ledgers.sql").first).should contain("large")
         end
       end
     end
