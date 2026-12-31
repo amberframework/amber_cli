@@ -3,6 +3,7 @@ require "json"
 require "../helpers/helpers"
 require "../helpers/resolve_crystal_compiler_command"
 require "../routes/check_route_table"
+require "../routes/read_written_routes"
 require "./build"
 
 # The `routes` command displays all defined routes in your Amber application.
@@ -37,23 +38,12 @@ require "./build"
 # ```
 module AmberCLI::Commands
   class RoutesCommand < AmberCLI::Core::BaseCommand
-    RESOURCE_ROUTE_REGEX  = /(\w+)\s+\"([^\"]+)\",\s*([\w:]+)(?:,\s*(\w+)\:\s*\[([^\]]+)\])?/
-    VERB_ROUTE_REGEX      = /(\w+)\s+\"([^\"]+)\",\s*([\w:]+),\s*:(\w+)/
-    WEBSOCKET_ROUTE_REGEX = /(websocket)\s+\"([^\"]+)\",\s*([\w:]+)/
-    PIPE_SCOPE_REGEX      = /(routes)\s+\:(\w+)(?:,\s+\"([^\"]+)\")?/
-
-    LABELS         = ["Verb", "Controller", "Action", "Pipeline", "Scope", "URI Pattern"]
-    ACTION_MAPPING = {
-      "get"    => ["index", "show", "new", "edit"],
-      "post"   => ["create"],
-      "patch"  => ["update"],
-      "put"    => ["update"],
-      "delete" => ["destroy"],
-    }
+    LABELS = ["Verb", "Controller", "Action", "Pipeline", "Scope", "URI Pattern"]
 
     getter routes = Array(Hash(String, String)).new
-    property current_pipe : String?
-    property current_scope : String?
+    # What the routes file holds and `#routes` cannot: one sentence for each line
+    # that may draw routes and was not read.
+    getter list_of_unread_lines = [] of String
     getter json_output : Bool = false
     getter? checks_route_table : Bool = false
 
@@ -97,16 +87,30 @@ module AmberCLI::Commands
       else
         print_routes_table
       end
+      report_what_was_not_read
+    rescue ex : AmberCLI::Routes::UnreadableRoutesFileError
+      error "Could not read config/routes.cr, #{ex.message}"
+      exit!(error: true)
     rescue
       error "Not valid project root directory."
       info "Run `amber routes` in project root directory."
       exit!(error: true)
     end
 
+    # On standard error, so `--json` keeps standard output pure JSON.
+    private def report_what_was_not_read : Nil
+      list_of_remarks = routes.compact_map do |route|
+        if note = route["Note"]?
+          "#{note} (#{route["Verb"]} #{route["URI Pattern"]})"
+        end
+      end
+      (list_of_remarks + list_of_unread_lines).each { |remark| STDERR.puts "config/routes.cr, #{remark}" }
+    end
+
     # Builds the app with Amber's route audit and exits with its status. The
     # audit reads the route table the app really draws, so it sees what the
-    # line-by-line listing below cannot: resources, namespaces, constraint
-    # blocks and the order routes are drawn in.
+    # listing below cannot: routes made by a macro or a loop, constraints, and
+    # which route shadows another.
     private def run_route_audit : Nil
       status = AmberCLI::Routes::CheckRouteTable.new(Dir.current, audited_entry_point, Amber::CLI.crystal_compiler_command, json_output).perform
       exit status unless status == 0
@@ -130,80 +134,29 @@ module AmberCLI::Commands
       raise AmberCLI::Routes::RouteAuditBuildError.new("Could not read the entry point from shard.yml: #{ex.message}")
     end
 
-    private def parse_routes
-      File.read_lines("config/routes.cr").each do |line|
-        case line.strip
-        when .starts_with?("routes")
-          set_pipe(line)
-        when .starts_with?("resources")
-          set_resources(line)
-        else
-          set_route(line)
-        end
+    # Reads *routes_file* without changing the working directory shared by MCP
+    # requests. A row has a "Note" when a part of its declaration was not read.
+    # Raises `AmberCLI::Routes::UnreadableRoutesFileError` for a file that is not Crystal.
+    def parse_routes(routes_file : String = File.join("config", "routes.cr")) : Nil
+      reading = AmberCLI::Routes::ReadWrittenRoutes.new(File.read(routes_file))
+      reading.perform
+      reading.list_of_routes.each { |route| routes << row_for(route) }
+      list_of_unread_lines.concat(reading.list_of_unread_lines)
+    end
+
+    private def row_for(route : AmberCLI::Routes::WrittenRoute) : Hash(String, String)
+      row = {
+        "Verb"        => route.verb,
+        "URI Pattern" => route.uri_pattern,
+        "Controller"  => route.controller_name,
+        "Action"      => route.action_name,
+        "Pipeline"    => route.pipeline_name,
+        "Scope"       => route.scope,
+      }
+      if note = route.note
+        row["Note"] = "line #{route.line_number}: #{note}"
       end
-    end
-
-    private def set_route(route_string)
-      return if route_string.to_s.lstrip.starts_with?("#")
-      if route_match = route_string.to_s.match(VERB_ROUTE_REGEX)
-        return unless ACTION_MAPPING.keys.includes?(route_match[1]?.to_s)
-        build_route(route_match)
-      elsif route_match = route_string.to_s.match(WEBSOCKET_ROUTE_REGEX)
-        build_route(route_match)
-      end
-    end
-
-    private def set_resources(resource_string)
-      if route_match = resource_string.to_s.match(RESOURCE_ROUTE_REGEX)
-        filter = route_match[4]?
-        filter_actions = route_match[5]?.to_s.gsub(/\:|\s/, "").split(",")
-        ACTION_MAPPING.each do |verb, v|
-          v.each do |action|
-            case filter
-            when "only"
-              next unless filter_actions.includes?(action)
-            when "except"
-              next if filter_actions.includes?(action)
-            else
-              build_route(
-                verb: verb, controller: route_match[3]?, action: action,
-                pipeline: current_pipe, scope: current_scope,
-                uri_pattern: build_uri_pattern(route_match[2]?, action, current_scope)
-              )
-            end
-          end
-        end
-      end
-    end
-
-    def build_route(verb, uri_pattern, controller, action, pipeline, scope = "")
-      route = {"Verb" => verb.to_s}
-      route["URI Pattern"] = uri_pattern.to_s
-      route["Controller"] = controller.to_s
-      route["Action"] = action.to_s
-      route["Pipeline"] = pipeline.to_s
-      route["Scope"] = scope.to_s
-      routes << route
-    end
-
-    private def build_route(route_match)
-      build_route(
-        verb: route_match[1]?, controller: route_match[3]?,
-        action: route_match[4]? || "", pipeline: current_pipe,
-        scope: current_scope, uri_pattern: route_match[2]?
-      )
-    end
-
-    private def build_uri_pattern(route, action, scope)
-      route_end = {"show" => ":id", "new" => "new", "edit" => ":id/edit", "update" => ":id", "destroy" => ":id"}
-      [scope, route, route_end[action]?].compact.join("/").gsub("//", "/")
-    end
-
-    private def set_pipe(pipe_string)
-      if route_match = pipe_string.to_s.match(PIPE_SCOPE_REGEX)
-        @current_pipe = route_match[2]?
-        @current_scope = route_match[3]?
-      end
+      row
     end
 
     private def print_routes_json

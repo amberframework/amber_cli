@@ -1,7 +1,6 @@
 # Agent tooling for Crystal projects
 
-Amber CLI ships two tools that help coding agents such as Claude Code and Codex
-write Crystal that compiles the first time:
+Amber CLI ships three tools for coding agents such as Claude Code and Codex:
 
 - **`amber-lsp`** answers API questions from your project's real code: its
   own source, every shard in `lib/`, and the Crystal standard library. It also
@@ -9,8 +8,11 @@ write Crystal that compiles the first time:
 - **`amber setup:agent`** connects Claude Code and Codex to `amber-lsp` in one
   project. It installs hooks that tell the agent to look methods up before it
   calls them, and that hold back Crystal edits until the tooling is ready.
+- **`amber mcp serve`** lets agents create Amber apps, run the generators, list
+  routes and read the bundled documentation over the Model Context Protocol. See
+  [Serve Amber's tools over MCP](#serve-ambers-tools-over-mcp).
 
-Both work in any Crystal project. You do not need an Amber app.
+The first two work in any Crystal project, without an Amber app:
 
 | Project | API lookup and compiler hints | Edit gate and formatting | Amber V2 rule checks |
 |---|---|---|---|
@@ -152,6 +154,65 @@ the result. After an edit to the project, a lookup of a shard or standard
 library type skips the project layer, unless the project declares or reopens
 that type or one it inherits from. The answer then leaves the project out of
 `layers`.
+
+## Serve Amber's tools over MCP
+
+`amber mcp serve` runs a [Model Context Protocol](https://modelcontextprotocol.io)
+server, so an agent can inspect Amber apps, read the bundled guides, create an
+app and generate components:
+
+```bash
+amber mcp serve                                                       # http://127.0.0.1:5757/mcp
+claude mcp add --transport http amber http://127.0.0.1:5757/mcp       # in another terminal
+```
+
+Six tools only read. `create_new_app` and `generate_component` write files and
+carry a destructive hint, so your agent can ask you first. Every project path is
+absolute; the server never guesses a project from its own directory. The writing
+tools refuse a path with `..` in it and follow symbolic links like any other
+program. They can write wherever you can.
+
+`generate_component` answers with the files it wrote, and with the command that
+compiles your application, because it does not compile anything itself:
+
+```bash
+crystal build --no-codegen src/my_shop.cr
+```
+
+It refuses a name or a field that is known to give source that does not compile,
+such as a scaffold called `schema`. Those names come from
+`scripts/probe_reserved_words.rb`, which ran each generator with 5,302
+candidates in a new web application and compiled the result: every identifier in
+the generators and in what they write, every method and constant of the generated
+classes, every file and class of a new application of each type, Crystal's
+keywords, the single letters and 1,100 ordinary words. Candidates were tried as
+the name of a component, as a controller or mailer action, and as a `string` or
+`reference` field. The probe knows nothing about your own classes, so run the
+command after each call.
+
+A generator that would skip its main file and write the files around it is
+refused too: a controller, scaffold, api, mailer or auth whose file exists, and a
+scaffold or api whose existing model or schema lacks what its controller reads.
+The answer names the file, and nothing is written.
+
+The server has no authentication: every program that can reach the port can use
+all eight tools as you.
+
+- It listens on 127.0.0.1. Another address needs `--allow-remote`; put an
+  authenticating proxy in front of it.
+- A request with an `Origin` header must name the server's own address, on the
+  same port. Any other origin gets a 403, on every path. When a proxy serves the
+  page and the endpoint under one origin, name that origin with
+  `--allow-origin https://mcp.example.com`; the option can be repeated.
+- Browser pages on another origin than the endpoint are not supported: the server
+  answers no preflight, so the browser stops their calls.
+
+The two writing tools run `amber` as a command of their own, with the
+environment of the server. A command is ended after 10 minutes, and when you stop
+the server. On macOS and Linux the programs it started end with it, except one
+that moved to another process group; on Windows only the command itself is ended.
+
+`amber mcp --help` lists the options.
 
 ## For library authors
 
