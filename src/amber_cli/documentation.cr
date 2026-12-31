@@ -95,7 +95,7 @@ module AmberCLI::Documentation
   # - **.amber.yml** - Project configuration
   # - **.gitignore** - Git ignore rules
   #
-  # The web template pins Amber `2.0.0-beta.26.1`, uses ECR, and includes Grant,
+  # The web template pins Amber `2.0.0-rc.1`, uses ECR, and includes Grant,
   # Grant-powered database commands, and the selected database driver. Model,
   # scaffold, and migration generators are supported. API-resource,
   # authentication, native and game generators are preview surfaces in this release candidate.
@@ -516,7 +516,7 @@ module AmberCLI::Documentation
   #
   # ### Getting More Help
   #
-  # - Check the [Amber V2 guide](https://github.com/amberframework/amber/blob/v2.0.0-beta.26.1/docs/release-candidate-1/first-app.md)
+  # - Check the [Amber V2 guide](https://github.com/amberframework/amber/blob/v2.0.0-rc.1/docs/release-candidate-1/first-app.md)
   # - Join the [Crystal community](https://crystal-lang.org/community/)
   # - Report issues on [GitHub](https://github.com/amberframework/amber_cli/issues)
   class Troubleshooting

@@ -761,7 +761,7 @@ openssl rand -hex 32
 Set the result as `AMBER_SERVER_SECRET_KEY_BASE` before the first production
 start, the same value for every process and host of this app. Keep it out of
 version control. Amber reads the secret from that exact name. See the
-[Amber V2 guide](https://github.com/amberframework/amber/blob/v2.0.0-beta.26.1/docs/release-candidate-1/first-app.md).
+[Amber V2 guide](https://github.com/amberframework/amber/blob/v2.0.0-rc.1/docs/release-candidate-1/first-app.md).
 
 ## What is on by default
 

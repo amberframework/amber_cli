@@ -2,11 +2,11 @@
 # scripts/pinned_releases.yml. Change the tag there, never this file.
 ---
 amber:
-  version: 2.0.0-beta.26.1
-  commit: 8a9f1022daa0e9817807888008afb89eb82d6b3b
-  tree: 705bba84b33aa15341a513325312c74f858cafa6
+  version: 2.0.0-rc.1
+  commit: a946d294d17d771972dc0da7dd67af58824d6748
+  tree: 5ceed45ae52bd81743d69ad4f5b91c75af0d83d7
   minimum_crystal: 1.22.0
-  checksum: sha256-v2:e2cbf4423ed530ca82c39fa9708dde60dc2053e907d6e24bffd450c1c904f758
+  checksum: sha256-v2:b8b2a313696e8dd1c81262dadac9eee9be600aabcec67a7d7ecc11b376499b03
 grant:
   version: 0.32.6
   commit: 2d187a4f2e6a9daa7664a34aa90c6786dc3f46b2

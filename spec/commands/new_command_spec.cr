@@ -105,7 +105,7 @@ describe AmberCLI::Commands::NewCommand do
       AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "sqlite").should be_nil
     end
 
-    amber_problem = "Minecart locked Amber at a revision other than v2.0.0-beta.26.1 " \
+    amber_problem = "Minecart locked Amber at a revision other than v2.0.0-rc.1 " \
                     "(commit #{AmberCLI::AmberRelease::COMMIT}, checksum #{AmberCLI::AmberRelease::CHECKSUM})"
 
     it "rejects an Amber commit off by one hex digit or a missing version line" do

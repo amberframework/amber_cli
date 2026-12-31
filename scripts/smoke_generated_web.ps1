@@ -41,7 +41,7 @@ $manifest = [System.IO.File]::ReadAllText($shardPath)
 $amberConfig = [System.IO.File]::ReadAllText($amberConfigPath)
 $readme = [System.IO.File]::ReadAllText((Join-Path $appPath "README.md"))
 
-foreach ($expected in @("Amber V2 release candidate", "[Amber V2 guide](https://github.com/amberframework/amber/blob/v2.0.0-beta.26.1/docs/release-candidate-1/first-app.md)")) {
+foreach ($expected in @("Amber V2 release candidate", "[Amber V2 guide](https://github.com/amberframework/amber/blob/v2.0.0-rc.1/docs/release-candidate-1/first-app.md)")) {
   if (-not $readme.Contains($expected)) {
     throw "Generated README.md is missing $expected"
   }
@@ -50,7 +50,7 @@ foreach ($expected in @("Amber V2 release candidate", "[Amber V2 guide](https://
 if (-not $manifest.Contains("github: amberframework/amber")) {
   throw "Generated shard.yml does not include Amber"
 }
-if (-not $manifest.Contains("commit: 8a9f1022daa0e9817807888008afb89eb82d6b3b # v2.0.0-beta.26.1")) {
+if (-not $manifest.Contains("commit: a946d294d17d771972dc0da7dd67af58824d6748 # v2.0.0-rc.1")) {
   throw "Generated shard.yml does not pin the supported Amber release candidate"
 }
 if (-not $manifest.Contains("github: crimson-knight/grant")) {
@@ -84,7 +84,7 @@ if (-not $amberConfig.Contains("database: sqlite") -or -not $amberConfig.Contain
 
 if ($FrameworkCommit) {
   $releasedRepository = "    github: amberframework/amber"
-  $releasedFramework = "    commit: 8a9f1022daa0e9817807888008afb89eb82d6b3b # v2.0.0-beta.26.1"
+  $releasedFramework = "    commit: a946d294d17d771972dc0da7dd67af58824d6748 # v2.0.0-rc.1"
   if (-not $manifest.Contains($releasedRepository)) {
     throw "Generated shard.yml does not contain the expected Amber repository"
   }
@@ -128,7 +128,7 @@ try {
     $expectedAmberCommit = $FrameworkCommit
     $expectedAmberGit = "https://github.com/$FrameworkRepository.git"
   } else {
-    $expectedAmberCommit = "8a9f1022daa0e9817807888008afb89eb82d6b3b"
+    $expectedAmberCommit = "a946d294d17d771972dc0da7dd67af58824d6748"
     $expectedAmberGit = "https://github.com/amberframework/amber.git"
   }
   if ($amberEntry -notmatch "(?m)^    git: $([regex]::Escape($expectedAmberGit))\r?$") {

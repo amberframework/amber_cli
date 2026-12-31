@@ -40,7 +40,7 @@ test -s "$app_path/shard.lock"
 
 grep -F 'minecart install --frozen' "$app_path/README.md"
 grep -F 'Amber V2 release candidate' "$app_path/README.md"
-grep -F '[Amber V2 guide](https://github.com/amberframework/amber/blob/v2.0.0-beta.26.1/docs/release-candidate-1/first-app.md)' "$app_path/README.md"
+grep -F '[Amber V2 guide](https://github.com/amberframework/amber/blob/v2.0.0-rc.1/docs/release-candidate-1/first-app.md)' "$app_path/README.md"
 grep -Fx 'crystal-alpha spec  # or crystal spec with Crystal 1.22.3 or later' "$app_path/README.md"
 grep -F 'sha256-v2:' "$app_path/README.md"
 if grep -F 'crystal-alpha' "$app_path/.amber.yml"; then
@@ -50,7 +50,7 @@ fi
 grep -F 'AMBER_ENV=test crystal-alpha spec  # or crystal spec with Crystal 1.22.3 or later' "$script_dir/../src/amber_cli/templates/app/.amber.yml.ecr"
 
 grep -F "github: amberframework/amber" "$app_path/shard.yml"
-grep -F "commit: 8a9f1022daa0e9817807888008afb89eb82d6b3b # v2.0.0-beta.26.1" "$app_path/shard.yml"
+grep -F "commit: a946d294d17d771972dc0da7dd67af58824d6748 # v2.0.0-rc.1" "$app_path/shard.yml"
 grep -A2 '^  gemma:$' "$app_path/shard.yml" | grep -Fx '    github: crimson-knight/gemma'
 grep -A2 '^  gemma:$' "$app_path/shard.yml" | grep -Fx '    commit: 2b79e810e86ada133f79cb689a9eac473e130f32 # v0.8.2'
 grep -F "github: crimson-knight/grant" "$app_path/shard.yml"
@@ -78,7 +78,7 @@ fi
 
 if [[ -n "$framework_commit" ]]; then
   sed -i.bak -E "s#    github: amberframework/amber#    github: ${framework_repository}#" "$app_path/shard.yml"
-  sed -i.bak -E "s/    commit: 8a9f1022daa0e9817807888008afb89eb82d6b3b( # [^#]+)?$/    commit: ${framework_commit}/" "$app_path/shard.yml"
+  sed -i.bak -E "s/    commit: a946d294d17d771972dc0da7dd67af58824d6748( # [^#]+)?$/    commit: ${framework_commit}/" "$app_path/shard.yml"
   rm -f "$app_path/shard.yml.bak"
 fi
 
@@ -121,14 +121,14 @@ if [[ -n "$framework_commit" ]]; then
   expected_amber_commit="$framework_commit"
   expected_amber_git="https://github.com/${framework_repository}.git"
 else
-  expected_amber_commit="8a9f1022daa0e9817807888008afb89eb82d6b3b"
+  expected_amber_commit="a946d294d17d771972dc0da7dd67af58824d6748"
   expected_amber_git="https://github.com/amberframework/amber.git"
 fi
 grep -qxF "    git: ${expected_amber_git}" <<<"$amber_entry"
 grep -qE "^    version: [^ ]+\+git\.commit\.${expected_amber_commit}$" <<<"$amber_entry"
 if [[ -z "$framework_commit" ]]; then
-  grep -qxF "    version: 2.0.0-beta.26.1+git.commit.8a9f1022daa0e9817807888008afb89eb82d6b3b" <<<"$amber_entry"
-  grep -qxF "    checksum: sha256-v2:e2cbf4423ed530ca82c39fa9708dde60dc2053e907d6e24bffd450c1c904f758" <<<"$amber_entry"
+  grep -qxF "    version: 2.0.0-rc.1+git.commit.a946d294d17d771972dc0da7dd67af58824d6748" <<<"$amber_entry"
+  grep -qxF "    checksum: sha256-v2:b8b2a313696e8dd1c81262dadac9eee9be600aabcec67a7d7ecc11b376499b03" <<<"$amber_entry"
 fi
 "$cli_path" assets build
 "$cli_path" assets check

@@ -9,9 +9,9 @@ test "$cli_version" = "$shard_version"
 grep -F 'github: amberframework/amber' src/amber_cli/commands/new_command.cr
 ruby -r ./scripts/pinned_releases -e 'PinnedReleases.new(Dir.pwd).check_web_compiler'
 grep -F 'commit: #{AmberRelease::COMMIT} # v#{AmberRelease::VERSION}' src/amber_cli/commands/new_command.cr
-grep -F 'COMMIT  = "8a9f1022daa0e9817807888008afb89eb82d6b3b"' src/amber_cli/amber_release.cr
-grep -F 'TREE    = "705bba84b33aa15341a513325312c74f858cafa6"' src/amber_cli/amber_release.cr
-grep -F 'CHECKSUM = "sha256-v2:e2cbf4423ed530ca82c39fa9708dde60dc2053e907d6e24bffd450c1c904f758"' src/amber_cli/amber_release.cr
+grep -F 'COMMIT  = "a946d294d17d771972dc0da7dd67af58824d6748"' src/amber_cli/amber_release.cr
+grep -F 'TREE    = "5ceed45ae52bd81743d69ad4f5b91c75af0d83d7"' src/amber_cli/amber_release.cr
+grep -F 'CHECKSUM = "sha256-v2:b8b2a313696e8dd1c81262dadac9eee9be600aabcec67a7d7ecc11b376499b03"' src/amber_cli/amber_release.cr
 ruby scripts/pinned_releases.rb check
 ruby <<'RUBY'
 {
@@ -96,7 +96,7 @@ for page in src/amber_cli/commands/new_command.cr src/amber_cli/templates/app/sr
 done
 for readme in src/amber_cli/commands/new_command.cr src/amber_cli/templates/app/README.md.ecr; do
   grep -F 'for the Amber V2 release candidate' "$readme"
-  grep -F '[Amber V2 guide](https://github.com/amberframework/amber/blob/v2.0.0-beta.26.1/docs/release-candidate-1/first-app.md)' "$readme"
+  grep -F '[Amber V2 guide](https://github.com/amberframework/amber/blob/v2.0.0-rc.1/docs/release-candidate-1/first-app.md)' "$readme"
 done
 grep -F 'Amber V2 is a release candidate.' README.md
 grep -F 'Amber V2 is a release candidate.' .github/SECURITY.md

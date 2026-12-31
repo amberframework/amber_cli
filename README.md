@@ -18,7 +18,7 @@
 </p>
 
 Amber CLI is the standalone command-line companion for Amber V2. CLI `2.0.35`
-creates the supported Amber `2.0.0-beta.26.1` ECR web application and includes
+creates the supported Amber `2.0.0-rc.1` ECR web application and includes
 development, generator, database, and LSP tooling. New web and native apps
 require Crystal 1.22 or later in the 1.x series. Its agent tooling also
 works in plain Crystal apps and shards; see
@@ -155,8 +155,8 @@ or a file under `app/assets/` changes. Open `http://127.0.0.1:3000`.
 
 The web template is deliberately small:
 
-- Amber from `amberframework/amber`, pinned to `2.0.0-beta.26.1` by commit
-  (`8a9f1022daa0e9817807888008afb89eb82d6b3b`), with its checksum (`sha256-v2:e2cbf4423ed530ca82c39fa9708dde60dc2053e907d6e24bffd450c1c904f758`) checked in `shard.lock`
+- Amber from `amberframework/amber`, pinned to `2.0.0-rc.1` by commit
+  (`a946d294d17d771972dc0da7dd67af58824d6748`), with its checksum (`sha256-v2:b8b2a313696e8dd1c81262dadac9eee9be600aabcec67a7d7ecc11b376499b03`) checked in `shard.lock`
 - ECR views (Slang and Kilt are not supported in Amber V2)
 - typed development, test, and production YAML
 - branded homepage, controller spec, and fingerprinted CSS, JavaScript, SVG,
