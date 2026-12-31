@@ -1,7 +1,10 @@
 require "./helpers"
+require "./decide_watch_action"
+require "./start_watch_process"
 
 # :nodoc:
 module Sentry
+  # Owns the builds and applications launched by one watch command.
   class ProcessRunner
     Log = ::Log.for("watch")
 
@@ -9,6 +12,7 @@ module Sentry
     property process_name : String
     getter? app_running : Bool = false
 
+    # Registers the commands and file patterns for this run.
     def initialize(
       @process_name : String,
       @before_build : Proc(Bool)? = nil,
@@ -21,15 +25,40 @@ module Sentry
       @file_tasks = Hash(String, Array(String)).new
     end
 
-    def run
+    private alias Phase = DecideWatchAction::Phase
+    private alias Event = DecideWatchAction::Event
+    private alias Action = DecideWatchAction::Action
+
+    @stop_request = Channel(Nil).new
+    @active_build : Process?
+
+    # Wakes the runner once. Only its own fiber launches, signals and waits.
+    def request_stop : Nil
+      @stop_request.close
+    end
+
+    # Watches until all commands owned by this runner have stopped.
+    def run : Nil
       scan_files(no_actions: true)
       start_processes
-
-      loop do
-        scan_files
-        check_processes
-        sleep 1.second
+      until @stop_request.closed?
+        select
+        when @stop_request.receive?
+          break
+        when timeout(1.second)
+          scan_files
+          check_processes unless @stop_request.closed?
+        end
       end
+    ensure
+      list_of_processes = @processes.values.flatten
+      if build = @active_build
+        list_of_processes << build
+      end
+      drain_children(list_of_processes, @active_build ? Phase::Building : Phase::Running, Event::Signal)
+      @processes.clear
+      @active_build = nil
+      @app_running = false
     end
 
     private def scan_files(no_actions = false)
@@ -43,10 +72,10 @@ module Sentry
           excludes.each { |glob| excluded_files += Dir.glob(glob) }
         end
         includes.each do |glob|
-          Dir.glob(glob).each do |f|
-            next if excluded_files.includes?(f)
-            all_files[f] ||= Array(String).new
-            all_files[f] << task
+          Dir.glob(glob).each do |file|
+            next if excluded_files.includes?(file)
+            all_files[file] ||= Array(String).new
+            all_files[file] << task
           end
         end
       end
@@ -90,123 +119,139 @@ module Sentry
       end
     end
 
-    # restart dead processes (currently limited to run task)
-    private def check_processes
-      @processes.each do |task, procs|
-        # clean up process list and restart if terminated
-        if !procs.empty?
-          procs.reject!(&.terminated?)
-
-          if procs.empty?
-            # restarting currently limited to run task (server process), otherwise just notify
-            if task == "run"
-              log task, "All processes died. Trying to restart..."
-              start_processes(task, skip_build: true)
-            else
-              log task, "Exited"
-            end
-          end
+    private def check_processes : Nil
+      @processes.each do |task, list_of_processes|
+        next if list_of_processes.empty?
+        reap_finished_groups(list_of_processes)
+        next unless list_of_processes.empty?
+        event = @stop_request.closed? ? Event::Signal : Event::AppEnded
+        _, action = DecideWatchAction.next_step(Phase::Running, event)
+        if task == "run" && action.start?
+          log task, "All processes died. Trying to restart..."
+          start_processes(task, skip_build: true)
+        elsif task != "run"
+          log task, "Exited"
         end
       end
     end
 
-    private def stop_processes(task_to_stop = :all)
-      @processes.each do |task, procs|
-        next unless task_to_stop == :all || task_to_stop.to_s == task
-
-        if task == "run"
-          log task, "Terminating app #{project_name}..."
-        else
-          log task, "Terminating process..."
-        end
-        procs.each do |process|
-          process.signal(:term) unless process.terminated?
-        end
-        procs.clear
+    private def reap_finished_groups(list_of_processes : Array(Process)) : Nil
+      list_of_processes.reject! do |process|
+        next false if StartWatchProcess.group_alive?(process)
+        process.wait
+        true
       end
     end
 
-    private def start_processes(task_to_start = :all, skip_build = false)
+    # All groups receive TERM together and share the same monotonic deadline.
+    private def drain_children(list_of_processes : Array(Process), phase : Phase, event : Event) : Action
+      phase, action = DecideWatchAction.next_step(phase, event)
+      started = Time.instant
+      if action.terminate?
+        list_of_processes.each { |process| StartWatchProcess.signal_group(process, action) }
+      end
+      loop do
+        reap_finished_groups(list_of_processes)
+        if phase.restarting? && @stop_request.closed?
+          phase, _ = DecideWatchAction.next_step(phase, Event::Signal)
+        end
+        if list_of_processes.empty?
+          _, result = DecideWatchAction.next_step(phase, Event::AppEnded)
+          return result
+        end
+        sleep 10.milliseconds
+        next if action.kill?
+        phase, action = DecideWatchAction.next_step(phase, Event::Tick, Time.instant - started)
+        if action.kill?
+          list_of_processes.each { |process| StartWatchProcess.signal_group(process, action) }
+        end
+      end
+    end
+
+    private def build_succeeded?(command : String) : Bool
+      return false if @stop_request.closed?
+      process = StartWatchProcess.start_command(command, shell: true)
+      @active_build = process
+      while StartWatchProcess.group_alive?(process)
+        select
+        when @stop_request.receive?
+          return false
+        when timeout(10.milliseconds)
+        end
+      end
+      result = process.wait
+      @active_build = nil
+      result.success?
+    end
+
+    private def assets_ready? : Bool
+      before_build = @before_build
+      return true unless before_build
+      log :run, "Building static assets..."
+      return true if before_build.call
+      return false if @stop_request.closed?
+      log :run, "Static asset build failed. Application compile skipped.", :red
+      exit_on_failure unless @app_running
+      false
+    end
+
+    private def start_processes(task_to_start : String | Symbol = :all, skip_build : Bool = false) : Nil
+      return if @stop_request.closed?
       if task_to_start == :all || task_to_start == "run"
-        # handle run task first, exit immediately if it fails
-        if (build_command_run = @build_commands["run"]) && (run_command_run = @run_commands["run"])
-          ok_to_run = false
-          if skip_build
-            ok_to_run = true
+        run_command = @run_commands["run"]
+        unless skip_build
+          return unless assets_ready?
+          log :run, "Building..."
+          time = Time.instant
+          has_succeeded = build_succeeded?(@build_commands["run"])
+          return if @stop_request.closed?
+          if has_succeeded
+            log :run, "Compiled in #{Time.instant - time}"
+            list_of_previous_processes = @processes["run"]? || [] of Process
+            return unless drain_children(list_of_previous_processes, Phase::Building, Event::BuildFinished).start?
+          elsif @app_running
+            return run_commands(skip_build, task_to_start)
           else
-            if before_build = @before_build
-              log :run, "Building static assets..."
-              unless before_build.call
-                log :run, "Static asset build failed; application compile skipped.", :red
-                exit_on_failure unless @app_running
-                return
-              end
-            end
-
-            log :run, "Building..."
-            time = Time.instant
-            build_result = Amber::CLI::Helpers.run(build_command_run, wait: true, shell: true)
-            exit_on_failure unless build_result.is_a? Process::Status
-            if build_result.success?
-              log :run, "Compiled in #{(Time.instant - time)}"
-              stop_processes("run") if @app_running
-              ok_to_run = true
-            elsif !@app_running # first run
-              log :run, "Compile time errors detected, exiting...", :red
-              exit_on_failure
-            end
+            log :run, "Compile time errors detected, exiting...", :red
+            exit_on_failure
           end
-
-          if ok_to_run
-            @app_running = start_process(run_command_run)
-          end
-        else
-          log :run, "Build or run commands missing for run task, exiting...", :red
-          exit_on_failure
         end
+
+        return if @stop_request.closed?
+        start_process("run", run_command)
+        @app_running = true
       end
 
       run_commands(skip_build, task_to_start)
     end
 
-    private def start_process(run_command_run) : Bool
-      process = Amber::CLI::Helpers.run(run_command_run, wait: false)
-      case process
-      when Process
-        @processes["run"] ||= Array(Process).new
-        @processes["run"] << process
-        true
-      when Exception
-        log :run, "Could not run (#{process.message}), exiting...", :red
-        log :run, "Please check your watch config and try again.", :red
-        exit_on_failure
-      else
-        log :run, "Run command is empty, exiting...", :red
-        log :run, "Please check your watch config and try again.", :red
-        exit_on_failure
-      end
+    private def start_process(task : String, command : String) : Nil
+      process = StartWatchProcess.start_command(command, shell: task != "run")
+      @processes[task] ||= Array(Process).new
+      @processes[task] << process
+    rescue ex : IO::Error | ArgumentError
+      log task, "Could not run (#{ex.message}), exiting...", :red
+      log task, "Please check your watch config and try again.", :red
+      exit_on_failure
     end
 
-    private def run_commands(skip_build, task_to_start)
+    private def run_commands(skip_build : Bool, task_to_start : String | Symbol) : Nil
       @run_commands.each do |task, run_command|
-        next if task == "run" # already handled
+        next if task == "run"
         next unless task_to_start == :all || task_to_start.to_s == task
-
+        return if @stop_request.closed?
         if (build_command = @build_commands[task]?) && !skip_build
           log task, "Building..."
-          build_result = Amber::CLI::Helpers.run(build_command, wait: true, shell: true)
-          unless build_result.is_a?(Process::Status) && build_result.success?
+          unless build_succeeded?(build_command)
+            return if @stop_request.closed?
             log task, "Build step failed."
-            next # don't continue to run command step
+            next
           end
         end
 
+        return if @stop_request.closed?
         log task, "Starting..."
-        process = Amber::CLI::Helpers.run(run_command, wait: false, shell: true)
-        if process.is_a? Process
-          @processes[task] ||= Array(Process).new
-          @processes[task] << process
-        end
+        start_process(task, run_command)
       end
     end
 
@@ -216,10 +261,6 @@ module Sentry
 
     private def get_timestamp(file : String)
       File.info(file).modification_time.to_unix_ms
-    end
-
-    private def project_name
-      process_name.capitalize.colorize(:white)
     end
 
     private def log(task, msg, color = :light_gray)
