@@ -6,10 +6,10 @@ describe "AmberCLI pinned releases" do
       AmberCLI::LIST_OF_PINNED_RELEASES.map(&.shard_name).should_not contain("gemma")
       %w[sqlite pg mysql].each do |database|
         release = AmberCLI.list_of_pinned_releases_for(database).find! { |entry| entry.shard_name == "gemma" }
-        release.version.should eq("0.8.1")
-        release.commit.should eq("3769dfeb0b8ffffccdafcdc37865586f85dc35d9")
-        release.tree.should eq("da458e5adc6114bc1f0701e4566e1c47116743ef")
-        release.checksum.should eq("sha256-v2:cd3145901af4d1f55e5c02ac7f419e96953cc073ab3ed7dde8799e71244627e3")
+        release.version.should eq("0.8.2")
+        release.commit.should eq("2b79e810e86ada133f79cb689a9eac473e130f32")
+        release.tree.should eq("5f60cb16c2983111e912b4fbfb86e2461045fa89")
+        release.checksum.should eq("sha256-v2:38926cc074766e5ecfe99e3aa9bf1030c5dc3ef5e3e39ed60d36e95573e2591e")
       end
     end
 

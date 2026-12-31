@@ -16,14 +16,14 @@ ruby scripts/pinned_releases.rb check
 ruby <<'RUBY'
 {
   'src/amber_cli/commands/new_command.cr' => 'commit: #{GemmaRelease::COMMIT} # v#{GemmaRelease::VERSION}',
-  'src/amber_cli/templates/app/shard.yml.ecr' => 'commit: 3769dfeb0b8ffffccdafcdc37865586f85dc35d9 # v0.8.1'
+  'src/amber_cli/templates/app/shard.yml.ecr' => 'commit: 2b79e810e86ada133f79cb689a9eac473e130f32 # v0.8.2'
 }.each do |path, pin|
   expected = ['gemma:', 'github: crimson-knight/gemma', pin]
   blocks = File.readlines(path).map(&:strip).each_cons(3).select { |lines| lines.first == 'gemma:' }
   abort "#{path}: expected one Gemma dependency with #{pin}" unless blocks == [expected]
 end
 RUBY
-grep -F 'CHECKSUM = "sha256-v2:cd3145901af4d1f55e5c02ac7f419e96953cc073ab3ed7dde8799e71244627e3"' src/amber_cli/pinned_releases.cr
+grep -F 'CHECKSUM = "sha256-v2:38926cc074766e5ecfe99e3aa9bf1030c5dc3ef5e3e39ed60d36e95573e2591e"' src/amber_cli/pinned_releases.cr
 grep -F 'template: ecr' src/amber_cli/commands/new_command.cr
 grep -F 'model: grant' src/amber_cli/commands/new_command.cr
 grep -F 'database: #{database}' src/amber_cli/commands/new_command.cr
