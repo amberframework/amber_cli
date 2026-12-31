@@ -51,7 +51,7 @@ grep -F 'AMBER_ENV=test crystal-alpha spec  # or crystal spec with Crystal 1.22.
 grep -F "github: amberframework/amber" "$app_path/shard.yml"
 grep -F "commit: 8a9f1022daa0e9817807888008afb89eb82d6b3b # v2.0.0-beta.26.1" "$app_path/shard.yml"
 grep -A2 '^  gemma:$' "$app_path/shard.yml" | grep -Fx '    github: crimson-knight/gemma'
-grep -A2 '^  gemma:$' "$app_path/shard.yml" | grep -Fx '    commit: 351b45fd6d10249a66e43c07400b50b1404f9502 # v0.8.0'
+grep -A2 '^  gemma:$' "$app_path/shard.yml" | grep -Fx '    commit: 3769dfeb0b8ffffccdafcdc37865586f85dc35d9 # v0.8.1'
 grep -F "github: crimson-knight/grant" "$app_path/shard.yml"
 grep -F "github: amberframework/asset_pipeline" "$app_path/shard.yml"
 grep -F "commit: f585e791b462632c8d71d28c6afc1273b2b0d1ba # v0.45.0" "$app_path/shard.yml"
@@ -100,8 +100,8 @@ fi
 test -s shard.lock
 gemma_entry="$(grep -A3 '^  gemma:$' shard.lock)"
 grep -Fx '    git: https://github.com/crimson-knight/gemma.git' <<<"$gemma_entry"
-grep -Fx '    version: 0.8.0+git.commit.351b45fd6d10249a66e43c07400b50b1404f9502' <<<"$gemma_entry"
-grep -Fx '    checksum: sha256-v2:d8ce1bf451d981f75708d0895f049c6bfc6529014b4e7e722ef3e5f879d024a2' <<<"$gemma_entry"
+grep -Fx '    version: 0.8.1+git.commit.3769dfeb0b8ffffccdafcdc37865586f85dc35d9' <<<"$gemma_entry"
+grep -Fx '    checksum: sha256-v2:cd3145901af4d1f55e5c02ac7f419e96953cc073ab3ed7dde8799e71244627e3' <<<"$gemma_entry"
 grep -F "version: 0.32.6+git.commit.2d187a4f2e6a9daa7664a34aa90c6786dc3f46b2" shard.lock
 grep -A3 '^  grant:$' shard.lock | grep -qE '^    checksum: (sha256-v2:c29116f168a3e5a4efda8b04d4a27988ac8d15a54de0cf37b5d622a33e706284|git-tree:8ddccce0bef79cff5b9ac6e200aa0b1e591777c6)$'
 grep -F "version: 0.45.0+git.commit.f585e791b462632c8d71d28c6afc1273b2b0d1ba" shard.lock

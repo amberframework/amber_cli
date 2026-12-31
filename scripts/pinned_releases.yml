@@ -24,7 +24,7 @@ releases:
   repo: crimson-knight/gemma
   pin: commit
   crystal_module: GemmaRelease
-  tag: v0.8.0
+  tag: v0.8.1
 - name: asset_pipeline
   repo: amberframework/asset_pipeline
   pin: commit

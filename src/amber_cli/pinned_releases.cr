@@ -37,10 +37,10 @@ module AmberCLI
 
   # Only web applications use Gemma.
   module GemmaRelease
-    VERSION  = "0.8.0"
-    COMMIT   = "351b45fd6d10249a66e43c07400b50b1404f9502"
-    TREE     = "50d625ecae6abca00b6e2cf89fe1a3d023e4f628"
-    CHECKSUM = "sha256-v2:d8ce1bf451d981f75708d0895f049c6bfc6529014b4e7e722ef3e5f879d024a2"
+    VERSION  = "0.8.1"
+    COMMIT   = "3769dfeb0b8ffffccdafcdc37865586f85dc35d9"
+    TREE     = "da458e5adc6114bc1f0701e4566e1c47116743ef"
+    CHECKSUM = "sha256-v2:cd3145901af4d1f55e5c02ac7f419e96953cc073ab3ed7dde8799e71244627e3"
   end
 
   # The asset_pipeline release that `amber new` pins (tag `v0.45.0`).
