@@ -10,6 +10,11 @@ The scaffold serves files through the record's controller and lets you
 replace or remove them on edit. Use `photo:file:required` to require an
 upload on create.
 
+On Windows, Amber 2.0.0-rc.1 cannot take a file from a form
+([Amber #2519](https://github.com/amberframework/amber/issues/2519)). Run an app that
+accepts files on Linux or macOS until the repair. In a new scaffold, the example
+that sends such a form is pending on Windows.
+
 New SQLite apps connect with `synchronous=full`, so a power cut does not undo a
 save whose old upload is already gone. In an app you already have, add
 `"synchronous" => "full"` beside `"cache_size"` in `config/database.cr`.

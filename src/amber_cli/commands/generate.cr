@@ -1188,6 +1188,9 @@ SPEC
 
     # A browser sends a form with a file field as `multipart/form-data`.
     FORM_CONTENT_TYPES = ["application/x-www-form-urlencoded", "multipart/form-data"]
+    # Amber 2.0.0-rc.1 reads no uploaded file on Windows, so there the generated
+    # example of such a form is pending. It leaves with the repair of this issue.
+    WINDOWS_UPLOAD_ISSUE = "https://github.com/amberframework/amber/issues/2519"
 
     private def generate_scaffold_schema(accepted_content_types : Array(String) = FORM_CONTENT_TYPES)
       schema_path = "src/schemas/#{file_name}_schema.cr"
@@ -1606,18 +1609,22 @@ describe #{controller_name} do
 #{saved_values}
     end
 
-    it "accepts the form when a browser sends files with it" do
-      form_values = #{sample_hash}
-      form_body = IO::Memory.new
-      form = HTTP::FormData::Builder.new(form_body)
-      form_values.each { |name, value| form.field(name, value) }
-      form.file(#{file_part.inspect}, IO::Memory.new("A note"), HTTP::FormData::FileMetadata.new(filename: "note.txt"))
-      form.finish
-      headers = csrf_headers("/#{plural_name}/new", form.content_type)
-      response = post("/#{plural_name}", body: form_body.to_s, headers: headers)
-      assert_response_redirect(response)
-#{saved_values}
-    end
+    {% unless flag?(:win32) %}
+      it "accepts the form when a browser sends files with it" do
+        form_values = #{sample_hash}
+        form_body = IO::Memory.new
+        form = HTTP::FormData::Builder.new(form_body)
+        form_values.each { |name, value| form.field(name, value) }
+        form.file(#{file_part.inspect}, IO::Memory.new("A note"), HTTP::FormData::FileMetadata.new(filename: "note.txt"))
+        form.finish
+        headers = csrf_headers("/#{plural_name}/new", form.content_type)
+        response = post("/#{plural_name}", body: form_body.to_s, headers: headers)
+        assert_response_redirect(response)
+#{saved_values.lines.map { |line| "  #{line}" }.join("\n")}
+      end
+    {% else %}
+      pending "accepts the form when a browser sends files with it (Windows: #{WINDOWS_UPLOAD_ISSUE})"
+    {% end %}
 
     it "rejects a request without a CSRF token" do
       headers = HTTP::Headers{"Content-Type" => "application/x-www-form-urlencoded"}

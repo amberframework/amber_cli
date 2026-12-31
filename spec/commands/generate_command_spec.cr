@@ -1290,6 +1290,22 @@ describe AmberCLI::Commands::GenerateCommand do
       end
     end
 
+    it "leaves only the example of a form with files pending, and only on Windows" do
+      SpecHelper.within_temp_directory do
+        File.write(".amber.yml", "template: ecr\ndatabase: sqlite\nmodel: grant\n")
+        AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["scaffold", "Pet", "name:string"])
+        spec = File.read("spec/controllers/pet_controller_spec.cr")
+
+        everywhere, _, from_condition = spec.partition("    {% unless flag?(:win32) %}\n")
+        off_windows, _, from_windows = from_condition.partition("    {% else %}\n")
+        on_windows, _, after_condition = from_windows.partition("    {% end %}\n")
+
+        off_windows.scan(/^ *(?:it|pending) "(.+)"/).map(&.[1]).should eq(["accepts the form when a browser sends files with it"])
+        on_windows.should eq(%(      pending "accepts the form when a browser sends files with it (Windows: #{AmberCLI::Commands::GenerateCommand::WINDOWS_UPLOAD_ISSUE})"\n))
+        "#{everywhere}#{after_condition}".should_not match(/pending|flag\?|\{%/)
+      end
+    end
+
     it "keeps the file part separate from similarly named text columns" do
       SpecHelper.within_temp_directory do
         File.write(".amber.yml", "template: ecr\ndatabase: sqlite\nmodel: grant\n")
