@@ -17,8 +17,9 @@ after edits.
 `amber new` stops with exit code 1 when its target holds anything besides `.git`,
 also with `-y`. Through 2.0.34, web and native apps were written over the files in
 that folder, and the command reported success. A game now also starts in a folder
-that holds only `.git`. If `amber new` stopped partway, delete the folder it made
-before you run it again, or run `minecart install --strict-pinning` inside it.
+that holds only `.git`. A path that runs through a file gets the same one-line answer
+instead of a stack trace. If the install stops partway, delete everything `amber new`
+made in the folder and run it again; the message says so.
 
 ## 2.0.34
 

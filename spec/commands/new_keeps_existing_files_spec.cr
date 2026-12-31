@@ -29,21 +29,33 @@ describe "amber new and what its target already holds" do
     end
   end
 
-  it "writes each app type into an empty folder and into one that holds only .git" do
+  it "writes each app type into an empty folder and into one that holds only .git, a folder or a file" do
     SpecHelper.within_temp_directory do
       LIST_OF_APP_TYPES.each do |app_type|
         Dir.mkdir_p("#{app_type}_empty")
         Dir.mkdir_p("#{app_type}_cloned/.git")
         File.write("#{app_type}_cloned/.git/HEAD", "ref: refs/heads/main\n")
+        Dir.mkdir_p("#{app_type}_worktree")
+        File.write("#{app_type}_worktree/.git", "gitdir: ../elsewhere\n")
 
         run_new("#{app_type}_empty", "--type=#{app_type}")
         run_new("#{app_type}_cloned", "--type=#{app_type}")
+        run_new("#{app_type}_worktree", "--type=#{app_type}")
 
         File.exists?("#{app_type}_empty/shard.yml").should be_true
         File.exists?("#{app_type}_cloned/shard.yml").should be_true
         File.read("#{app_type}_cloned/.git/HEAD").should eq("ref: refs/heads/main\n")
+        File.exists?("#{app_type}_worktree/shard.yml").should be_true
+        File.read("#{app_type}_worktree/.git").should eq("gitdir: ../elsewhere\n")
       end
     end
+  end
+
+  it "says how to go on after it stopped, and leaves .git alone" do
+    AmberCLI::Commands::NewCommand.stopped_message("Minecart install failed", "/work/blog").should eq(
+      "Minecart install failed; the project files were kept. Once that is solved, " \
+      "delete everything in /work/blog except .git and run `amber new` again."
+    )
   end
 
   it "takes a new relative path, and . for an empty current folder" do
