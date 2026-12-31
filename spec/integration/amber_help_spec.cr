@@ -1,30 +1,12 @@
-require "file_utils"
 require "../spec_helper"
+require "../support/built_amber_program"
 
 {% skip_file unless flag?(:unix) %}
-
-private class BuiltCli
-  FOLDER = File.join(Dir.tempdir, "amber_help_spec_#{Process.pid}")
-
-  # The CLI, built once for this file.
-  class_getter path : String do
-    executable = File.join(FOLDER, "amber")
-    Dir.mkdir_p(FOLDER)
-    output = IO::Memory.new
-    compiler = ENV["CRYSTAL"]? || Process.find_executable("crystal-alpha") || "crystal"
-    status = Process.run(compiler, ["build", "--no-debug", "-Dwithout_openssl", "src/amber_cli.cr", "-o", executable],
-      chdir: File.expand_path("../..", __DIR__), output: output, error: output)
-    raise "the CLI did not build:\n#{output}" unless status.success?
-    executable
-  end
-end
-
-Spec.after_suite { FileUtils.rm_rf(BuiltCli::FOLDER) }
 
 # Runs `amber` with *args* and returns the exit code and everything it printed.
 private def run_amber(args : Array(String) = [] of String) : {Int32, String}
   output = IO::Memory.new
-  status = Process.run(BuiltCli.path, args, output: output, error: output)
+  status = Process.run(BuiltAmberProgram.path, args, output: output, error: output)
   {status.exit_code, output.to_s}
 end
 

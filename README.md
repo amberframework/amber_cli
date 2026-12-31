@@ -118,6 +118,10 @@ crystal-alpha build src/my_app.cr -o bin/my_app  # or crystal build with Crystal
 amber watch
 ```
 
+The app goes into a new folder, an empty one, or one that holds only `.git`, such as
+a clone of an empty repository. `amber new` refuses any other target, also with `-y`,
+and leaves it as it is.
+
 `amber new` runs Minecart by default. It writes exact root dependency pins,
 a `shard.lock` with SHA-256 checksums, `.minecart-policy.yml`, and `.claude/`
 assistant files, plus each dependency's guides, then installs the Claude Code

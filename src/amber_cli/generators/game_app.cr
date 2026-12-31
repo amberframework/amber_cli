@@ -1,3 +1,5 @@
+require "./new_app_folder"
+
 # Generates a co-op browser game on the Amber Game Kit: `amber new my_game --type game`.
 #
 # The game is the kit's `sample_game/` at `KIT_COMMIT`, copied into
@@ -304,12 +306,12 @@ module AmberCLI::Generators
     getter identity : GameIdentity
 
     # Raises `InvalidGameName` for a name the game cannot carry and
-    # `GenerationRefused` for a *path* that already holds files, before anything
-    # is written.
+    # `GenerationRefused` for a *path* that `NewAppFolder` refuses, before
+    # anything is written.
     def initialize(@path : String, project_name : String)
       @identity = GameIdentity.from_project_name(project_name)
-      if Dir.exists?(@path) && !Dir.empty?(@path)
-        raise GenerationRefused.new("#{@path} already exists and is not empty; a game starts in a new or empty directory.")
+      if problem = NewAppFolder.problem_at(@path)
+        raise GenerationRefused.new(problem)
       end
     end
 

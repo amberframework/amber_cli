@@ -80,6 +80,9 @@ module AmberCLI::Documentation
   # amber new . -d sqlite
   # ```
   #
+  # The target is a new folder, an empty one, or one that holds only `.git`. Any
+  # other target is refused, also with `-y`, and stays as it is.
+  #
   # ### Generated Structure
   #
   # The new command creates:
