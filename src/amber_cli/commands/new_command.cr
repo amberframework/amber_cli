@@ -496,7 +496,7 @@ module AmberCLI::Commands
       unless File.exists?(File.join(path, ".claude", "CLAUDE.md"))
         stop_and_keep_the_files("Minecart assistant setup did not create .claude/CLAUDE.md", path)
       end
-    rescue ex : File::NotFoundError
+    rescue File::NotFoundError
       stop_and_keep_the_files("Minecart disappeared during project setup", path)
     end
 
