@@ -14,6 +14,12 @@ the hook removes on exit. Successful builds print nothing, even when the
 compiler warns. Formatter and `amber-lsp` warnings still reach the agent
 after edits.
 
+`amber new` stops with exit code 1 when its target holds anything besides `.git`,
+also with `-y`. Through 2.0.34, web and native apps were written over the files in
+that folder, and the command reported success. A game now also starts in a folder
+that holds only `.git`. If `amber new` stopped partway, delete the folder it made
+before you run it again, or run `minecart install --strict-pinning` inside it.
+
 ## 2.0.34
 
 The Apple Silicon download runs on macOS 15.0 and newer. In the 2.0.33 download,
