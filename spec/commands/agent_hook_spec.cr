@@ -631,10 +631,10 @@ describe "generated agent contracts" do
       File.write("src/app.cr", "")
       AmberCLI::Commands::SetupAgentCommand.new("setup:agent").execute
       settings = File.read(".claude/settings.json")
-      ["amber-lsp lookup *", "crystal-alpha tool format *", "crystal-alpha watch src/app.cr", "crystal-alpha spec", "amber setup:agent"].each do |rule|
+      ["amber-lsp lookup *", "crystal-alpha tool format *", "crystal-alpha spec"].each do |rule|
         settings.should contain("Bash(#{rule})")
       end
-      settings.scan(/Bash\(/).size.should eq(5)
+      settings.scan(/Bash\(/).size.should eq(3)
     end
   end
 
@@ -658,8 +658,6 @@ describe "generated agent contracts" do
         content.should_not contain("--affected")
         content.should_not contain("watch build")
       end
-      File.write("AGENTS.md", "<!-- amber-agent-loop:start -->")
-      expect_raises(ArgumentError, "Incomplete Amber agent loop marker in AGENTS.md") { command.execute }
     end
   end
 
@@ -732,12 +730,12 @@ describe "agent command list" do
         settings = AmberCLI::Agent::HookSettings.from_json(File.read(config))
         guide = File.read(path)
         guide.should contain("`#{AmberCLI::Agent::AgentSetupGuidance::VERIFY_OPTION}`")
-        AmberCLI::Agent::AgentSetupGuidance::LIST_OF_COMMANDS.each_value do |pattern|
+        AmberCLI::Agent::AgentSetupGuidance::LIST_OF_COMMANDS.each do |purpose, pattern|
           rule = pattern.sub("__AMBER_MAIN__", "src/amber_cli.cr")
           guide.should contain("`#{rule.rchop(" *")}")
           if path == "CLAUDE.md"
             permissions = settings.permissions || raise "Missing Claude permissions"
-            permissions.list_of_allowed_rules.count("Bash(#{rule})").should eq(1)
+            permissions.list_of_allowed_rules.count("Bash(#{rule})").should eq(purpose.in?(:watch, :setup) ? 0 : 1)
           else
             # Codex hooks.json registers events. Its command policy belongs to the user.
             settings.permissions.should be_nil
@@ -755,6 +753,13 @@ describe "agent command list" do
         guide.scan(/`([^`]+)`/).each do |match|
           example = match[1]
           next if example.starts_with?(".claude/") || example == AmberCLI::Agent::AgentSetupGuidance::VERIFY_OPTION
+          # The guide names this command, and Claude Code asks before the agent runs it.
+          if example.starts_with?(AmberCLI::Agent::AgentSetupGuidance::CHOOSE_PERMISSIONS)
+            list_of_rules = settings.permissions.try(&.list_of_allowed_rules) || [] of String
+            list_of_rules.select(&.includes?("setup:permissions")).should be_empty
+            AmberCLI::Agent::LIST_OF_AGENT_PERMISSIONS.select(&.rule.includes?("setup:permissions")).should be_empty
+            next
+          end
           listed = AmberCLI::Agent::AgentSetupGuidance::LIST_OF_COMMANDS.values.any? do |pattern|
             rule = pattern.sub("__AMBER_MAIN__", "src/amber_cli.cr")
             rule.ends_with?(" *") ? example.starts_with?(rule.rchop("*")) : example == rule

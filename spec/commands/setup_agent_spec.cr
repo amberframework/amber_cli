@@ -115,6 +115,7 @@ describe "amber setup:agent" do
 
       command = RecordSetupAgentMessages.new("setup:agent")
       command.execute
+      command.list_of_info_messages.count("Updated: .claude/settings.json").should eq(1)
       first_claude = File.read(".claude/settings.json")
       first_codex = File.read(".codex/hooks.json")
       first_instructions = File.read("CLAUDE.md")
@@ -512,23 +513,24 @@ describe AmberCLI::Agent::MergeAgentHooksIntoSettings do
   end
 
   describe "#perform" do
-    it "binds watch to the declared target" do
-      settings = AmberCLI::Agent::MergeAgentHooksIntoSettings.new("", true, "bin/custom.cr").perform
-      settings.should contain("Bash(crystal-alpha watch bin/custom.cr)")
+    it "leaves the entries of a person as they are" do
+      existing = %({"permissions":{"allow":["Bash(crystal-alpha spec)"]}})
+      settings = AmberCLI::Agent::MergeAgentHooksIntoSettings.new(existing, true).perform
+      JSON.parse(settings)["permissions"].should eq(JSON.parse(%({"allow":["Bash(crystal-alpha spec)"]})))
     end
 
-    context "at the boundary with one existing matching rule" do
-      it "keeps a single copy across refreshes" do
-        existing = %({"permissions":{"allow":["Bash(crystal-alpha spec)"]}})
-        settings = AmberCLI::Agent::MergeAgentHooksIntoSettings.new(existing, true, "src/app.cr").perform
-        settings.scan("Bash(crystal-alpha spec)").size.should eq(1)
+    context "at the boundary with a marketplace that has no path" do
+      it "writes it back as it was read" do
+        shop = %({"source":{"source":"github","repo":"acme/tools"}})
+        settings = AmberCLI::Agent::MergeAgentHooksIntoSettings.new(%({"extraKnownMarketplaces":{"shop":#{shop}}}), true).perform
+        JSON.parse(settings)["extraKnownMarketplaces"]["shop"].should eq(JSON.parse(shop))
       end
     end
 
     context "just past the boundary with malformed settings" do
       it "refuses to overwrite a non-array allow list" do
-        settings = AmberCLI::Agent::MergeAgentHooksIntoSettings.new(%({"permissions":{"allow":false}}), true, "src/app.cr")
-        expect_raises(JSON::ParseException, /allow/) { settings.perform }
+        settings = AmberCLI::Agent::MergeAgentHooksIntoSettings.new(%({"permissions":{"allow":false}}), true)
+        expect_raises(JSON::ParseException, "Expected BeginArray but was Bool at line 1, column 30") { settings.perform }
       end
     end
   end
@@ -618,6 +620,47 @@ describe AmberCLI::Commands::SetupAgentCommand do
         File.write("main.cr", "")
         AmberCLI::Commands::SetupAgentCommand.new("setup:agent").execute
         File.read("AGENTS.md").should contain("crystal-alpha watch main.cr")
+      end
+    end
+
+    it "starts an empty guide with the first byte of the instructions" do
+      SpecHelper.within_temp_directory do
+        File.write("shard.yml", "name: lib_app\ntargets:\n  app:\n    main: main.cr\n")
+        File.write("main.cr", "")
+        File.write("AGENTS.md", "")
+
+        AmberCLI::Commands::SetupAgentCommand.new("setup:agent").execute
+
+        instructions = AmberCLI::Agent::AgentSetupGuidance.instructions("main.cr", AmberCLI::Agent::AgentSetupGuidance::PLAIN_CRYSTAL_REQUIRED_LOOKUP_INSTRUCTION)
+        File.read("AGENTS.md").should eq(instructions)
+      end
+    end
+
+    it "refuses a target without main even when the shard has a matching source file" do
+      SpecHelper.within_temp_directory do
+        Dir.mkdir("src")
+        File.write("src/lib_app.cr", "")
+        File.write("shard.yml", "name: lib_app\ntargets:\n  app: {}\n")
+
+        command = AmberCLI::Commands::SetupAgentCommand.new("setup:agent")
+        error = expect_raises(ArgumentError) { command.execute }
+        error.message.should eq("shard.yml must declare an existing targets.<name>.main or src/<name>.cr Crystal file")
+        Dir.children(".").sort.should eq(["shard.yml", "src"])
+      end
+    end
+
+    it "refuses a target that points to an existing file above the project" do
+      SpecHelper.within_temp_directory do
+        File.write("outside.cr", "")
+        Dir.mkdir("app")
+        Dir.cd("app") do
+          File.write("shard.yml", "name: lib_app\ntargets:\n  app:\n    main: ../outside.cr\n")
+
+          command = AmberCLI::Commands::SetupAgentCommand.new("setup:agent")
+          error = expect_raises(ArgumentError) { command.execute }
+          error.message.should eq("shard.yml must declare an existing targets.<name>.main or src/<name>.cr Crystal file")
+          Dir.children(".").should eq(["shard.yml"])
+        end
       end
     end
 

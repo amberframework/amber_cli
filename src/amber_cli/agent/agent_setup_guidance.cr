@@ -6,6 +6,10 @@ module AmberCLI::Agent::AgentSetupGuidance
   DOCUMENT_END                 = "<!-- amber-agent-loop:end -->"
   PLAIN_CRYSTAL_READINESS_ITEM = "plain Crystal project: Amber rules do not apply; lookup and Crystal hints are active"
 
+  # Decides what the agent may do, so it stays out of `LIST_OF_COMMANDS`: Claude Code
+  # asks the developer before the agent runs it.
+  CHOOSE_PERMISSIONS = "amber setup:permissions"
+
   # Only queries and format paths vary. Watch is bound to the validated target.
   LIST_OF_COMMANDS = {
     :lookup => "amber-lsp lookup *",
@@ -20,6 +24,11 @@ module AmberCLI::Agent::AgentSetupGuidance
   REQUIRED_LOOKUP_INSTRUCTION               = "Before writing code that calls Grant, Amber, asset_pipeline, or Crystal standard library methods, #{LOOKUP_STEPS}"
   PLAIN_CRYSTAL_REQUIRED_LOOKUP_INSTRUCTION = "Before writing code that calls Crystal standard library methods or methods from this project's own shards, #{LOOKUP_STEPS}"
 
+  # The entries that `amber setup:agent` adds to `permissions.allow` while nobody
+  # has chosen. It leaves out `watch`, which has a switch, and `amber setup:agent`
+  # itself, because that command copies the saved choices into the settings.
+  LIST_OF_SETUP_RULES = [:lookup, :format, :spec].map { |purpose| "Bash(#{LIST_OF_COMMANDS[purpose]})" }
+
   # Renders the managed block for both agent instruction files.
   def self.instructions(main_file : String, lookup_instruction : String) : String
     <<-MARKDOWN
@@ -33,6 +42,7 @@ module AmberCLI::Agent::AgentSetupGuidance
       #{lookup_instruction}
       Each dependency's guides are in `.claude/skills/<shard>--*`. Read them before using that library.
       The SessionStart hook reports readiness. When setup is missing, stop and tell the user to run `#{LIST_OF_COMMANDS[:setup]}` before editing Crystal files.
+      When the user wants to change what Claude Code may run without asking, agree on the choices in the chat, then run `#{CHOOSE_PERMISSIONS} --allow NAMES`. `#{CHOOSE_PERMISSIONS} --list` shows the names.
       #{DOCUMENT_END}
       MARKDOWN
   end

@@ -284,6 +284,7 @@ flowchart LR
 | `amber new APP --type game` | Preview | Co-op browser game on the [Amber Game Kit](https://github.com/amberframework/amber_game_kit); see the [game guide](docs/guides/game.md) |
 | `amber setup:lsp` | Available | Register only the project-local Claude `amber-lsp` plugin |
 | `amber setup:agent` (`amber agent`) | Available | Set up Claude Code and Codex in any Crystal project |
+| `amber setup:permissions` (`amber permissions`) | Available | Choose what Claude Code may do in a project without asking |
 | `amber doctor` | Available | Check LSP readiness, hook trust, ignore rules, and API lookup status |
 
 Run `amber --help` or `amber COMMAND --help` for command syntax. The detailed
@@ -319,6 +320,7 @@ and Crystal shards. From the project root:
 ```bash
 amber setup:agent   # install Claude Code and Codex hooks and the amber-lsp plugin
 amber doctor        # confirm the setup, binary checksum, and agent trust
+amber setup:permissions   # choose what Claude Code may do without asking
 ```
 
 The agent then looks up each library method before calling it:

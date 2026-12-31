@@ -1,5 +1,4 @@
 require "json"
-require "./agent_setup_guidance"
 
 module AmberCLI::Agent
   class HookHandler
@@ -65,23 +64,44 @@ module AmberCLI::Agent
 
     @[JSON::Field(key: "source")]
     property source_type : String
+    # Only a folder has a path. A GitHub source names a repository instead.
     @[JSON::Field(key: "path")]
-    property directory_path : String
+    property directory_path : String?
 
-    def initialize(@source_type : String, @directory_path : String)
+    def initialize(@source_type : String, @directory_path : String?)
     end
   end
 
-  # Preserves user permission rules when adding commands from the agent guide.
+  # The entries that Claude Code runs without asking. The other keys, such as
+  # `deny`, are written back as they were read.
   class ClaudePermissions
     include JSON::Serializable
     include JSON::Serializable::Unmapped
 
-    @[JSON::Field(key: "allow")]
-    property list_of_allowed_rules : Array(String) = [] of String
+    # Nil only while the settings are read, so that a missing key can mean an
+    # empty list and `null` can be refused.
+    @[JSON::Field(key: "allow", presence: true)]
+    @list_of_allowed_rules : Array(String)?
+    @[JSON::Field(ignore: true)]
+    @list_of_allowed_rules_present : Bool = false
 
     # Creates an empty allow list for a fresh project.
     def initialize
+      @list_of_allowed_rules = [] of String
+    end
+
+    # Returns the entries in the order of the file, none when the key is missing.
+    # Raises `JSON::SerializableError` when the file holds `null` instead of a list.
+    def list_of_allowed_rules : Array(String)
+      if @list_of_allowed_rules.nil? && @list_of_allowed_rules_present
+        raise JSON::SerializableError.new("Expected BeginArray but was Null", self.class.to_s, "permissions.allow", 0, 0, nil)
+      end
+      @list_of_allowed_rules || [] of String
+    end
+
+    # Replaces the entries.
+    def list_of_allowed_rules=(list_of_allowed_rules : Array(String)) : Array(String)
+      @list_of_allowed_rules = list_of_allowed_rules
     end
   end
 
@@ -123,9 +143,8 @@ module AmberCLI::Agent
       is_claude_settings ? CLAUDE_POST_MATCHER : CODEX_POST_MATCHER
     end
 
-    # Takes the settings file as text, which agent it belongs to, and the main
-    # file whose build and run commands Claude may use without asking.
-    def initialize(@existing_json : String, @is_claude_settings : Bool = true, @main_file : String? = nil)
+    # Takes the settings file as text and which agent it belongs to.
+    def initialize(@existing_json : String, @is_claude_settings : Bool = true)
     end
 
     def perform : String
@@ -138,13 +157,6 @@ module AmberCLI::Agent
       add_hook(agent_hook_events.list_of_post_tool_use_hook_groups, self.class.post_matcher_for(@is_claude_settings), self.class.generated_command_for("post", @is_claude_settings))
       add_hook(agent_hook_events.list_of_stop_hook_groups, nil, self.class.generated_command_for("stop", @is_claude_settings))
       settings.agent_hook_events = agent_hook_events
-      if @is_claude_settings && (main_file = @main_file)
-        permissions = settings.permissions ||= ClaudePermissions.new
-        AgentSetupGuidance::LIST_OF_COMMANDS.each_value do |command|
-          rule = "Bash(#{command.sub("__AMBER_MAIN__", main_file)})"
-          permissions.list_of_allowed_rules << rule unless permissions.list_of_allowed_rules.includes?(rule)
-        end
-      end
       settings.to_pretty_json + "\n"
     end
 

@@ -1,4 +1,5 @@
 require "json"
+require "./agent_settings_files"
 require "./claude_marketplace_settings"
 
 module AmberCLI::Agent
@@ -108,25 +109,51 @@ module AmberCLI::Agent
 
   # Writes the project-local Claude Code marketplace and Amber LSP plugin.
   class InstallClaudeAmberLSPPlugin
+    private MARKETPLACE_PATH     = ".amber/claude-marketplace/.claude-plugin/marketplace.json"
+    private PLUGIN_PATH          = ".amber/claude-marketplace/amber-lsp/.claude-plugin/plugin.json"
+    private SERVER_PATH          = ".amber/claude-marketplace/amber-lsp/.lsp.json"
+    private LIST_OF_PLUGIN_PATHS = [MARKETPLACE_PATH, PLUGIN_PATH, SERVER_PATH]
+
+    # Takes the files of the project in the current folder.
+    def initialize(@files : AgentSettingsFiles = AgentSettingsFiles.new(Dir.current))
+    end
+
+    # Raises `AgentPermissionsError` with the file and the reason when `#perform`
+    # could not read or write one. Changes nothing.
+    def check(list_of_other_paths : Array(String) = [] of String) : Nil
+      @files.check_output_paths(LIST_OF_PLUGIN_PATHS + list_of_other_paths)
+      existing_json, merged_json = merge_settings
+      list_of_paths = @files.list_of_changed_paths(map_of_texts_by_path) << AgentSettingsFiles::LOCK_PATH
+      list_of_paths << AgentSettingsFiles::SETTINGS_PATH if merged_json != existing_json
+      @files.check_writable(list_of_paths)
+    end
+
+    # Writes the files that change and returns their paths. The settings are read
+    # and written while no other command changes them.
     def perform : Array(String)
-      list_of_updated_paths = [] of String
-      write_project_file(
-        ".amber/claude-marketplace/.claude-plugin/marketplace.json",
-        marketplace_manifest.to_pretty_json + "\n",
-        list_of_updated_paths,
-      )
-      write_project_file(
-        ".amber/claude-marketplace/amber-lsp/.claude-plugin/plugin.json",
-        plugin_manifest.to_pretty_json + "\n",
-        list_of_updated_paths,
-      )
-      write_project_file(
-        ".amber/claude-marketplace/amber-lsp/.lsp.json",
-        lsp_server_settings.to_pretty_json + "\n",
-        list_of_updated_paths,
-      )
-      update_claude_settings(list_of_updated_paths)
+      @files.check_output_paths(LIST_OF_PLUGIN_PATHS)
+      list_of_updated_paths = @files.write_changed_texts(map_of_texts_by_path)
+      @files.lock do
+        existing_json, merged_json = merge_settings
+        if merged_json != existing_json
+          @files.stage(AgentSettingsFiles::SETTINGS_PATH, merged_json)
+          @files.put_in_place(AgentSettingsFiles::SETTINGS_PATH)
+          list_of_updated_paths << AgentSettingsFiles::SETTINGS_PATH
+        end
+      end
       list_of_updated_paths
+    end
+
+    private def merge_settings : {String, String}
+      @files.merge(AgentSettingsFiles::SETTINGS_PATH) { |existing_json| MergeAmberLSPIntoClaudeSettings.new(existing_json).perform }
+    end
+
+    private def map_of_texts_by_path : Hash(String, String)
+      {
+        MARKETPLACE_PATH => marketplace_manifest.to_pretty_json + "\n",
+        PLUGIN_PATH      => plugin_manifest.to_pretty_json + "\n",
+        SERVER_PATH      => lsp_server_settings.to_pretty_json + "\n",
+      }
     end
 
     private def marketplace_manifest : ClaudeMarketplaceManifest
@@ -148,27 +175,6 @@ module AmberCLI::Agent
     private def lsp_server_settings : ClaudeLSPServerSettings
       server = AmberLSPServerSettings.new("amber-lsp", {".cr" => "crystal"})
       ClaudeLSPServerSettings.new(server)
-    end
-
-    private def update_claude_settings(list_of_updated_paths : Array(String)) : Nil
-      path = ".claude/settings.json"
-      existing_json = File.file?(path) ? File.read(path) : ""
-      merged_json = MergeAmberLSPIntoClaudeSettings.new(existing_json).perform
-      return if existing_json == merged_json
-
-      Dir.mkdir_p(File.dirname(path))
-      File.write(path, merged_json)
-      list_of_updated_paths << path
-    end
-
-    private def write_project_file(path : String, content : String, list_of_updated_paths : Array(String)) : Nil
-      if File.file?(path) && File.read(path) == content
-        return
-      end
-
-      Dir.mkdir_p(File.dirname(path))
-      File.write(path, content)
-      list_of_updated_paths << path
     end
   end
 end
