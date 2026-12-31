@@ -294,7 +294,7 @@ describe AmberCLI::Commands::GenerateCommand do
         "name:string:required",
         "adopted:bool",
       ])
-      command.list_of_warnings.should contain("api generation is a preview surface in the Amber V2 beta.")
+      command.list_of_warnings.should contain("api generation is a preview surface in this release candidate.")
 
       schema = File.read("src/schemas/pet_schema.cr")
       schema.should contain(%(content_type "application/json"\n))
@@ -1015,7 +1015,7 @@ describe AmberCLI::Commands::GenerateCommand do
 
       command = ExitRaisingGenerateCommand.new("generate")
       command.parse_and_execute(["auth"])
-      command.list_of_warnings.should contain("auth generation is a preview surface in the Amber V2 beta.")
+      command.list_of_warnings.should contain("auth generation is a preview surface in this release candidate.")
 
       model = File.read("src/models/user.cr")
       model.should contain(%(require "crypto/bcrypt/password"))

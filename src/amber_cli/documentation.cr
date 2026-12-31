@@ -98,7 +98,7 @@ module AmberCLI::Documentation
   # The web template pins Amber `2.0.0-beta.26.1`, uses ECR, and includes Grant,
   # Grant-powered database commands, and the selected database driver. Model,
   # scaffold, and migration generators are supported. API-resource,
-  # authentication, native and game generators are preview surfaces during the beta.
+  # authentication, native and game generators are preview surfaces in this release candidate.
   #
   # `--type game` writes a co-op browser game on the Amber Game Kit (Crystal
   # rules in WebAssembly, an Amber V2 relay, invites, device saves, a
@@ -516,7 +516,7 @@ module AmberCLI::Documentation
   #
   # ### Getting More Help
   #
-  # - Check the [Amber V2 beta documentation](https://amberframework.org/docs/v2)
+  # - Check the [Amber V2 guide](https://github.com/amberframework/amber/blob/v2.0.0-beta.26.1/docs/release-candidate-1/first-app.md)
   # - Join the [Crystal community](https://crystal-lang.org/community/)
   # - Report issues on [GitHub](https://github.com/amberframework/amber_cli/issues)
   class Troubleshooting

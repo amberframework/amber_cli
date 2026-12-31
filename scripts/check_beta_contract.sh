@@ -91,6 +91,15 @@ test -s src/amber_cli/templates/app/config/assets.cr.ecr
 grep -F 'Your new idea' src/amber_cli/commands/new_command.cr
 grep -F -- '--amber-accent: #e96918' src/amber_cli/commands/new_command.cr
 grep -F 'Your new idea' src/amber_cli/templates/app/src/views/home/index.ecr.ecr
+for page in src/amber_cli/commands/new_command.cr src/amber_cli/templates/app/src/views/home/index.ecr.ecr; do
+  grep -F 'Amber V2 release candidate</span>' "$page"
+done
+for readme in src/amber_cli/commands/new_command.cr src/amber_cli/templates/app/README.md.ecr; do
+  grep -F 'for the Amber V2 release candidate' "$readme"
+  grep -F '[Amber V2 guide](https://github.com/amberframework/amber/blob/v2.0.0-beta.26.1/docs/release-candidate-1/first-app.md)' "$readme"
+done
+grep -F 'Amber V2 is a release candidate.' README.md
+grep -F 'Amber V2 is a release candidate.' .github/SECURITY.md
 test -s src/amber_cli/templates/app/app/assets/stylesheets/app.css
 test -s src/amber_cli/templates/app/app/assets/javascript/app.js
 test -s src/amber_cli/templates/app/app/assets/images/amber-crystal.svg
@@ -148,4 +157,4 @@ if find src/amber_cli/templates/app -iname '*slang*' -print | grep -q .; then
   exit 1
 fi
 
-echo "Amber CLI beta contract checks passed"
+echo "Amber CLI release candidate contract checks passed"

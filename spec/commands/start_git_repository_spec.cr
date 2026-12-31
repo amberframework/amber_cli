@@ -1148,7 +1148,7 @@ describe AmberCLI::Commands::NewCommand do
 
             Dir.exists?(File.join(project_path, ".git")).should be_false
             command.list_of_notes_on_git.should eq(["Skipped the Git repository (--skip-git)."])
-            command.list_of_warnings.should eq(app_type == "native" ? ["Native application generation is a preview surface in this beta."] : [] of String)
+            command.list_of_warnings.should eq(app_type == "native" ? ["Native application generation is a preview surface in this release candidate."] : [] of String)
           end
         end
       end
