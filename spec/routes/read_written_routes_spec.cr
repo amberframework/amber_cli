@@ -149,7 +149,7 @@ describe AmberCLI::Routes::ReadWrittenRoutes do
     it "is compared with the Amber that new applications get, one time for each form" do
       # On a new Amber: ruby scripts/probe_written_routes.rb APPLICATION
       WRITTEN_FORMS.amber_commit.should eq(AmberCLI::AmberRelease::COMMIT)
-      WRITTEN_FORMS.forms.size.should eq(218)
+      WRITTEN_FORMS.forms.size.should eq(222)
       WRITTEN_FORMS.forms.map(&.source).tally.select { |_, count| count > 1 }.should be_empty
     end
 
@@ -168,7 +168,7 @@ describe AmberCLI::Routes::ReadWrittenRoutes do
 
     it "agrees with Amber on every form it reads completely" do
       list_of_complete_forms = WRITTEN_FORMS.forms.select { |form| form.routes && form.reads_as.complete? }
-      list_of_complete_forms.size.should eq(157)
+      list_of_complete_forms.size.should eq(161)
       list_of_complete_forms.each do |form|
         # Amber keeps neither pipeline nor scope for a socket.
         list_of_read_routes = form.reads_as.rows.try &.map { |row| {row[0], row[1], row[2], row[3]} + (row[0] == "websocket" ? {"", ""} : {row[4], row[5]}) }

@@ -682,21 +682,28 @@ module AmberCLI::Routes
       path_text = id_of(path)
       with_note(path_text ? nil : PATH_NOT_READ) do
         path_text ||= source_of(path)
-        is_rooted = path.is_a?(Crystal::StringLiteral) && path_text.starts_with?('/')
-        read_scoped_block(call, is_rooted ? path_text : "/#{path_text}", path)
+        base = resource_base_of(path_text)
+        read_scoped_block(call, base, path)
 
         list_of_actions = arguments && actions_left_by(arguments["only"]?, arguments["except"]?)
         with_note(controller.is_a?(Crystal::Path) ? nil : CONTROLLER_NOT_READ) do
           with_note(list_of_actions ? nil : FILTER_NOT_READ) do
             (list_of_actions || LIST_OF_ACTIONS).each do |action|
               list_of_verbs, path_end = VERBS_AND_PATH_BY_ACTION[action]
+              route_path = "#{base}#{path_end}"
               list_of_verbs.each do |verb|
-                list_route(call, verb, "#{@scope}/#{path_text}#{path_end}", controller.to_s, action)
+                list_route(call, verb, "#{@scope}#{route_path.empty? ? "/" : route_path}", controller.to_s, action)
               end
             end
           end
         end
       end
+    end
+
+    # What Amber's `ResourceNameRule.base_path` makes of a `resources` name: one
+    # slash before each part of it, and none behind the last.
+    private def resource_base_of(name : String) : String
+      name.split('/', remove_empty: true).join { |part| "/#{part}" }
     end
 
     # The actions `resources` draws, or nil for a filter that cannot be read.
