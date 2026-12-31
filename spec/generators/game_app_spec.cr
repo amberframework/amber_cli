@@ -18,6 +18,18 @@ private def locked_kit_commit(lock_path : String) : String?
 end
 
 describe AmberCLI::Generators::GameApp do
+  it "refuses a folder that holds a file, and keeps the file" do
+    SpecHelper.within_temp_directory do |temp_dir|
+      File.write("notes", "mine")
+
+      expect_raises(AmberCLI::Generators::GameApp::GenerationRefused, %(it holds "notes". Nothing was changed.)) do
+        AmberCLI::Generators::GameApp.new(temp_dir, "space_race").generate
+      end
+      Dir.children(temp_dir).should eq(["notes"])
+      File.read("notes").should eq("mine")
+    end
+  end
+
   describe "#generate" do
     it "writes every file of the kit's sample game under the new name" do
       SpecHelper.within_temp_directory do |temp_dir|

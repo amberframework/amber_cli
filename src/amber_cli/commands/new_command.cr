@@ -3,6 +3,7 @@ require "../pinned_releases"
 require "../generators/native_app"
 require "../generators/game_app"
 require "../generators/application_name"
+require "../generators/new_app_folder"
 require "../generators/yaml_scalar"
 require "../static_assets"
 require "./setup_agent_command"
@@ -23,6 +24,9 @@ require "./check_amber_agent_setup_command"
 # - `--tls` - Serve HTTPS from the app itself: adds `require "amber/tls"` (TLS 1.3 only, on Beryl; no OpenSSL)
 # - `--no-deps` - Skip dependency installation
 # - `--skip-agent-setup` - Skip Claude Code and Codex hooks
+#
+# The app goes into a new folder, an empty one, or one that holds only `.git`.
+# Any other target is refused before a file is written, also with `-y`.
 #
 # ## Examples
 # ```
@@ -179,6 +183,9 @@ module AmberCLI::Commands
       option_parser.separator ""
       option_parser.separator "Usage: amber new [NAME] [options]"
       option_parser.separator ""
+      option_parser.separator "NAME is a name, a path, or . for the current folder. A folder that already"
+      option_parser.separator "holds anything besides .git is refused, also with -y, and stays as it is."
+      option_parser.separator ""
       option_parser.separator "App types:"
       option_parser.separator "  web     Web application with HTTP server, Grant ORM, SQLite, routes, and views (default)"
       option_parser.separator "  native  Preview: cross-platform native app (macOS, iOS, Android)"
@@ -216,6 +223,9 @@ module AmberCLI::Commands
       end
 
       refuse_an_unusable_name(full_path_name, project_name)
+      if problem = Generators::NewAppFolder.problem_at(full_path_name)
+        refuse(problem)
+      end
 
       if app_type == "native"
         execute_native(full_path_name, project_name)
@@ -395,12 +405,22 @@ module AmberCLI::Commands
       end
     end
 
+    # What `amber new` prints when it stops after it wrote files to *path*. A
+    # `.git` there may be the person's own, so it stays.
+    def self.stopped_message(problem : String, path : String) : String
+      "#{problem}; the project files were kept. Once that is solved, delete everything in #{path} " \
+      "except .git and run `amber new` again."
+    end
+
+    private def stop_and_keep_the_files(problem : String, path : String) : NoReturn
+      error self.class.stopped_message(problem, path)
+      exit(1)
+    end
+
     private def install_dependencies(path : String)
       minecart = self.class.find_minecart_executable(->(command : String) { Process.find_executable(command) })
       unless minecart
-        error "Minecart is required to create a checksum-verified Amber web app."
-        info "Install Minecart with Amber, then run 'minecart install --strict-pinning' in #{path}."
-        exit!(error: true)
+        stop_and_keep_the_files("Minecart is required to create a checksum-verified Amber web app, and is not installed", path)
       end
 
       info "Installing dependencies with Minecart..."
@@ -410,12 +430,10 @@ module AmberCLI::Commands
       info "Installing Minecart assistant files..."
       run_minecart(minecart, ["assistant", "init"], path)
       unless File.exists?(File.join(path, ".claude", "CLAUDE.md"))
-        error "Minecart assistant setup did not create .claude/CLAUDE.md; the project files were kept."
-        exit!(error: true)
+        stop_and_keep_the_files("Minecart assistant setup did not create .claude/CLAUDE.md", path)
       end
     rescue ex : File::NotFoundError
-      error "Minecart disappeared during project setup; the project files were kept."
-      exit!(error: true)
+      stop_and_keep_the_files("Minecart disappeared during project setup", path)
     end
 
     private def run_minecart(executable : String, list_of_arguments : Array(String), path : String)
@@ -429,20 +447,17 @@ module AmberCLI::Commands
       )
       return if status.success?
 
-      error "Minecart #{list_of_arguments.join(" ")} failed; the project files were kept."
-      exit!(error: true)
+      stop_and_keep_the_files("Minecart #{list_of_arguments.join(" ")} failed", path)
     end
 
     private def verify_minecart_lock(path : String)
       lock_path = File.join(path, "shard.lock")
       unless File.exists?(lock_path)
-        error "Minecart completed without shard.lock; the project files were kept."
-        exit!(error: true)
+        stop_and_keep_the_files("Minecart completed without shard.lock", path)
       end
 
       if problem = self.class.minecart_lock_problem(File.read(lock_path), database)
-        error "#{problem}; the project files were kept."
-        exit!(error: true)
+        stop_and_keep_the_files(problem, path)
       end
     end
 
@@ -1784,9 +1799,7 @@ ROBOTS
       manifest = AmberCLI::StaticAssets.build(path)
       info "Compiled #{manifest.assets.size} fingerprinted static assets"
     rescue ex : AssetPipeline::StaticAssets::Error
-      error ex.message || "Asset compilation failed; the project files were kept."
-      info "Run 'amber assets build' in #{path} after resolving the error."
-      exit!(error: true)
+      stop_and_keep_the_files(ex.message || "Asset compilation failed", path)
     end
 
     # Writes a name, host, secret, URL or key through the YAML library, so it
