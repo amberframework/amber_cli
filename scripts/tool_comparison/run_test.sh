@@ -24,6 +24,11 @@ set -eu
 case ${0##*/} in
   measure)
     echo "Lint/Example/positive compiler-$1" > "$3/project-$1.active"
+    if [[ "$1" == "${TWO_COMMANDS:-}" ]]; then
+      sleep 0.6
+      echo "Lint/Example/control compiler-$1" > "$3/project-$1.active"
+      sleep 0.6
+    fi
     if [[ "$1" == "${STALL_WORKER:-}" ]]; then
       sleep 20 &
       echo "$!" > "$CHILD_FILE"
@@ -59,6 +64,10 @@ grep -Fx 'Worker failed: Lint/Example/positive compiler-2' failure
 [[ $status == 1 ]] || { echo "Expected refusal, got $status" >&2; exit 1; }
 cp driver measure
 chmod +x measure
+# Each command is shorter than its deadline. Their combined duration exceeds it.
+TWO_COMMANDS=0 ruby workers.rb "$PWD" 1 check 1 ||
+  { echo "The next command needs a fresh deadline" >&2; exit 1; }
+grep -Fx "Lint/Example/control compiler-0" project-0.active
 export CHILD_FILE="$PWD/child"
 status=0
 STALL_WORKER=0 ruby workers.rb "$PWD" 2 check 1 2>stall || status=$?
