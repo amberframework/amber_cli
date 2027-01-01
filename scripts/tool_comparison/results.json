@@ -1,7 +1,7 @@
 {
   "date": "2027-01-01",
   "amber": "v2.0.34",
-  "inputs": "38af539888020f0328cc40aeb26c0d8e16bd2dd40b9190ea0c471f9374c522f4",
+  "inputs": "36bc1e6e0a4d2144b5e0a8ff16be23e7992947fc674154ed4e53efb6281835fc",
   "matches": {
     "Documentation/Admonition/bug": [
       "ameba"

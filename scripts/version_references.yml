@@ -29,6 +29,9 @@ scan:
   - src/amber_cli.cr
   - scripts/check_beta_contract.sh
 
+# This generated snapshot records the measured releases. Its workflow verifies the pins.
+history_files: [docs/tool-comparison.md]
+
 # A version right after one of these words is history and stays as written.
 history_words: [since, before, until, added in, changed in, fixed in, new in]
 

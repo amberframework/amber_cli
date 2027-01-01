@@ -9,6 +9,7 @@ scratch=$(mktemp -d "${TMPDIR:-/tmp}/comparison.XXXXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 cd "$scratch"
 source "$source_dir/tools.sh"
+install_comparison_tools
 cd "$source_dir"
 export CRYSTAL_CACHE_DIR="$scratch/cache"
 crystal-alpha tool format --check ./*.cr

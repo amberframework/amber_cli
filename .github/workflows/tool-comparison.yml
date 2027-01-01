@@ -28,6 +28,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Test archive layouts, worker failure and page drift
+        run: |
+          bash scripts/tool_comparison/tools_test.sh
+          bash scripts/tool_comparison/run_test.sh
       - name: Resolve the published archive pair
         if: github.event_name != 'pull_request'
         env:
