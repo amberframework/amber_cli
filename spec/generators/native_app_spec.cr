@@ -1,3 +1,4 @@
+require "digest/sha256"
 require "../amber_cli_spec"
 require "../../src/amber_cli/generators/native_app"
 
@@ -775,6 +776,73 @@ describe AmberCLI::Generators::NativeApp do
         list_of_releases_without_mica = AmberCLI::LIST_OF_PINNED_RELEASES.reject { |release| release.shard_name == "mica" }
         File.write(lock_path, lock_of.call(list_of_releases_without_mica))
         Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
+      end
+    end
+
+    it "gives the app this CLI's own lock decision, byte for byte, and its own pins" do
+      SpecHelper.within_temp_directory do |temp_dir|
+        project_path = File.join(temp_dir, "my_app")
+        AmberCLI::Generators::NativeApp.new(project_path, "my_app").generate
+
+        digest_of = ->(path : String) { Digest::SHA256.hexdigest(File.read(path)) }
+        digest_of.call(File.join(project_path, "tooling", "verify_lock", "lock_decision.cr"))
+          .should eq(digest_of.call(File.join(__DIR__, "..", "..", "src", "amber_cli", "lock_decision.cr")))
+
+        pins = File.read(File.join(project_path, "tooling", "verify_lock", "pins.cr"))
+        list_of_releases = AmberCLI::LIST_OF_PINNED_RELEASES + AmberCLI::LIST_OF_MYSQL_PINNED_RELEASES
+        list_of_releases.each do |release|
+          pins.should contain(<<-CRYSTAL)
+              AmberCLI::LockDecision::Release.new(
+                shard_name: #{release.shard_name.inspect},
+                display_name: #{release.display_name.inspect},
+                version: #{release.version.inspect},
+                commit: #{release.commit.inspect},
+                tree: #{release.tree.inspect},
+                checksum: #{release.checksum.inspect},
+                pinned_by_commit: #{release.pin.commit?},
+              ),
+            CRYSTAL
+        end
+        required, optional = pins.split("OPTIONAL_RELEASES = [")
+        {required, optional}.map(&.scan("Release.new(").size).should eq({6, 1})
+      end
+    end
+
+    it "checks the lock the app ships with, builds the check once, and needs neither amber nor the compiler after that" do
+      SpecHelper.within_temp_directory do |temp_dir|
+        project_path = File.join(temp_dir, "my_app")
+        AmberCLI::Generators::NativeApp.new(project_path, "my_app").generate
+        verify_lock = ->(list_of_arguments : Array(String), environment : Hash(String, String)) do
+          output = IO::Memory.new
+          status = Process.run("make", ["verify-lock"] + list_of_arguments, chdir: project_path, env: environment, output: output)
+          {status.success?, output.to_s}
+        end
+        no_settings = {} of String => String
+        accepted = "shard.lock records the pinned Amber, Grant, asset_pipeline, Beryl, Mica and db releases (and crystal-mysql when it carries it)\n"
+
+        verify_lock.call(["CRYSTAL=no-such-compiler"], no_settings)
+          .should eq({false, "no-such-compiler not found: make verify-lock needs the Crystal compiler to build its check\n"})
+        verify_lock.call([] of String, no_settings).should eq({true, "Building the shard.lock check\n#{accepted}"})
+
+        system_folders = {"PATH" => "/usr/bin:/bin"}
+        Process.run("/bin/sh", ["-c", "command -v amber"], env: system_folders).success?.should be_false
+        verify_lock.call(["CRYSTAL=no-such-compiler"], system_folders).should eq({true, accepted})
+
+        lock_path = File.join(project_path, "shard.lock")
+        shipped_lock = File.read(lock_path)
+        File.write(lock_path, shipped_lock.gsub("\n", "\r\n"))
+        verify_lock.call([] of String, system_folders).should eq({true, accepted})
+        local_library = "  helper:\n    path: ../helper\n    version: 0.1.0\n\n"
+        File.write(lock_path, shipped_lock.rstrip + "\n\n" + local_library)
+        verify_lock.call([] of String, system_folders).should eq({true, accepted})
+        File.write(lock_path, shipped_lock.rstrip + "\n\n" + local_library.sub("path:", "git:"))
+        verify_lock.call([] of String, system_folders).should eq({false, %(shard.lock records no checksum for "helper"\n)})
+        File.write(lock_path, shipped_lock + "\n  amber:\n")
+        verify_lock.call([] of String, system_folders).should eq({false, %(shard.lock has more than one entry for "amber"\n)})
+        File.delete(lock_path)
+        is_accepted, answer = verify_lock.call([] of String, system_folders)
+        is_accepted.should be_false
+        answer.should start_with("shard.lock cannot be read: ")
       end
     end
 

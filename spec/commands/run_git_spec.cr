@@ -133,7 +133,7 @@ describe AmberCLI::Git::RunGit do
         script = File.join(temp_dir, "verbose-git")
         File.write(script, <<-SH, perm: 0o755)
           #!/bin/sh
-          ruby --disable-gems -e 'Process.setsid; File.write("child-id", $$); print "x" * 1048577; STDOUT.close; sleep 60' &
+          ruby --disable-gems -e 'Process.setsid; File.write("child-id", $$); print "x" * 1048577; STDOUT.reopen(File::NULL); sleep 60' &
           wait
           SH
         answer = AmberCLI::Git::RunGit.new(temp_dir, ["status"], script, 4.seconds).perform
@@ -169,6 +169,36 @@ describe AmberCLI::Git::RunGit do
           RunGitSpec.was_ended?(temp_dir).should be_true
           RunGitSpec.was_ended?(temp_dir, "child-id").should be_true
           AmberCLI::Git::RunGit.new(temp_dir, ["--version"]).perform.output.should start_with("git version ")
+        ensure
+          RunGitSpec.end_child(temp_dir) if temp_dir
+        end
+      end
+
+      it "says that Git was ended when a program in a session of its own lets go of the output within the wait" do
+        SpecHelper.within_temp_directory do |temp_dir|
+          # The helper holds both streams until Git is gone, and closes them then. Its
+          # parent changes at that moment, which is how it notices.
+          leaving_git = File.join(temp_dir, "leaving-git")
+          File.write(leaving_git, <<-SH, perm: 0o755)
+            #!/bin/sh
+            echo $$ > process-id
+            ruby --disable-gems -e '
+              Process.setsid
+              File.write("child-id", $$)
+              sleep 0.001 while Process.ppid == ARGV.first.to_i
+              File.write("held-until-git-was-gone", "yes")
+              STDOUT.reopen(File::NULL)
+              STDERR.reopen(File::NULL)
+              sleep 60' $$ &
+            exec sleep 60
+            SH
+
+          answer = AmberCLI::Git::RunGit.new(temp_dir, ["status"], leaving_git, 3.seconds).perform
+
+          File.read(File.join(temp_dir, "held-until-git-was-gone")).should eq("yes")
+          Process.exists?(File.read(File.join(temp_dir, "child-id")).to_i64).should be_true
+          answer.should eq(AmberCLI::Git::RunGit::Answer.new(:failed, words: "it did not finish within 3 s and was ended"))
+          RunGitSpec.was_ended?(temp_dir).should be_true
         ensure
           RunGitSpec.end_child(temp_dir) if temp_dir
         end

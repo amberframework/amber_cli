@@ -1,4 +1,5 @@
 require "./amber_release"
+require "./lock_decision"
 
 module AmberCLI
   # Describes how the application or its dependencies request a release.
@@ -27,23 +28,9 @@ module AmberCLI
       "    version: #{version}"
     end
 
-    # Lists the exact version lines accepted by both web and native applications.
-    def list_of_version_lines : Array(String)
-      lines = [version_line_with_commit]
-      lines << version_line_without_commit if pin.version?
-      lines
-    end
-
-    # Checks an entry after the caller has verified exactly one well-formed checksum.
-    # Windows requires version and commit for Amber, Grant, Gemma, asset_pipeline
-    # and crystal-mysql. Beryl, Mica and crystal-db require the version and any
-    # recorded commit must match. Only macOS and Linux compare checksums, because
-    # Minecart hashes each file's path, bytes and executable bit: on Windows the
-    # path separator, core.autocrlf and the missing bit give another checksum.
-    def matches?(entry_lines : Array(String), *, windows : Bool) : Bool
-      return false unless list_of_version_lines.any? { |line| entry_lines.includes?(line) }
-      windows || entry_lines.includes?("    checksum: #{checksum}") ||
-        entry_lines.includes?("    checksum: git-tree:#{tree}")
+    # The same release as `LockDecision` takes it.
+    def for_the_lock : LockDecision::Release
+      LockDecision::Release.new(shard_name, display_name, version, commit, tree, checksum, pinned_by_commit: pin.commit?)
     end
   end
 

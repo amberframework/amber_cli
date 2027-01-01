@@ -44,54 +44,6 @@ describe "AmberCLI pinned releases" do
     end
   end
 
-  describe "Each entry needs one well-formed checksum. Only macOS and Linux compare its value" do
-    AmberCLI.list_of_pinned_releases_for("mysql").each do |release|
-      version = release.version_line_without_commit
-      checksum = "    checksum: #{release.checksum}"
-      if %w[beryl mica db].includes?(release.shard_name)
-        it "accepts #{release.display_name} by version alone on Windows" do
-          release.matches?([version, checksum], windows: true).should be_true
-        end
-      else
-        it "requires the commit for #{release.display_name} and refuses a bare version on Windows" do
-          release.matches?([version, checksum], windows: true).should be_false
-        end
-      end
-
-      it "refuses a wrong commit for #{release.display_name} on Windows" do
-        release.matches?(["#{version}+git.commit.#{"0" * 40}", checksum], windows: true).should be_false
-      end
-    end
-  end
-
-  it "checks every recorded commit on all platforms and compares checksums on macOS and Linux" do
-    consumers = %w[pg sqlite mysql].map { |database| {database, AmberCLI.list_of_pinned_releases_for(database)} }
-    consumers << {"native", AmberCLI::LIST_OF_PINNED_RELEASES + AmberCLI::LIST_OF_MYSQL_PINNED_RELEASES}
-    change_digit = ->(text : String) { text[0...-1] + (text.ends_with?('0') ? "1" : "0") }
-    consumers.each do |consumer, releases|
-      releases.each do |release|
-        version = "    version: #{release.version}"
-        pinned = "#{version}+git.commit.#{release.commit}"
-        checksum = "    checksum: #{release.checksum}"
-        by_version = %w[beryl mica db].includes?(release.shard_name)
-        {"macOS", "Linux", "Windows"}.each do |system|
-          windows = system == "Windows"
-          {
-            {"exact commit", pinned, checksum, true},
-            {"bare version", version, checksum, by_version},
-            {"other version", pinned.sub(release.version, "9.9.9"), checksum, false},
-            {"other commit", change_digit.call(pinned), checksum, false},
-            {"other checksum", pinned, change_digit.call(checksum), windows},
-            {"bare with other checksum", version, change_digit.call(checksum), windows && by_version},
-            {"legacy tree", pinned, "    checksum: git-tree:#{release.tree}", true},
-          }.each do |rule, line, digest, expected|
-            release.matches?([line, digest], windows: windows).should eq(expected), "#{consumer} #{system} #{release.shard_name}: #{rule}"
-          end
-        end
-      end
-    end
-  end
-
   # The CLI depends on every pinned release except Amber and Gemma, with Mica
   # through Grant, at the same release, and its own shard.lock records each
   # one by its git tree, which Minecart verified when it installed the CLI's
@@ -99,15 +51,11 @@ describe "AmberCLI pinned releases" do
   # fails here. crystal-mysql asks for Beryl by version, so the CLI does too,
   # and its lock records Beryl at its bare version.
   it "pins each release the CLI also depends on at the release and tree the CLI's shard.lock records" do
-    list_of_cli_lock_lines = File.read_lines(File.join(__DIR__, "..", "shard.lock"))
-    AmberCLI.list_of_pinned_releases_for("mysql").reject { |release| %w[amber gemma].includes?(release.shard_name) }.each do |release|
-      entry_start = list_of_cli_lock_lines.index("  #{release.shard_name}:")
-      fail "the CLI's shard.lock does not lock #{release.display_name}" unless entry_start
-
-      entry_lines = list_of_cli_lock_lines[(entry_start + 1)..].take_while(&.starts_with?("    "))
-      locks_the_release = release.matches?(entry_lines, windows: false)
-      fail "the CLI's shard.lock locks #{release.display_name} at another release" unless locks_the_release
-      entry_lines.should contain("    checksum: git-tree:#{release.tree}")
+    list_of_releases = AmberCLI.list_of_pinned_releases_for("mysql").reject { |release| %w[amber gemma].includes?(release.shard_name) }
+    cli_lock = File.read(File.join(__DIR__, "..", "shard.lock"))
+    AmberCLI::LockDecision.new(cli_lock, list_of_releases.map(&.for_the_lock), platform: :linux).perform.should be_nil
+    list_of_releases.each do |release|
+      cli_lock.should contain("    checksum: git-tree:#{release.tree}\n")
     end
   end
 

@@ -90,7 +90,10 @@ Windows x86-64 has no release archive.
 
 On Windows the CLI checks Amber, Grant, Gemma, Asset Pipeline and crystal-mysql by version and commit,
 and Beryl, Mica and crystal-db by version only, or also by commit when `shard.lock` records one.
-It compares checksums only on macOS and Linux, so a Windows build is for trying Amber.
+A local `path:` dependency may have no checksum, because Minecart can lock a folder without one. Every other entry, and
+every release the CLI pins, must contain one well-formed checksum. The CLI compares checksum values only on macOS and Linux.
+A Windows build is for trying Amber. Full Windows verification is tracked in
+[CLI #267](https://github.com/amberframework/amber_cli/issues/267) for 2.1.0.
 
 ```bash
 version=v2.0.35

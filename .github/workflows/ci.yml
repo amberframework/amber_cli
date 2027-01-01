@@ -156,6 +156,14 @@ jobs:
     - name: Compile CLI
       run: crystal-alpha build src/amber_cli.cr -Dwithout_openssl --no-debug -o amber
 
+    - &lock-and-wait-proof
+      name: Prove the lock decision and the Git wait, and print their cases
+      run: crystal-alpha spec spec/lock_decision_spec.cr spec/git_wait_spec.cr -Dwithout_openssl
+
+    - &native-app-lock
+      name: Check a new native app's lock without amber on the PATH
+      run: scripts/check_native_app_lock.sh ./amber
+
     - name: Compile LSP
       run: crystal-alpha build src/amber_lsp.cr --no-debug -o amber-lsp
 
@@ -225,6 +233,10 @@ jobs:
 
     - name: Compile CLI
       run: crystal-alpha build src/amber_cli.cr -Dwithout_openssl --no-debug -o amber
+
+    - *lock-and-wait-proof
+
+    - *native-app-lock
 
     - name: Compile LSP
       run: crystal-alpha build src/amber_lsp.cr --no-debug -o amber-lsp

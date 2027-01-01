@@ -23,11 +23,28 @@ function Invoke-Checked {
   }
 }
 
-# Assert-ReleaseLock checks version and commit for Amber, Grant, Gemma,
-# asset_pipeline and crystal-mysql. For Beryl, Mica and crystal-db it checks
-# the version and any recorded commit. Windows requires one well-formed
-# checksum per entry. Only macOS and Linux compare checksum values.
-. "$PSScriptRoot/check_web_lock.ps1"
+# Asks verify_release_lock.cr about the lock. Only exit 0 together with exactly
+# LOCK_OK counts as accepted.
+function Assert-ReleaseLock([string[]]$LockArguments) {
+  # A refusal arrives as an exit code and words on stderr, so it is read here.
+  $PSNativeCommandUseErrorActionPreference = $false
+  $messagePath = Join-Path ([System.IO.Path]::GetTempPath()) "amber-lock-message-$PID.txt"
+  try {
+    $answer = @(& crystal run "$PSScriptRoot/verify_release_lock.cr" "--" @LockArguments 2> $messagePath)
+    $status = $LASTEXITCODE
+    $message = [System.IO.File]::ReadAllText($messagePath).Trim()
+  } finally {
+    Remove-Item -Force -ErrorAction SilentlyContinue $messagePath
+  }
+  if ($status -eq 0 -and $answer.Count -eq 1 -and $answer[0] -ceq "LOCK_OK") {
+    Write-Host "shard.lock records every pinned release"
+    return
+  }
+  if ($status -eq 10 -and $message -cmatch '(?m)^LOCK_REFUSED ') {
+    throw $message
+  }
+  throw "the lock check itself failed (exit $status)`n$($answer -join "`n")`n$message"
+}
 
 function Assert-UploadPending([string[]]$lines) {
   $summary = @($lines -cmatch '^\d+ examples, ')
@@ -125,8 +142,11 @@ try {
   } else {
     Invoke-Checked -Command "minecart" -Arguments @("install", "--frozen")
   }
-  $lock = [System.IO.File]::ReadAllText((Join-Path $appPath "shard.lock"))
-  Assert-ReleaseLock $lock $FrameworkCommit $FrameworkRepository $appPath
+  $lockArguments = @("shard.lock", "sqlite")
+  if ($FrameworkCommit) {
+    $lockArguments += @($FrameworkCommit, $FrameworkRepository, "lib/amber/shard.yml")
+  }
+  Assert-ReleaseLock $lockArguments
   Invoke-Checked -Command $cliPath -Arguments @("assets", "build")
   Invoke-Checked -Command $cliPath -Arguments @("assets", "check")
 

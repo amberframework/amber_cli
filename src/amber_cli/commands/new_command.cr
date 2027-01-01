@@ -525,49 +525,15 @@ module AmberCLI::Commands
       end
     end
 
-    private LOCK_CHECKSUM_LINE = /^    checksum: (?:sha256-v2:[0-9a-f]{64}|git-tree:[0-9a-f]{40})$/
-
-    # Reports a missing checksum or a release that differs from its manifest pin.
+    # Says why a generated app's `shard.lock` is refused, or `nil` when it records
+    # every pinned release. crystal-mysql is checked in every lock that carries it.
     def self.minecart_lock_problem(lock : String, database : String) : String?
-      entries = lock_entries(lock)
-      if entries.empty? || entries.values.any? { |entry_lines| entry_lines.count { |line| LOCK_CHECKSUM_LINE.matches?(line) } != 1 }
-        return "Minecart did not lock every dependency with exactly one checksum"
-      end
-
-      AmberCLI.list_of_pinned_releases_for(database).each do |release|
-        if problem = pinned_release_problem(entries, release)
-          return problem
-        end
-      end
-
-      nil
-    end
-
-    private def self.pinned_release_problem(entries : Hash(String, Array(String)), release : PinnedRelease) : String?
-      entry_lines = entries[release.shard_name]?
-      return "Minecart did not lock #{release.display_name}" unless entry_lines
-
-      return if release.matches?(entry_lines, windows: {{ flag?(:win32) }})
-
-      "Minecart locked #{release.display_name} at a revision other than v#{release.version} " \
-      "(commit #{release.commit}, checksum #{release.checksum})"
-    end
-
-    # Groups a `shard.lock` into its entries: each shard name maps to the
-    # indented lines that follow it.
-    private def self.lock_entries(lock : String) : Hash(String, Array(String))
-      entries = {} of String => Array(String)
-      current_entry_lines : Array(String)? = nil
-      lock.each_line(chomp: true) do |line|
-        if entry_name = line.match(/^  ([^\s:]+):$/).try(&.[1])
-          current_entry_lines = entries[entry_name] = [] of String
-        elsif line.starts_with?("    ")
-          current_entry_lines.try(&.<<(line))
-        else
-          current_entry_lines = nil
-        end
-      end
-      entries
+      LockDecision.new(
+        lock,
+        AmberCLI.list_of_pinned_releases_for(database).map(&.for_the_lock),
+        LIST_OF_MYSQL_PINNED_RELEASES.map(&.for_the_lock),
+        platform: LockDecision::Platform.of_this_program,
+      ).perform.try(&.message)
     end
 
     private def create_project_structure(path : String, name : String)

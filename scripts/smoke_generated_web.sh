@@ -34,6 +34,24 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Asks verify_release_lock.cr about the lock. Only exit 0 together with exactly
+# LOCK_OK counts as accepted.
+check_release_lock() {
+  local status=0
+  "$crystal_command" run "$script_dir/verify_release_lock.cr" -- "$@" \
+    >"$smoke_root/lock_answer" 2>"$smoke_root/lock_message" || status=$?
+  if [[ "$status" -eq 0 ]] && printf 'LOCK_OK\n' | cmp -s - "$smoke_root/lock_answer"; then
+    echo "shard.lock records every pinned release"
+    return 0
+  fi
+  if [[ "$status" -ne 10 ]] || ! grep -q '^LOCK_REFUSED ' "$smoke_root/lock_message"; then
+    echo "the lock check itself failed (exit $status)" >&2
+    cat "$smoke_root/lock_answer" >&2
+  fi
+  cat "$smoke_root/lock_message" >&2
+  return 1
+}
+
 "$cli_path" --version | grep -E "Amber CLI v2\.0\.[0-9]+"
 "$cli_path" new "$app_path" --type web
 test -s "$app_path/shard.lock"
@@ -99,24 +117,11 @@ else
   minecart install --frozen
 fi
 test -s shard.lock
-gemma_entry="$(grep -A3 '^  gemma:$' shard.lock)"
-grep -Fx '    git: https://github.com/crimson-knight/gemma.git' <<<"$gemma_entry"
-grep -Fx '    version: 0.8.2+git.commit.2b79e810e86ada133f79cb689a9eac473e130f32' <<<"$gemma_entry"
-grep -Fx '    checksum: sha256-v2:38926cc074766e5ecfe99e3aa9bf1030c5dc3ef5e3e39ed60d36e95573e2591e' <<<"$gemma_entry"
-grep -F "version: 0.32.6+git.commit.2d187a4f2e6a9daa7664a34aa90c6786dc3f46b2" shard.lock
-grep -A3 '^  grant:$' shard.lock | grep -qE '^    checksum: (sha256-v2:c29116f168a3e5a4efda8b04d4a27988ac8d15a54de0cf37b5d622a33e706284|git-tree:8ddccce0bef79cff5b9ac6e200aa0b1e591777c6)$'
-grep -F "version: 0.45.0+git.commit.f585e791b462632c8d71d28c6afc1273b2b0d1ba" shard.lock
-grep -A3 '^  asset_pipeline:$' shard.lock | grep -qE '^    checksum: (sha256-v2:4eeca3dc5c99a2094f5f33b1d4545c87a847401f0b9994932f03f547d6a876f0|git-tree:f55fd65a0c28c667daca538950cef872a74e4414)$'
-grep -A3 '^  db:$' shard.lock | grep -qF '    version: 0.15.0'
-grep -A3 '^  db:$' shard.lock | grep -qE '^    checksum: (sha256-v2:e7bed32e11b4d05384a5f2795808ac86682594a390c3c7b5a12d7e961f7b07f8|git-tree:947ce919a48fc8faa01d10a6e1fadfffd6dde369)$'
-# Each shard entry carries exactly one checksum.
-awk '
-  /^  [[:alnum:]_-]+:$/ { if (entries > 0 && checksums != 1) bad = 1; entries++; checksums = 0; next }
-  /^    checksum: sha256-v2:[0-9a-f]{64}$/ { checksums++ }
-  END { if (entries == 0 || checksums != 1 || bad) exit 1 }
-' shard.lock
-source "$script_dir/check_amber_lock.sh"
-check_amber_lock "$framework_commit" "$framework_repository"
+if [[ -n "$framework_commit" ]]; then
+  check_release_lock shard.lock sqlite "$framework_commit" "$framework_repository" lib/amber/shard.yml
+else
+  check_release_lock shard.lock sqlite
+fi
 "$cli_path" assets build
 "$cli_path" assets check
 "$crystal_command" spec

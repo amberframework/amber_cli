@@ -3,7 +3,11 @@
 ## 2.0.35
 
 Web and native apps now reject a lock that omits a required commit and check the
-version of crystal-db.
+version of crystal-db. They also refuse a `shard.lock` with two entries for one
+dependency, a repeated line in an entry, or a line that Minecart does not write.
+
+In a new native app, the first `make verify-lock` builds one small checker with the
+Crystal compiler. Later runs use it again.
 
 If you call `AmberCLI::PinnedRelease.new` with six arguments, add a seventh
 `AmberCLI::ReleasePin` argument, `:commit` for a commit pin or `:version` for a version pin.
@@ -45,11 +49,11 @@ and form changes by hand. Keep the existing create migration.
 
 Previously it left out a `resources "/..."` line, written without parentheses,
 whose filter list opens right after the controller and closes on the same line with
-something between the brackets, such as `only: [:index]`, which is what
-`amber generate scaffold` writes. It listed no `resources` call with parentheses or
-with a path that is not a string. It ignored a filter in any other form, such as
-`only: %i[index show]`, and listed all the actions. It also left the `namespace` out
-of the paths.
+something between the brackets, such as `except: [:index, :show]`, which
+`amber generate scaffold` writes when the app has a separate group for public reads.
+It listed no `resources` call with parentheses or with a path that is not a string. It
+ignored a filter in any other form, such as `only: %i[index show]`, and listed all the
+actions. It also left the `namespace` out of the paths.
 
 A route with a part that only the running application can know has a note in the JSON
 output, and standard error names its line.
@@ -89,9 +93,11 @@ checks neither history nor objects of a repository; `git fsck` does. Pass
 `--skip-git` to start none. An app with no `.git` in its folder or above it gets a
 warning on what Codex then needs, unless `--skip-agent-setup` is given.
 
-After a timeout, Amber ends Git's process group on macOS and Linux, or Git alone on Windows.
-It waits briefly for both output pipes to finish. If either stays open, Amber closes the pipes
-and warns that a program Git started still holds its output and may still be running.
+Amber allows 30 seconds per Git call and 1 MiB per output stream. At either limit it
+signals Git's process group on macOS and Linux, or terminates Git alone on Windows. It
+allows 250 ms for the output pipes to finish, then closes them if necessary. A helper
+that started its own session can survive. Amber reports a possible surviving helper when
+it still holds a stream. A helper that has closed both streams is invisible to this check.
 
 Its `.gitignore` also covers the lock file that a migration leaves beside a SQLite
 database. In an app you already have, add the line `*.db.grant-lock-*`.

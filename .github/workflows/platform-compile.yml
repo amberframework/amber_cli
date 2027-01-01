@@ -78,9 +78,11 @@ jobs:
       - name: Build Amber CLI
         run: crystal build src/amber_cli.cr -Dwithout_openssl --no-debug -o amber.exe
 
-      - name: Test published and selected Amber locks
-        shell: pwsh
-        run: scripts/check_web_lock_test.ps1
+      - name: Test the lock check of the smoke tests
+        run: ruby scripts/release_lock_check_test.rb
+
+      - name: Prove the lock decision and the Git wait, and print their cases
+        run: crystal spec spec/lock_decision_spec.cr spec/git_wait_spec.cr -Dwithout_openssl
 
       - name: Test the lock check of amber new
         run: crystal spec spec/commands/new_command_lock_check_spec.cr -Dwithout_openssl

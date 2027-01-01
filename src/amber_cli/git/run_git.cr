@@ -72,7 +72,35 @@ module AmberCLI::Git
 
     # Allows up to 1 MiB each for stdout and stderr, including check-ignore patterns.
     STREAM_LIMIT = 1_048_576_u32
-    private PIPE_GRACE   = 250.milliseconds
+
+    # After Git is stopped, its two output streams get this long to end.
+    STREAM_WAIT = 250.milliseconds
+
+    # After that, the operating system gets this long to collect Git.
+    COLLECTION_WAIT = 2.seconds
+
+    # stdout and stderr.
+    NUMBER_OF_STREAMS = 2_u8
+
+    # What to do next while something that was stopped is still ending.
+    enum NextStep
+      Ended
+      KeepWaiting
+      GiveUp
+    end
+
+    # The next step for the output streams, *elapsed* after Git was stopped. Streams
+    # that have all ended are never given up on, however late that is noticed.
+    def self.next_step_for_streams(elapsed : Time::Span, open_streams : UInt8) : NextStep
+      return NextStep::Ended if open_streams == 0
+      elapsed > STREAM_WAIT ? NextStep::GiveUp : NextStep::KeepWaiting
+    end
+
+    # The next step for collecting Git, *elapsed* after its streams were settled.
+    def self.next_step_for_collection(elapsed : Time::Span, is_collected : Bool) : NextStep
+      return NextStep::Ended if is_collected
+      elapsed > COLLECTION_WAIT ? NextStep::GiveUp : NextStep::KeepWaiting
+    end
 
     # *git_command* is the Git program, looked up on `PATH` when it is a bare name.
     # *input* is all that the command can read from its standard input.
@@ -96,9 +124,9 @@ module AmberCLI::Git
       process = Process.new(command, arguments, env: environment, chdir: @folder_path,
         input: IO::Memory.new(@input), output: :pipe, error: :pipe)
       # Each reader can report one overflow (nil), followed by one final answer.
-      events = Channel(Answer?).new(3)
-      pipes_ended = Channel(IO::Error?).new(1)
-      spawn(name: "wait for Git and its output") { events.send(collect_answer(process, events, pipes_ended)) }
+      events = Channel(Answer?).new(NUMBER_OF_STREAMS.to_i32 + 1)
+      stream_ends = Channel(IO::Error?).new(NUMBER_OF_STREAMS.to_i32)
+      spawn(name: "wait for Git and its output") { events.send(collect_answer(process, events, stream_ends)) }
 
       select
       when answer = events.receive
@@ -109,15 +137,10 @@ module AmberCLI::Git
       end
 
       stop(process)
-      select
-      when error = pipes_ended.receive
-        ended = true
-      when timeout(PIPE_GRACE)
-        process.close
-        ended = false
-      end
-      unless reaped?(events)
-        return Answer.new(Ending::Failed, words: "Git did not stop within 2 s after its limit")
+      ended, error = wait_for_streams(stream_ends)
+      process.close unless ended
+      unless collected?(events)
+        return Answer.new(Ending::Failed, words: "Git did not stop within #{COLLECTION_WAIT.total_seconds.to_u32} s after its limit")
       end
       if error
         return Answer.new(Ending::Failed, words: error.message || error.class.name)
@@ -139,35 +162,76 @@ module AmberCLI::Git
       Answer.new(Ending::Failed, words: error.message || error.class.name)
     end
 
-    # Only the final answer confirms that process.wait returned. Either reader
-    # may report overflow while Git is stopping, so keep the same deadline.
-    private def reaped?(events : Channel(Answer?)) : Bool
-      started = Time.instant
+    # Waits for both output streams to end. Answers whether they did, with the first
+    # error that a reader met.
+    private def wait_for_streams(stream_ends : Channel(IO::Error?)) : Tuple(Bool, IO::Error?)
+      started_at = Time.instant
+      open_streams = NUMBER_OF_STREAMS
+      first_error : IO::Error? = nil
       loop do
-        remaining = 2.seconds - (Time.instant - started)
-        return false unless remaining.positive?
-        select
-        when answer = events.receive
-          return true if answer
-        when timeout(remaining)
-          return false
+        elapsed = Time.instant - started_at
+        # A stream that has ended counts before the time does.
+        while open_streams > 0
+          select
+          when error = stream_ends.receive
+            open_streams -= 1
+            first_error ||= error
+          else
+            break
+          end
+        end
+
+        case RunGit.next_step_for_streams(elapsed, open_streams)
+        in .ended?   then return {true, first_error}
+        in .give_up? then return {false, first_error}
+        in .keep_waiting?
+          select
+          when error = stream_ends.receive
+            open_streams -= 1
+            first_error ||= error
+          when timeout(STREAM_WAIT - elapsed + 1.nanosecond)
+          end
+        end
+      end
+    end
+
+    # Waits until the operating system has collected Git. Only the final answer
+    # confirms that process.wait returned. Either reader may report overflow while
+    # Git is stopping, so keep the same deadline.
+    private def collected?(events : Channel(Answer?)) : Bool
+      started_at = Time.instant
+      is_collected = false
+      loop do
+        elapsed = Time.instant - started_at
+        case RunGit.next_step_for_collection(elapsed, is_collected)
+        in .ended?   then return true
+        in .give_up? then return false
+        in .keep_waiting?
+          select
+          when answer = events.receive
+            is_collected = true if answer
+          when timeout(COLLECTION_WAIT - elapsed + 1.nanosecond)
+          end
         end
       end
     end
 
     # Owns both pipes so closing them also wakes readers when a Windows
     # descendant inherits a write handle. Wait closes pipes, so read first.
-    private def collect_answer(process : Process, events : Channel(Answer?), pipes_ended : Channel(IO::Error?)) : Answer
+    private def collect_answer(process : Process, events : Channel(Answer?), stream_ends : Channel(IO::Error?)) : Answer
       output = IO::Memory.new
       errors = IO::Memory.new
-      drained = Channel(IO::Error?).new(2)
+      drained = Channel(IO::Error?).new(NUMBER_OF_STREAMS.to_i32)
       spawn(name: "read Git output") { drained.send(read_pipe(process.output, output, events)) }
       spawn(name: "read Git errors") { drained.send(read_pipe(process.error, errors, events)) }
-      first_error = drained.receive
-      second_error = drained.receive
-      pipes_ended.send(first_error || second_error)
+      first_error : IO::Error? = nil
+      NUMBER_OF_STREAMS.times do
+        error = drained.receive
+        stream_ends.send(error)
+        first_error ||= error
+      end
       status = process.wait
-      if error = first_error || second_error
+      if error = first_error
         return Answer.new(Ending::Failed, words: error.message || error.class.name)
       end
       words = errors.to_s
