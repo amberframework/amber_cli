@@ -829,6 +829,40 @@ describe "The specs of a generated application" do
     end
   end
 
+  it "refuses a present blank required amount in a JSON resource and a standalone schema" do
+    GeneratedApplicationSpecs.within_new_application do
+      GeneratedApplicationSpecs.generate(["api", "Charge", "amount:decimal:required"])
+      GeneratedApplicationSpecs.generate(["schema", "Payment", "amount:decimal:required"])
+      GeneratedApplicationSpecs.migrate_test_database
+      File.write("spec/blank_amount_spec.cr", <<-CRYSTAL)
+        require "./spec_helper"
+
+        private struct AmountErrors
+          include JSON::Serializable
+          getter errors : Array(NamedTuple(field: String, code: String, message: String))
+        end
+
+        describe "A present blank required amount" do
+          expected = [{field: "amount", code: "required_field_missing", message: "Field 'amount' is required"}]
+
+          it "rejects the JSON request before saving" do
+            Charge.clear
+            response = post_json("/api/charges", {amount: ""})
+            assert_response_status(response, 422)
+            response.json(AmountErrors).errors.should eq(expected)
+            Charge.all.to_a.should be_empty
+          end
+
+          it "reports one required field error from the standalone schema" do
+            result = PaymentSchema.new({"amount" => JSON::Any.new("")}).validate
+            result.errors.map { |error| {field: error.field, code: error.code, message: error.message} }.should eq(expected)
+          end
+        end
+        CRYSTAL
+      GeneratedApplicationSpecs.expect_specs_to_end_with("2 examples, 0 failures, 0 errors, 0 pending", ["spec/blank_amount_spec.cr"])
+    end
+  end
+
   it "save required and optional decimals and money with and without a file" do
     GeneratedApplicationSpecs.within_new_application do
       GeneratedApplicationSpecs.generate([

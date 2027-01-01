@@ -334,7 +334,10 @@ describe "amber-agent-hook readiness and preflight" do
     # A hyphen is a legal nonnumeric identifier that sorts before digits as text.
     list_of_versions = %w[
       2.0.0-0 2.0.0-1 2.0.0-- 2.0.0-01a 2.0.0-beta.26.1 2.0.0-beta.27
-      2.0.0-rc.1 2.0.0-rc.1.0 2.0.0-rc.2 2.0.0-rc.10 2.0.0 2.0.1-rc.1 2.0.1 2.10.0 3.0.0
+      2.0.0-rc.1 2.0.0-rc.1.0 2.0.0-rc.2 2.0.0-rc.10
+      2.0.0-rc.99999999999999999999 2.0.0-rc.100000000000000000000 2.0.0-rc.100000000000000000001
+      2.0.0 2.0.1-rc.1 2.0.1 2.10.0 3.0.0
+      99999999999999999999.0.0 100000000000000000000.0.0 100000000000000000001.0.0
     ]
     list_of_versions.each_with_index do |actual, rank|
       list_of_versions.each_with_index do |minimum, minimum_rank|
@@ -343,7 +346,7 @@ describe "amber-agent-hook readiness and preflight" do
     end
     check_pair.call("2.0.0-rc.1+build-1", "2.0.0-rc.1", 0)
     check_pair.call("2.0.0-rc.1", "2.0.0-rc.1+build-1", 0)
-    %w[2 2..0 2.0. 2.0.0- 2.0.0-+build 2.0.0-.rc 2.0.0-rc..1 2.0.0-rc. 2.0.0-01 2.0.0-rc.01].each do |invalid|
+    %w[2 2.0 2.0.0.1 2..0 2.0. 2.0.0- 2.0.0-+build 2.0.0-.rc 2.0.0-rc..1 2.0.0-rc. 2.0.0-01 2.0.0-rc.01].each do |invalid|
       check_pair.call(invalid, "1.0.0", 1)
       check_pair.call("3.0.0", invalid, 1)
     end

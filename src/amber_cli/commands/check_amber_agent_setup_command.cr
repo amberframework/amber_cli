@@ -480,15 +480,18 @@ module AmberCLI::Commands
     end
 
     private def build_ignored_settings_checks : Array(DoctorCheck)
-      list_of_ignored_agent_hook_settings = AmberCLI::Agent::FindAgentHookIgnoreRules.new(@project_root).perform
-      return [DoctorCheck.new("PASS", "Git includes both agent hook settings files in worktrees.")] if list_of_ignored_agent_hook_settings.empty?
-
-      list_of_ignored_agent_hook_settings.map do |ignored_setting|
-        DoctorCheck.new(
+      list_of_checks = [] of DoctorCheck
+      settings = AmberCLI::Agent::FindAgentHookIgnoreRules.new(@project_root).perform do |message|
+        list_of_checks << DoctorCheck.new("WARN", message)
+      end
+      settings.each do |ignored_setting|
+        list_of_checks << DoctorCheck.new(
           "FAIL",
           "Git ignore rule #{ignored_setting.matching_line} matches #{ignored_setting.path}; remove or narrow that rule so agent worktrees include the hooks.",
         )
       end
+      list_of_checks << DoctorCheck.new("PASS", "Git includes both agent hook settings files in worktrees.") if list_of_checks.empty?
+      list_of_checks
     end
 
     LOOKUP_PROBE_QUERY = "Dir.mkdir_p"

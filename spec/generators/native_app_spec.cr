@@ -686,7 +686,7 @@ describe AmberCLI::Generators::NativeApp do
       end
     end
 
-    it "holds Beryl and Mica to their pins always, and crystal-mysql whenever shard.lock carries it" do
+    it "checks every shared pin with make verify-lock and crystal-mysql whenever shard.lock carries it" do
       SpecHelper.within_temp_directory do |temp_dir|
         project_path = File.join(temp_dir, "my_app")
         AmberCLI::Generators::NativeApp.new(project_path, "my_app").generate
@@ -718,7 +718,8 @@ describe AmberCLI::Generators::NativeApp do
         shard_yml_without_mysql = generated_shard_yml.sub(mysql_dependency, "")
         mysql_commit = AmberCLI::CrystalMysqlRelease::COMMIT
         shared_release_lock = lock_of.call(AmberCLI::LIST_OF_PINNED_RELEASES)
-        mysql_app_lock = lock_of.call(AmberCLI.list_of_pinned_releases_for("mysql"))
+        list_of_native_releases = AmberCLI::LIST_OF_PINNED_RELEASES + AmberCLI::LIST_OF_MYSQL_PINNED_RELEASES
+        mysql_app_lock = lock_of.call(list_of_native_releases)
         lock_with_mysql_off_its_pin = mysql_app_lock.sub(mysql_commit, "5" * 40)
 
         # Every valid way of writing the dependency: the lock decides, so each one fails.
@@ -742,14 +743,22 @@ describe AmberCLI::Generators::NativeApp do
         File.write(lock_path, mysql_app_lock)
         Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_true
 
-        File.write(lock_path, mysql_app_lock.sub(AmberCLI::CrystalMysqlRelease::CHECKSUM, "sha256-v2:#{"0" * 64}"))
-        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
-
-        File.write(lock_path, mysql_app_lock.sub(AmberCLI::BerylRelease::CHECKSUM, "sha256-v2:#{"0" * 64}"))
-        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
-
-        File.write(lock_path, mysql_app_lock.sub("    version: #{AmberCLI::MicaRelease::VERSION}\n", "    version: 0.3.9\n"))
-        Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false
+        expect_refusal = ->(lock : String, message : String) do
+          File.write(lock_path, lock)
+          output = IO::Memory.new
+          status = Process.run("make", ["verify-lock"], chdir: project_path, output: output)
+          {status.success?, output.to_s}.should eq({false, "#{message}\n"})
+        end
+        list_of_native_releases.each do |release|
+          wrong_version = "shard.lock does not lock #{release.display_name} at v#{release.version} (commit #{release.commit})"
+          if AmberCLI::LIST_OF_PINNED_RELEASES.includes?(release)
+            expect_refusal.call(lock_of.call(list_of_native_releases.reject { |entry| entry == release }), wrong_version)
+          end
+          expect_refusal.call(mysql_app_lock.sub(release.version_line_without_commit, "    version: 9.9.9"), wrong_version)
+          checksum = release.checksum
+          changed = checksum[0...-1] + (checksum.ends_with?('0') ? "1" : "0")
+          expect_refusal.call(mysql_app_lock.sub(checksum, changed), "shard.lock does not record the #{release.display_name} checksum #{checksum}")
+        end
 
         # The app drops the MySQL driver and `minecart update` leaves crystal-mysql out.
         File.write(shard_yml_path, shard_yml_without_mysql)

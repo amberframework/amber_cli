@@ -34,9 +34,11 @@ module AmberCLI
       lines
     end
 
-    # Checks an entry with one well-formed checksum. Windows checkouts have
-    # different bytes, so the version and commit identify direct releases.
-    # For Beryl, Mica and db the version alone suffices on Windows.
+    # Checks an entry after the caller has verified exactly one well-formed checksum.
+    # Windows requires version and commit for Amber, Grant, Gemma, asset_pipeline
+    # and crystal-mysql. Beryl, Mica and crystal-db require the version and any
+    # recorded commit must match. Only macOS and Linux compare checksums because
+    # core.autocrlf and the missing executable bit affect Windows checkouts.
     def matches?(entry_lines : Array(String), *, windows : Bool) : Bool
       return false unless list_of_version_lines.any? { |line| entry_lines.includes?(line) }
       windows || entry_lines.includes?("    checksum: #{checksum}") ||
@@ -138,8 +140,8 @@ module AmberCLI
   class UnknownDatabaseError < Exception
   end
 
-  # Every pinned release the `shard.lock` of an application generated for
-  # `database` (`pg`, `mysql` or `sqlite`) must record exactly. Raises
+  # Lists the releases a generated `shard.lock` must record for the chosen
+  # `database` (`pg`, `mysql` or `sqlite`). Raises
   # `UnknownDatabaseError` for any other database.
   def self.list_of_pinned_releases_for(database : String) : Array(PinnedRelease)
     case database

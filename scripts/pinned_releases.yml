@@ -63,6 +63,8 @@ references:
 - docs/ONBOARDING.md
 - docs/RELEASE_CHECKLIST.md
 - scripts/check_beta_contract.sh
+- scripts/check_web_lock.ps1
+- scripts/check_amber_lock.sh
 - scripts/smoke_generated_web.ps1
 - scripts/smoke_generated_web.sh
 - spec/commands/new_command_spec.cr

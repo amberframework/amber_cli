@@ -87,6 +87,7 @@ if grep -R -F 'AMBER_CANDIDATE_FRAMEWORK' .github/workflows; then
   echo "CI workflows must test the published framework emitted by the template" >&2
   exit 1
 fi
+bash "$(dirname "$0")/check_amber_lock_test.sh"
 grep -F '[string]$FrameworkRepository = "amberframework/amber"' scripts/smoke_generated_web.ps1
 grep -F '"    github: $FrameworkRepository"' scripts/smoke_generated_web.ps1
 grep -Fx 'require "grant/adapter/sqlite/grant_engine"' src/amber_cli/templates/app/config/database.cr.ecr

@@ -1,6 +1,8 @@
 require "../amber_cli_spec"
 require "../../src/amber_cli/git/run_git"
 require "../../src/amber_cli/agent/find_agent_hook_ignore_rules"
+require "../../src/amber_cli/commands/setup_agent_command"
+require "../../src/amber_cli/commands/check_amber_agent_setup_command"
 
 module RunGitSpec
   # A stand-in for Git that writes its process id and then waits.
@@ -109,6 +111,40 @@ describe AmberCLI::Git::RunGit do
       end
     end
 
+    {"stdout" => 1, "stderr" => 2}.each do |stream, descriptor|
+      it "keeps 1 MiB of #{stream} and stops Git on the next byte" do
+        SpecHelper.within_temp_directory do |temp_dir|
+          script = File.join(temp_dir, "verbose-git")
+          File.write(script, "#!/bin/sh\necho $$ > process-id\nruby --disable-gems -e 'print \"x\" * ARGV.first.to_i' \"$1\" >&#{descriptor}\n$2\n", perm: 0o755)
+          full = "x" * 1_048_576
+          answer = AmberCLI::Git::RunGit.new(temp_dir, ["1048576", "true"], script).perform
+          answer.ending.worked?.should be_true
+          (descriptor == 1 ? answer.output : answer.words).should eq(full)
+
+          answer = AmberCLI::Git::RunGit.new(temp_dir, ["1048577", "sleep 60"], script, 4.seconds).perform
+          answer.should eq(AmberCLI::Git::RunGit::Answer.new(:failed, words: "Git exceeded the 1048576-byte limit on a single output stream"))
+          RunGitSpec.was_ended?(temp_dir).should be_true
+        end
+      end
+    end
+
+    it "reports both the byte limit and a detached helper holding only stderr" do
+      SpecHelper.within_temp_directory do |temp_dir|
+        script = File.join(temp_dir, "verbose-git")
+        File.write(script, <<-SH, perm: 0o755)
+          #!/bin/sh
+          ruby --disable-gems -e 'Process.setsid; File.write("child-id", $$); print "x" * 1048577; STDOUT.close; sleep 60' &
+          wait
+          SH
+        answer = AmberCLI::Git::RunGit.new(temp_dir, ["status"], script, 4.seconds).perform
+        answer.should eq(AmberCLI::Git::RunGit::Answer.new(:failed,
+          words: "Git exceeded the 1048576-byte limit on a single output stream and a program it started still holds its output and may still be running"))
+        Process.exists?(File.read("child-id").to_i64).should be_true
+      ensure
+        RunGitSpec.end_child(temp_dir) if temp_dir
+      end
+    end
+
     context "just past the boundary: Git stalls, is ended by a signal, or is not there" do
       it "ends a stalled Git at the time limit" do
         SpecHelper.within_temp_directory do |temp_dir|
@@ -145,8 +181,8 @@ describe AmberCLI::Git::RunGit do
 
           answer = AmberCLI::Git::RunGit.new(temp_dir, ["status"], leaving_git, 3.seconds).perform
 
-          File.exists?(File.join(temp_dir, "child-id")).should be_true
-          answer.should eq(AmberCLI::Git::RunGit::Answer.new(:failed, words: "it did not finish within 3 s and was ended"))
+          Process.exists?(File.read(File.join(temp_dir, "child-id")).to_i64).should be_true
+          answer.should eq(AmberCLI::Git::RunGit::Answer.new(:failed, words: "it did not finish within 3 s and a program it started still holds its output and may still be running"))
         ensure
           RunGitSpec.end_child(temp_dir) if temp_dir
         end
@@ -257,6 +293,28 @@ describe AmberCLI::Agent::FindAgentHookIgnoreRules do
           AmberCLI::Agent::FindAgentHookIgnoreRules.new(temp_dir).perform
             .should eq([AmberCLI::Agent::IgnoredAgentHookSetting.new(".claude/settings.json", ".gitignore:1:*.json")])
         end
+      end
+    end
+
+    it "shows the output limit in new, setup and doctor while keeping local ignore rules" do
+      SpecHelper.within_temp_directory do |temp_dir|
+        original_path = ENV["PATH"]?
+        ENV["PATH"] = "#{temp_dir}:#{original_path}"
+        File.write("git", "#!/bin/sh\nexec ruby --disable-gems -e 'print \"x\" * 1048577'\n", perm: 0o755)
+        File.write(".gitignore", ".codex/\n")
+        reason = "Git exceeded the 1048576-byte limit on a single output stream"
+        AmberCLI::Git::StartGitRepository.new(temp_dir).perform.message.should eq(
+          "Git could not start a repository: #{reason}. Run `git init` in #{File.realpath(temp_dir)}.")
+
+        warning = "Git could not check ignore rules: #{reason}. Checked only the project's ignore files."
+        AmberCLI::Commands::SetupAgentCommand.new("setup:agent").list_of_ignore_rule_warnings.should eq([
+          warning,
+          "Git ignore rule .gitignore:1:.codex/ matches .codex/hooks.json; agent worktrees will run without those hooks.",
+        ])
+        report = AmberCLI::Commands::CheckAmberAgentSetupCommand.new("doctor", temp_dir, nil, false).perform
+        report.list_of_checks.should contain(AmberCLI::Commands::DoctorCheck.new("WARN", warning))
+      ensure
+        ENV["PATH"] = original_path
       end
     end
 

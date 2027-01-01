@@ -115,21 +115,8 @@ awk '
   /^    checksum: sha256-v2:[0-9a-f]{64}$/ { checksums++ }
   END { if (entries == 0 || checksums != 1 || bad) exit 1 }
 ' shard.lock
-# The Amber entry is the repository and commit this run asked for.
-amber_entry="$(awk '/^  amber:$/ { inside = 1; next } inside && /^    / { print; next } inside { exit }' shard.lock)"
-if [[ -n "$framework_commit" ]]; then
-  expected_amber_commit="$framework_commit"
-  expected_amber_git="https://github.com/${framework_repository}.git"
-else
-  expected_amber_commit="a946d294d17d771972dc0da7dd67af58824d6748"
-  expected_amber_git="https://github.com/amberframework/amber.git"
-fi
-grep -qxF "    git: ${expected_amber_git}" <<<"$amber_entry"
-grep -qE "^    version: [^ ]+\+git\.commit\.${expected_amber_commit}$" <<<"$amber_entry"
-if [[ -z "$framework_commit" ]]; then
-  grep -qxF "    version: 2.0.0-rc.1+git.commit.a946d294d17d771972dc0da7dd67af58824d6748" <<<"$amber_entry"
-  grep -qxF "    checksum: sha256-v2:b8b2a313696e8dd1c81262dadac9eee9be600aabcec67a7d7ecc11b376499b03" <<<"$amber_entry"
-fi
+source "$script_dir/check_amber_lock.sh"
+check_amber_lock "$framework_commit" "$framework_repository"
 "$cli_path" assets build
 "$cli_path" assets check
 "$crystal_command" spec

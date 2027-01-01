@@ -88,9 +88,9 @@ on macOS 15, follow the
 [three-archive instructions](https://amberframework.org/docs/v2/getting-started/installation#release-archives-for-macos-15).
 Windows x86-64 has no release archive.
 
-Use a Windows build only to try Amber out. There the CLI checks the versions of
-Beryl, Mica and crystal-db, but not their commits. On macOS and Linux it checks
-all three by checksum.
+On Windows the CLI checks Amber, Grant, Gemma, Asset Pipeline and crystal-mysql by version and commit,
+and Beryl, Mica and crystal-db by version only, or also by commit when `shard.lock` records one.
+It compares checksums only on macOS and Linux, so a Windows build is for trying Amber.
 
 ```bash
 version=v2.0.35
@@ -161,7 +161,7 @@ or a file under `app/assets/` changes. Open `http://127.0.0.1:3000`.
 The web template is deliberately small:
 
 - Amber from `amberframework/amber`, pinned to `2.0.0-rc.1` by commit
-  (`a946d294d17d771972dc0da7dd67af58824d6748`), with its checksum (`sha256-v2:b8b2a313696e8dd1c81262dadac9eee9be600aabcec67a7d7ecc11b376499b03`) checked in `shard.lock`
+  (`a946d294d17d771972dc0da7dd67af58824d6748`), with its macOS and Linux checksum (`sha256-v2:b8b2a313696e8dd1c81262dadac9eee9be600aabcec67a7d7ecc11b376499b03`) checked in `shard.lock`
 - ECR views (Slang and Kilt are not supported in Amber V2)
 - typed development, test, and production YAML
 - branded homepage, controller spec, and fingerprinted CSS, JavaScript, SVG,
@@ -315,7 +315,7 @@ flowchart LR
 | `amber new APP --type web` | Supported | Create a web application with the Amber V2 release candidate |
 | `amber watch` | Supported | Rebuild and restart during development |
 | `amber build` | Supported | Build the release binary with crystal-alpha; `--target-tier` tunes it for a known deploy CPU |
-| `amber routes` | Supported | `amber routes` lists the routes written in `config/routes.cr` as plain declarations, and names, with its line, each piece of code it could not read. It leaves out by design, and says so: pipelines, `plug`, constants, `Amber.env.x?`, conditions of macros, and what a `require` of a shard brings in. The running app's table stays with `--check`: "to audit the application's real route table". `--check` exits 1 when a route can never be reached and 2 when the audit could not run (needs Amber 2.0.0-beta.18) |
+| `amber routes` | Supported | `amber routes` lists the routes written in `config/routes.cr` as plain declarations, and names, with its line, each piece of code it could not read. It leaves out by design, and says so: pipelines, `plug`, constants, `Amber.env.x?`, conditions of macros, and what a `require` of a shard brings in. Use `amber routes --check` to audit the compiled application's route table. `--check` exits 1 when a route can never be reached and 2 when the audit could not run (needs Amber 2.0.0-beta.18) |
 | `amber pipelines` | Supported | Inspect configured pipelines |
 | `amber generate` | Mixed | Model, scaffold, migration, and core generators supported; auth and API preview |
 | `amber database` | Supported | Apply, roll back, inspect, redo, and seed the generated database |

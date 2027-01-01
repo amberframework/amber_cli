@@ -44,7 +44,27 @@ describe "AmberCLI pinned releases" do
     end
   end
 
-  it "requires the manifest identity and checks the checkout bytes outside Windows" do
+  describe "Each entry needs one well-formed checksum. Only macOS and Linux compare its value" do
+    AmberCLI.list_of_pinned_releases_for("mysql").each do |release|
+      version = release.version_line_without_commit
+      checksum = "    checksum: #{release.checksum}"
+      if %w[beryl mica db].includes?(release.shard_name)
+        it "accepts #{release.display_name} by version alone on Windows" do
+          release.matches?([version, checksum], windows: true).should be_true
+        end
+      else
+        it "requires the commit for #{release.display_name} and refuses a bare version on Windows" do
+          release.matches?([version, checksum], windows: true).should be_false
+        end
+      end
+
+      it "refuses a wrong commit for #{release.display_name} on Windows" do
+        release.matches?(["#{version}+git.commit.#{"0" * 40}", checksum], windows: true).should be_false
+      end
+    end
+  end
+
+  it "checks every recorded commit on all platforms and compares checksums on macOS and Linux" do
     consumers = %w[pg sqlite mysql].map { |database| {database, AmberCLI.list_of_pinned_releases_for(database)} }
     consumers << {"native", AmberCLI::LIST_OF_PINNED_RELEASES + AmberCLI::LIST_OF_MYSQL_PINNED_RELEASES}
     change_digit = ->(text : String) { text[0...-1] + (text.ends_with?('0') ? "1" : "0") }

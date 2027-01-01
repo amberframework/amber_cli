@@ -78,6 +78,13 @@ jobs:
       - name: Build Amber CLI
         run: crystal build src/amber_cli.cr -Dwithout_openssl --no-debug -o amber.exe
 
+      - name: Test published and selected Amber locks
+        shell: pwsh
+        run: scripts/check_web_lock_test.ps1
+
+      - name: Test the lock check of amber new
+        run: crystal spec spec/commands/new_command_lock_check_spec.cr -Dwithout_openssl
+
       - name: Compile generated Amber V2 web app
         shell: pwsh
         # Exercise the exact published framework emitted by the template.

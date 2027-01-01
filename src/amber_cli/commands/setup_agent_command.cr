@@ -64,9 +64,12 @@ module AmberCLI::Commands
     # One warning for each settings file of an agent that a Git ignore rule matches.
     # The answer depends on the repository around the current project.
     def list_of_ignore_rule_warnings : Array(String)
-      AmberCLI::Agent::FindAgentHookIgnoreRules.new(Dir.current).perform.map do |ignored_setting|
-        "Git ignore rule #{ignored_setting.matching_line} matches #{ignored_setting.path}; agent worktrees will run without those hooks."
+      list_of_warnings = [] of String
+      settings = AmberCLI::Agent::FindAgentHookIgnoreRules.new(Dir.current).perform { |message| list_of_warnings << message }
+      settings.each do |ignored_setting|
+        list_of_warnings << "Git ignore rule #{ignored_setting.matching_line} matches #{ignored_setting.path}; agent worktrees will run without those hooks."
       end
+      list_of_warnings
     end
 
     private def find_project_main_file : String

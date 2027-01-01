@@ -8,9 +8,9 @@ example pending because of
 written on Windows records different `sha256-v2:` values from one written on
 macOS or Linux, so a team on both needs a lock for each.
 
-Use a Windows build only to try Amber out. There the CLI checks the versions of
-Beryl, Mica and crystal-db, but not their commits. On macOS and Linux it checks
-all three by checksum.
+On Windows the CLI checks Amber, Grant, Gemma, Asset Pipeline and crystal-mysql by version and commit,
+and Beryl, Mica and crystal-db by version only, or also by commit when `shard.lock` records one.
+It compares checksums only on macOS and Linux, so a Windows build is for trying Amber.
 
 ## 1. Verify the toolchain
 

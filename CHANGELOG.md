@@ -5,6 +5,9 @@
 Web and native apps now reject a lock that omits a required commit and check the
 version of crystal-db.
 
+If you call `AmberCLI::PinnedRelease.new` with six arguments, add a seventh
+`AmberCLI::ReleasePin` argument, `:commit` for a commit pin or `:version` for a version pin.
+
 New web apps identify the Amber V2 release candidate on the first page and link to its first-app guide in the README.
 
 New web apps include Gemma. Use `photo:file` with `generate model` or
@@ -38,7 +41,7 @@ or later. For existing tables use `amber generate migration` to add a nullable
 `photo_data` TEXT column and migrate any old values explicitly. Add the model
 and form changes by hand. Keep the existing create migration.
 
-`amber routes` lists the routes written in `config/routes.cr` as plain declarations, and names, with its line, each piece of code it could not read. It leaves out by design, and says so: pipelines, `plug`, constants, `Amber.env.x?`, conditions of macros, and what a `require` of a shard brings in. The running app's table stays with `--check`: "to audit the application's real route table".
+`amber routes` lists the routes written in `config/routes.cr` as plain declarations, and names, with its line, each piece of code it could not read. It leaves out by design, and says so: pipelines, `plug`, constants, `Amber.env.x?`, conditions of macros, and what a `require` of a shard brings in. Use `amber routes --check` to audit the compiled application's route table.
 
 Previously it left out a `resources "/..."` line, written without parentheses,
 whose filter list opens right after the controller and closes on the same line with
@@ -86,8 +89,9 @@ checks neither history nor objects of a repository; `git fsck` does. Pass
 `--skip-git` to start none. An app with no `.git` in its folder or above it gets a
 warning on what Codex then needs, unless `--skip-agent-setup` is given.
 
-After a Git timeout, Amber closes the output pipes and on macOS and Linux ends
-the Git process group.
+After a timeout, Amber ends Git's process group on macOS and Linux, or Git alone on Windows.
+It waits briefly for both output pipes to finish. If either stays open, Amber closes the pipes
+and warns that a program Git started still holds its output and may still be running.
 
 Its `.gitignore` also covers the lock file that a migration leaves beside a SQLite
 database. In an app you already have, add the line `*.db.grant-lock-*`.
@@ -104,8 +108,9 @@ format an app.
 
 On Linux and macOS, a generated scaffold form also accepts files. Add
 `enctype="multipart/form-data"` to the `<form>` tag and a file field; Amber used
-to answer with status 415. In a scaffold you generated earlier, let its schema
-accept both kinds with this declaration.
+to answer with status 415. In an earlier scaffold, let its schema accept both
+encodings with this declaration. For decimal or money fields, also update
+`submitted_text` to read the submitted encoding, as in a freshly generated controller.
 `content_type "application/x-www-form-urlencoded", "multipart/form-data"`.
 
 Run `amber setup:agent` once in each app to pick up the Codex subfolder fix and

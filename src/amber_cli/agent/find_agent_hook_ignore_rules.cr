@@ -15,13 +15,11 @@ module AmberCLI::Agent
 
     # Returns each excluded settings path with its source, line number and pattern.
     def perform : Array(IgnoredAgentHookSetting)
-      git_matches = read_git_matches
-      return git_matches if git_matches
-
-      read_ignore_files
+      perform { }
     end
 
-    private def read_git_matches : Array(IgnoredAgentHookSetting)?
+    # Reports interrupted checks before falling back to local rules.
+    def perform(& : String ->) : Array(IgnoredAgentHookSetting)
       answer = AmberCLI::Git::RunGit.new(
         @project_root,
         ["check-ignore", "-v", "-z", "--stdin"],
@@ -30,7 +28,12 @@ module AmberCLI::Agent
         input: "#{LIST_OF_SETTINGS_PATHS.join('\0')}\0",
       ).perform
       return [] of IgnoredAgentHookSetting if answer.exit_code == 1 && answer.output.empty?
-      return unless answer.ending.worked?
+      unless answer.ending.worked?
+        if answer.ending.failed? && !answer.exit_code && !answer.words.empty?
+          yield "Git could not check ignore rules: #{answer.words}. Checked only the project's ignore files."
+        end
+        return read_ignore_files
+      end
 
       # Only NUL separates fields reliably. A source path can contain a line feed or :1:!.
       list_of_matches = [] of IgnoredAgentHookSetting
