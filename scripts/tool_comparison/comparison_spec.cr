@@ -139,3 +139,24 @@ describe Comparison::Snapshot do
     end
   end
 end
+
+describe Comparison::Report do
+  it "accepts lines 1 through 255 and names invalid locations" do
+    [1_u8, 255_u8].each do |line|
+      message = "In a.cr:#{line}:1\nError: unexpected token"
+      Comparison::Report.new("a.cr", "", message, false).build.first.line.should eq(line)
+    end
+    {"0", "256"}.each do |line|
+      message = "In a.cr:#{line}:1\nError: unexpected token"
+      expect_raises(Comparison::InvalidReport, "Inconsistent report for a.cr: #{message}") do
+        Comparison::Report.new("a.cr", "", message, false).build
+      end
+    end
+  end
+
+  it "rejects an empty editor response even on success" do
+    expect_raises(Comparison::InvalidReport, "Inconsistent report for a.cr: ") do
+      Comparison::Report.new("a.cr", "", "", true).editor
+    end
+  end
+end

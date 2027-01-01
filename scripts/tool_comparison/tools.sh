@@ -17,14 +17,19 @@ select_compiler_paths() {
     { echo "Incomplete compiler archive for $target" >&2; return 1; }
 }
 
+read_comparison_pin() {
+  read -r amber darwin linux < "$source_dir/amber.pin"
+  [[ $amber =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && $darwin =~ ^[0-9a-f]{64}$ && $linux =~ ^[0-9a-f]{64}$ ]] ||
+    { echo "Expected a release tag and two SHA-256 digests" >&2; return 2; }
+}
+
 install_comparison_tools() {
   source "$source_dir/../install_archives.sh"
   target=$(archive_platform "$(uname -s)" "$(uname -m)")
   case "$target" in darwin-arm64) export PATH="$PATH:/opt/homebrew/bin" ;; esac
   command -v pkg-config
 
-  read -r amber darwin linux < "$source_dir/amber.pin"
-  [[ $amber =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && $darwin =~ ^[0-9a-f]{64}$ && $linux =~ ^[0-9a-f]{64}$ ]] || exit 2
+  read_comparison_pin
   case "$target" in
     darwin-arm64)
       amber_hash=$darwin

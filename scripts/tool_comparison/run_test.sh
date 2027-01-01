@@ -34,18 +34,18 @@ esac
 STUB
 export TEST_TARGET=darwin-arm64
 bash run.sh renew
-[[ $(cat results.json) == $'0/2\n1/2' ]]
+[[ $(cat results.json) == $'0/2\n1/2' ]] || exit 1
 bash run.sh check
 export TEST_TARGET=linux-x86_64
 bash run.sh renew
-[[ $(cat results.json) == $'0/4\n1/4\n2/4\n3/4' ]]
+[[ $(cat results.json) == $'0/4\n1/4\n2/4\n3/4' ]] || exit 1
 bash run.sh check
 status=0
 FAIL_WORKER=2 bash run.sh renew || status=$?
-[[ $status == 1 ]]
+[[ $status == 1 ]] || { echo "Expected refusal, got $status" >&2; exit 1; }
 echo stale >> ../../docs/tool-comparison.md
 status=0
 bash run.sh check > difference || status=$?
-[[ $status == 1 ]]
+[[ $status == 1 ]] || { echo "Expected refusal, got $status" >&2; exit 1; }
 grep -Fx -- '-stale' difference
 echo "Both worker counts, worker failure and page drift passed"

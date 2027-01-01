@@ -65,7 +65,7 @@ module Comparison
       report = AmebaReport.from_json(@output)
       findings = report.sources.flat_map do |source|
         check(source.path == @path)
-        source.issues.map { |issue| Finding.new(issue.location.line, issue.rule_name) }
+        source.issues.map { |issue| located(issue.location.line, issue.rule_name) }
       end
       check(report.summary.target_sources_count == 1 && report.summary.issues_count == findings.size)
       check(@error.empty? && success? == findings.empty?)
@@ -80,7 +80,7 @@ module Comparison
       check(report.issues.size == report.blocking_count + report.advisory_count)
       report.issues.map do |issue|
         check(issue.path == @path)
-        Finding.new(issue.line, issue.rule)
+        located(issue.line, issue.rule)
       end
     end
 
@@ -90,6 +90,7 @@ module Comparison
       check(@error.empty?)
       lines = @output.lines
       return [] of Finding if success? && lines == ["amber-lsp: covered no diagnostics"]
+      check(!lines.empty?)
       header = lines.first.match(/\Aamber-lsp: covered (\d+) diagnostics?, (\d+) errors?\z/) || invalid
       check(header[1].to_u16 == lines.size - 1 && header[1] != "0")
       check(success? == (header[2] == "0"))
@@ -101,7 +102,7 @@ module Comparison
           code += "/parameter" if fields[4].includes?("untyped parameter")
           code += "/return" if fields[4].includes?("missing return type")
         end
-        Finding.new(fields[2].to_u8, code)
+        located(fields[2].to_u8 { invalid }, code)
       end
     end
 
@@ -138,7 +139,7 @@ module Comparison
              when /duplicate when|unexpected token|expecting identifier/ then "syntax"
              else                                                             invalid
              end
-      [Finding.new(match[2].to_u8, code)]
+      [located(match[2].to_u8 { invalid }, code)]
     end
 
     # Requires the exact correction and attributes it to the first changed line.
@@ -168,8 +169,14 @@ module Comparison
       Array(MethodReport).from_json(@output).map do |report|
         fields = report.location.match(/\A(.+\.cr):(\d+):\d+\z/) || invalid
         check(fields[1] == @path)
-        Finding.new(fields[2].to_u8, "uncalled")
+        located(fields[2].to_u8 { invalid }, "uncalled")
       end
+    end
+
+    # Zero is reserved for failures produced by this adapter.
+    private def located(line : UInt8, code : String) : Finding
+      check(line > 0 && !code.empty?)
+      Finding.new(line, code)
     end
 
     private def check(valid : Bool) : Nil
