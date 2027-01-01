@@ -37,8 +37,9 @@ module AmberCLI
     # Checks an entry after the caller has verified exactly one well-formed checksum.
     # Windows requires version and commit for Amber, Grant, Gemma, asset_pipeline
     # and crystal-mysql. Beryl, Mica and crystal-db require the version and any
-    # recorded commit must match. Only macOS and Linux compare checksums because
-    # core.autocrlf and the missing executable bit affect Windows checkouts.
+    # recorded commit must match. Only macOS and Linux compare checksums, because
+    # Minecart hashes each file's path, bytes and executable bit: on Windows the
+    # path separator, core.autocrlf and the missing bit give another checksum.
     def matches?(entry_lines : Array(String), *, windows : Bool) : Bool
       return false unless list_of_version_lines.any? { |line| entry_lines.includes?(line) }
       windows || entry_lines.includes?("    checksum: #{checksum}") ||

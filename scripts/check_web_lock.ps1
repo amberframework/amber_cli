@@ -2,8 +2,8 @@ function Assert-ReleaseLock([string]$lock, [string]$FrameworkCommit, [string]$Fr
   # Windows requires Amber, Grant, Gemma, asset_pipeline and crystal-mysql by
   # version and commit. Beryl, Mica and crystal-db need their version and any
   # recorded commit must match. Each entry needs one well-formed checksum.
-  # Only macOS and Linux compare digests. Git line endings and the executable
-  # bit can change the checkout checksum on Windows.
+  # Only macOS and Linux compare digests. The path separator, Git line endings
+  # and the missing executable bit change the checksum on Windows.
   $entries = @([regex]::Split($lock, '(?m)^(?=  [A-Za-z0-9_-]+:\r?$)') | Where-Object { $_ -match '^  [A-Za-z0-9_-]+:' })
   if ($entries.Count -eq 0) {
     throw "Minecart lock is missing a checksum for a dependency"
