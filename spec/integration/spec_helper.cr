@@ -2,10 +2,12 @@ require "../../src/amber_cli/commands/new_command"
 
 # Keeps the integration deadline separate from the installer used by amber new.
 module Integration::InstallApplicationDependencies
-  # In 40 installs across CI runs 52660956869 through 52736635633 on Dec 30,
-  # the longest interval from install start to assistant setup was 19.53 s
-  # (52669786523). Allow just over three times that per command.
-  TIME_LIMIT = 60.seconds
+  # On Dec 31 the first install of a CI run took up to 35.9 s on a hosted Mac,
+  # with the assistant setup (run 52941380128). Two later
+  # Macs compiled the CLI in 40 s instead of 20 s, and there 60 s was not
+  # enough while the install still moved on (53054501413, 53058056301).
+  # Allow five times the measured value per command.
+  TIME_LIMIT = 180.seconds
   # A killed group is gone within milliseconds. Past this limit the message
   # says that it was not, so a process the kernel holds cannot hang CI.
   STOP_TIME_LIMIT = 5.seconds
