@@ -13,6 +13,11 @@ Each archive must match its SHA-256 before extraction.
 The script builds the comparison programs with crystal-alpha, runs the specs and measures each side in a clean project.
 Workers share the verified binaries and have separate compiler caches.
 The script checks the page and the per-pair results byte for byte.
+Every check repeats Ameba, both Amber paths and both compiler builds and formatters on both sides of every pair.
+A full renewal also runs both method searches on every file.
+To stay within the hosted time budget, a check repeats those supplemental searches on the uncalled-method probe and the two neighboring rule families for statements after an exit.
+The method list can earn credit only for an uncalled method.
+The spec walks the whole inventory to verify that a check runs every command eligible for credit.
 A check uses the published snapshot date so time passing alone cannot change the page.
 
 ## Update a release

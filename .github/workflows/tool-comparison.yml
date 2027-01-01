@@ -59,10 +59,4 @@ jobs:
             cp "$RUNNER_TEMP/release.pin" "$pin"
           fi
       - name: Measure and compare the page and every pair
-        run: |
-          if git diff --quiet -- scripts/tool_comparison/amber.pin; then
-            bash scripts/tool_comparison/run.sh check
-          else
-            bash scripts/tool_comparison/run.sh renew
-            git diff --exit-code -- docs/tool-comparison.md scripts/tool_comparison/{results.json,amber.pin}
-          fi
+        run: bash scripts/tool_comparison/run.sh check

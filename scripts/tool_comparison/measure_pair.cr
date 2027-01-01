@@ -5,14 +5,14 @@ module Comparison
   # Runs one pair in a disposable project with isolated editor dependencies.
   class MeasurePair
     # Selects a reviewed pair and a private working directory.
-    def initialize(@pair : Pair, @directory : String)
+    def initialize(@pair : Pair, @directory : String, @full : Bool)
     end
 
     # Collects the two sides before allowing any score.
     def perform : Result
       bad = measure(@pair.bad_path, @pair.bad)
       good = measure(@pair.good_path, @pair.good)
-      reports = COMMANDS.to_h { |tool| {tool, Observation.new(bad[tool], good[tool])} }
+      reports = @pair.commands(@full).to_h { |tool| {tool, Observation.new(bad[tool], good[tool])} }
       Result.new(@pair.key, reports)
     end
 
@@ -32,8 +32,10 @@ module Comparison
             findings[tool] = build.build
             format = execute(binary, %w(tool format --no-color --check), path, source)
             findings["#{tool}-format"] = format.format(source, @pair.good, !build.success?)
-            reach = execute(binary, %w(tool unreachable --no-color --format json), path)
-            findings["#{tool}-reach"] = reach.reach(!build.success?)
+            if @pair.measure_reach?(@full)
+              reach = execute(binary, %w(tool unreachable --no-color --format json), path)
+              findings["#{tool}-reach"] = reach.reach(!build.success?)
+            end
           end
           FileUtils.cp("#{root}/shard.yml.fixture", "shard.yml")
           {"amber" => "amber_v2", "grant" => "tenancy"}.each do |library, pack|

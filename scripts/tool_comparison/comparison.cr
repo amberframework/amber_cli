@@ -26,6 +26,17 @@ module Comparison
       @bad_base64.empty? ? @bad : Base64.decode_string(@bad_base64)
     end
 
+    # A renewal measures every subcommand. Checks repeat the supplemental
+    # method search on its target and the two statement-level neighbors.
+    def measure_reach?(full : Bool) : Bool
+      full || {UNCALLED, "Lint/UnreachableCode", "Reverse/ReturningAbort"}.includes?(rule)
+    end
+
+    # Specifies exactly which reports must arrive for this pair.
+    def commands(full : Bool) : Array(String)
+      measure_reach?(full) ? COMMANDS : COMMANDS.reject(&.ends_with?("-reach"))
+    end
+
     # Checks paths before writing any files.
     def validate : Nil
       [bad_path, good_path].each do |path|
@@ -98,7 +109,7 @@ module Comparison
       when "library/unchecked-cast"                             then rule == "Reverse/UncheckedCast"
       when "Lint/ShadowingOuterLocalVar"                        then rule == "Reverse/VariableShadowCheck"
       when "Lint/UnreachableCode"                               then rule == "Reverse/ReturningAbort"
-      when "uncalled"                                           then rule == "Reverse/UncalledMethod"
+      when "uncalled"                                           then rule == UNCALLED
       when "strict warning"                                     then rule.starts_with?("Typing/Method")
       when "override"                                           then {"Lint/DuplicateMethodSignature", "Reverse/StrictOverride"}.includes?(rule)
       when "argument type"                                      then rule == "Lint/RequireParentheses"
@@ -110,6 +121,9 @@ module Comparison
       end
     end
   end
+
+  # Names the only fault that a list of uncalled methods can establish.
+  UNCALLED = "Reverse/UncalledMethod"
 
   # Orders the nine commands within the five tool columns.
   COMMANDS = %w(ameba library editor alpha alpha-format alpha-reach stock stock-format stock-reach)

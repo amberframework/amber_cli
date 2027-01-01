@@ -160,3 +160,30 @@ describe Comparison::Report do
     end
   end
 end
+
+describe Comparison::Pair do
+  it "repeats every possible catch and both reachability neighbors on a check" do
+    pairs = Comparison.inventory
+    pairs.each do |pair|
+      pair.commands(true).should eq(Comparison::COMMANDS)
+      check = pair.commands(false)
+      %w(ameba library editor alpha alpha-format stock stock-format).each do |tool|
+        check.includes?(tool).should be_true
+      end
+      hit = Comparison::Finding.new(pair.at.first, "uncalled")
+      report = Comparison::Observation.new([hit], [] of Comparison::Finding)
+      required = report.caught?(pair) || {"Lint/UnreachableCode", "Reverse/ReturningAbort"}.includes?(pair.rule)
+      check.includes?("alpha-reach").should eq(required)
+      check.includes?("stock-reach").should eq(required)
+    end
+  end
+
+  it "rejects an omitted method search for the uncalled method probe" do
+    pair = example_pair("Reverse/UncalledMethod/primary")
+    result = observed(pair, "alpha-reach")
+    result.reports.delete("stock-reach")
+    expect_raises(Comparison::InvalidReport, "Incomplete commands for #{pair.key}") do
+      Comparison::Snapshot.new("2027-01-01", [pair], [result], full: false)
+    end
+  end
+end

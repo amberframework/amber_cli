@@ -20,7 +20,7 @@ done
 workers=2
 if [[ $target == linux-x86_64 ]]; then workers=4; fi
 for ((worker=0; worker<workers; worker++)); do
-  CRYSTAL_CACHE_DIR="$scratch/cache-$worker" "$scratch/measure" "$worker" "$workers" "$scratch" &
+  CRYSTAL_CACHE_DIR="$scratch/cache-$worker" "$scratch/measure" "$worker" "$workers" "$scratch" "$mode" &
   pids[$worker]=$!
 done
 failed=0

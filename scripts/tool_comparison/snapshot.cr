@@ -12,7 +12,7 @@ module Comparison
     getter failures : Hash(String, Array(String))
 
     # Scores only complete runs, in inventory order regardless of worker order.
-    def initialize(@date : String, pairs : Array(Pair), results : Array(Result))
+    def initialize(@date : String, pairs : Array(Pair), results : Array(Result), full : Bool = true)
       @amber = File.read("amber.pin").split.first
       @inputs = Snapshot.fingerprint
       @matches = {} of String => Array(String)
@@ -23,11 +23,12 @@ module Comparison
       end
       pairs.each do |pair|
         reports = by_key[pair.key]? || raise InvalidReport.new("Missing #{pair.key}")
-        unless reports.keys.sort == COMMANDS.sort
+        commands = pair.commands(full)
+        unless reports.keys.sort == commands.sort
           raise InvalidReport.new("Incomplete commands for #{pair.key}")
         end
-        @matches[pair.key] = COMMANDS.select { |tool| reports[tool].caught?(pair) }
-        failed = COMMANDS.select { |tool| reports[tool].bad.any? { |finding| finding.code == "analysis failed" } }
+        @matches[pair.key] = commands.select { |tool| reports[tool].caught?(pair) }
+        failed = commands.select { |tool| reports[tool].bad.any? { |finding| finding.code == "analysis failed" } }
         @failures[pair.key] = failed unless failed.empty?
       end
       validate(pairs)
