@@ -38,15 +38,7 @@ module AmberCLI::Generators
 
     # The shard.lock every generated native app starts from, so `make setup`
     # installs with `--frozen` and Minecart checks every dependency's checksum
-    # before the build uses it. The Amber, Grant, asset_pipeline, Beryl, Mica
-    # and crystal-mysql entries come from the release constants. Amber and
-    # crystal-mysql ask for Beryl, and Amber for Mica, by version only, so
-    # Minecart locks those two at their bare version. The others are the
-    # commits above (and
-    # crystal-db 0.15.0, which Grant, pg, mysql and sqlite3 require). The
-    # checksums are what Minecart recorded on 2026-12-16 for a fresh
-    # `minecart install --strict-pinning` of these pins; moving a pin means
-    # re-recording its checksum the same way.
+    # before the build uses it. Beryl, Mica and db are requested by version.
     LIST_OF_LOCKED_SHARDS = [
       LockedShard.new("amber", "https://github.com/amberframework/amber.git",
         "#{AmberCLI::AmberRelease::VERSION}+git.commit.#{AmberCLI::AmberRelease::COMMIT}", AmberCLI::AmberRelease::CHECKSUM),
@@ -57,7 +49,7 @@ module AmberCLI::Generators
       LockedShard.new("crystal-audio", "https://github.com/crimson-knight/crystal-audio.git",
         "0.1.0+git.commit.#{CRYSTAL_AUDIO_COMMIT}", "sha256-v2:09bc387831f6d1aa463aae10000228606a2e86268dff9a97bcf3a49901c633b0"),
       LockedShard.new("db", "https://github.com/crystal-lang/crystal-db.git",
-        "0.15.0", "sha256-v2:e7bed32e11b4d05384a5f2795808ac86682594a390c3c7b5a12d7e961f7b07f8"),
+        AmberCLI::CrystalDbRelease::VERSION, AmberCLI::CrystalDbRelease::CHECKSUM),
       LockedShard.new("grant", "https://github.com/crimson-knight/grant.git",
         "#{AmberCLI::GrantRelease::VERSION}+git.commit.#{AmberCLI::GrantRelease::COMMIT}", AmberCLI::GrantRelease::CHECKSUM),
       LockedShard.new("mica", "https://github.com/amberframework/mica.git",
@@ -360,8 +352,7 @@ all: macos
 
 # --- First-time setup ---
 
-# Checks that shard.lock still pins the Amber, Grant and asset_pipeline
-# releases, and crystal-mysql and Beryl whenever it carries them, then
+# Checks the shared releases and crystal-mysql when present, then
 # installs exactly what it records (Minecart checks each checksum). Any
 # mismatch stops before anything is fetched. Minecart refuses a lib/ that holds
 # anything else, so what an earlier setup and build added goes first.
@@ -374,7 +365,7 @@ setup: verify-lock
 
 verify-lock:
 #{lock_verification_recipe}
-	@echo "shard.lock records the pinned Amber, Grant, asset_pipeline, Beryl and Mica releases (and crystal-mysql when it carries it)"
+	@echo "shard.lock records the pinned Amber, Grant, asset_pipeline, Beryl, Mica and db releases (and crystal-mysql when it carries it)"
 
 # Every build starts here: the lock must pass, the shards must be installed,
 # and swiftc must be on hand.
@@ -450,15 +441,7 @@ MAKEFILE
       write_generated_file(File.join(path, "Makefile"), content)
     end
 
-    # Make recipe lines that fail unless shard.lock locks each pinned release
-    # it carries at that release's version, with its commit or bare, and with
-    # its recorded checksum (`sha256-v2:` from Minecart 2025.11.25.9 and
-    # newer, `git-tree:` before). Amber, Grant, asset_pipeline, Beryl and
-    # Mica are always checked. crystal-mysql is checked whenever shard.lock
-    # has an entry for it, so an app that drops the MySQL driver and runs
-    # `minecart update` (which removes the entry) still passes, and a lock
-    # that keeps it holds it to its pin however shard.yml spells the
-    # dependency.
+    # Checks the shared releases even if the app drops its MySQL driver.
     private def lock_verification_recipe : String
       String.build do |recipe|
         AmberCLI::LIST_OF_PINNED_RELEASES.each do |release|
@@ -471,13 +454,12 @@ MAKEFILE
       end.chomp
     end
 
-    # Shell commands that each fail with a message unless shard.lock locks
-    # `release` at its version, with its commit or bare, and records its
-    # checksum.
+    # Requires a version line allowed by the manifest and the recorded checksum.
     private def lock_entry_checks(release : AmberCLI::PinnedRelease) : Array(String)
       entry = "grep -A3 -xF '  #{release.shard_name}:' shard.lock"
+      patterns = release.list_of_version_lines.join(" ") { |line| "-e '#{line}'" }
       [
-        "{ #{entry} | grep -qxF -e '#{release.version_line_with_commit}' -e '#{release.version_line_without_commit}' " \
+        "{ #{entry} | grep -qxF #{patterns} " \
         "|| { echo \"shard.lock does not lock #{release.display_name} at v#{release.version} (commit #{release.commit})\"; exit 1; }; }",
         "{ #{entry} | grep -qxE '    checksum: (#{release.checksum}|git-tree:#{release.tree})' " \
         "|| { echo \"shard.lock does not record the #{release.display_name} checksum #{release.checksum}\"; exit 1; }; }",

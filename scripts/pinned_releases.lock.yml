@@ -43,3 +43,9 @@ mica:
   tree: 22bacb5f899d9ba095c6fdd5f0a56bec6594ba7c
   minimum_crystal: 1.19.0
   checksum: sha256-v2:a4d4122ca665db1ee2a15699b2aba8134ac1e8b1e15720e0940b8bbb81d4e58d
+db:
+  version: 0.15.0
+  commit: ec7b045b3e2cf5962c029bf676f238f812f40872
+  tree: 947ce919a48fc8faa01d10a6e1fadfffd6dde369
+  minimum_crystal: 1.0.0
+  checksum: sha256-v2:e7bed32e11b4d05384a5f2795808ac86682594a390c3c7b5a12d7e961f7b07f8

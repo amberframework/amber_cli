@@ -2,6 +2,9 @@
 
 ## 2.0.35
 
+Web and native apps now reject a lock that omits a required commit and check the
+version of crystal-db.
+
 New web apps identify the Amber V2 release candidate on the first page and link to its first-app guide in the README.
 
 New web apps include Gemma. Use `photo:file` with `generate model` or
@@ -12,8 +15,16 @@ upload on create.
 
 On Windows, Amber 2.0.0-rc.1 cannot take a file from a form
 ([Amber #2519](https://github.com/amberframework/amber/issues/2519)). Run an app that
-accepts files on Linux or macOS until the repair. In a new scaffold, the example
-that sends such a form is pending on Windows.
+accepts files on Linux or macOS until the repair. In a scaffold without a
+`:file` field, the example that submits a multipart form is pending on Windows.
+Scaffolds with a `:file` field retain their separate upload examples.
+
+A generated form that leaves a required amount or currency blank now answers 422 and
+names the field. It used to answer 500. A scaffold you generated earlier keeps its
+old check.
+
+A Pet scaffold with a file field now stops before writing if
+`resources "pets"` or `resources :pets` already draws `/pets`.
 
 New SQLite apps connect with `synchronous=full`, so a power cut does not undo a
 save whose old upload is already gone. In an app you already have, add
@@ -75,6 +86,9 @@ checks neither history nor objects of a repository; `git fsck` does. Pass
 `--skip-git` to start none. An app with no `.git` in its folder or above it gets a
 warning on what Codex then needs, unless `--skip-agent-setup` is given.
 
+After a Git timeout, Amber closes the output pipes and on macOS and Linux ends
+the Git process group.
+
 Its `.gitignore` also covers the lock file that a migration leaves beside a SQLite
 database. In an app you already have, add the line `*.db.grant-lock-*`.
 
@@ -88,9 +102,10 @@ Codex runs the checks of an app that lies below another Git repository. Through
 The README and guides now name `crystal-alpha` in the commands that build, test or
 format an app.
 
-A generated form also accepts files. Add `enctype="multipart/form-data"` to the
-`<form>` tag and a file field; Amber used to answer with status 415. In a
-scaffold you generated earlier, let its schema accept both kinds:
+On Linux and macOS, a generated scaffold form also accepts files. Add
+`enctype="multipart/form-data"` to the `<form>` tag and a file field; Amber used
+to answer with status 415. In a scaffold you generated earlier, let its schema
+accept both kinds with this declaration.
 `content_type "application/x-www-form-urlencoded", "multipart/form-data"`.
 
 Run `amber setup:agent` once in each app to pick up the Codex subfolder fix and

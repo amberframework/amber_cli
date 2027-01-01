@@ -19,17 +19,18 @@
 
 Amber CLI is the standalone command-line companion for Amber V2. CLI `2.0.35`
 creates the supported Amber `2.0.0-rc.1` ECR web application and includes
-development, generator, database, and LSP tooling. New web and native apps
-require Crystal 1.22 or later in the 1.x series. Its agent tooling also
-works in plain Crystal apps and shards; see
-[Agent tooling](#agent-tooling-for-any-crystal-project).
+development, generator, database, and LSP tooling. New web apps require Crystal
+1.22.3 or later in the 1.x series. Native apps require Crystal 1.22.0 or later
+in the 1.x series. Its agent tooling also works in plain Crystal apps and
+shards; see [Agent tooling](#agent-tooling-for-any-crystal-project).
 
-Amber V2 is a release candidate. The release-gated path is a web application on Apple
-Silicon macOS, x86_64 Linux, or ARM64 Linux. Windows x86-64 passes the complete
-generated-app smoke in CI, but has no release archive yet, and its `shard.lock`
-checksums differ from those written on macOS and Linux. See
-[Generator support](docs/GENERATOR_SUPPORT.md) before relying
-on authentication, API-resource, or native output.
+Amber V2 is a release candidate. The release-gated path is a web application on
+Apple Silicon macOS, x86_64 Linux, or ARM64 Linux. Windows x86-64 passes the
+generated-app smoke with one multipart form example pending because of
+[Amber #2519](https://github.com/amberframework/amber/issues/2519). Windows has no
+release archive yet, and its `shard.lock` checksums differ from those written on
+macOS and Linux. See [Generator support](docs/GENERATOR_SUPPORT.md) before
+relying on authentication, API-resource, or native output.
 
 **Upgrading an existing SQLite app?** Stop every program that uses the file and
 [check your databases before restarting](docs/releases/2.0.31.md).
@@ -86,6 +87,10 @@ native dependencies to you, so Homebrew is the beginner path. For a faster start
 on macOS 15, follow the
 [three-archive instructions](https://amberframework.org/docs/v2/getting-started/installation#release-archives-for-macos-15).
 Windows x86-64 has no release archive.
+
+Use a Windows build only to try Amber out. There the CLI checks the versions of
+Beryl, Mica and crystal-db, but not their commits. On macOS and Linux it checks
+all three by checksum.
 
 ```bash
 version=v2.0.35

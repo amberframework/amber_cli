@@ -2,6 +2,7 @@ require "compiler/crystal/syntax"
 require "ecr"
 require "../core/base_command"
 require "../config"
+require "../routes/read_written_routes"
 require "../generators/exact_amount_field"
 require "../generators/choose_next_migration_version"
 require "../../amber_lsp/rules/library/support/vague_name"
@@ -963,10 +964,15 @@ SPEC
         return "Add an unprefixed web group in config/routes.cr before generating #{class_name}:\n  routes :web do\n  end"
       end
 
-      if routes.lines.any? { |line| line.matches?(/^[ \t]*(?:resources?|get|post|patch|put|delete|head)\s*\(?\s*"\/#{Regex.escape(plural_name)}(?:\/|")/) }
-        list_of_conflicts << "#{path} (/#{plural_name})"
+      reading = AmberCLI::Routes::ReadWrittenRoutes.new(routes)
+      reading.perform
+      base = "/#{plural_name}"
+      if reading.list_of_routes.any? { |route| route.uri_pattern == base || route.uri_pattern.starts_with?("#{base}/") }
+        list_of_conflicts << "#{path} (#{base})"
       end
       file_conflict_message(list_of_conflicts)
+    rescue error : AmberCLI::Routes::UnreadableRoutesFileError
+      "Cannot read config/routes.cr: #{error.message}"
     end
 
     private def file_conflict_message(list_of_conflicts : Array(String)) : String?
@@ -2113,7 +2119,8 @@ MODEL
       <<-SPEC
 require "../spec_helper"
 
-def create_#{file_name}(email = "person@example.com", password = "#{SAMPLE_PHRASE}") : #{class_name}
+# Saves a #{class_name} with the supplied sign-in credentials.
+def create_#{file_name}(email : String = "person@example.com", password : String = "#{SAMPLE_PHRASE}") : #{class_name}
   #{variable_name} = #{class_name}.new
   #{variable_name}.email = email
   #{variable_name}.password = password
@@ -2990,9 +2997,7 @@ SPEC
     end
 
     # A schema check that each amount is an exact decimal and each currency an
-    # ISO 4217 code, so bad input answers 422 before the action runs. It uses
-    # Amber's method-based `validate :name`; blank input passes here, and a
-    # required field is caught by `required: true`.
+    # ISO 4217 code, so bad input answers 422 before the action runs.
     private def exact_amount_validations_source : String
       return "" if exact_amount_fields.empty?
 
@@ -3005,7 +3010,7 @@ SPEC
 
 
     %w[#{currency_names}].each do |field_name|
-      currency_code = @raw_data[field_name]?.to_s.strip.upcase
+      currency_code = amount_field_text(field_name).upcase
       next if currency_code.empty? || Grant::Currency.find?(currency_code)
 
       @errors << Amber::Schema::CustomValidationError.new(field_name, "is not an ISO 4217 currency code", "invalid_currency")
@@ -3020,11 +3025,20 @@ CHECK
   # Amounts arrive as text so that every digit is kept.
   def check_exact_amounts : Nil
     %w[#{amount_names}].each do |field_name|
-      amount_text = @raw_data[field_name]?.to_s.strip
+      amount_text = amount_field_text(field_name)
       next if amount_text.empty? || Grant::Decimal128.parse?(amount_text)
 
       @errors << Amber::Schema::CustomValidationError.new(field_name, "is not an exact decimal number", "invalid_decimal")
     end#{currency_check}
+  end
+
+  # Amber checks for missing keys. A browser sends a present but empty value.
+  private def amount_field_text(field_name : String) : String
+    text = @raw_data[field_name]?.to_s.strip
+    if text.empty? && @raw_data.has_key?(field_name) && self.class.required_fields.includes?(field_name)
+      @errors << Amber::Schema::RequiredFieldError.new(field_name)
+    end
+    text
   end
 
 SOURCE

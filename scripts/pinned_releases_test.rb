@@ -127,6 +127,48 @@ class CheckTest < Minitest::Test
     end
   end
 
+  def test_the_two_web_guides_publish_the_manifest_minimum
+    {
+      'README.md' => "New web apps require Crystal\n1.22.3 or later in the 1.x series.",
+      'docs/BETA_WEB_APP.md' => 'Crystal must be at least 1.22.3 and earlier than 2.0.'
+    }.each { |path, text| put(path, text) }
+    releases = pinned_releases
+    releases.check_published_web_minimum('1.22.3')
+    %w[README.md docs/BETA_WEB_APP.md].each do |path|
+      original = get(path)
+      put(path, original.sub('1.22.3', '1.22'))
+      error = assert_raises(PinnedReleases::Failure) { releases.check_published_web_minimum('1.22.3') }
+      assert_equal "#{path}: expected web Crystal minimum 1.22.3", error.message
+      put(path, original)
+    end
+  end
+
+  def test_writer_requires_the_manifest_commit_and_checks_any_recorded_commit
+    releases = pinned_releases
+    lock = lock_entries
+    lock['grant']['version'] += "+git.commit.#{COMMIT}"
+    releases.stub(:commit_of, ->(release) { lock[release.name]['commit'] }) do
+      releases.stub(:tree_and_compiler_floor, [TREE, '1.22.3']) do
+        releases.stub(:minecart_lock, lock) do
+          assert_equal CHECKSUM, releases.send(:resolve)['grant']['checksum']
+          %w[grant mica].each do |name|
+            original = lock[name]['version']
+            expected = "#{lock_entries[name]['version']}+git.commit.#{lock[name]['commit']}"
+            wrong = "#{expected[0...-1]}0"
+            lock[name]['version'] = expected
+            assert_equal lock[name]['checksum'], releases.send(:resolve)[name]['checksum']
+            [wrong, '9.9.9', (name == 'grant' ? '0.31.3' : nil)].compact.each do |bad|
+              lock[name]['version'] = bad
+              error = assert_raises(PinnedReleases::Failure) { releases.send(:resolve) }
+              assert_equal "minecart locked #{name} #{bad}, expected #{expected}", error.message
+            end
+            lock[name]['version'] = original
+          end
+        end
+      end
+    end
+  end
+
   def test_passes_when_code_template_and_lock_agree
     output, = capture_io { pinned_releases.check }
 

@@ -11,13 +11,22 @@ module RunGitSpec
   end
 
   # The operating system takes a moment to collect a program that was ended.
-  def self.was_ended?(folder_path : String) : Bool
-    process_id = File.read(File.join(folder_path, "process-id")).strip.to_i64
+  def self.was_ended?(folder_path : String, id_file : String = "process-id") : Bool
+    process_id = File.read(File.join(folder_path, id_file)).strip.to_i64
     100.times do
       return true unless Process.exists?(process_id)
       sleep 20.milliseconds
     end
     false
+  end
+
+  # Cleans up a surviving test helper even when an assertion fails.
+  def self.end_child(folder_path : String) : Nil
+    path = File.join(folder_path, "child-id")
+    return unless File.file?(path)
+
+    child = File.read(path).strip.to_i64
+    Process.signal(:kill, child) if Process.exists?(child)
   end
 end
 
@@ -54,6 +63,19 @@ describe AmberCLI::Git::RunGit do
       end
     end
 
+    it "distinguishes a denied launch from a program that returns 127" do
+      SpecHelper.within_temp_directory do |temp_dir|
+        script = File.join(temp_dir, "person's git")
+        File.write(script, "#!/bin/sh\n", perm: 0o644)
+        AmberCLI::Git::RunGit.new(temp_dir, ["status"], script).perform.should eq(
+          AmberCLI::Git::RunGit::Answer.new(:failed, words: "Error executing process: '#{script}': Permission denied"))
+        script = File.join(temp_dir, "working git")
+        File.write(script, "#!/bin/sh\necho \"$1\" >&2\nexit 127\n", perm: 0o755)
+        AmberCLI::Git::RunGit.new(temp_dir, ["person's files"], script).perform.should eq(
+          AmberCLI::Git::RunGit::Answer.new(:failed, words: "person's files", exit_code: 127))
+      end
+    end
+
     context "at the boundary: Git ends shortly before the time limit" do
       it "waits for its answer" do
         SpecHelper.within_temp_directory do |temp_dir|
@@ -62,6 +84,28 @@ describe AmberCLI::Git::RunGit do
 
           AmberCLI::Git::RunGit.new(temp_dir, ["status"], slow_git, 20.seconds).perform.output.should eq("late\n")
         end
+      end
+    end
+
+    it "gives Git none of the two values that start its own session" do
+      SpecHelper.within_temp_directory do |temp_dir|
+        script = File.join(temp_dir, "printing-git")
+        File.write(script, "#!/bin/sh\nenv\n", perm: 0o755)
+
+        output = AmberCLI::Git::RunGit.new(temp_dir, ["status"], script).perform.output
+        output.should contain("PATH=")
+        output.should_not contain("AMBER_GIT_")
+      end
+    end
+
+    it "leaves a helper running when Git finishes and the helper closed its output" do
+      SpecHelper.within_temp_directory do |temp_dir|
+        script = File.join(temp_dir, "starting-git")
+        File.write(script, "#!/bin/sh\nsleep 60 >/dev/null 2>&1 &\necho $! > child-id\n", perm: 0o755)
+        AmberCLI::Git::RunGit.new(temp_dir, ["status"], script, 2.seconds).perform.ending.worked?.should be_true
+        Process.exists?(File.read(File.join(temp_dir, "child-id")).strip.to_i64).should be_true
+      ensure
+        RunGitSpec.end_child(temp_dir) if temp_dir
       end
     end
 
@@ -84,11 +128,27 @@ describe AmberCLI::Git::RunGit do
 
           answer = AmberCLI::Git::RunGit.new(temp_dir, ["status"], leaving_git, 2.seconds).perform
 
-          (2.seconds..20.seconds).should contain(Time.instant - started_at)
+          (2.seconds..7.seconds).should contain(Time.instant - started_at)
           answer.should eq(AmberCLI::Git::RunGit::Answer.new(:failed, words: "it did not finish within 2 s and was ended"))
           RunGitSpec.was_ended?(temp_dir).should be_true
+          RunGitSpec.was_ended?(temp_dir, "child-id").should be_true
+          AmberCLI::Git::RunGit.new(temp_dir, ["--version"]).perform.output.should start_with("git version ")
         ensure
-          Process.signal(:kill, File.read(File.join(temp_dir, "child-id")).strip.to_i64) if temp_dir
+          RunGitSpec.end_child(temp_dir) if temp_dir
+        end
+      end
+
+      it "answers at the time limit when a program in a session of its own still holds Git's output" do
+        SpecHelper.within_temp_directory do |temp_dir|
+          leaving_git = File.join(temp_dir, "leaving-git")
+          File.write(leaving_git, "#!/bin/sh\nruby --disable-gems -e 'Process.setsid; File.write(\"child-id\", $$); sleep 60' &\n", perm: 0o755)
+
+          answer = AmberCLI::Git::RunGit.new(temp_dir, ["status"], leaving_git, 3.seconds).perform
+
+          File.exists?(File.join(temp_dir, "child-id")).should be_true
+          answer.should eq(AmberCLI::Git::RunGit::Answer.new(:failed, words: "it did not finish within 3 s and was ended"))
+        ensure
+          RunGitSpec.end_child(temp_dir) if temp_dir
         end
       end
 

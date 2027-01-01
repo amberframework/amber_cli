@@ -23,6 +23,61 @@ function Invoke-Checked {
   }
 }
 
+function Assert-ReleaseLock([string]$lock) {
+  $entries = @([regex]::Split($lock, '(?m)^(?=  [A-Za-z0-9_-]+:\r?$)') | Where-Object { $_ -match '^  [A-Za-z0-9_-]+:' })
+  if ($entries.Count -eq 0) {
+    throw "Minecart lock is missing a checksum for a dependency"
+  }
+  foreach ($entry in $entries) {
+    if ([regex]::Matches($entry, '(?m)^    checksum: sha256-v2:[0-9a-f]{64}\r?$').Count -ne 1) {
+      throw "Minecart lock is missing a checksum for a dependency"
+    }
+  }
+  $amberEntry = $entries | Where-Object { $_ -match '^  amber:' } | Select-Object -First 1
+  if (-not $amberEntry) {
+    throw "Minecart did not lock Amber"
+  }
+  if ($FrameworkCommit) {
+    $expectedAmberCommit = $FrameworkCommit
+    $expectedAmberGit = "https://github.com/$FrameworkRepository.git"
+  } else {
+    $expectedAmberCommit = "a946d294d17d771972dc0da7dd67af58824d6748"
+    $expectedAmberGit = "https://github.com/amberframework/amber.git"
+  }
+  if ($amberEntry -notmatch "(?m)^    git: $([regex]::Escape($expectedAmberGit))\r?$") {
+    throw "Minecart locked Amber from a repository other than $expectedAmberGit"
+  }
+  $pins = @{
+    amber = @("2.0.0-rc.1+git.commit.$expectedAmberCommit")
+    grant = @("0.32.6+git.commit.2d187a4f2e6a9daa7664a34aa90c6786dc3f46b2")
+    asset_pipeline = @("0.45.0+git.commit.f585e791b462632c8d71d28c6afc1273b2b0d1ba")
+    gemma = @("0.8.2+git.commit.2b79e810e86ada133f79cb689a9eac473e130f32")
+    beryl = @("0.2.14", "0.2.14+git.commit.af2e750604e45348df12811db25b1655908d11b4")
+    mica = @("0.10.6", "0.10.6+git.commit.6ca707ab9a78413087b37b6c9863f72c37ccea9c")
+    db = @("0.15.0", "0.15.0+git.commit.ec7b045b3e2cf5962c029bf676f238f812f40872")
+  }
+  # The SQLite smoke has no mysql dependency. Check its pin if present.
+  if ($entries -cmatch '^  mysql:') {
+    $pins.mysql = @("0.22.2+git.commit.afe68eb535ab65347aaf4ad1b46409a05f6214d5")
+  }
+  foreach ($shard in $pins.Keys) {
+    $entry = @($entries -cmatch "^  $($shard):")
+    $versions = [regex]::Matches(($entry -join "\n"), '(?m)^    version: (\S+)\r?$')
+    if ($entry.Count -ne 1 -or $versions.Count -ne 1 -or $versions[0].Groups[1].Value -cnotin $pins[$shard]) {
+      throw "Expected $shard at $($pins[$shard] -join ' or ')"
+    }
+  }
+}
+
+function Assert-UploadPending([string[]]$lines) {
+  $summary = @($lines -cmatch '^\d+ examples, ')
+  $issue = "https://github.com/amberframework/amber/issues/2519"
+  if ($summary.Count -ne 1 -or $summary[0] -cnotmatch '^\d+ examples, 0 failures, 0 errors, 1 pending$' -or
+      -not ($lines -clike "*accepts the form when a browser sends files with it (Windows: $issue)")) {
+    throw "Expected one pending multipart form example for $issue"
+  }
+}
+
 $cliPath = (Resolve-Path $Cli).Path
 $null = Get-Command minecart -ErrorAction Stop
 $smokeRoot = Join-Path $env:RUNNER_TEMP "amber-v2-windows-smoke"
@@ -111,32 +166,7 @@ try {
     Invoke-Checked -Command "minecart" -Arguments @("install", "--frozen")
   }
   $lock = [System.IO.File]::ReadAllText((Join-Path $appPath "shard.lock"))
-  $entries = @([regex]::Split($lock, '(?m)^(?=  [A-Za-z0-9_-]+:\r?$)') | Where-Object { $_ -match '^  [A-Za-z0-9_-]+:' })
-  if ($entries.Count -eq 0) {
-    throw "Minecart lock is missing a checksum for a dependency"
-  }
-  foreach ($entry in $entries) {
-    if ([regex]::Matches($entry, '(?m)^    checksum: sha256-v2:[0-9a-f]{64}\r?$').Count -ne 1) {
-      throw "Minecart lock is missing a checksum for a dependency"
-    }
-  }
-  $amberEntry = $entries | Where-Object { $_ -match '^  amber:' } | Select-Object -First 1
-  if (-not $amberEntry) {
-    throw "Minecart did not lock Amber"
-  }
-  if ($FrameworkCommit) {
-    $expectedAmberCommit = $FrameworkCommit
-    $expectedAmberGit = "https://github.com/$FrameworkRepository.git"
-  } else {
-    $expectedAmberCommit = "a946d294d17d771972dc0da7dd67af58824d6748"
-    $expectedAmberGit = "https://github.com/amberframework/amber.git"
-  }
-  if ($amberEntry -notmatch "(?m)^    git: $([regex]::Escape($expectedAmberGit))\r?$") {
-    throw "Minecart locked Amber from a repository other than $expectedAmberGit"
-  }
-  if ($amberEntry -notmatch "(?m)^    version: \S+\+git\.commit\.$expectedAmberCommit\r?$") {
-    throw "Minecart locked Amber at a commit other than $expectedAmberCommit"
-  }
+  Assert-ReleaseLock $lock
   Invoke-Checked -Command $cliPath -Arguments @("assets", "build")
   Invoke-Checked -Command $cliPath -Arguments @("assets", "check")
 
@@ -196,7 +226,8 @@ try {
   # caller sets AMBER_ENV. Mirror the Unix smoke test and migrate both stores.
   Invoke-Checked -Command $cliPath -Arguments @("database", "migrate")
 
-  Invoke-Checked -Command "crystal" -Arguments @("spec")
+  Invoke-Checked -Command "crystal" -Arguments @("spec", "--no-color") | Tee-Object -Variable specOutput
+  Assert-UploadPending $specOutput
   Invoke-Checked -Command $cliPath -Arguments @("assets", "build")
   Invoke-Checked -Command $cliPath -Arguments @("assets", "check")
   New-Item -ItemType Directory -Force bin | Out-Null

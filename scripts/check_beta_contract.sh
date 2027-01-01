@@ -7,7 +7,10 @@ test "$shard_version" = "2.0.35"
 test "$cli_version" = "$shard_version"
 
 grep -F 'github: amberframework/amber' src/amber_cli/commands/new_command.cr
-ruby -r ./scripts/pinned_releases -e 'PinnedReleases.new(Dir.pwd).check_web_compiler'
+ruby -r ./scripts/pinned_releases -e '
+  releases = PinnedReleases.new(Dir.pwd)
+  releases.check_published_web_minimum(releases.check_web_compiler)
+'
 grep -F 'commit: #{AmberRelease::COMMIT} # v#{AmberRelease::VERSION}' src/amber_cli/commands/new_command.cr
 grep -F 'COMMIT  = "a946d294d17d771972dc0da7dd67af58824d6748"' src/amber_cli/amber_release.cr
 grep -F 'TREE    = "5ceed45ae52bd81743d69ad4f5b91c75af0d83d7"' src/amber_cli/amber_release.cr

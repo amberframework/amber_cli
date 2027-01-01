@@ -70,7 +70,14 @@ describe AmberCLI::Commands::NewCommand do
       checksum: #{AmberCLI::MicaRelease::CHECKSUM}
   LOCK
 
-    pinned_entries = [amber_lock_entry, grant_lock_entry, gemma_lock_entry, asset_pipeline_lock_entry, beryl_lock_entry, mica_lock_entry].join("\n")
+    db_lock_entry = <<-LOCK
+        db:
+          git: https://github.com/crystal-lang/crystal-db.git
+          version: #{AmberCLI::CrystalDbRelease::VERSION}
+          checksum: #{AmberCLI::CrystalDbRelease::CHECKSUM}
+      LOCK
+
+    pinned_entries = [amber_lock_entry, grant_lock_entry, gemma_lock_entry, asset_pipeline_lock_entry, beryl_lock_entry, mica_lock_entry, db_lock_entry].join("\n")
 
     mysql_lock_entry = <<-LOCK
         mysql:
@@ -95,6 +102,7 @@ describe AmberCLI::Commands::NewCommand do
         .sub(AmberCLI::GemmaRelease::CHECKSUM, "git-tree:#{AmberCLI::GemmaRelease::TREE}")
         .sub(AmberCLI::AssetPipelineRelease::CHECKSUM, "git-tree:#{AmberCLI::AssetPipelineRelease::TREE}")
         .sub(AmberCLI::BerylRelease::CHECKSUM, "git-tree:#{AmberCLI::BerylRelease::TREE}")
+        .sub(AmberCLI::CrystalDbRelease::CHECKSUM, "git-tree:#{AmberCLI::CrystalDbRelease::TREE}")
         .sub(AmberCLI::MicaRelease::CHECKSUM, "git-tree:#{AmberCLI::MicaRelease::TREE}")
       lock = "version: 2.0\nshards:\n#{older_entries}\n"
       AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "sqlite").should be_nil
@@ -108,6 +116,12 @@ describe AmberCLI::Commands::NewCommand do
     amber_problem = "Minecart locked Amber at a revision other than v2.0.0-rc.1 " \
                     "(commit #{AmberCLI::AmberRelease::COMMIT}, checksum #{AmberCLI::AmberRelease::CHECKSUM})"
 
+    it "requires the manifest commit for Amber and a db entry for every app" do
+      lock = "version: 2.0\nshards:\n#{pinned_entries}\n"
+      AmberCLI::Commands::NewCommand.minecart_lock_problem(lock.sub("+git.commit.#{AmberCLI::AmberRelease::COMMIT}", ""), "pg").should eq(amber_problem)
+      AmberCLI::Commands::NewCommand.minecart_lock_problem(lock.sub(db_lock_entry, ""), "sqlite").should eq("Minecart did not lock crystal-db")
+    end
+
     it "rejects an Amber commit off by one hex digit or a missing version line" do
       commit = AmberCLI::AmberRelease::COMMIT
       other_commit = commit[0...-1] + (commit.ends_with?('0') ? "1" : "0")
@@ -118,7 +132,7 @@ describe AmberCLI::Commands::NewCommand do
     end
 
     it "rejects a lock that leaves out Amber" do
-      lock = "version: 2.0\nshards:\n#{[grant_lock_entry, gemma_lock_entry, asset_pipeline_lock_entry, beryl_lock_entry, mica_lock_entry].join("\n")}\n"
+      lock = "version: 2.0\nshards:\n#{[grant_lock_entry, gemma_lock_entry, asset_pipeline_lock_entry, beryl_lock_entry, mica_lock_entry, db_lock_entry].join("\n")}\n"
       AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "sqlite").should eq("Minecart did not lock Amber")
     end
 
@@ -142,14 +156,14 @@ describe AmberCLI::Commands::NewCommand do
     end
 
     it "rejects a lock that leaves out Grant" do
-      lock = "version: 2.0\nshards:\n#{[amber_lock_entry, gemma_lock_entry, asset_pipeline_lock_entry, beryl_lock_entry, mica_lock_entry].join("\n")}\n"
+      lock = "version: 2.0\nshards:\n#{[amber_lock_entry, gemma_lock_entry, asset_pipeline_lock_entry, beryl_lock_entry, mica_lock_entry, db_lock_entry].join("\n")}\n"
       AmberCLI::Commands::NewCommand.minecart_lock_problem(lock, "sqlite").should eq("Minecart did not lock Grant")
     end
 
     it "rejects a lock that leaves out Beryl or Mica" do
-      without_beryl = [amber_lock_entry, grant_lock_entry, gemma_lock_entry, asset_pipeline_lock_entry, mica_lock_entry].join("\n")
+      without_beryl = [amber_lock_entry, grant_lock_entry, gemma_lock_entry, asset_pipeline_lock_entry, mica_lock_entry, db_lock_entry].join("\n")
       AmberCLI::Commands::NewCommand.minecart_lock_problem("version: 2.0\nshards:\n#{without_beryl}\n", "sqlite").should eq("Minecart did not lock Beryl")
-      without_mica = [amber_lock_entry, grant_lock_entry, gemma_lock_entry, asset_pipeline_lock_entry, beryl_lock_entry].join("\n")
+      without_mica = [amber_lock_entry, grant_lock_entry, gemma_lock_entry, asset_pipeline_lock_entry, beryl_lock_entry, db_lock_entry].join("\n")
       AmberCLI::Commands::NewCommand.minecart_lock_problem("version: 2.0\nshards:\n#{without_mica}\n", "pg").should eq("Minecart did not lock Mica")
     end
 

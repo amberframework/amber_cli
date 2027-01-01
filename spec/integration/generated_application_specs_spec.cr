@@ -90,6 +90,76 @@ module GeneratedApplicationSpecs
   end
 end
 
+# Exercises both form parsers in the same generated application and spec binary.
+private INVOICE_EXAMPLES = <<-'CRYSTAL'
+  describe InvoiceController do
+    before_each do
+      Invoice.clear
+      Components::Cache.configure(&.use_memory_cache)
+    end
+
+    {"POST", "PUT"}.each do |verb|
+      {"application/x-www-form-urlencoded", "multipart/form-data"}.each do |encoding|
+        {
+          {"discount", "", nil},
+          {"fee", "", nil},
+          {"subtotal", "", "Field 'subtotal' is required"},
+          {"total", "", "Field 'total' is required"},
+          {"total_currency", "", "Field 'total_currency' is required"},
+          {"total", nil, "Field 'total' is required"},
+          {"subtotal", "1.2.3", "is not an exact decimal number"},
+          {"total", "1.2.3", "is not an exact decimal number"},
+          {"discount", "1.2.3", "is not an exact decimal number"},
+          {"fee", "1.2.3", "is not an exact decimal number"},
+        }.each do |field, value, message|
+          it "#{verb} #{encoding} with #{field}=#{value.inspect}" do
+            values = {"subtotal" => "12.50", "total" => "10.00", "total_currency" => "EUR",
+                      "discount" => "2.5", "fee" => "1.20", "fee_currency" => "EUR"}
+            value ? (values[field] = value) : values.delete(field)
+            saved = create_sample_invoice if verb == "PUT" || message
+            form_path = verb == "PUT" && saved ? "/invoices/#{saved.id}/edit" : "/invoices/new"
+            if encoding == "multipart/form-data"
+              output = IO::Memory.new
+              form = HTTP::FormData::Builder.new(output)
+              values.each { |key, text| form.field(key, text) }
+              form.finish
+              headers = csrf_headers(form_path, form.content_type)
+              body = output.to_s
+            else
+              headers = csrf_headers(form_path, encoding)
+              body = HTTP::Params.encode(values)
+            end
+            response = if verb == "PUT" && saved
+                         put("/invoices/#{saved.id}", body: body, headers: headers)
+                       else
+                         post("/invoices", body: body, headers: headers)
+                       end
+
+            if message
+              response.status_code.should eq(422)
+              response.body.should contain("<li>#{field}: #{HTML.escape(message)}</li>")
+              response.body.scan("<li>#{field}: ").size.should eq(1)
+              fail "Missing initial invoice" unless saved
+              Invoice.all.to_a.map { |row| {row.id, row.subtotal, row.total, row.discount, row.fee} }
+                .should eq([{saved.id, saved.subtotal, saved.total, saved.discount, saved.fee}])
+            else
+              assert_response_redirect(response)
+              rows = Invoice.all.to_a
+              rows.size.should eq(1)
+              row = rows.first
+              row.id.should eq(saved.id) if saved
+              row.subtotal.should eq(Grant::Decimal128.parse("12.50"))
+              row.total.should eq(Grant::Money.new(Grant::Decimal128.parse("10.00"), "EUR"))
+              row.discount.should eq(field == "discount" ? nil : Grant::Decimal128.parse("2.5"))
+              row.fee.should eq(field == "fee" ? nil : Grant::Money.new(Grant::Decimal128.parse("1.20"), "EUR"))
+            end
+          end
+        end
+      end
+    end
+  end
+  CRYSTAL
+
 # Saves a record through the model of a table with a column named `order` and
 # finds it again, by its id and by that column.
 private ORDER_COLUMN_SPEC = <<-CRYSTAL
@@ -765,7 +835,9 @@ describe "The specs of a generated application" do
         "scaffold", "Invoice", "subtotal:decimal:required", "discount:decimal{2,1}", "total:money:required", "fee:money{3,2}",
       ])
       GeneratedApplicationSpecs.migrate_test_database
-      GeneratedApplicationSpecs.expect_specs_to_end_with("11 examples, 0 failures, 0 errors, 0 pending", ["spec/controllers/invoice_controller_spec.cr"])
+      path = "spec/controllers/invoice_controller_spec.cr"
+      File.open(path, "a", &.puts("\n#{INVOICE_EXAMPLES}"))
+      GeneratedApplicationSpecs.expect_specs_to_end_with("51 examples, 0 failures, 0 errors, 0 pending", [path])
     end
   end
 

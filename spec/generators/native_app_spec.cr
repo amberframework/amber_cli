@@ -693,7 +693,7 @@ describe AmberCLI::Generators::NativeApp do
 
         # Minecart locks Beryl and Mica at their bare version, because Amber and
         # crystal-mysql ask for them by version only.
-        list_of_shards_asked_for_by_version = ["beryl", "mica"]
+        list_of_shards_asked_for_by_version = ["beryl", "mica", "db"]
         lock_of = ->(list_of_releases : Array(AmberCLI::PinnedRelease)) do
           String.build do |lock|
             lock << "version: 2.0\nshards:\n"
@@ -787,6 +787,11 @@ describe AmberCLI::Generators::NativeApp do
 
         File.write(lock_path, pinned_lock)
         Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_true
+
+        File.write(lock_path, pinned_lock.sub("+git.commit.#{AmberCLI::AmberRelease::COMMIT}", ""))
+        output = IO::Memory.new
+        Process.run("make", ["verify-lock"], chdir: project_path, output: output).success?.should be_false
+        output.to_s.should contain("shard.lock does not lock Amber at v#{AmberCLI::AmberRelease::VERSION} (commit #{AmberCLI::AmberRelease::COMMIT})")
 
         File.write(lock_path, pinned_lock.sub(AmberCLI::AssetPipelineRelease::COMMIT, "0" * 40))
         Process.run("make", ["verify-lock"], chdir: project_path).success?.should be_false

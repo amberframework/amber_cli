@@ -527,15 +527,7 @@ module AmberCLI::Commands
 
     private LOCK_CHECKSUM_LINE = /^    checksum: (?:sha256-v2:[0-9a-f]{64}|git-tree:[0-9a-f]{40})$/
 
-    # Describes what is wrong with the `shard.lock` of an application generated
-    # for `database`, or returns nil when each dependency entry carries exactly
-    # one checksum and every release in `list_of_pinned_releases_for(database)`
-    # (Amber, Grant, Gemma, asset_pipeline, Beryl and Mica; crystal-mysql as well for
-    # `mysql`) is locked at its version and commit with its `sha256-v2:`
-    # checksum, or with its `git-tree:` checksum from a Minecart older than
-    # 2025.11.25.9. A release that every dependency asks for by version only
-    # (Beryl and Mica) is locked at its bare version, and its checksum is then
-    # the entry's only pin.
+    # Reports a missing checksum or a release that differs from its manifest pin.
     def self.minecart_lock_problem(lock : String, database : String) : String?
       entries = lock_entries(lock)
       if entries.empty? || entries.values.any? { |entry_lines| entry_lines.count { |line| LOCK_CHECKSUM_LINE.matches?(line) } != 1 }
@@ -555,25 +547,10 @@ module AmberCLI::Commands
       entry_lines = entries[release.shard_name]?
       return "Minecart did not lock #{release.display_name}" unless entry_lines
 
-      locks_the_version = entry_lines.includes?(release.version_line_with_commit) ||
-                          (release.shard_name != "gemma" && entry_lines.includes?(release.version_line_without_commit))
-      return if locks_the_version && records_the_release_checksum?(entry_lines, release)
+      return if release.matches?(entry_lines, windows: {{ flag?(:win32) }})
 
       "Minecart locked #{release.display_name} at a revision other than v#{release.version} " \
       "(commit #{release.commit}, checksum #{release.checksum})"
-    end
-
-    # A Windows checkout can rewrite line endings and has no executable bit, so it
-    # hashes differently from the release. There the version line is the pin, and
-    # the entry still has to carry exactly one checksum. As in 07e176f, this
-    # exception covers checkout bytes only. Gemma always needs its exact commit.
-    private def self.records_the_release_checksum?(entry_lines : Array(String), release : PinnedRelease) : Bool
-      {% if flag?(:win32) %}
-        true
-      {% else %}
-        entry_lines.includes?("    checksum: #{release.checksum}") ||
-          entry_lines.includes?("    checksum: git-tree:#{release.tree}")
-      {% end %}
     end
 
     # Groups a `shard.lock` into its entries: each shard name maps to the

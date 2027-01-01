@@ -494,6 +494,50 @@ describe AmberCLI::Commands::GenerateCommand do
       end
     end
 
+    it "preserves a routes file the reader cannot finish" do
+      SpecHelper.within_temp_directory do
+        Dir.mkdir("config")
+        original = "  routes :web do\n  end\n\0"
+        File.write("config/routes.cr", original)
+        error = expect_raises(ExitRaisingGenerateCommand::ExitError) do
+          ExitRaisingGenerateCommand.new("generate").parse_and_execute(%w[scaffold Pet photo:file])
+        end
+        error.message.should eq("exit 1: Cannot read config/routes.cr: line 3: a NUL byte ends the code")
+        Dir.glob("**/*").sort.should eq(["config", "config/routes.cr"])
+        File.read("config/routes.cr").should eq(original)
+      end
+    end
+
+    [%("pets"), ":pets", %("/pets"), %("/pets/")].each do |resource|
+      it "refuses resources #{resource} before writing the Pet scaffold" do
+        SpecHelper.within_temp_directory do
+          Dir.mkdir("config")
+          original = "  routes :web do\n    resources #{resource}, PetController\n  end\n"
+          File.write("config/routes.cr", original)
+          before = Dir.glob("**/*").sort
+          error = expect_raises(ExitRaisingGenerateCommand::ExitError) do
+            ExitRaisingGenerateCommand.new("generate").parse_and_execute(%w[scaffold Pet photo:file])
+          end
+          error.message.should eq("exit 1: Pet already has config/routes.cr (/pets). Use amber generate migration to add a field.")
+          Dir.glob("**/*").sort.should eq(before)
+          File.read("config/routes.cr").should eq(original)
+        end
+      end
+    end
+
+    [%(resources "/shop/pets", PetController), %(resources "petshop", PetController), "# resources :pets, PetController"].each do |neighbor|
+      it "adds the Pet scaffold beside #{neighbor}" do
+        SpecHelper.within_temp_directory do
+          Dir.mkdir("config")
+          File.write("config/routes.cr", "  routes :web do\n    #{neighbor}\n  end\n")
+          ExitRaisingGenerateCommand.new("generate").parse_and_execute(%w[scaffold Pet photo:file])
+          routes = File.read("config/routes.cr")
+          routes.should contain(neighbor)
+          routes.should contain(%(resources "/pets", PetController))
+        end
+      end
+    end
+
     %w[src/models/pet.cr spec/models/pet_spec.cr src/schemas/pet_schema.cr src/controllers/pet_controller.cr
       spec/controllers/pet_controller_spec.cr src/components/pet_row.cr src/components/pet_details.cr
       src/views/pet/index.ecr src/views/pet/show.ecr src/views/pet/edit.ecr src/views/pet/new.ecr
@@ -1044,7 +1088,9 @@ describe AmberCLI::Commands::GenerateCommand do
         contents.should_not contain("{ %>")
       end
 
-      File.exists?("spec/models/user_spec.cr").should be_true
+      user_spec = File.read("spec/models/user_spec.cr")
+      sample_phrase = "correct horse"
+      user_spec.should contain(%(def create_user(email : String = "person@example.com", password : String = "#{sample_phrase}") : User))
       File.read("spec/controllers/authentication_controller_spec.cr").should contain("csrf_headers")
 
       routes = File.read("config/routes.cr")
@@ -1300,8 +1346,8 @@ describe AmberCLI::Commands::GenerateCommand do
         off_windows, _, from_windows = from_condition.partition("    {% else %}\n")
         on_windows, _, after_condition = from_windows.partition("    {% end %}\n")
 
-        off_windows.scan(/^ *(?:it|pending) "(.+)"/).map(&.[1]).should eq(["accepts the form when a browser sends files with it"])
-        on_windows.should eq(%(      pending "accepts the form when a browser sends files with it (Windows: #{AmberCLI::Commands::GenerateCommand::WINDOWS_UPLOAD_ISSUE})"\n))
+        off_windows.scan(/^ *(?:it|pending) ".+"/).map(&.[0]).should eq([%(      it "accepts the form when a browser sends files with it")])
+        on_windows.should eq(%(      pending "accepts the form when a browser sends files with it (Windows: https://github.com/amberframework/amber/issues/2519)"\n))
         "#{everywhere}#{after_condition}".should_not match(/pending|flag\?|\{%/)
       end
     end

@@ -14,9 +14,9 @@ describe "AmberCLI pinned releases" do
     end
 
     context "at the boundary: supported databases" do
-      it "holds a SQLite or pg app to Amber, Grant, asset_pipeline, Beryl, Mica and Gemma" do
+      it "holds a SQLite or pg app to Amber, Grant, asset_pipeline, Beryl, Mica, db and Gemma" do
         ["sqlite", "pg"].each do |database|
-          AmberCLI.list_of_pinned_releases_for(database).map(&.shard_name).should eq(["amber", "grant", "asset_pipeline", "beryl", "mica", "gemma"])
+          AmberCLI.list_of_pinned_releases_for(database).map(&.shard_name).should eq(["amber", "grant", "asset_pipeline", "beryl", "mica", "db", "gemma"])
         end
       end
 
@@ -32,13 +32,41 @@ describe "AmberCLI pinned releases" do
 
       it "adds crystal-mysql for a MySQL app" do
         AmberCLI.list_of_pinned_releases_for("mysql").map(&.shard_name)
-          .should eq(["amber", "grant", "asset_pipeline", "beryl", "mica", "gemma", "mysql"])
+          .should eq(["amber", "grant", "asset_pipeline", "beryl", "mica", "db", "gemma", "mysql"])
       end
     end
     context "just past the boundary: unsupported database" do
       it "raises for a database amber new does not generate" do
         expect_raises(AmberCLI::UnknownDatabaseError, "No pinned releases for database 'oracle'") do
           AmberCLI.list_of_pinned_releases_for("oracle")
+        end
+      end
+    end
+  end
+
+  it "requires the manifest identity and checks the checkout bytes outside Windows" do
+    consumers = %w[pg sqlite mysql].map { |database| {database, AmberCLI.list_of_pinned_releases_for(database)} }
+    consumers << {"native", AmberCLI::LIST_OF_PINNED_RELEASES + AmberCLI::LIST_OF_MYSQL_PINNED_RELEASES}
+    change_digit = ->(text : String) { text[0...-1] + (text.ends_with?('0') ? "1" : "0") }
+    consumers.each do |consumer, releases|
+      releases.each do |release|
+        version = "    version: #{release.version}"
+        pinned = "#{version}+git.commit.#{release.commit}"
+        checksum = "    checksum: #{release.checksum}"
+        by_version = %w[beryl mica db].includes?(release.shard_name)
+        {"macOS", "Linux", "Windows"}.each do |system|
+          windows = system == "Windows"
+          {
+            {"exact commit", pinned, checksum, true},
+            {"bare version", version, checksum, by_version},
+            {"other version", pinned.sub(release.version, "9.9.9"), checksum, false},
+            {"other commit", change_digit.call(pinned), checksum, false},
+            {"other checksum", pinned, change_digit.call(checksum), windows},
+            {"bare with other checksum", version, change_digit.call(checksum), windows && by_version},
+            {"legacy tree", pinned, "    checksum: git-tree:#{release.tree}", true},
+          }.each do |rule, line, digest, expected|
+            release.matches?([line, digest], windows: windows).should eq(expected), "#{consumer} #{system} #{release.shard_name}: #{rule}"
+          end
         end
       end
     end
@@ -57,8 +85,7 @@ describe "AmberCLI pinned releases" do
       fail "the CLI's shard.lock does not lock #{release.display_name}" unless entry_start
 
       entry_lines = list_of_cli_lock_lines[(entry_start + 1)..].take_while(&.starts_with?("    "))
-      locks_the_release = entry_lines.includes?(release.version_line_with_commit) ||
-                          entry_lines.includes?(release.version_line_without_commit)
+      locks_the_release = release.matches?(entry_lines, windows: false)
       fail "the CLI's shard.lock locks #{release.display_name} at another release" unless locks_the_release
       entry_lines.should contain("    checksum: git-tree:#{release.tree}")
     end

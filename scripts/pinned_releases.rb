@@ -108,6 +108,18 @@ class PinnedReleases
       raise Failure, "#{path}: expected #{expected}" unless declarations == [expected]
     end
     puts "web Crystal minimum: #{floor}"
+    floor
+  end
+
+  def check_published_web_minimum(floor)
+    {
+      'README.md' => "New web apps require Crystal #{floor} or later in the 1.x series.",
+      'docs/BETA_WEB_APP.md' => "Crystal must be at least #{floor} and earlier than 2.0."
+    }.each do |path, sentence|
+      next if read(path).split.join(' ').include?(sentence)
+
+      raise Failure, "#{path}: expected web Crystal minimum #{floor}"
+    end
   end
 
   private
@@ -142,9 +154,10 @@ class PinnedReleases
       locked = checksums_and_versions[release.name]
       raise Failure, "minecart lock has no entry for #{release.name}" unless locked
 
-      locked_version = locked['version'].split('+').first
-      unless locked_version == release.version
-        raise Failure, "minecart locked #{release.name} #{locked_version}, the source says #{release.version}"
+      expected = "#{release.version}+git.commit.#{lock.fetch(release.name).fetch('commit')}"
+      locked_version = locked.fetch('version')
+      unless locked_version == expected || (release.pin == 'version' && locked_version == release.version)
+        raise Failure, "minecart locked #{release.name} #{locked_version}, expected #{expected}"
       end
 
       lock[release.name]['checksum'] = locked.fetch('checksum')

@@ -1,29 +1,46 @@
 require "./amber_release"
 
 module AmberCLI
-  # One shard release that `amber new` writes into a new application's
-  # `shard.yml`, pinned by commit, with the checksums Minecart must record for
-  # it: `checksum` from Minecart 2025.11.25.9 and newer, and `git-tree:<tree>`
-  # from an older Minecart.
+  # Describes how the application or its dependencies request a release.
+  enum ReleasePin
+    Commit
+    Version
+  end
+
+  # Records the exact version, source and checkout checksums of one release.
   record PinnedRelease,
     shard_name : String,
     display_name : String,
     version : String,
     commit : String,
     tree : String,
-    checksum : String do
+    checksum : String,
+    pin : ReleasePin do
     # The `version:` line Minecart writes when a dependency pins this release
     # by commit, as `amber new` does for the shards it lists itself.
     def version_line_with_commit : String
       "    version: #{version}+git.commit.#{commit}"
     end
 
-    # The `version:` line Minecart writes when every dependency asks for this
-    # release by version only, as Amber and crystal-mysql ask for Beryl and
-    # Amber asks for Mica. The line names no commit, so only the checksum
-    # holds the entry to this release.
+    # Returns the bare version recorded for a transitive dependency.
     def version_line_without_commit : String
       "    version: #{version}"
+    end
+
+    # Lists the exact version lines accepted by both web and native applications.
+    def list_of_version_lines : Array(String)
+      lines = [version_line_with_commit]
+      lines << version_line_without_commit if pin.version?
+      lines
+    end
+
+    # Checks an entry with one well-formed checksum. Windows checkouts have
+    # different bytes, so the version and commit identify direct releases.
+    # For Beryl, Mica and db the version alone suffices on Windows.
+    def matches?(entry_lines : Array(String), *, windows : Bool) : Bool
+      return false unless list_of_version_lines.any? { |line| entry_lines.includes?(line) }
+      windows || entry_lines.includes?("    checksum: #{checksum}") ||
+        entry_lines.includes?("    checksum: git-tree:#{tree}")
     end
   end
 
@@ -78,6 +95,14 @@ module AmberCLI
     CHECKSUM = "sha256-v2:a4d4122ca665db1ee2a15699b2aba8134ac1e8b1e15720e0940b8bbb81d4e58d"
   end
 
+  # Grant and crystal-mysql request crystal-db by version.
+  module CrystalDbRelease
+    VERSION  = "0.15.0"
+    COMMIT   = "ec7b045b3e2cf5962c029bf676f238f812f40872"
+    TREE     = "947ce919a48fc8faa01d10a6e1fadfffd6dde369"
+    CHECKSUM = "sha256-v2:e7bed32e11b4d05384a5f2795808ac86682594a390c3c7b5a12d7e961f7b07f8"
+  end
+
   # The Boehm GC release a generated native app builds for iOS, and the
   # sha256 of its tarball as Homebrew's bdw-gc formula records it. The build
   # script deletes a download that hashes differently and stops.
@@ -86,31 +111,26 @@ module AmberCLI
     SHA256  = "42e5194ad06ab6ffb806c83eb99c03462b495d979cda782f3c72c08af833cd4e"
   end
 
-  # The releases every generated application's `shard.lock` must record
-  # exactly, whatever its database: Amber, Grant, asset_pipeline, and the
-  # Beryl and Mica that Amber depends on. Each entry is checked for its
-  # `version:` line and its checksum, `sha256-v2:` from Minecart 2025.11.25.9
-  # and newer or `git-tree:<tree>` from an older Minecart. Grant carries its
-  # own PostgreSQL and SQLite drivers, so a `pg` or `sqlite` app locks no
-  # other pinned shard. A MySQL app adds `LIST_OF_MYSQL_PINNED_RELEASES`;
-  # `list_of_pinned_releases_for` joins them for the chosen database.
+  # Shared releases. Web apps also need Gemma. Native apps and MySQL
+  # web apps include crystal-mysql.
   LIST_OF_PINNED_RELEASES = [
-    PinnedRelease.new("amber", "Amber", AmberRelease::VERSION, AmberRelease::COMMIT, AmberRelease::TREE, AmberRelease::CHECKSUM),
-    PinnedRelease.new("grant", "Grant", GrantRelease::VERSION, GrantRelease::COMMIT, GrantRelease::TREE, GrantRelease::CHECKSUM),
-    PinnedRelease.new("asset_pipeline", "asset_pipeline", AssetPipelineRelease::VERSION, AssetPipelineRelease::COMMIT, AssetPipelineRelease::TREE, AssetPipelineRelease::CHECKSUM),
-    PinnedRelease.new("beryl", "Beryl", BerylRelease::VERSION, BerylRelease::COMMIT, BerylRelease::TREE, BerylRelease::CHECKSUM),
-    PinnedRelease.new("mica", "Mica", MicaRelease::VERSION, MicaRelease::COMMIT, MicaRelease::TREE, MicaRelease::CHECKSUM),
+    PinnedRelease.new("amber", "Amber", AmberRelease::VERSION, AmberRelease::COMMIT, AmberRelease::TREE, AmberRelease::CHECKSUM, :commit),
+    PinnedRelease.new("grant", "Grant", GrantRelease::VERSION, GrantRelease::COMMIT, GrantRelease::TREE, GrantRelease::CHECKSUM, :commit),
+    PinnedRelease.new("asset_pipeline", "asset_pipeline", AssetPipelineRelease::VERSION, AssetPipelineRelease::COMMIT, AssetPipelineRelease::TREE, AssetPipelineRelease::CHECKSUM, :commit),
+    PinnedRelease.new("beryl", "Beryl", BerylRelease::VERSION, BerylRelease::COMMIT, BerylRelease::TREE, BerylRelease::CHECKSUM, :version),
+    PinnedRelease.new("mica", "Mica", MicaRelease::VERSION, MicaRelease::COMMIT, MicaRelease::TREE, MicaRelease::CHECKSUM, :version),
+    PinnedRelease.new("db", "crystal-db", CrystalDbRelease::VERSION, CrystalDbRelease::COMMIT, CrystalDbRelease::TREE, CrystalDbRelease::CHECKSUM, :version),
   ]
 
   LIST_OF_WEB_PINNED_RELEASES = LIST_OF_PINNED_RELEASES + [
-    PinnedRelease.new("gemma", "Gemma", GemmaRelease::VERSION, GemmaRelease::COMMIT, GemmaRelease::TREE, GemmaRelease::CHECKSUM),
+    PinnedRelease.new("gemma", "Gemma", GemmaRelease::VERSION, GemmaRelease::COMMIT, GemmaRelease::TREE, GemmaRelease::CHECKSUM, :commit),
   ]
 
   # The release a MySQL application's `shard.lock` records on top of
   # `LIST_OF_PINNED_RELEASES`: crystal-mysql, which `amber new -d mysql` pins.
   # A native app's lock is held to it whenever it carries an entry for it.
   LIST_OF_MYSQL_PINNED_RELEASES = [
-    PinnedRelease.new("mysql", "crystal-mysql", CrystalMysqlRelease::VERSION, CrystalMysqlRelease::COMMIT, CrystalMysqlRelease::TREE, CrystalMysqlRelease::CHECKSUM),
+    PinnedRelease.new("mysql", "crystal-mysql", CrystalMysqlRelease::VERSION, CrystalMysqlRelease::COMMIT, CrystalMysqlRelease::TREE, CrystalMysqlRelease::CHECKSUM, :commit),
   ]
 
   # Raised when a pinned-release list is asked for a database `amber new` does

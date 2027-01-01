@@ -1,3 +1,28 @@
+{% unless flag?(:win32) %}
+  private lib GitProcessGroup
+    fun setsid : LibC::PidT
+  end
+
+  # Process.new has no group option. The child runs this executable just
+  # long enough to start a session, then exec keeps its PID as Git's group.
+  if ENV["AMBER_GIT_PARENT"]? == Process.ppid.to_s
+    ENV.delete("AMBER_GIT_PARENT")
+    if invocation = ENV.delete("AMBER_GIT_INVOCATION")
+      arguments = Process.parse_arguments(invocation)
+      begin
+        raise IO::Error.from_errno("setsid") if GitProcessGroup.setsid < 0
+        Process.exec(arguments.shift, arguments)
+      rescue error : IO::Error
+        # Distinguish an exec failure from Git itself exiting with 127.
+        STDERR << '\0'
+        STDERR << (error.message || error.class.name) unless error.is_a?(File::NotFoundError)
+        STDERR.flush
+        Process.exit(127)
+      end
+    end
+  end
+{% end %}
+
 module AmberCLI::Git
   # Runs one Git command in a folder and ends it after a time limit.
   #
@@ -51,25 +76,90 @@ module AmberCLI::Git
 
     # Runs the command and says how it ended. A missing or stalled Git is an answer too.
     def perform : Answer
-      output = IO::Memory.new
-      errors = IO::Memory.new
-      process = Process.new(@git_command, @list_of_arguments, env: ENVIRONMENT, chdir: @folder_path, input: IO::Memory.new(@input), output: output, error: errors)
-      finished = Channel(Process::Status).new(1)
-      spawn { finished.send(process.wait) }
+      command = @git_command
+      arguments = @list_of_arguments
+      environment = ENVIRONMENT
+      {% unless flag?(:win32) %}
+        command = Process.executable_path
+        return Answer.new(Ending::Failed, words: "Cannot locate the running executable") unless command
+        arguments = [] of String
+        environment = ENVIRONMENT.merge({
+          "AMBER_GIT_PARENT"     => Process.pid.to_s,
+          "AMBER_GIT_INVOCATION" => Process.quote([@git_command] + @list_of_arguments),
+        })
+      {% end %}
+      process = Process.new(command, arguments, env: environment, chdir: @folder_path,
+        input: IO::Memory.new(@input), output: :pipe, error: :pipe)
+      finished = Channel(Answer).new(1)
+      spawn(name: "wait for Git and its output") { finished.send(collect_answer(process)) }
 
       select
-      when status = finished.receive
-        ending = status.success? ? Ending::Worked : Ending::Failed
-        Answer.new(ending, output.to_s, errors.to_s.strip, status.exit_code?)
+      when answer = finished.receive
+        answer
       when timeout(@time_limit)
-        # Git may be gone while a program that it started still holds its output.
-        process.terminate(graceful: false) if process.exists?
+        stop(process)
+        select
+        when finished.receive
+        when timeout(2.seconds)
+          return Answer.new(Ending::Failed, words: "Git did not stop within 2 s after its time limit")
+        end
         Answer.new(Ending::Failed, words: "it did not finish within #{@time_limit.total_seconds.to_u32} s and was ended")
       end
     rescue File::NotFoundError
       Answer.new(Ending::Missing)
     rescue error : File::Error
       Answer.new(Ending::Failed, words: error.message || error.class.name)
+    end
+
+    # Owns both pipes so closing them also wakes readers when a Windows
+    # descendant inherits a write handle. Wait closes pipes, so read first.
+    private def collect_answer(process : Process) : Answer
+      output = IO::Memory.new
+      errors = IO::Memory.new
+      drained = Channel(IO::Error?).new(2)
+      spawn(name: "read Git output") { drained.send(read_pipe(process.output, output)) }
+      spawn(name: "read Git errors") { drained.send(read_pipe(process.error, errors)) }
+      first_error = drained.receive
+      second_error = drained.receive
+      status = process.wait
+      if error = first_error || second_error
+        return Answer.new(Ending::Failed, words: error.message || error.class.name)
+      end
+      words = errors.to_s
+      {% unless flag?(:win32) %}
+        if status.exit_code? == 127 && words.starts_with?('\0')
+          return Answer.new(Ending::Missing) if words == "\0"
+          return Answer.new(Ending::Failed, words: words.lchop('\0'))
+        end
+      {% end %}
+      ending = status.success? ? Ending::Worked : Ending::Failed
+      Answer.new(ending, output.to_s, words.strip, status.exit_code?)
+    rescue error : IO::Error
+      Answer.new(Ending::Failed, words: error.message || error.class.name)
+    end
+
+    private def read_pipe(pipe : IO::FileDescriptor, buffer : IO::Memory) : IO::Error?
+      IO.copy(pipe, buffer)
+      nil
+    rescue error : IO::Error
+      error
+    end
+
+    private def stop(process : Process) : Nil
+      {% if flag?(:win32) %}
+        process.terminate(graceful: false) if process.exists?
+      {% else %}
+        # The leader may already be gone, or still be starting its session.
+        if LibC.kill(-process.pid.to_i32, Signal::KILL.value) < 0
+          if Errno.value == Errno::ESRCH
+            process.terminate(graceful: false) if process.exists?
+          else
+            raise RuntimeError.from_errno("kill Git process group")
+          end
+        end
+      {% end %}
+    ensure
+      process.close
     end
   end
 end

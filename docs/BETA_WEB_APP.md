@@ -1,10 +1,16 @@
 # Amber V2 Release Candidate Web App
 
 This guide is the release candidate smoke test for Amber CLI `2.0.35` and Amber
-`2.0.0-rc.1`. It is expected to pass on Apple Silicon macOS, x86_64 Linux,
-and ARM64 Linux. Windows x86-64 runs the complete generated-app smoke in CI. A
-`shard.lock` written on Windows records different `sha256-v2:` values from one
-written on macOS or Linux, so a team on both needs a lock for each.
+`2.0.0-rc.1`. It is expected to pass on Apple Silicon macOS, x86_64 Linux, and
+ARM64 Linux. Windows x86-64 runs the generated-app smoke with one multipart form
+example pending because of
+[Amber #2519](https://github.com/amberframework/amber/issues/2519). A `shard.lock`
+written on Windows records different `sha256-v2:` values from one written on
+macOS or Linux, so a team on both needs a lock for each.
+
+Use a Windows build only to try Amber out. There the CLI checks the versions of
+Beryl, Mica and crystal-db, but not their commits. On macOS and Linux it checks
+all three by checksum.
 
 ## 1. Verify the toolchain
 
@@ -14,8 +20,8 @@ minecart --version
 amber --version
 ```
 
-Crystal must be at least 1.22 and earlier than 2.0. Amber CLI must be 2.0.35 or
-newer.
+Crystal must be at least 1.22.3 and earlier than 2.0.
+Amber CLI must be 2.0.35 or newer.
 
 ## 2. Generate the web app
 

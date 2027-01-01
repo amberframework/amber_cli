@@ -45,6 +45,11 @@ releases:
   pin: version
   crystal_module: MicaRelease
   tag: v0.10.6
+- name: db
+  repo: crystal-lang/crystal-db
+  pin: version
+  crystal_module: CrystalDbRelease
+  tag: v0.15.0
 
 # Files whose pins `write` moves: each recorded commit, tree and checksum, and
 # the version where it stands alone (2.0.0-beta.21, v0.42.1, 0.42.1+git...).
