@@ -7,8 +7,8 @@
 # It reads the values from the source: every pin of every release, every limit, length,
 # count and member of a list. It changes one value at a time in a copy of the real
 # source, runs the proof that belongs to it, and requires a named example to fail on
-# its comparison. An example that ends with an exception, or a copy that does not
-# compile, proves nothing and is listed as unproved.
+# its comparison. An example that ends with an exception, a copy that does not compile,
+# or a test report that cannot be read proves nothing and is listed as unproved.
 #
 # Each copy stands in a module of its own with its own proof, so that one build tests
 # many copies. The unchanged source runs first and has to pass.
@@ -21,6 +21,9 @@ require "optparse"
 require "rexml/document"
 require "tmpdir"
 
+# The source, the cases and the reports are UTF-8, also where the locale is C.
+Encoding.default_external = Encoding::UTF_8
+
 class LockDecisionFaults
   Fault = Struct.new(:name, :proof, :changed_file, :text, :number) do
     def module_name
@@ -28,6 +31,19 @@ class LockDecisionFaults
     end
   end
   Result = Struct.new(:failures, :errors, :number_of_examples)
+
+  # Why a batch has no results. *details* are the compiler's own words.
+  class NoResults < StandardError
+    attr_reader :details
+
+    def initialize(reason, details = reason)
+      super(reason)
+      @details = details
+    end
+  end
+
+  # What XML 1.0 does not allow in a document, not even escaped.
+  FORBIDDEN_IN_XML = /[^\t\n\r\u{20}-\u{d7ff}\u{e000}-\u{fffd}\u{10000}-\u{10ffff}]/
 
   ROOT = File.expand_path("..", __dir__)
   # Each proof with the files it is about, in the order the compiler needs them. A file
@@ -84,9 +100,11 @@ class LockDecisionFaults
     intact = PROOFS.keys.each_with_index.map { |proof, index| Fault.new("unchanged #{proof}", proof, nil, nil, 900 + index) }
     @intact = {}
     intact.each do |copy|
-      results = run_batch([copy], "unchanged")
-      abort "The unchanged source does not compile:\n#{@compiler_says}" unless results
-      @intact.merge!(results)
+      begin
+        @intact.merge!(run_batch([copy], "unchanged"))
+      rescue NoResults => reason
+        abort "#{copy.name} has no results: #{reason.message}\n#{reason.details}"
+      end
       result = @intact.fetch(copy.module_name)
       unless result.failures.empty? && result.errors.empty? && result.number_of_examples.positive?
         abort "#{copy.name} fails: #{(result.failures + result.errors).join('; ')}"
@@ -114,9 +132,7 @@ class LockDecisionFaults
       Thread.new do
         number = 0
         while (batch = take(queue))
-          results = run_batch(batch, "worker#{worker}-#{number += 1}")
-          # One copy that does not compile stops the whole build, so each runs alone then.
-          results ||= batch.each_with_object({}) { |fault, all| all.merge!(run_batch([fault], "worker#{worker}-#{number += 1}") || {}) }
+          results = results_of(batch, "worker#{worker}-#{number += 1}")
           @lock.synchronize { batch.each { |fault| report(fault, results[fault.module_name], unproved) } }
         end
       end
@@ -131,9 +147,19 @@ class LockDecisionFaults
     nil
   end
 
+  # The result of each copy, or the reason why it has none. One copy can take the whole
+  # batch with it, when it does not compile or spoils the report. Each runs alone then.
+  def results_of(batch, name)
+    run_batch(batch, name)
+  rescue NoResults => reason
+    return { batch.first.module_name => reason } if batch.size == 1
+
+    batch.each.with_index(1).reduce({}) { |all, (fault, number)| all.merge(results_of([fault], "#{name}-#{number}")) }
+  end
+
   def report(fault, result, unproved)
-    if result.nil?
-      puts "UNPROVED #{fault.name}: the copy does not compile"
+    if result.is_a?(NoResults)
+      puts "UNPROVED #{fault.name}: #{result.message}"
     elsif result.number_of_examples != @examples.fetch(fault.proof)
       puts "UNPROVED #{fault.name}: #{result.number_of_examples} of #{@examples.fetch(fault.proof)} examples ran"
     elsif result.failures.empty?
@@ -146,37 +172,48 @@ class LockDecisionFaults
     unproved << fault.name
   end
 
-  # Builds the copies as one program and runs it. Answers the result of each copy, or
-  # nil when the program does not compile.
+  # Builds the copies as one program and runs it. Answers the result of each copy.
   def run_batch(batch, name)
     source_path = File.join(@folder, File.dirname(batch.first.proof), "#{name}.cr")
     program_path = File.join(@folder, name)
     File.write(source_path, LIBRARIES.map { |library| %(require "#{library}"\n) }.join + "\n" + batch.map { |fault| copy_of(fault) }.join("\n"))
     @lock.synchronize { @builds += 1 }
     words, status = Open3.capture2e("crystal-alpha", "build", "--no-debug", source_path, "-o", program_path, chdir: ROOT)
-    unless status.success?
-      @compiler_says = words
-      return nil
-    end
+    raise NoResults.new("the copy does not compile", words) unless status.success?
 
     report_folder = File.join(@folder, "#{name}-report")
     Open3.capture2e(program_path, "--junit_output=#{report_folder}")
-    results = Hash.new { |all, module_name| all[module_name] = Result.new([], [], 0) }
-    Dir.glob(File.join(report_folder, "**", "*.xml")).each { |path| read_report(path, results) }
+    report_path = File.join(report_folder, "output.xml")
+    raise NoResults, "the program ended without a test report" unless File.file?(report_path)
+
+    results = batch.to_h { |fault| [fault.module_name, Result.new([], [], 0)] }
+    read_report(report_path, results)
     results
   ensure
     FileUtils.rm_rf([source_path, program_path, report_folder].compact)
   end
 
   def read_report(path, results)
-    REXML::Document.new(File.read(path)).each_element("//testcase") do |example|
-      full_name = example.attributes["name"]
-      module_name, short_name = full_name.match(/\A(Fault\d+)::(.*)\z/m).captures
-      result = results[module_name]
+    report = REXML::Document.new(without_forbidden_characters(File.read(path)))
+    raise NoResults, "its test report is empty" unless report.root
+
+    report.each_element("//testcase") do |example|
+      module_name, short_name = example.attributes["name"].to_s.match(/\A(Fault\d+)::(.*)\z/m)&.captures
+      result = results[module_name] or raise NoResults, "its test report names an example of no copy: #{example.attributes['name'].inspect}"
       result.number_of_examples += 1
       result.failures << short_name if example.elements["failure"]
       result.errors << short_name if example.elements["error"]
     end
+  rescue RuntimeError => error # REXML::ParseException is one, and REXML's own limits raise it too.
+    raise NoResults, "its test report cannot be read: #{error.message.lines.first.strip[0, 200]}"
+  end
+
+  # A failed example quotes its case, and a case may hold U+FFFE, a control character or
+  # a broken byte. Crystal writes them into the report as they are. Each is spelled out
+  # here, so that two texts that differ only there stay different.
+  def without_forbidden_characters(text)
+    text.scrub { |bytes| bytes.unpack("C*").map { |byte| format("\\x{%02x}", byte) }.join }
+        .gsub(FORBIDDEN_IN_XML) { |character| format("\\u{%04x}", character.ord) }
   end
 
   def copy_of(fault)

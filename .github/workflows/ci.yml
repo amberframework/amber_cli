@@ -115,6 +115,9 @@ jobs:
     - name: Test the pin check
       run: ruby scripts/pinned_releases_test.rb
 
+    - name: Test the planted-fault program
+      run: ruby scripts/lock_decision_faults_test.rb
+
     - name: Test release completeness
       run: ruby scripts/release_assets_test.rb
 
