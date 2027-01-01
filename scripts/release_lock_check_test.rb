@@ -6,11 +6,15 @@ require "open3"
 require "rbconfig"
 require "tmpdir"
 require "yaml"
+require_relative "check_kept_uploads"
+require_relative "probe_written_routes"
+require_relative "release_lock"
 
 # Runs scripts/verify_release_lock.cr as the smoke tests call it, and holds both
 # smoke tests to accepting nothing but exit 0 with exactly LOCK_OK. The rules for
-# a lock are proved in spec/lock_decision_spec.cr. The PowerShell half runs where
-# `pwsh` is installed, which includes the Windows job.
+# a lock are proved in spec/lock_decision_spec.cr. The scripts that read a value from
+# a lock ask the same program first. The PowerShell half needs `pwsh`: the Windows job
+# fails without it, and another machine names what it skips.
 class ReleaseLockCheckTest < Minitest::Test
   WINDOWS = RbConfig::CONFIG["host_os"].match?(/mswin|mingw|cygwin/)
   RECORDS = YAML.load_file(File.join(__dir__, "pinned_releases.lock.yml"))
@@ -22,14 +26,15 @@ class ReleaseLockCheckTest < Minitest::Test
     end
   end
 
+  COMPILER = command?("crystal-alpha") ? "crystal-alpha" : "crystal"
+
   # Builds the program once for all examples.
   PROGRAM = begin
     folder = Dir.mktmpdir("release-lock-check")
     Minitest.after_run { FileUtils.remove_entry(folder) }
-    compiler = command?("crystal-alpha") ? "crystal-alpha" : "crystal"
     path = File.join(folder, "verify_release_lock#{".exe" if WINDOWS}")
     source = File.join(__dir__, "verify_release_lock.cr")
-    system(compiler, "build", source, "--no-debug", "-o", path) || abort("verify_release_lock.cr does not compile")
+    system(COMPILER, "build", source, "--no-debug", "-o", path) || abort("verify_release_lock.cr does not compile")
     path
   end
 
@@ -104,6 +109,48 @@ class ReleaseLockCheckTest < Minitest::Test
     assert_match(/\ALOCK_USAGE: [^\n]+\n\z/, errors.gsub("\r\n", "\n"))
   end
 
+  # The two scripts that read a value from a lock, each as a function of the app's folder.
+  READERS = {
+    "gemma" => ->(app) { Dir.chdir(app) { CheckKeptUploads.new("amber").send(:gemma_entry, "sqlite", COMPILER) } },
+    "amber" => ->(app) { pinned_amber_commit(app, compiler: COMPILER) }
+  }.freeze
+
+  def test_each_script_asks_for_the_decision_before_it_reads_a_value
+    gemma = RECORDS.fetch("gemma")
+    values = {
+      "gemma" => "  gemma:\n    git: https://github.com/crimson-knight/gemma.git\n    version: #{gemma["version"]}+git.commit.#{gemma["commit"]}\n    checksum: #{gemma["checksum"]}",
+      "amber" => RECORDS.fetch("amber").fetch("commit")
+    }
+    values.each do |shard, value|
+      assert_equal value, read_from(shard, lock)
+      assert_equal value, read_from(shard, lock.gsub("\n", "\r\n"))
+      {
+        lock + lock[/^  #{shard}:\n.*?\n\n/m] => "LOCK_REFUSED repeated_entry #{shard}: shard.lock has more than one entry for \"#{shard}\"",
+        lock.sub(RECORDS.fetch("grant").fetch("commit"), "0" * 40) => "LOCK_REFUSED other_version grant: shard.lock does not lock Grant at ",
+        lock.sub(RECORDS.fetch(shard).fetch("checksum"), "broken") => "LOCK_REFUSED malformed_checksum #{shard}: "
+      }.each do |text, refusal|
+        error = assert_raises(ReleaseLock::Refused, refusal) { read_from(shard, text) }
+        assert error.message.start_with?(refusal), error.message
+      end
+    end
+  end
+
+  def read_from(shard, text)
+    Dir.mktmpdir do |app|
+      File.binwrite(File.join(app, "shard.lock"), text)
+      File.write(File.join(app, ".amber.yml"), "database: sqlite\n")
+      READERS.fetch(shard).call(app)
+    end
+  end
+
+  def test_an_entry_is_read_only_when_it_stands_in_the_lock_once
+    assert_equal "  a:\n    git: b", ReleaseLock.entry_in("shards:\n  a:\r\n    git: b\r\n\r\n  c:\n    git: d\n", "a")
+    { "shards:\n" => 0, "  a:\n    git: b\n  a:\n    git: b\n" => 2 }.each do |text, number|
+      error = assert_raises(ReleaseLock::Refused) { ReleaseLock.entry_in(text, "a") }
+      assert_equal "shard.lock has #{number} entries for a", error.message
+    end
+  end
+
   # What a program in place of the compiler prints, and what the smoke test says.
   # A nil means that the lock is accepted.
   REFUSAL = "LOCK_REFUSED other_version grant: shard.lock does not lock Grant"
@@ -154,8 +201,41 @@ class ReleaseLockCheckTest < Minitest::Test
     end)
   end
 
+  def test_the_scripts_that_read_a_lock_accept_nothing_but_lock_ok
+    code = <<~RUBY
+      begin
+        ReleaseLock.new("shard.lock", "sqlite", compiler: "crystal").check
+        puts "shard.lock records every pinned release"
+      rescue ReleaseLock::Refused => error
+        warn error.message
+        exit 1
+      end
+    RUBY
+    smoke_answers(->(_) { [RbConfig.ruby, "-r", File.join(__dir__, "release_lock.rb"), "-e", code] })
+  end
+
+  # What to do with the PowerShell half on a machine.
+  def self.powershell_half(windows:, installed:)
+    return :run if installed
+
+    windows ? :fail : :skip
+  end
+
+  def test_only_a_machine_without_windows_may_skip_the_powershell_half
+    answers = [true, false].product([true, false]).to_h do |windows, installed|
+      [[windows, installed], self.class.powershell_half(windows: windows, installed: installed)]
+    end
+    assert_equal({ [true, true] => :run, [true, false] => :fail, [false, true] => :run, [false, false] => :skip }, answers)
+  end
+
   def test_the_windows_smoke_accepts_nothing_but_lock_ok
-    skip "pwsh is not installed" unless self.class.command?("pwsh")
+    case self.class.powershell_half(windows: WINDOWS, installed: self.class.command?("pwsh"))
+    when :fail then flunk "pwsh is missing, and the Windows job has to run Assert-ReleaseLock of smoke_generated_web.ps1"
+    when :skip
+      message = "SKIPPED: Assert-ReleaseLock of smoke_generated_web.ps1, because pwsh is not installed here"
+      puts message
+      skip message
+    end
     function = function_in("smoke_generated_web.ps1", "function Assert-ReleaseLock(")
     smoke_answers(lambda do |folder|
       script = File.join(folder, "ask.ps1")

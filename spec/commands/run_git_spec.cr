@@ -128,6 +128,18 @@ describe AmberCLI::Git::RunGit do
       end
     end
 
+    # Git is then dead and for a moment not collected, which macOS reports as an error.
+    it "answers when Git passes the output limit and ends by itself" do
+      SpecHelper.within_temp_directory do |temp_dir|
+        ending_git = File.join(temp_dir, "ending-git")
+        File.write(ending_git, "#!/bin/sh\nexec head -c 1048577 /dev/zero\n", perm: 0o755)
+        20.times do
+          AmberCLI::Git::RunGit.new(temp_dir, ["check-ignore"], ending_git).perform.words.should eq(
+            "Git exceeded the 1048576-byte limit on a single output stream")
+        end
+      end
+    end
+
     it "reports both the byte limit and a detached helper holding only stderr" do
       SpecHelper.within_temp_directory do |temp_dir|
         script = File.join(temp_dir, "verbose-git")

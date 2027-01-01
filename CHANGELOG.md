@@ -4,10 +4,13 @@
 
 Web and native apps now reject a lock that omits a required commit and check the
 version of crystal-db. They also refuse a `shard.lock` with two entries for one
-dependency, a repeated line in an entry, or a line that Minecart does not write.
+dependency, a repeated line in an entry, a line that Minecart does not write, or a
+value that YAML reads differently. The
+[release notes](docs/releases/2.0.35.md#pinned-versions) say what to do for each form.
 
 In a new native app, the first `make verify-lock` builds one small checker with the
-Crystal compiler. Later runs use it again.
+Crystal compiler. Later runs use it again. It also checks crystal-audio, crystal-mysql,
+crystal-pg and crystal-sqlite3 when `shard.lock` records them.
 
 If you call `AmberCLI::PinnedRelease.new` with six arguments, add a seventh
 `AmberCLI::ReleasePin` argument, `:commit` for a commit pin or `:version` for a version pin.

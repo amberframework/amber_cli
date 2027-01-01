@@ -1,7 +1,8 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
-# Shows that the proofs of the lock decision and of the Git wait notice a wrong value.
+# Shows that the proofs of the lock decision, of the Git wait and of a native app's
+# `make verify-lock` notice a wrong value.
 #
 # It reads the values from the source: every pin of every release, every limit, length,
 # count and member of a list. It changes one value at a time in a copy of the real
@@ -12,7 +13,7 @@
 # Each copy stands in a module of its own with its own proof, so that one build tests
 # many copies. The unchanged source runs first and has to pass.
 #
-# Usage: ruby scripts/lock_decision_faults.rb [--batch N] [--jobs N] [--only TEXT] [--list]
+# Usage: ruby scripts/lock_decision_faults.rb [--batch N] [--jobs N] [--only TEXT]... [--list]
 require "etc"
 require "fileutils"
 require "open3"
@@ -29,24 +30,34 @@ class LockDecisionFaults
   Result = Struct.new(:failures, :errors, :number_of_examples)
 
   ROOT = File.expand_path("..", __dir__)
-  # Each proof with the files it is about, in the order the compiler needs them.
+  # Each proof with the files it is about, in the order the compiler needs them. A file
+  # that stands in more than one list is changed for the first proof that has it, unless
+  # the fault names another.
   PROOFS = {
     "spec/lock_decision_spec.cr" => %w[src/amber_cli/amber_release.cr src/amber_cli/lock_decision.cr src/amber_cli/pinned_releases.cr],
-    "spec/git_wait_spec.cr" => %w[src/amber_cli/git/run_git.cr]
+    "spec/git_wait_spec.cr" => %w[src/amber_cli/git/run_git.cr],
+    "spec/generators/native_lock_check_spec.cr" => %w[
+      src/amber_cli/native/naming.cr src/amber_cli/native/capability_manifest.cr src/amber_cli/native/apple_shell_generator.cr
+      src/amber_cli/generators/yaml_scalar.cr src/amber_cli/amber_release.cr src/amber_cli/lock_decision.cr
+      src/amber_cli/pinned_releases.cr src/amber_cli/generators/native_app.cr
+    ]
   }.freeze
-  LOCK_PROOF, GIT_PROOF = PROOFS.keys
+  NATIVE_PROOF = PROOFS.keys.last
+  # What the files and the proofs take from outside.
+  LIBRARIES = %w[spec yaml file_utils set asset_pipeline/ui].freeze
   RELEASE_ROW = /^    PinnedRelease\.new\("([^"]+)", "([^"]+)", (\w+)::VERSION, .*?:(commit|version)\),\n/
 
   def initialize(arguments)
     @batch = 12
     @jobs = 2
+    @only = []
     OptionParser.new do |options|
       options.on("--batch N", Integer) { |number| @batch = number }
       options.on("--jobs N", Integer) { |number| @jobs = number }
-      options.on("--only TEXT") { |text| @only = text }
+      options.on("--only TEXT") { |text| @only << text }
       options.on("--list") { @list = true }
     end.parse!(arguments)
-    @sources = PROOFS.values.flatten.to_h { |path| [path, File.read(File.join(ROOT, path))] }
+    @sources = PROOFS.values.flatten.uniq.to_h { |path| [path, File.read(File.join(ROOT, path))] }
     @builds = 0
     @lock = Mutex.new
   end
@@ -54,7 +65,7 @@ class LockDecisionFaults
   def perform
     started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     list_of_faults = find_faults
-    list_of_faults.select! { |fault| fault.name.include?(@only) } if @only
+    list_of_faults.select! { |fault| @only.any? { |text| fault.name.include?(text) } } unless @only.empty?
     list_of_faults.each.with_index(1) { |fault, number| fault.number = number }
     if @list
       list_of_faults.each { |fault| puts fault.name }
@@ -62,16 +73,20 @@ class LockDecisionFaults
       return true
     end
 
-    # The specs live in spec/, so the proofs find scripts/ from there.
+    # Each batch stands where its proof stands, so the proof finds scripts/ from there.
+    # The native app reads lock_decision.cr from the folder above its own file.
     @folder = Dir.mktmpdir("lock-decision-faults-")
-    FileUtils.mkdir_p(File.join(@folder, "spec"))
+    FileUtils.mkdir_p(File.join(@folder, "spec", "generators"))
+    FileUtils.cp(File.join(ROOT, "src/amber_cli/lock_decision.cr"), File.join(@folder, "spec"))
     FileUtils.mkdir_p(File.join(@folder, "scripts"))
     %w[pinned_releases.yml pinned_releases.lock.yml].each { |name| FileUtils.cp(File.join(ROOT, "scripts", name), File.join(@folder, "scripts")) }
 
     intact = PROOFS.keys.each_with_index.map { |proof, index| Fault.new("unchanged #{proof}", proof, nil, nil, 900 + index) }
-    @intact = run_batch(intact, "unchanged")
-    abort "The unchanged source does not compile:\n#{@compiler_says}" unless @intact
+    @intact = {}
     intact.each do |copy|
+      results = run_batch([copy], "unchanged")
+      abort "The unchanged source does not compile:\n#{@compiler_says}" unless results
+      @intact.merge!(results)
       result = @intact.fetch(copy.module_name)
       unless result.failures.empty? && result.errors.empty? && result.number_of_examples.positive?
         abort "#{copy.name} fails: #{(result.failures + result.errors).join('; ')}"
@@ -134,11 +149,11 @@ class LockDecisionFaults
   # Builds the copies as one program and runs it. Answers the result of each copy, or
   # nil when the program does not compile.
   def run_batch(batch, name)
-    source_path = File.join(@folder, "spec", "#{name}.cr")
+    source_path = File.join(@folder, File.dirname(batch.first.proof), "#{name}.cr")
     program_path = File.join(@folder, name)
-    File.write(source_path, %(require "spec"\nrequire "yaml"\n\n) + batch.map { |fault| copy_of(fault) }.join("\n"))
+    File.write(source_path, LIBRARIES.map { |library| %(require "#{library}"\n) }.join + "\n" + batch.map { |fault| copy_of(fault) }.join("\n"))
     @lock.synchronize { @builds += 1 }
-    words, status = Open3.capture2e("crystal-alpha", "build", "--no-debug", source_path, "-o", program_path)
+    words, status = Open3.capture2e("crystal-alpha", "build", "--no-debug", source_path, "-o", program_path, chdir: ROOT)
     unless status.success?
       @compiler_says = words
       return nil
@@ -166,9 +181,17 @@ class LockDecisionFaults
 
   def copy_of(fault)
     files = PROOFS.fetch(fault.proof).map { |path| path == fault.changed_file ? fault.text : @sources.fetch(path) }
-    files << File.read(File.join(ROOT, fault.proof))
-    body = files.map { |text| text.gsub(/^require .*\n/, "") }.join("\n")
-    "module #{fault.module_name}\n#{body}\nend\n"
+    # An example is found again by the module in its name. A group named by a type has
+    # it already, and one named in words gets it here.
+    files << File.read(File.join(ROOT, fault.proof)).gsub(/^describe "/, %(describe "#{fault.module_name}::))
+    "module #{fault.module_name}\n#{files.map { |text| without_requires(text) }.join("\n")}\nend\n"
+  end
+
+  # Only the head of a file requires others. A later line like that belongs to a text,
+  # such as a file of a generated app.
+  def without_requires(text)
+    head_ends_at = text.index(/^(?:module|describe|class|private|struct|enum|def|[A-Z])\b/) || text.size
+    text[0...head_ends_at].gsub(/^require .*\n/, "") + text[head_ends_at..]
   end
 
   # --- Where the values are ---
@@ -179,6 +202,7 @@ class LockDecisionFaults
     find_databases
     find_lock_values
     find_git_values
+    find_native_values
     @faults
   end
 
@@ -228,7 +252,48 @@ class LockDecisionFaults
     change(path, "a MySQL app: without Gemma", both.begin(0)...both.end(0), "LIST_OF_PINNED_RELEASES + LIST_OF_MYSQL_PINNED_RELEASES")
   end
 
+  # What a native app's `make verify-lock` holds, and where it builds its check.
+  def find_native_values
+    path = "src/amber_cli/pinned_releases.cr"
+    each_match(path, /LIST_OF_OPTIONAL_NATIVE_RELEASES = (LIST_OF_MYSQL_PINNED_RELEASES \+ )\[/) do |match|
+      change(path, "a native app: without crystal-mysql", match.begin(1)...match.end(1), "")
+    end
+    each_match(path, /module BoehmGcRelease\n    VERSION += "([^"]+)"\n    SHA256 += "([^"]+)"/) do |match|
+      { "version" => 1, "checksum" => 2 }.each do |name, group|
+        change(path, "Boehm GC: #{name}", match.begin(group)...match.end(group), other_last_character(match[group]), NATIVE_PROOF)
+      end
+    end
+    path = "src/amber_cli/generators/native_app.cr"
+    each_match(path, /^LOCK_CHECK := (build\/macos)\/verify_lock/) { |match| change(path, "the check's path: absolute", match.begin(1)...match.end(1), "$(BUILD_DIR)") }
+    each_match(path, /@mkdir -p (build\/macos)$/) { |match| change(path, "the check's folder: absolute", match.begin(1)...match.end(1), "$(BUILD_DIR)") }
+    each_match(path, /"OPTIONAL_RELEASES", AmberCLI::(LIST_OF_OPTIONAL_NATIVE_RELEASES)/) do |match|
+      change(path, "releases held when present: crystal-mysql alone", match.begin(1)...match.end(1), "LIST_OF_MYSQL_PINNED_RELEASES")
+    end
+  end
+
+  # Each part of the rule about a value that YAML reads differently.
+  def find_read_differently
+    path = "src/amber_cli/lock_decision.cr"
+    each_match(path, /READ_DIFFERENTLY = \/(.*)\/$/) do |match|
+      start = match.begin(1)
+      part = lambda do |name, text, other|
+        offset = match[1].index(text) or abort "#{path}: READ_DIFFERENTLY has no #{text}"
+        change(path, "read differently: #{name}", start + offset...start + offset + text.size, other)
+      end
+      marks = match[1][/\A\\A\[(.*?[^\\])\]\|/, 1] or abort "#{path}: READ_DIFFERENTLY has no list of first marks"
+      marks.scan(/\\.|./).each { |mark| part.call("without #{mark} at the start", "[#{marks}]", "[#{marks.sub(mark) { '' }}]") }
+      part.call("without - at the start", "[-?](", "[?](")
+      part.call("without ? at the start", "[-?](", "[-](")
+      part.call("a lone - or ? accepted", '(?: |\\z)', " ")
+      part.call("without a colon and a space", "|: |", "|")
+      part.call("without a colon at the end", "|:\\z", "")
+      part.call("without a comment", "| #|", "|")
+      %w[\\x{80}-\\x{9f} \\x{2028} \\x{2029} \\x{fffe} \\x{ffff}].each { |point| part.call("without #{point}", point, "") }
+    end
+  end
+
   def find_lock_values
+    find_read_differently
     path = "src/amber_cli/lock_decision.cr"
     # Lengths of checksums, and the longest quotation.
     each_match(path, /\[0-9a-f\]\{(\d+)\}/) { |match| one_up_and_down(path, match, 1, "hex digits") }
@@ -297,6 +362,10 @@ class LockDecisionFaults
       value = match[2].delete("_").to_i
       [value + 1, value - 1].each { |other| change(path, "#{match[1]}: #{other} for #{value}", match.begin(2)...match.end(2), other.to_s) }
     end
+    each_match(path, /(NONE|EPERM|ESRCH|else) +(?:then )? *AfterKill::(\w+)/) do |match|
+      other = match[2] == "Wait" ? "Report" : "Wait"
+      change(path, "after a kill, #{match[1]}: #{other} for #{match[2]}", match.begin(2)...match.end(2), other)
+    end
     text = @sources.fetch(path)
     counts_and_comparisons(path, text.index("def self.next_step_for_streams")...text.index("# *git_command* is the Git program"))
   end
@@ -346,10 +415,9 @@ class LockDecisionFaults
     value[0...-1] + (value.end_with?("0") ? "1" : "0")
   end
 
-  def change(path, name, range, text)
+  def change(path, name, range, text, proof = PROOFS.find { |_, files| files.include?(path) }.first)
     copy = @sources.fetch(path).dup
     copy[range] = text
-    proof = PROOFS.find { |_, files| files.include?(path) }.first
     @faults << Fault.new("#{File.basename(path)}, #{name}", proof, path, copy)
   end
 end

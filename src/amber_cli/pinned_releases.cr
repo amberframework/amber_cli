@@ -93,6 +93,30 @@ module AmberCLI
     CHECKSUM = "sha256-v2:e7bed32e11b4d05384a5f2795808ac86682594a390c3c7b5a12d7e961f7b07f8"
   end
 
+  # The crystal-audio release a native app pins (0.1.0). It has no tag.
+  module CrystalAudioRelease
+    VERSION  = "0.1.0"
+    COMMIT   = "e99105e46a5d5793fe4fcc69c7e3cf3fc65c0966"
+    TREE     = "b4dc5315dd0dbeca4d58b8b21b6870fa552cdee4"
+    CHECKSUM = "sha256-v2:09bc387831f6d1aa463aae10000228606a2e86268dff9a97bcf3a49901c633b0"
+  end
+
+  # The crystal-pg release a native app pins (tag `v0.32.0`).
+  module PgRelease
+    VERSION  = "0.32.0"
+    COMMIT   = "c306b5876760f373c73d472769bc3cf296ed91ef"
+    TREE     = "f13addb21bb6dddb36ea539034048198324e7b63"
+    CHECKSUM = "sha256-v2:831cfc37854e8d71700729d5263df6404677dfe0ab101aad812c098c6291b86b"
+  end
+
+  # The crystal-sqlite3 release a native app pins (tag `v0.24.0`).
+  module Sqlite3Release
+    VERSION  = "0.24.0"
+    COMMIT   = "91f6c13d8f1df08f2659dfce7261ec9c40666302"
+    TREE     = "c9146f9366a6ecd616cec522b57c3c2044ed94d5"
+    CHECKSUM = "sha256-v2:a9ce0fcbdb63c08a80adf5dc1633994dce711b8bcd970d4315bb9afb679b5e55"
+  end
+
   # The Boehm GC release a generated native app builds for iOS, and the
   # sha256 of its tarball as Homebrew's bdw-gc formula records it. The build
   # script deletes a download that hashes differently and stops.
@@ -118,9 +142,16 @@ module AmberCLI
 
   # The release a MySQL application's `shard.lock` records on top of
   # `LIST_OF_PINNED_RELEASES`: crystal-mysql, which `amber new -d mysql` pins.
-  # A native app's lock is held to it whenever it carries an entry for it.
   LIST_OF_MYSQL_PINNED_RELEASES = [
     PinnedRelease.new("mysql", "crystal-mysql", CrystalMysqlRelease::VERSION, CrystalMysqlRelease::COMMIT, CrystalMysqlRelease::TREE, CrystalMysqlRelease::CHECKSUM, :commit),
+  ]
+
+  # The releases a native app pins on top of `LIST_OF_PINNED_RELEASES` and may
+  # drop. Its lock is held to each of them whenever it carries an entry for it.
+  LIST_OF_OPTIONAL_NATIVE_RELEASES = LIST_OF_MYSQL_PINNED_RELEASES + [
+    PinnedRelease.new("crystal-audio", "crystal-audio", CrystalAudioRelease::VERSION, CrystalAudioRelease::COMMIT, CrystalAudioRelease::TREE, CrystalAudioRelease::CHECKSUM, :commit),
+    PinnedRelease.new("pg", "crystal-pg", PgRelease::VERSION, PgRelease::COMMIT, PgRelease::TREE, PgRelease::CHECKSUM, :commit),
+    PinnedRelease.new("sqlite3", "crystal-sqlite3", Sqlite3Release::VERSION, Sqlite3Release::COMMIT, Sqlite3Release::TREE, Sqlite3Release::CHECKSUM, :commit),
   ]
 
   # Raised when a pinned-release list is asked for a database `amber new` does

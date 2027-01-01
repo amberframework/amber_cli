@@ -175,6 +175,26 @@ class CheckTest < Minitest::Test
     assert_equal "pinned releases: 2 agree with #{PinnedReleases::LOCK_PATH}\n", output
   end
 
+  def test_holds_the_native_releases_to_the_values_beside_their_names
+    fields = { 'version' => '0.32.0', 'commit' => '1' * 40, 'tree' => '2' * 40, 'checksum' => "sha256-v2:#{'3' * 64}" }
+    row = { 'name' => 'pg', 'repo' => 'will/crystal-pg', 'pin' => 'commit', 'crystal_module' => 'PgRelease' }.merge(fields)
+    put(PinnedReleases::SOURCE_PATH, YAML.dump(YAML.safe_load(SOURCE).merge('native_releases' => [row])))
+    module_of = lambda do |values|
+      constants = values.map { |field, value| "    #{field.upcase} = \"#{value}\"\n" }.join
+      put('src/amber_cli/amber_release.cr', "module AmberCLI\n  module PgRelease\n#{constants}  end\nend\n")
+    end
+    module_of.call(fields)
+    output, = capture_io { pinned_releases.check }
+    assert_equal "pinned releases: 2 agree with #{PinnedReleases::LOCK_PATH}\nnative releases: 1 agree with #{PinnedReleases::SOURCE_PATH}\n", output
+
+    fields.each do |field, value|
+      module_of.call(fields.merge(field => "#{value[0...-1]}9"))
+      assert_equal "PgRelease::#{field.upcase} is not #{value.inspect}", check_failure
+    end
+    put('src/amber_cli/amber_release.cr', "module AmberCLI\nend\n")
+    assert_match(/\APgRelease: module not found in /, check_failure)
+  end
+
   def test_fails_when_the_lock_has_no_entry_for_a_release
     put_lock(lock_entries.reject { |name, _| name == 'mica' })
 

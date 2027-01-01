@@ -40,6 +40,7 @@ module AmberCLI
     enum Reason
       UnreadableText
       UnreadableLine
+      ValueReadDifferently
       MissingHeading
       NoEntries
       RepeatedEntry
@@ -91,8 +92,13 @@ module AmberCLI
     private EMPTY_SHARDS    = "shards: {}"
     private ENTRY_LINE      = /\A  ([A-Za-z0-9_.-]+):(?: # Overridden)?\z/
     private FIELD_LINE      = /\A    ([a-z][a-z0-9_]*): ([^\s\x00-\x1f\x7f](?:[^\x00-\x1f\x7f]*[^\s\x00-\x1f\x7f])?)\z/
-    private CHECKSUM        = /\A(?:sha256-v2:[0-9a-f]{64}|git-tree:[0-9a-f]{40})\z/
-    private SOURCE_KEYS     = {"git", "path", "hg", "fossil"}
+
+    # A value in which YAML finds a comment, a quotation or another mark, so that
+    # Minecart reads something other than what stands in the lock.
+    private READ_DIFFERENTLY = /\A[!"#%&'*,>@\[\]`{|}]|\A[-?](?: |\z)|: |:\z| #|[\x{80}-\x{9f}\x{2028}\x{2029}\x{fffe}\x{ffff}]/
+
+    private CHECKSUM    = /\A(?:sha256-v2:[0-9a-f]{64}|git-tree:[0-9a-f]{40})\z/
+    private SOURCE_KEYS = {"git", "path", "hg", "fossil"}
 
     # What Minecart 2025.11.25.8 and earlier wrote. Later ones verify such a
     # checksum and keep it as it stands.
@@ -134,7 +140,8 @@ module AmberCLI
       refused.refusal
     end
 
-    # Reads the lock line by line. Every line must be one that Minecart writes.
+    # Reads the lock line by line. Every line must be one that Minecart writes, and
+    # each value one that it reads back as it stands.
     private def read_entries : Hash(String, Entry)
       refuse(:unreadable_text, nil, "shard.lock is not valid UTF-8 text") unless @lock.valid_encoding?
 
@@ -154,6 +161,7 @@ module AmberCLI
           entry = entries[shard_name] = Entry.new(shard_name, {} of String => String)
         elsif entry && (match = FIELD_LINE.match(line))
           refuse(:repeated_field, entry.shard_name, "shard.lock has more than one #{match[1]} line for #{quote(entry.shard_name)}") if entry.values.has_key?(match[1])
+          refuse(:value_read_differently, entry.shard_name, "shard.lock line #{number} has a value that YAML reads differently: #{quote(line)}") if READ_DIFFERENTLY.matches?(match[2])
           entry.values[match[1]] = match[2]
         else
           refuse(:unreadable_line, entry.try(&.shard_name), "shard.lock line #{number} is not a line that Minecart writes: #{quote(line)}")

@@ -2,7 +2,9 @@
 # frozen_string_literal: true
 
 # Keeps every release `amber new` pins equal to one source,
-# scripts/pinned_releases.yml, which names each release by its tag.
+# scripts/pinned_releases.yml, which names each release by its tag. The three
+# releases only a native app pins stand there with all their values: `check`
+# compares them, and `write` and `verify` leave them alone.
 #
 #   ruby scripts/pinned_releases.rb write    # at a release: resolve, record, rewrite, check
 #   ruby scripts/pinned_releases.rb check    # CI: the code and the template name the recorded pins
@@ -42,10 +44,16 @@ class PinnedReleases
     end
   end
 
+  # A release of `native_releases`, with the values its module must hold.
+  NativeRelease = Struct.new(:name, :crystal_module, :fields)
+
   def initialize(root)
     @root = root
     source = YAML.safe_load(read(SOURCE_PATH))
     @list_of_releases = source.fetch('releases').map { |entry| Release.new(**entry.transform_keys(&:to_sym)) }
+    @list_of_native_releases = source.fetch('native_releases', []).map do |entry|
+      NativeRelease.new(entry.fetch('name'), entry.fetch('crystal_module'), FIELDS.to_h { |field| [field, entry.fetch(field)] })
+    end
     @list_of_reference_paths = source.fetch('references')
   end
 
@@ -88,9 +96,11 @@ class PinnedReleases
         list_of_problems << "#{TEMPLATE_PATH}: expected # v#{release.version} after the commit for #{release.name}"
       end
     end
+    @list_of_native_releases.each { |release| list_of_problems.concat(problems_in_module(crystal, release, release.fields)) }
     raise Failure, list_of_problems.join("\n") unless list_of_problems.empty?
 
     puts "pinned releases: #{@list_of_releases.size} agree with #{LOCK_PATH}"
+    puts "native releases: #{@list_of_native_releases.size} agree with #{SOURCE_PATH}" unless @list_of_native_releases.empty?
   end
 
   # Both web writers support exactly the intersection of the pinned lower bounds.

@@ -11,6 +11,7 @@ require "socket"
 require "timeout"
 require "tmpdir"
 require "uri"
+require_relative "release_lock"
 
 # Exercises the generated upload form and checks the database independently.
 class CheckKeptUploads
@@ -179,15 +180,27 @@ class CheckKeptUploads
     File.write(path, source.sub(pattern) { replacement })
   end
 
+  # The Gemma entry of the new app's lock. A Gemma chosen with GEMMA_SOURCE is not the
+  # release this CLI pins, so the lock is decided before that Gemma takes its place.
+  def gemma_entry(adapter, compiler = "crystal-alpha")
+    entry = ReleaseLock.new("shard.lock", adapter, compiler: compiler).entry("gemma")
+    return entry unless @gemma
+
+    choose_gemma
+    entry = ReleaseLock.entry_in(File.read("shard.lock"), "gemma")
+    raise "wrong Gemma pin" unless entry.include?("+git.commit.#{@gemma.last}\n")
+    entry
+  end
+
+  def choose_gemma
+    url, commit = @gemma
+    replace_once("shard.yml", /^  gemma:\n    github: .*\n    commit: .*$/, "  gemma:\n    git: #{url}\n    commit: #{commit}")
+    run_command("minecart", "lock", "--update", "gemma", "--strict-pinning")
+  end
+
   def prepare_app(adapter)
-    if @gemma
-      url, commit = @gemma
-      replace_once("shard.yml", /^  gemma:\n    github: .*\n    commit: .*$/, "  gemma:\n    git: #{url}\n    commit: #{commit}")
-      run_command("minecart", "lock", "--update", "gemma", "--strict-pinning")
-    end
+    pin = gemma_entry(adapter)
     run_command("minecart", "install", "--frozen", "--skip-ai-docs")
-    pin = File.read("shard.lock")[/^  gemma:\n    git: .*\n    version: .*\n    checksum: .*$/] || raise("missing Gemma lock")
-    raise "wrong Gemma pin" if @gemma && !pin.include?("+git.commit.#{@gemma.last}\n")
     puts "#{adapter} #{pin}"
     run_command(@cli, "generate", "scaffold", "Post", "title:string:required", "photo:file:required")
     run_command({"DATABASE_URL" => (@postgres || SQLITE).to_s}, @cli, "database", "migrate")

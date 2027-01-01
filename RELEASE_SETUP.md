@@ -86,6 +86,10 @@ records them in `scripts/pinned_releases.lock.yml`, and rewrites the files the
 source lists. CI runs `ruby scripts/pinned_releases.rb check`; `verify` resolves
 the tags again and compares without writing.
 
+crystal-audio, crystal-pg and crystal-sqlite3, which only native apps pin, move by hand:
+change their values under `native_releases:` in that file and in
+`src/amber_cli/pinned_releases.cr`. `check` fails while the two differ.
+
 When the Amber pin moves, draw the route table again. Use the CLI you just built
 and the Crystal Alpha compiler:
 

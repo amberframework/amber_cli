@@ -20,6 +20,8 @@
 require "json"
 require "open3"
 require "tmpdir"
+require "yaml"
+require_relative "release_lock"
 
 ROOT = File.expand_path("..", __dir__)
 TABLE = File.join(ROOT, "spec/fixtures/written_routes.json")
@@ -160,12 +162,17 @@ def compiler_error_of(index, output, status)
   diagnostic
 end
 
+# The commit of the pinned Amber that the lock of *app* records.
+def pinned_amber_commit(app, compiler: COMPILER)
+  database = YAML.safe_load(File.read(File.join(app, ".amber.yml"))).fetch("database")
+  ReleaseLock.new(File.join(app, "shard.lock"), database, compiler: compiler).entry("amber")[/\+git\.commit\.(\h{40})$/, 1]
+end
+
 return unless $PROGRAM_NAME == __FILE__ # Its spec requires the file.
 
 abort "usage: probe_written_routes.rb PATH_OF_A_GENERATED_APP" unless ARGV.size == 1
 app = File.expand_path(ARGV[0])
-lock = File.read(File.join(app, "shard.lock"))
-commit = lock[/amberframework\/amber\.git\n\s+version: \S+\+git\.commit\.(\h{40})/, 1] or abort "no pinned amber in shard.lock"
+commit = pinned_amber_commit(app)
 table = JSON.parse(File.read(TABLE))
 forms = numbered_forms(table)
 

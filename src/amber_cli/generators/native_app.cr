@@ -28,11 +28,6 @@ module AmberCLI::Generators
       CoreFoundation CoreMedia ScreenCaptureKit
     ]
 
-    # Commits shard.yml pins for the dependencies that are not Amber releases.
-    CRYSTAL_AUDIO_COMMIT = "e99105e46a5d5793fe4fcc69c7e3cf3fc65c0966" # 0.1.0
-    PG_COMMIT            = "c306b5876760f373c73d472769bc3cf296ed91ef" # v0.32.0
-    SQLITE3_COMMIT       = "91f6c13d8f1df08f2659dfce7261ec9c40666302" # v0.24.0
-
     # One entry of the shard.lock a generated native app ships with.
     record LockedShard, shard_name : String, git : String, version : String, checksum : String
 
@@ -47,7 +42,7 @@ module AmberCLI::Generators
       LockedShard.new("beryl", "https://github.com/amberframework/beryl.git",
         AmberCLI::BerylRelease::VERSION, AmberCLI::BerylRelease::CHECKSUM),
       LockedShard.new("crystal-audio", "https://github.com/crimson-knight/crystal-audio.git",
-        "0.1.0+git.commit.#{CRYSTAL_AUDIO_COMMIT}", "sha256-v2:09bc387831f6d1aa463aae10000228606a2e86268dff9a97bcf3a49901c633b0"),
+        "#{AmberCLI::CrystalAudioRelease::VERSION}+git.commit.#{AmberCLI::CrystalAudioRelease::COMMIT}", AmberCLI::CrystalAudioRelease::CHECKSUM),
       LockedShard.new("db", "https://github.com/crystal-lang/crystal-db.git",
         AmberCLI::CrystalDbRelease::VERSION, AmberCLI::CrystalDbRelease::CHECKSUM),
       LockedShard.new("grant", "https://github.com/crimson-knight/grant.git",
@@ -57,9 +52,9 @@ module AmberCLI::Generators
       LockedShard.new("mysql", "https://github.com/crimson-knight/crystal-mysql.git",
         "#{AmberCLI::CrystalMysqlRelease::VERSION}+git.commit.#{AmberCLI::CrystalMysqlRelease::COMMIT}", AmberCLI::CrystalMysqlRelease::CHECKSUM),
       LockedShard.new("pg", "https://github.com/will/crystal-pg.git",
-        "0.32.0+git.commit.#{PG_COMMIT}", "sha256-v2:831cfc37854e8d71700729d5263df6404677dfe0ab101aad812c098c6291b86b"),
+        "#{AmberCLI::PgRelease::VERSION}+git.commit.#{AmberCLI::PgRelease::COMMIT}", AmberCLI::PgRelease::CHECKSUM),
       LockedShard.new("sqlite3", "https://github.com/crystal-lang/crystal-sqlite3.git",
-        "0.24.0+git.commit.#{SQLITE3_COMMIT}", "sha256-v2:a9ce0fcbdb63c08a80adf5dc1633994dce711b8bcd970d4315bb9afb679b5e55"),
+        "#{AmberCLI::Sqlite3Release::VERSION}+git.commit.#{AmberCLI::Sqlite3Release::COMMIT}", AmberCLI::Sqlite3Release::CHECKSUM),
     ]
 
     getter path : String
@@ -183,19 +178,19 @@ dependencies:
   # Audio recording, playback, and transcription
   crystal-audio:
     github: crimson-knight/crystal-audio
-    commit: #{CRYSTAL_AUDIO_COMMIT}
+    commit: #{AmberCLI::CrystalAudioRelease::COMMIT} # #{AmberCLI::CrystalAudioRelease::VERSION}
 
   # Database drivers for Grant (pg, mysql, sqlite3); remove the ones the app
   # does not use, then run `minecart update` to re-record shard.lock.
   pg:
     github: will/crystal-pg
-    commit: #{PG_COMMIT} # v0.32.0
+    commit: #{AmberCLI::PgRelease::COMMIT} # v#{AmberCLI::PgRelease::VERSION}
   mysql:
     github: crimson-knight/crystal-mysql
     commit: #{AmberCLI::CrystalMysqlRelease::COMMIT} # #{AmberCLI::CrystalMysqlRelease::VERSION}
   sqlite3:
     github: crystal-lang/crystal-sqlite3
-    commit: #{SQLITE3_COMMIT} # v0.24.0
+    commit: #{AmberCLI::Sqlite3Release::COMMIT} # v#{AmberCLI::Sqlite3Release::VERSION}
 SHARD
 
       write_generated_file(File.join(path, "shard.yml"), content)
@@ -287,7 +282,8 @@ BIN := bin/#{name}
 # Everything the macOS build writes lives under build/macos (git-ignored);
 # nothing is written into lib/asset_pipeline.
 BUILD_DIR := $(PROJECT_DIR)/build/macos
-LOCK_CHECK := $(BUILD_DIR)/verify_lock
+# Relative, because Make splits a target at a space in the app's path.
+LOCK_CHECK := build/macos/verify_lock
 OBJ_DIR := $(BUILD_DIR)/obj
 
 # The oldest macOS the app runs on: the Objective-C bridges and the Crystal link
@@ -356,8 +352,9 @@ all: macos
 
 # --- First-time setup ---
 
-# Checks the shared releases and crystal-mysql when present, then
-# installs exactly what it records (Minecart checks each checksum). Any
+# Checks that shard.lock records the releases in tooling/verify_lock/pins.cr:
+# the shared ones always; crystal-audio and each database driver when it is
+# there. Then installs exactly what it records (Minecart checks each checksum). Any
 # mismatch stops before anything is fetched. Minecart refuses a lib/ that holds
 # anything else, so what an earlier setup and build added goes first.
 setup: verify-lock
@@ -368,14 +365,14 @@ setup: verify-lock
 	ln -s crystal-audio lib/crystal_audio
 
 verify-lock: $(LOCK_CHECK)
-	@$(LOCK_CHECK) shard.lock
-	@echo "shard.lock records the pinned Amber, Grant, asset_pipeline, Beryl, Mica and db releases (and crystal-mysql when it carries it)"
+	@./$(LOCK_CHECK) shard.lock
+	@echo "shard.lock records the pinned Amber, Grant, asset_pipeline, Beryl, Mica and db releases, and the pinned crystal-audio, crystal-mysql, crystal-pg and crystal-sqlite3 when it records them"
 
 # The lock check needs the compiler and no shard, so it runs before anything is
 # fetched. It is built on the first run and again when one of its files changes.
 $(LOCK_CHECK): tooling/verify_lock/lock_decision.cr tooling/verify_lock/pins.cr tooling/verify_lock/verify_lock.cr
 	@command -v $(firstword $(CRYSTAL)) > /dev/null || { echo "$(firstword $(CRYSTAL)) not found: make verify-lock needs the Crystal compiler to build its check"; exit 1; }
-	@mkdir -p $(BUILD_DIR)
+	@mkdir -p build/macos
 	@echo "Building the shard.lock check"
 	@$(CRYSTAL) build tooling/verify_lock/verify_lock.cr --no-debug -o $@
 
@@ -487,8 +484,8 @@ end
 CRYSTAL
     end
 
-    # The app's own copy of this CLI's pins. The MySQL driver is optional, because an
-    # app may drop it.
+    # The app's own copy of this CLI's pins. crystal-audio and the database drivers are
+    # optional, because an app may drop them.
     private def lock_check_pins : String
       String.build do |pins|
         pins << "# The releases that `make verify-lock` holds shard.lock to. They are this app's own:\n"
@@ -497,7 +494,7 @@ CRYSTAL
         pins << "\n# Every lock must record these.\n"
         append_pins(pins, "REQUIRED_RELEASES", AmberCLI::LIST_OF_PINNED_RELEASES)
         pins << "\n# A lock that records one of these must record this release.\n"
-        append_pins(pins, "OPTIONAL_RELEASES", AmberCLI::LIST_OF_MYSQL_PINNED_RELEASES)
+        append_pins(pins, "OPTIONAL_RELEASES", AmberCLI::LIST_OF_OPTIONAL_NATIVE_RELEASES)
       end
     end
 

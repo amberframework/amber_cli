@@ -27,35 +27,54 @@ module LockProof
     end
 
     getter releases : Array(Row)
+    getter native_releases : Array(Row)
   end
 
   struct Recorded
     include YAML::Serializable
 
+    # Only the native rows carry their name beside their values.
+    getter name = ""
     getter version : String
     getter commit : String
     getter tree : String
     getter checksum : String
   end
 
+  # The releases that only native apps pin: pinned_releases.yml holds their values too.
+  struct NativeRecords
+    include YAML::Serializable
+
+    getter native_releases : Array(Recorded)
+  end
+
   SCRIPTS  = File.join(__DIR__, "..", "scripts")
-  DECLARED = Declared.from_yaml(File.read(File.join(SCRIPTS, "pinned_releases.yml"))).releases
+  PINS     = File.read(File.join(SCRIPTS, "pinned_releases.yml"))
+  DECLARED = Declared.from_yaml(PINS).releases + Declared.from_yaml(PINS).native_releases
   RECORDED = Hash(String, Recorded).from_yaml(File.read(File.join(SCRIPTS, "pinned_releases.lock.yml")))
+    .merge!(NativeRecords.from_yaml(PINS).native_releases.to_h { |recorded| {recorded.name, recorded} })
 
   # The name a person reads for each shard.
   DISPLAY_NAMES = {
     "amber" => "Amber", "grant" => "Grant", "gemma" => "Gemma", "asset_pipeline" => "asset_pipeline",
     "mysql" => "crystal-mysql", "beryl" => "Beryl", "mica" => "Mica", "db" => "crystal-db",
+    "crystal-audio" => "crystal-audio", "pg" => "crystal-pg", "sqlite3" => "crystal-sqlite3",
   }
 
-  # The shards each kind of app must lock. crystal-mysql is checked in the others
-  # whenever they lock it.
+  # The shards each kind of app must lock, and those it is held to only when its lock
+  # records them.
   SHARED   = %w[amber grant asset_pipeline beryl mica db]
   REQUIRED = {
     "sqlite" => SHARED + %w[gemma],
     "pg"     => SHARED + %w[gemma],
     "mysql"  => SHARED + %w[gemma mysql],
     "native" => SHARED,
+  }
+  OPTIONAL = {
+    "sqlite" => %w[mysql],
+    "pg"     => %w[mysql],
+    "mysql"  => [] of String,
+    "native" => %w[mysql crystal-audio pg sqlite3],
   }
 
   LINE_ENDINGS = %w[LF CRLF mixed]
@@ -81,6 +100,20 @@ module LockProof
     "a fossil branch, tag or commit (resolvers/fossil.cr:196)"    => {"fossil: https://fossil.example.com/zebra", "1.2.0+fossil.commit.#{"c" * 64}"},
     "a path (resolvers/path.cr:6)"                                => {"path: ../zebra", "1.2.0"},
     "a path with spaces and quotes (lock.cr:82)"                  => {"path: ../Zoe's \"striped\" zebra", "1.2.0"},
+  }
+
+  # Minecart writes each value as it stands (lock.cr:82-85) and reads the lock back as
+  # YAML (lock.cr:20, dependency.cr:25). For these values YAML takes a part as a comment,
+  # a quotation or another mark, reads an empty text, or reads nothing at all. Minecart
+  # then refuses its own lock with --frozen, so the decision refuses it too.
+  READ_DIFFERENTLY = {
+    "\"\"", "''", "../zebra #2", "#zebra", "# zebra", "\"../zebra\"", "'../zebra'", "[zebra]", "{zebra}", "]zebra", "}zebra",
+    "&zebra", "*zebra", "!zebra", "|", ">", "%zebra", "@zebra", "`zebra`", ",zebra", "zebra: striped", "zebra:", ":", ": zebra", "-",
+    "- zebra", "?", "? zebra", "a\u{80}b", "a\u{85}b", "a\u{9f}b", "a\u{2028}b", "a\u{2029}b", "a\u{fffe}b", "a\u{ffff}b",
+  }
+  READ_AS_WRITTEN = {
+    "../zebra#2", "./#zebra", "../Zoe's \"striped\" zebra", "-zebra", "?zebra", ":zebra", "C:\\zebra", "~/zebra", "~", "../[zebra]",
+    "a,b", ".", "a\u{a0}b", "a\u{2027}b", "a\u{202a}b", "a\u{feff}b", "a\u{fffd}b", "../zébra", "../\u{1f993}",
   }
 
   # One kind of app on one platform, with one way of ending lines.
@@ -141,6 +174,11 @@ module LockProof
     list.map(&.for_the_lock)
   end
 
+  def self.optional_releases(app : String) : Array(Decision::Release)
+    list = app == "native" ? AmberCLI::LIST_OF_OPTIONAL_NATIVE_RELEASES : AmberCLI::LIST_OF_MYSQL_PINNED_RELEASES
+    list.map(&.for_the_lock)
+  end
+
   # Answers `nil` for a database the CLI does not know, so that it can be compared too.
   def self.names_of_releases(app : String) : Array(String)?
     releases(app).map(&.shard_name)
@@ -156,7 +194,7 @@ module LockProof
   # The same, for a text whose line endings are part of the case.
   def self.expect_exactly(world : World, lock : String, expected : Said?, selected_amber : Decision::SelectedAmber? = nil, expected_sources : Hash(String, String) = {} of String => String) : Nil
     self.number_of_cases += 1
-    refusal = Decision.new(lock, releases(world.app), AmberCLI::LIST_OF_MYSQL_PINNED_RELEASES.map(&.for_the_lock),
+    refusal = Decision.new(lock, releases(world.app), optional_releases(world.app),
       platform: world.platform, selected_amber: selected_amber, expected_sources: expected_sources).perform
     said = refusal ? {refusal.reason, refusal.shard_name, refusal.message} : nil
     return if said == expected
@@ -164,13 +202,14 @@ module LockProof
     fail "#{world.app}, #{world.platform}, #{world.line_ending}: expected #{expected.inspect}, got #{said.inspect} for\n#{lock.inspect}"
   end
 
-  # Walks every world with the shards its lock may carry: the required ones, and
-  # crystal-mysql on top where it is optional.
+  # Walks every world with the shards its lock may carry: the required ones, and the
+  # optional ones on top.
   def self.each_world(& : World, Array(String) -> Nil) : Nil
     WORLDS.each do |world|
       required = REQUIRED[world.app]
       yield world, required
-      yield world, required + ["mysql"] unless required.includes?("mysql")
+      optional = OPTIONAL[world.app]
+      yield world, required + optional unless optional.empty?
     end
   end
 
@@ -209,20 +248,51 @@ module LockProof
     {Reason::UnreadableLine, shard, "shard.lock line #{number} is not a line that Minecart writes: #{line.inspect}"}
   end
 
+  # The refusal for *line*, which stands in *lock* once.
+  def self.read_differently(lock : String, line : String, shard : String) : Said
+    quoted = line.inspect
+    quoted = "#{quoted[0, 80]}..." if quoted.size > 80
+    {Reason::ValueReadDifferently, shard, "shard.lock line #{lock.split('\n').index!(line) + 1} has a value that YAML reads differently: #{quoted}"}
+  end
+
+  # What YAML itself reads for a value written without quotes, or nil when it reads no text.
+  def self.read_by_yaml(value : String) : String?
+    fields = YAML::Nodes.parse("zebra: #{value}\nversion: 1.0.0\n").nodes.first?
+    return unless fields.is_a?(YAML::Nodes::Mapping) && fields.nodes.size == 4
+
+    scalar = fields.nodes[1]
+    scalar.value if scalar.is_a?(YAML::Nodes::Scalar)
+  rescue YAML::ParseException
+    nil
+  end
+
+  # Every text of up to three of these characters, and every one of four of the first five.
+  def self.each_short_value(& : String -> Nil) : Nil
+    characters = ['a', ' ', '#', ':', '-', '"', '\'', '?', ',', '[', ']', '{', '}', '&', '*', '!', '|', '>', '%', '@', '`', '~', '.', '\\']
+    (0..3).each { |size| characters.each_repeated_permutation(size) { |value| yield value.join } }
+    characters.first(5).each_repeated_permutation(4) { |value| yield value.join }
+  end
+
   def self.change_last(text : String) : String
     text[0...-1] + (text.ends_with?('0') ? "1" : "0")
   end
 end
 
 describe AmberCLI::LockDecision do
-  started_at = Time.instant
+  # Only the examples of this file, because other files' examples run between them.
+  time_of_the_walk = Time::Span.zero
+  around_each do |example|
+    started_at = Time.instant
+    example.run
+    time_of_the_walk += Time.instant - started_at
+  end
   Spec.after_suite do
-    puts "\nlock decision proof: #{LockProof.number_of_cases} cases in #{(Time.instant - started_at).total_seconds.round(2)} s"
+    puts "\nlock decision proof: #{LockProof.number_of_cases} cases in #{time_of_the_walk.total_seconds.round(2)} s"
   end
 
   describe "the releases it is given" do
     it "are the recorded ones, field by field" do
-      list_of_releases = AmberCLI.list_of_pinned_releases_for("mysql")
+      list_of_releases = (AmberCLI.list_of_pinned_releases_for("mysql") + AmberCLI::LIST_OF_OPTIONAL_NATIVE_RELEASES).uniq
       list_of_releases.map(&.shard_name).sort!.should eq(LockProof::DECLARED.map(&.name).sort!)
       LockProof::RECORDED.keys.sort!.should eq(LockProof::DECLARED.map(&.name).sort!)
       list_of_releases.each do |release|
@@ -238,6 +308,7 @@ describe AmberCLI::LockDecision do
     it "are all of those that each kind of app needs, and no other" do
       LockProof::REQUIRED.each { |app, shards| {app, LockProof.names_of_releases(app)}.should eq({app, shards}) }
       AmberCLI::LIST_OF_MYSQL_PINNED_RELEASES.map(&.shard_name).should eq(["mysql"])
+      AmberCLI::LIST_OF_OPTIONAL_NATIVE_RELEASES.map(&.shard_name).should eq(LockProof::OPTIONAL["native"])
       expect_raises(AmberCLI::UnknownDatabaseError) { AmberCLI.list_of_pinned_releases_for("oracle") }
     end
   end
@@ -263,7 +334,7 @@ describe AmberCLI::LockDecision do
   end
 
   describe "a lock without a release" do
-    it "is refused when the app needs the release, and accepted without an optional crystal-mysql" do
+    it "is refused when the app needs the release, and accepted without an optional one" do
       LockProof.each_entry do |world, shards, shard|
         required = LockProof::REQUIRED[world.app].includes?(shard)
         expected = required ? {LockProof::Reason::ReleaseNotLocked, *LockProof.not_locked(shard)} : nil
@@ -314,10 +385,10 @@ describe AmberCLI::LockDecision do
         end
         LockProof.expect(world, LockProof.lock(shards, extra: LockProof::UNPINNED.sub("sha256-v2:#{"a" * 64}", "git-tree:#{"b" * 40}")), nil)
         [
-          "sha256-v2:#{"a" * 63}", "sha256-v2:#{"a" * 65}", "sha256-v2:#{"A" * 64}", "sha256-v2:#{"g" * 64}", "sha256-v2:#{"a" * 63}F", "sha256-v2:",
+          "sha256-v2:#{"a" * 63}", "sha256-v2:#{"a" * 65}", "sha256-v2:#{"A" * 64}", "sha256-v2:#{"g" * 64}", "sha256-v2:#{"a" * 63}F", "sha256-v2:a",
           "git-tree:#{"b" * 39}", "git-tree:#{"b" * 41}", "git-tree:#{"B" * 40}", "git-tree:#{"a" * 64}", "sha256-v2:#{"b" * 40}",
           "sha256:#{"a" * 63}", "sha256:#{"a" * 65}", "sha256:#{"A" * 64}", "sha256:#{"b" * 40}", "sha256-v1:#{"a" * 64}",
-          "SHA256-v2:#{"a" * 64}", "a" * 64, "sha256-v2:#{"a" * 64} # good",
+          "SHA256-v2:#{"a" * 64}", "a" * 64,
         ].each do |checksum|
           LockProof.expect(world, LockProof.lock(shards, extra: LockProof::UNPINNED.sub("sha256-v2:#{"a" * 64}", checksum)), LockProof.malformed("zebra", checksum))
           shards.each do |shard|
@@ -493,6 +564,90 @@ describe AmberCLI::LockDecision do
           lock = LockProof.lock(shards)
           LockProof.expect(world, lock + LockProof::UNPINNED.sub("zebra", name), LockProof.unreadable(lock.count('\n') + 1, "  #{name}:", shards.max))
         end
+      end
+    end
+  end
+
+  describe "a value that YAML does not read as it is written" do
+    it "is refused as the source of a shard we do not pin, with and without a checksum" do
+      LockProof.each_world do |world, shards|
+        {"path", "git", "hg", "fossil"}.each do |key|
+          LockProof::READ_DIFFERENTLY.each do |value|
+            line = "    #{key}: #{value}"
+            with_checksum = LockProof.lock(shards, extra: "  zebra:\n#{line}\n    version: 1.0.0\n    checksum: sha256-v2:#{"a" * 64}\n")
+            without_checksum = LockProof.lock(shards, extra: "  zebra:\n#{line}\n    version: 1.0.0\n")
+            LockProof.expect(world, with_checksum, LockProof.read_differently(with_checksum, line, "zebra"))
+            LockProof.expect(world, without_checksum, LockProof.read_differently(without_checksum, line, "zebra"))
+          end
+        end
+      end
+    end
+
+    it "is refused in every line of a release we pin, with and without a checksum" do
+      LockProof.each_entry do |world, shards, shard|
+        good = LockProof.entry(shard)
+        {"\"\"", "../zebra #2", "#zebra"}.each do |value|
+          line = "    path: #{value}"
+          with_checksum = good.sub(/    git: .*/, line)
+          {with_checksum, with_checksum.sub(/    checksum: .*\n/, "")}.each do |entry|
+            lock = LockProof.lock(shards, {shard => entry})
+            LockProof.expect(world, lock, LockProof.read_differently(lock, line, shard))
+          end
+        end
+        # The right value with a comment behind it is not the right value.
+        good.lines.select(&.starts_with?("    ")).each do |good_line|
+          line = "#{good_line} # good"
+          lock = LockProof.lock(shards, {shard => good.sub(good_line, line)})
+          LockProof.expect(world, lock, LockProof.read_differently(lock, line, shard))
+        end
+        # A checksum without its digits ends in a colon.
+        line = "    checksum: sha256-v2:"
+        lock = LockProof.lock(shards, {shard => good.sub(/    checksum: .*/, line)})
+        LockProof.expect(world, lock, LockProof.read_differently(lock, line, shard))
+      end
+    end
+
+    it "is no empty path either: Minecart writes none, and we accept none" do
+      LockProof.each_world do |world, shards|
+        {"    path: ", "    path:"}.each do |line|
+          {"", "    checksum: sha256-v2:#{"a" * 64}\n"}.each do |checksum|
+            (shards + ["zebra"]).each do |shard|
+              entry = "  #{shard}:\n#{line}\n    version: 1.0.0\n#{checksum}"
+              lock = shard == "zebra" ? LockProof.lock(shards, extra: entry) : LockProof.lock(shards, {shard => entry})
+              LockProof.expect(world, lock, LockProof.unreadable(lock.split('\n').index!(line) + 1, line, shard))
+            end
+          end
+        end
+      end
+    end
+
+    it "is not to be confused with one that only looks unusual" do
+      LockProof.each_world do |world, shards|
+        LockProof::READ_AS_WRITTEN.each do |value|
+          entry = "  zebra:\n    path: #{value}\n    version: 1.0.0\n"
+          LockProof.expect(world, LockProof.lock(shards, extra: entry), nil)
+          LockProof.expect(world, LockProof.lock(shards, extra: "#{entry}    checksum: sha256-v2:#{"a" * 64}\n"), nil)
+        end
+      end
+    end
+
+    it "is found by the rule exactly where YAML itself finds it" do
+      LockProof::READ_DIFFERENTLY.each { |value| {value, LockProof.read_by_yaml(value) == value}.should eq({value, false}) }
+      LockProof::READ_AS_WRITTEN.each { |value| {value, LockProof.read_by_yaml(value)}.should eq({value, value}) }
+
+      world = LockProof::WORLDS.first
+      shards = LockProof::REQUIRED[world.app]
+      number = LockProof.lock(shards).count('\n') + 2
+      LockProof.each_short_value do |value|
+        line = "    path: #{value}"
+        lock = LockProof.lock(shards, extra: "  zebra:\n#{line}\n    version: 1.0.0\n")
+        expected =
+          if value.empty? || value.starts_with?(' ') || value.ends_with?(' ')
+            LockProof.unreadable(number, line, "zebra")
+          elsif LockProof.read_by_yaml(value) != value
+            LockProof.read_differently(lock, line, "zebra")
+          end
+        LockProof.expect(world, lock, expected)
       end
     end
   end

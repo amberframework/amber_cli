@@ -204,11 +204,11 @@ describe Integration::InstallApplicationDependencies do
       end
     end
 
-    it "reports a lock without the pinned releases" do
+    it "reports a refused lock with the reason" do
       SpecHelper.within_temp_directory do |directory|
         with_fake_minecart(directory, 0_u8) do
           error = expect_raises(Installer::DependencyCommandFailed) { Installer.create_application("shop") }
-          error.message.should eq("Dependency install failed. Minecart did not lock every dependency with exactly one checksum")
+          error.message.should eq(%(Dependency install failed. shard.lock line 1 must be "version: 2.0", and it is "shards:"))
         end
       end
     end

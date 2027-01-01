@@ -8,6 +8,12 @@
 # `pin: commit` releases are pinned by commit in a new app's shard.yml;
 # `pin: version` releases arrive through Amber and are locked by version.
 # `crystal_module` is the module in src/amber_cli that carries the release.
+#
+# `native_releases` are the three releases that only a new native app pins. They
+# move by hand, because crystal-audio has no tag: change the values here and in
+# src/amber_cli/pinned_releases.cr. The commit and the tree come from Git, the
+# checksum from `minecart lock` in an app that names the commit. `check` compares
+# the two places, and the specs read what the code must say from here.
 
 releases:
 - name: amber
@@ -50,6 +56,32 @@ releases:
   pin: version
   crystal_module: CrystalDbRelease
   tag: v0.15.0
+
+native_releases:
+- name: crystal-audio
+  repo: crimson-knight/crystal-audio
+  pin: commit
+  crystal_module: CrystalAudioRelease
+  version: 0.1.0
+  commit: e99105e46a5d5793fe4fcc69c7e3cf3fc65c0966
+  tree: b4dc5315dd0dbeca4d58b8b21b6870fa552cdee4
+  checksum: sha256-v2:09bc387831f6d1aa463aae10000228606a2e86268dff9a97bcf3a49901c633b0
+- name: pg
+  repo: will/crystal-pg
+  pin: commit
+  crystal_module: PgRelease
+  version: 0.32.0
+  commit: c306b5876760f373c73d472769bc3cf296ed91ef
+  tree: f13addb21bb6dddb36ea539034048198324e7b63
+  checksum: sha256-v2:831cfc37854e8d71700729d5263df6404677dfe0ab101aad812c098c6291b86b
+- name: sqlite3
+  repo: crystal-lang/crystal-sqlite3
+  pin: commit
+  crystal_module: Sqlite3Release
+  version: 0.24.0
+  commit: 91f6c13d8f1df08f2659dfce7261ec9c40666302
+  tree: c9146f9366a6ecd616cec522b57c3c2044ed94d5
+  checksum: sha256-v2:a9ce0fcbdb63c08a80adf5dc1633994dce711b8bcd970d4315bb9afb679b5e55
 
 # Files whose pins `write` moves: each recorded commit, tree and checksum, and
 # the version where it stands alone (2.0.0-beta.21, v0.42.1, 0.42.1+git...).

@@ -789,7 +789,7 @@ describe AmberCLI::Generators::NativeApp do
           .should eq(digest_of.call(File.join(__DIR__, "..", "..", "src", "amber_cli", "lock_decision.cr")))
 
         pins = File.read(File.join(project_path, "tooling", "verify_lock", "pins.cr"))
-        list_of_releases = AmberCLI::LIST_OF_PINNED_RELEASES + AmberCLI::LIST_OF_MYSQL_PINNED_RELEASES
+        list_of_releases = AmberCLI::LIST_OF_PINNED_RELEASES + AmberCLI::LIST_OF_OPTIONAL_NATIVE_RELEASES
         list_of_releases.each do |release|
           pins.should contain(<<-CRYSTAL)
               AmberCLI::LockDecision::Release.new(
@@ -804,7 +804,7 @@ describe AmberCLI::Generators::NativeApp do
             CRYSTAL
         end
         required, optional = pins.split("OPTIONAL_RELEASES = [")
-        {required, optional}.map(&.scan("Release.new(").size).should eq({6, 1})
+        {required, optional}.map(&.scan("Release.new(").size).should eq({6, 4})
       end
     end
 
@@ -818,7 +818,7 @@ describe AmberCLI::Generators::NativeApp do
           {status.success?, output.to_s}
         end
         no_settings = {} of String => String
-        accepted = "shard.lock records the pinned Amber, Grant, asset_pipeline, Beryl, Mica and db releases (and crystal-mysql when it carries it)\n"
+        accepted = "shard.lock records the pinned Amber, Grant, asset_pipeline, Beryl, Mica and db releases, and the pinned crystal-audio, crystal-mysql, crystal-pg and crystal-sqlite3 when it records them\n"
 
         verify_lock.call(["CRYSTAL=no-such-compiler"], no_settings)
           .should eq({false, "no-such-compiler not found: make verify-lock needs the Crystal compiler to build its check\n"})

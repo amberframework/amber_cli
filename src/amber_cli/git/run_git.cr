@@ -102,6 +102,24 @@ module AmberCLI::Git
       elapsed > COLLECTION_WAIT ? NextStep::GiveUp : NextStep::KeepWaiting
     end
 
+    # What is left to do after the system was told to kill Git and all that it started.
+    enum AfterKill
+      Wait
+      EndGitAlone
+      Report
+    end
+
+    # What is left to do when that call ended with *error*, or without one. The wait for
+    # the streams and for Git has its own limits, so it is always safe.
+    def self.step_after_kill(error : Errno) : AfterKill
+      case error
+      when Errno::NONE  then AfterKill::Wait
+      when Errno::EPERM then AfterKill::Wait        # macOS: Git is dead and not yet collected.
+      when Errno::ESRCH then AfterKill::EndGitAlone # Git is collected, or has no group of its own yet.
+      else                   AfterKill::Report
+      end
+    end
+
     # *git_command* is the Git program, looked up on `PATH` when it is a bare name.
     # *input* is all that the command can read from its standard input.
     def initialize(@folder_path : String, @list_of_arguments : Array(String), @git_command : String = "git", @time_limit : Time::Span = TIME_LIMIT, *, @input : String = "")
@@ -262,13 +280,11 @@ module AmberCLI::Git
       {% if flag?(:win32) %}
         process.terminate(graceful: false) if process.exists?
       {% else %}
-        # The leader may already be gone, or still be starting its session.
-        if LibC.kill(-process.pid.to_i32, Signal::KILL.value) < 0
-          if Errno.value == Errno::ESRCH
-            process.terminate(graceful: false) if process.exists?
-          else
-            raise RuntimeError.from_errno("kill Git process group")
-          end
+        error = LibC.kill(-process.pid.to_i32, Signal::KILL.value) < 0 ? Errno.value : Errno::NONE
+        case RunGit.step_after_kill(error)
+        in .wait?          then return
+        in .end_git_alone? then process.terminate(graceful: false) if process.exists?
+        in .report?        then raise RuntimeError.from_os_error("kill Git process group", error)
         end
       {% end %}
     end

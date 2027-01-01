@@ -1,7 +1,7 @@
 require "spec"
 require "../src/amber_cli/git/run_git"
 
-# Proves the waiting rules of `RunGit` in memory, to the nanosecond: no process is
+# Proves the stopping and waiting rules of `RunGit` in memory, to the nanosecond: no process is
 # started and no clock is read. spec/commands/run_git_spec.cr shows the same rules on
 # real processes. scripts/lock_decision_faults.rb shows that this file catches a
 # changed limit.
@@ -42,6 +42,15 @@ describe AmberCLI::Git::RunGit do
       number_of_cases += 1
       expected = elapsed <= 2.seconds ? "KeepWaiting" : "GiveUp"
       AmberCLI::Git::RunGit.next_step_for_collection(elapsed, false).to_s.should eq(expected), elapsed.to_s
+    end
+  end
+
+  it "waits after a kill, ends Git alone when it has no group, and reports any other error" do
+    # macOS answers EPERM for a group whose programs are all dead and not yet collected.
+    expected = {Errno::NONE => "Wait", Errno::EPERM => "Wait", Errno::ESRCH => "EndGitAlone"}
+    Errno.each do |error|
+      number_of_cases += 1
+      AmberCLI::Git::RunGit.step_after_kill(error).to_s.should eq(expected.fetch(error, "Report")), error.to_s
     end
   end
 
