@@ -6,12 +6,14 @@ From the root of a trusted checkout on Apple silicon macOS or x86-64 Linux (Ubun
 bash scripts/tool_comparison/run.sh check
 ```
 
-Use a host with a C toolchain, pkg-config, curl, tar, shasum and Bash.
+Use a host with a C toolchain, pkg-config, curl, tar, shasum, Ruby and Bash.
 Crystal can execute macros while checking a file. Review new fixtures before running them.
 The script downloads the versions in [tools.sh](tools.sh) and [amber.pin](amber.pin) into a fresh directory.
 Each archive must match its SHA-256 before extraction.
 The script builds the comparison programs with crystal-alpha, runs the specs and measures each side in a clean project.
 Workers share the verified binaries and have separate compiler caches.
+A Ruby supervisor allows each command 60 seconds.
+A failed or stalled worker stops its peers and their children before either published file is replaced.
 The script checks the page and the per-pair results byte for byte.
 Every check repeats Ameba, both Amber paths and both compiler builds and formatters on both sides of every pair.
 A full renewal also runs both method searches on every file.

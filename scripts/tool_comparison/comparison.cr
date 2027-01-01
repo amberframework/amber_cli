@@ -65,9 +65,10 @@ module Comparison
     include JSON::Serializable
     getter line : UInt8
     getter code : String
+    getter message : String
 
     # Constructs one normalized diagnostic.
-    def initialize(@line : UInt8, @code : String)
+    def initialize(@line : UInt8, @code : String, @message : String = "")
     end
   end
 
@@ -110,7 +111,8 @@ module Comparison
       when "Lint/ShadowingOuterLocalVar"                        then rule == "Reverse/VariableShadowCheck"
       when "Lint/UnreachableCode"                               then rule == "Reverse/ReturningAbort"
       when "uncalled"                                           then rule == UNCALLED
-      when "strict warning"                                     then rule.starts_with?("Typing/Method")
+      when "strict parameter"                                   then rule == "Typing/MethodParameterTypeRestriction"
+      when "strict return"                                      then rule == "Typing/MethodReturnTypeRestriction"
       when "override"                                           then {"Lint/DuplicateMethodSignature", "Reverse/StrictOverride"}.includes?(rule)
       when "argument type"                                      then rule == "Lint/RequireParentheses"
       when "return type"                                        then rule == "Reverse/TypeMismatch"

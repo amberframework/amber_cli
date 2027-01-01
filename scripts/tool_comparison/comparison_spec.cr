@@ -85,19 +85,21 @@ describe Comparison::Report do
 
   it "credits the exact edit on the changed line only" do
     report = Comparison::Report.new("a.cr", "1\n", "formatting 'STDIN' produced changes\n", false)
-    report.format("1 \n", "1\n", false).first.line.should eq(1)
-    report.format("1 \n", "2\n", false).first.code.should eq("other edit")
+    report.format("1 \n", "1\n", nil).first.line.should eq(1)
+    report.format("1 \n", "2\n", nil).first.code.should eq("other edit")
     pair = example_pair("Lint/Formatting/indent")
     edit = Comparison::Report.new("a.cr", pair.good, "formatting 'STDIN' produced changes\n", false)
-    findings = edit.format(pair.bad, pair.good, false)
+    findings = edit.format(pair.bad, pair.good, nil)
     findings.first.line.should eq(2)
     Comparison::Observation.new(findings, [] of Comparison::Finding).caught?(pair).should be_false
   end
 
   it "counts a method location and distinguishes a failed build" do
     unused = %([{"location":"a.cr:2:1"}])
-    Comparison::Report.new("a.cr", unused, "", true).reach(false).first.line.should eq(2)
-    Comparison::Report.new("a.cr", "", "a.cr failed", false).reach(true).first.line.should eq(0)
+    Comparison::Report.new("a.cr", unused, "", true).reach(nil).first.line.should eq(2)
+    expect_raises(Comparison::InvalidReport, "Inconsistent report for a.cr: a.cr failed") do
+      Comparison::Report.new("a.cr", "", "a.cr failed", false).reach(Comparison::Finding.new(1_u8, "syntax", "unexpected token"))
+    end
   end
 end
 
@@ -184,6 +186,66 @@ describe Comparison::Pair do
     result.reports.delete("stock-reach")
     expect_raises(Comparison::InvalidReport, "Incomplete commands for #{pair.key}") do
       Comparison::Snapshot.new("2027-01-01", [pair], [result], full: false)
+    end
+  end
+end
+
+describe Comparison::Report do
+  it "requires exactly one inspected source even when the batch is quiet" do
+    multiple = %({"sources":[],"summary":{"target_sources_count":2,"issues_count":0}})
+    expect_raises(Comparison::InvalidReport, "Inconsistent report for a.cr: #{multiple}") do
+      Comparison::Report.new("a.cr", multiple, "", true).ameba
+    end
+  end
+
+  it "separates strict parameter and return warnings and retains a second diagnostic" do
+    parameter = example_pair("Typing/MethodParameterTypeRestriction/strict")
+    result = example_pair("Typing/MethodReturnTypeRestriction/strict")
+    parameter_warning = "In a.cr:3:1\nWarning: strict file: write the type of parameter 'total'\n"
+    return_warning = "In a.cr:3:1\nWarning: strict file: write the return type\n"
+    other = "In a.cr:3:1\nWarning: strict file: another warning\n"
+    earlier = "In a.cr:2:1\nWarning: strict file: write the return type\n"
+    {parameter_warning, return_warning, other, earlier, earlier + parameter_warning, other + return_warning}.each_with_index do |text, index|
+      findings = Comparison::Report.new("a.cr", "", text, true).build
+      observed = Comparison::Observation.new(findings, [] of Comparison::Finding)
+      observed.caught?(parameter).should eq({0, 4}.includes?(index))
+      observed.caught?(result).should eq({1, 5}.includes?(index))
+    end
+  end
+
+  it "accepts only the source, line and message of the primary rejection" do
+    path = File.expand_path("a.cr")
+    reason = "unexpected token"
+    primary = Comparison::Report.new("a.cr", "", "In a.cr:1:5\nError: #{reason}", false).build.first
+    json = %([{"file":"#{path}","line":1,"message":"#{reason}"}])
+    Comparison::Report.new("a.cr", "", json, false).reach(primary).first.code.should eq("build failed")
+    {json.sub("a.cr", "b.cr"), json.sub(reason, "unrelated"), json.sub(":1,", ":2,"), "[", ""}.each do |error|
+      expect_raises(Comparison::InvalidReport, "Inconsistent report for a.cr: #{error}") do
+        Comparison::Report.new("a.cr", "", error, false).reach(primary)
+      end
+    end
+    syntax = "syntax error in 'STDIN:1:5': #{reason}"
+    Comparison::Report.new("a.cr", "", syntax, false).format("bad", "good", primary).first.code.should eq("parse failed")
+    {syntax.sub("STDIN", "b.cr"), syntax.sub(reason, "other"), syntax.sub(":1:", ":2:"), "syntax error in ", ""}.each do |error|
+      expect_raises(Comparison::InvalidReport, "Inconsistent report for a.cr: #{error}") do
+        Comparison::Report.new("a.cr", "", error, false).format("bad", "good", primary)
+      end
+    end
+  end
+
+  it "binds malformed byte failures to their exact input" do
+    primary = Comparison::Finding.new(2_u8, "syntax", Comparison::Report::BYTE_ERROR)
+    encoding = "file 'STDIN' is not a valid Crystal source file: #{primary.message}"
+    input = example_pair("Lint/Syntax/encoding").bad
+    Comparison::Report.new("a.cr", "", encoding, false).format(input, "1", primary).first.line.should eq(0)
+    error = "Error: #{encoding.sub("STDIN", "a.cr")}"
+    Comparison::Report.new("a.cr", "", error, false).reach(primary).first.line.should eq(0)
+    wrong = error.sub("a.cr", "b.cr")
+    expect_raises(Comparison::InvalidReport, "Inconsistent report for a.cr: #{wrong}") do
+      Comparison::Report.new("a.cr", "", wrong, false).reach(primary)
+    end
+    expect_raises(Comparison::InvalidReport, "Inconsistent report for a.cr: interrupted #{encoding}") do
+      Comparison::Report.new("a.cr", "", "interrupted #{encoding}", false).format(input, "1", primary)
     end
   end
 end

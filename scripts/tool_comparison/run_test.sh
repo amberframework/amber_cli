@@ -6,7 +6,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/scripts/tool_comparison" "$work/docs"
 cd "$work/scripts/tool_comparison"
-cp "$folder/run.sh" .
+cp "$folder/run.sh" "$folder/workers.rb" .
 shasum -a 256 run.sh > SHA256SUMS
 cat > tools.sh <<'STUB'
 install_comparison_tools() { target=$TEST_TARGET; }
@@ -23,6 +23,12 @@ cat > driver <<'STUB'
 set -eu
 case ${0##*/} in
   measure)
+    echo "Lint/Example/positive compiler-$1" > "$3/project-$1.active"
+    if [[ "$1" == "${STALL_WORKER:-}" ]]; then
+      sleep 20 &
+      echo "$!" > "$CHILD_FILE"
+      wait
+    fi
     echo "$1/$2" > "$3/part-$1.json"
     [[ "$1" != "${FAIL_WORKER:-}" ]] ;;
   collect)
@@ -32,6 +38,12 @@ case ${0##*/} in
   render) cp "$1" "$2" ;;
 esac
 STUB
+ruby -r ./workers.rb -e '
+  abort "deadline fired early" if ComparisonWorkers.expired?(59, 60)
+  abort "deadline missed equality" unless ComparisonWorkers.expired?(60, 60)
+  abort "deadline fired late" unless ComparisonWorkers.expired?(61, 60)
+  abort "missing marker" unless ComparisonWorkers.describe("absent") == "starting absent"
+'
 export TEST_TARGET=darwin-arm64
 bash run.sh renew
 [[ $(cat results.json) == $'0/2\n1/2' ]] || exit 1
@@ -40,9 +52,23 @@ export TEST_TARGET=linux-x86_64
 bash run.sh renew
 [[ $(cat results.json) == $'0/4\n1/4\n2/4\n3/4' ]] || exit 1
 bash run.sh check
+cp results.json before
 status=0
-FAIL_WORKER=2 bash run.sh renew || status=$?
+FAIL_WORKER=2 bash run.sh renew 2>failure || status=$?
+grep -Fx 'Worker failed: Lint/Example/positive compiler-2' failure
 [[ $status == 1 ]] || { echo "Expected refusal, got $status" >&2; exit 1; }
+cp driver measure
+chmod +x measure
+export CHILD_FILE="$PWD/child"
+status=0
+STALL_WORKER=0 ruby workers.rb "$PWD" 2 check 1 2>stall || status=$?
+[[ $status == 1 ]] || exit 1
+grep -Fx 'Command exceeded 1s: Lint/Example/positive compiler-0' stall
+sleep 0.1
+if kill -0 "$(cat child)" 2>/dev/null; then echo "Child still running" >&2; exit 1; fi
+cmp before results.json
+cmp before ../../docs/tool-comparison.md
+bash run.sh check
 echo stale >> ../../docs/tool-comparison.md
 status=0
 bash run.sh check > difference || status=$?

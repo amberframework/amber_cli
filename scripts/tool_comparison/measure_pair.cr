@@ -30,11 +30,12 @@ module Comparison
           {"alpha" => "crystal-alpha", "stock" => "crystal"}.each do |tool, binary|
             build = execute(binary, %w(build --no-color --no-codegen --warnings all), path)
             findings[tool] = build.build
+            rejection = build.success? ? nil : findings[tool].last
             format = execute(binary, %w(tool format --no-color --check), path, source)
-            findings["#{tool}-format"] = format.format(source, @pair.good, !build.success?)
+            findings["#{tool}-format"] = format.format(source, @pair.good, rejection)
             if @pair.measure_reach?(@full)
               reach = execute(binary, %w(tool unreachable --no-color --format json), path)
-              findings["#{tool}-reach"] = reach.reach(!build.success?)
+              findings["#{tool}-reach"] = reach.reach(rejection)
             end
           end
           FileUtils.cp("#{root}/shard.yml.fixture", "shard.yml")
@@ -72,6 +73,7 @@ module Comparison
       output = IO::Memory.new
       error = IO::Memory.new
       args << (args.includes?("format") ? "-" : path)
+      File.write("#{@directory}.active", "#{@pair.key} #{binary} #{args.join(' ')}")
       status = Process.run(binary, args, input: IO::Memory.new(input), output: output, error: error)
       failed_byte = @pair.key == "Lint/Syntax/encoding" && args.includes?("--check") && binary == "amber-lsp"
       unless {0, 1}.includes?(status.exit_code) || (failed_byte && status.exit_code == 2)

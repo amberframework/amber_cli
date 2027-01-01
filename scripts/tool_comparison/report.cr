@@ -52,6 +52,14 @@ module Comparison
     getter location : String
   end
 
+  # Describes a compiler rejection repeated by the method search.
+  private struct Rejection
+    include JSON::Serializable
+    getter file : String
+    getter line : UInt8
+    getter message : String
+  end
+
   # Decodes each protocol and rejects incomplete or inconsistent output.
   struct Report
     getter? success : Bool
@@ -120,35 +128,62 @@ module Comparison
       return [] of Finding if success? && text.empty?
       if !success? && text.chomp == "Error: file '#{@path}' is not a valid Crystal source file: #{BYTE_ERROR}"
         check(File.read(@path) == "1\n# caf\xff\n")
-        return [Finding.new(2_u8, "syntax")]
+        return [Finding.new(2_u8, "syntax", BYTE_ERROR)]
       end
-      lines = text.lines
-      location = lines.find(&.starts_with?("In ")) || invalid
-      match = location.match(/^In (.+\.cr):(\d+):\d+/) || invalid
-      check(match[1] == @path)
-      message = lines.find { |line| line.starts_with?("Error: ") || line.starts_with?("Warning: ") } || invalid
-      diagnostic = message.match(/^(Error|Warning): (.+)/) || invalid
-      check(success? == (diagnostic[1] == "Warning"))
-      code = case diagnostic[2]
-             when /strict file:/                                         then "strict warning"
-             when /@\[Override\]|already defined at/                     then "override"
-             when /expected argument #1 to 'String#includes\?'/          then "argument type"
-             when /must return|expected to return/                       then "return type"
-             when /can't cast/                                           then "invalid cast"
-             when /is not a (class|struct)/                              then "class conflict"
-             when /duplicate when|unexpected token|expecting identifier/ then "syntax"
-             else                                                             invalid
-             end
-      [located(match[2].to_u8 { invalid }, code)]
+      findings = [] of Finding
+      line = 0_u8
+      text.lines.each do |row|
+        if location = row.match(/\AIn (.+\.cr):(\d+):\d+/)
+          check(line == 0 && location[1] == @path)
+          line = location[2].to_u8 { invalid }
+          check(line > 0)
+        elsif diagnostic = row.match(/\A(Error|Warning): (.+)/)
+          check(line > 0)
+          message = diagnostic[2]
+          code = diagnostic[1] == "Warning" ? warning_code(message) : error_code(message)
+          findings << Finding.new(line, code, message)
+          line = 0_u8
+        end
+      end
+      check(line == 0 && !findings.empty?)
+      check(success? == !text.lines.any?(&.starts_with?("Error: ")))
+      findings
+    end
+
+    private def warning_code(message : String) : String
+      if message.starts_with?("strict file:")
+        return "strict parameter" if message.includes?("write the type of parameter")
+        return "strict return" if message.includes?("write the return type")
+      end
+      "other warning"
+    end
+
+    private def error_code(message : String) : String
+      case message
+      when /@\[Override\]|already defined at/                     then "override"
+      when /expected argument #1 to 'String#includes\?'/          then "argument type"
+      when /must return|expected to return/                       then "return type"
+      when /can't cast/                                           then "invalid cast"
+      when /is not a (class|struct)/                              then "class conflict"
+      when /duplicate when|unexpected token|expecting identifier/ then "syntax"
+      else                                                             invalid
+      end
     end
 
     # Requires the exact correction and attributes it to the first changed line.
-    def format(source : String, control : String, rejected : Bool) : Array(Finding)
+    def format(source : String, control : String, rejection : Finding?) : Array(Finding)
       if success?
         check(@error.empty? && @output == source)
         return [] of Finding
       end
-      if rejected && (@error.starts_with?("syntax error in ") || @error.includes?(BYTE_ERROR))
+      if rejection && rejection.code == "syntax"
+        check(@output.empty?)
+        if rejection.message == BYTE_ERROR
+          check(@error.chomp == "file 'STDIN' is not a valid Crystal source file: #{BYTE_ERROR}")
+        else
+          syntax = @error.chomp.match(/\Asyntax error in 'STDIN:(\d+):\d+': (.+)\z/) || invalid
+          check(syntax[1].to_u8 { invalid } == rejection.line && syntax[2] == rejection.message)
+        end
         return [Finding.new(0_u8, "parse failed")]
       end
       check(@error.chomp == "formatting 'STDIN' produced changes")
@@ -163,14 +198,27 @@ module Comparison
     end
 
     # Counts uncalled methods separately from compiler errors.
-    def reach(rejected : Bool) : Array(Finding)
-      return [Finding.new(0_u8, "build failed")] if rejected && !success? && @error.includes?(@path)
+    def reach(rejection : Finding?) : Array(Finding)
+      if rejection && !success?
+        check(@output.empty?)
+        if rejection.message == BYTE_ERROR
+          check(@error.chomp == "Error: file '#{@path}' is not a valid Crystal source file: #{BYTE_ERROR}")
+        else
+          check(@error.starts_with?("["))
+          last = Array(Rejection).from_json(@error).last? || invalid
+          check(last.file == File.expand_path(@path) && last.line == rejection.line)
+          check(last.message.lines.first? == rejection.message)
+        end
+        return [Finding.new(0_u8, "build failed")]
+      end
       check(success? && @error.empty?)
       Array(MethodReport).from_json(@output).map do |report|
         fields = report.location.match(/\A(.+\.cr):(\d+):\d+\z/) || invalid
         check(fields[1] == @path)
         located(fields[2].to_u8 { invalid }, "uncalled")
       end
+    rescue JSON::ParseException
+      invalid
     end
 
     # Zero is reserved for failures produced by this adapter.

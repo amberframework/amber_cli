@@ -30,6 +30,7 @@ jobs:
           persist-credentials: false
       - name: Test archive layouts, worker failure and page drift
         run: |
+          bash scripts/tool_comparison/release_pin_test.sh
           bash scripts/tool_comparison/tools_test.sh
           bash scripts/tool_comparison/run_test.sh
       - name: Resolve the published archive pair
@@ -38,25 +39,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.workflow_run.head_branch }}
           BUILD: ${{ github.event.workflow_run.conclusion }}
-        run: |
-          set -euo pipefail
-          endpoint=latest
-          if [[ $GITHUB_EVENT_NAME == workflow_run ]]; then
-            [[ $BUILD == success && $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-            endpoint="tags/$TAG"
-          fi
-          pin=scripts/tool_comparison/amber.pin
-          gh api "repos/amberframework/amber_cli/releases/$endpoint" --jq '
-            [.tag_name, (.assets[] | select(.name=="amber_cli-darwin-arm64.tar.gz") | .digest[7:]),
-            (.assets[] | select(.name=="amber_cli-linux-x86_64.tar.gz") | .digest[7:])] | join(" ")' > "$RUNNER_TEMP/release.pin"
-          read -r version mac linux extra < "$RUNNER_TEMP/release.pin"
-          [[ $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && -z $extra ]]
-          [[ -z $TAG || $version == "$TAG" ]]
-          [[ $mac =~ ^[0-9a-f]{64}$ && $linux =~ ^[0-9a-f]{64}$ ]]
-          if [[ $version == "$(cut -d' ' -f1 "$pin")" ]]; then
-            diff -u "$pin" "$RUNNER_TEMP/release.pin"
-          else
-            cp "$RUNNER_TEMP/release.pin" "$pin"
-          fi
+        run: bash scripts/tool_comparison/release_pin.sh
       - name: Measure and compare the page and every pair
         run: bash scripts/tool_comparison/run.sh check
