@@ -1,0 +1,64 @@
+name: Tool comparison
+
+on:
+  # The release event starts the archive build. Wait for its upload and verification.
+  workflow_run:
+    workflows: ["Build and Release Binaries"]
+    types: [completed]
+  schedule:
+    - cron: '17 5 * * 1'
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/tool-comparison.yml'
+      - 'scripts/tool_comparison/**'
+      - 'scripts/install_archives.sh'
+      - 'docs/tool-comparison.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.event == 'release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Resolve the published archive pair
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.workflow_run.head_branch }}
+          BUILD: ${{ github.event.workflow_run.conclusion }}
+        run: |
+          set -euo pipefail
+          endpoint=latest
+          if [[ $GITHUB_EVENT_NAME == workflow_run ]]; then
+            [[ $BUILD == success && $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            endpoint="tags/$TAG"
+          fi
+          pin=scripts/tool_comparison/amber.pin
+          gh api "repos/amberframework/amber_cli/releases/$endpoint" --jq '
+            [.tag_name, (.assets[] | select(.name=="amber_cli-darwin-arm64.tar.gz") | .digest[7:]),
+            (.assets[] | select(.name=="amber_cli-linux-x86_64.tar.gz") | .digest[7:])] | join(" ")' > "$RUNNER_TEMP/release.pin"
+          read -r version mac linux extra < "$RUNNER_TEMP/release.pin"
+          [[ $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && -z $extra ]]
+          [[ -z $TAG || $version == "$TAG" ]]
+          [[ $mac =~ ^[0-9a-f]{64}$ && $linux =~ ^[0-9a-f]{64}$ ]]
+          if [[ $version == "$(cut -d' ' -f1 "$pin")" ]]; then
+            diff -u "$pin" "$RUNNER_TEMP/release.pin"
+          else
+            cp "$RUNNER_TEMP/release.pin" "$pin"
+          fi
+      - name: Measure and compare the page and every pair
+        run: |
+          if git diff --quiet -- scripts/tool_comparison/amber.pin; then
+            bash scripts/tool_comparison/run.sh check
+          else
+            bash scripts/tool_comparison/run.sh renew
+            git diff --exit-code -- docs/tool-comparison.md scripts/tool_comparison/{results.json,amber.pin}
+          fi

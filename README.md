@@ -339,6 +339,9 @@ The [agent tooling guide](docs/guides/ai-assistants.md) covers trust prompts,
 what each hook does, every `amber-lsp` command, API cards for library authors,
 and troubleshooting.
 
+[Compare Ameba, Amber and Crystal](docs/tool-comparison.md) on paired examples.
+See which checks run in the editor, in library lint and during compilation.
+
 ## Contributing
 
 ```bash
