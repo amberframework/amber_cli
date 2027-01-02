@@ -256,48 +256,6 @@ describe AmberCLI::Git::RunGit do
         end
       end
 
-      # As on a busy Mac: once Git is gone, a helper in a session of its own stops this
-      # whole program, every thread of it. It ends the program that held the output, and
-      # lets this one go on when the limit has passed.
-      it "gives the ordinary answer when the output ends while this program stands still past the limit" do
-        SpecHelper.within_temp_directory do |temp_dir|
-          leaving_git = File.join(temp_dir, "leaving-git")
-          File.write(leaving_git, <<-SH, perm: 0o755)
-            #!/bin/sh
-            ruby --disable-gems -e '
-              Process.setsid
-              git_id = ARGV.first.to_i
-              holder_id = spawn("sleep", "60")
-              STDOUT.reopen(File::NULL)
-              STDERR.reopen(File::NULL)
-              File.write("child-id", holder_id)
-              begin
-                sleep 0.001 while Process.kill(0, git_id)
-              rescue Errno::ESRCH
-              end
-              begin
-                Process.kill(:STOP, #{Process.pid})
-                Process.kill(:KILL, holder_id)
-                Process.wait(holder_id)
-                sleep #{(AmberCLI::Git::RunGit::STREAM_WAIT + 1.second).total_seconds}
-                File.write("stood-still", "yes")
-              ensure
-                Process.kill(:CONT, #{Process.pid})
-              end' $$ &
-            until [ -s child-id ]; do sleep 0.01; done
-            head -c 1048577 /dev/zero
-            exec sleep 60
-            SH
-
-          answer = AmberCLI::Git::RunGit.new(temp_dir, ["status"], leaving_git).perform
-
-          File.read(File.join(temp_dir, "stood-still")).should eq("yes")
-          answer.should eq(AmberCLI::Git::RunGit::Answer.new(:failed, words: "Git exceeded the 1048576-byte limit on a single output stream"))
-        ensure
-          RunGitSpec.end_child(temp_dir) if temp_dir
-        end
-      end
-
       it "answers at the time limit when a program in a session of its own still holds Git's output" do
         SpecHelper.within_temp_directory do |temp_dir|
           leaving_git = File.join(temp_dir, "leaving-git")

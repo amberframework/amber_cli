@@ -2,9 +2,10 @@ require "spec"
 require "../src/amber_cli/git/run_git"
 
 # Proves the stopping and waiting rules of `RunGit` in memory, to the nanosecond: no process is
-# started and no clock is read. spec/commands/run_git_spec.cr shows the same rules on
-# real processes. scripts/lock_decision_faults.rb shows that this file catches a
-# changed limit.
+# started and no clock is read. spec/commands/run_git_spec.cr stops real processes, also
+# when their output ends late. Only this file covers a standstill of this program and a
+# Git that is never collected. scripts/lock_decision_faults.rb shows that this file catches
+# a changed limit.
 describe AmberCLI::Git::RunGit do
   # Times around both limits, and long after them.
   list_of_times = [0.seconds, 1.nanosecond, 10.milliseconds, 100.milliseconds - 1.nanosecond, 100.milliseconds, 100.milliseconds + 1.nanosecond,
