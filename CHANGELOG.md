@@ -4,8 +4,8 @@
 
 Web and native apps now reject a lock that omits a required commit and check the
 version of crystal-db. They also refuse a `shard.lock` with two entries for one
-dependency, a repeated line in an entry, a line that Minecart does not write, or a
-value that YAML reads differently. The
+dependency, a repeated line in an entry, a line in a form that Minecart does not
+write, or a value that YAML reads differently. The
 [release notes](docs/releases/2.0.35.md#pinned-versions) say what to do for each form.
 
 In a new native app, `make verify-lock` compiles one small checker with the Crystal
@@ -53,7 +53,7 @@ or later. For existing tables use `amber generate migration` to add a nullable
 `photo_data` TEXT column and migrate any old values explicitly. Add the model
 and form changes by hand. Keep the existing create migration.
 
-`amber routes` lists the routes written in `config/routes.cr` as plain declarations, and names, with its line, each piece of code it could not read. It leaves out by design, and says so: pipelines, `plug`, constants, `Amber.env.x?`, conditions of macros, and what a `require` of a shard brings in. Use `amber routes --check` to audit the compiled application's route table.
+`amber routes` lists the routes written in `config/routes.cr` as plain declarations, and names, with its line, each piece of code it could not read. It leaves out by design: pipelines, `plug`, constants, `Amber.env.x?`, conditions of macros, and what a `require` of a shard brings in. Use `amber routes --check` to audit the compiled application's route table.
 
 Previously it left out a `resources "/..."` line, written without parentheses,
 whose filter list opens right after the controller and closes on the same line with
@@ -77,8 +77,8 @@ reads the "Scope" and "Pipeline" of each row in `routes`.
 
 A new web app passes `amber-lsp check --all`, and so does the code that the ten
 `amber generate` commands add to it.
-Generated actions declare `: String | Int32 | Nil`, which still holds after you
-add a redirect or `halt!`. Jobs and the three channel hooks declare `: Nil`, and
+Generated page, scaffold, API and sign-in actions declare `: String | Int32 | Nil`,
+which still holds after you add a redirect or `halt!`. Jobs and the three channel hooks declare `: Nil`, and
 the generated specs call the job, those hooks and the account's password methods.
 A model whose name is vague or a Crystal keyword gets local names with `_record`:
 `amber generate scaffold Item` writes `item_record`, and `Case` writes
@@ -102,7 +102,7 @@ checks neither history nor objects of a repository; `git fsck` does. Pass
 warning on what Codex then needs, unless `--skip-agent-setup` is given.
 
 Amber allows 30 seconds per Git call and 1 MiB per output stream. At either limit it
-ends Git. On macOS and Linux it signals Git's process group three times, 10 ms apart,
+ends Git. On macOS and Linux it signals Git's process group up to three times, 10 ms apart,
 so a program that Git started ends too, unless it left that group. On Windows it ends
 Git alone. It then allows 2 seconds for the output to end. Output that is still open is
 closed, and the message says that Git or a program it started may still be running. A

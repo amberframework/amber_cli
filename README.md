@@ -134,12 +134,13 @@ and leaves it as it is.
 a `shard.lock` with SHA-256 checksums, `.minecart-policy.yml`, and `.claude/`
 assistant files, plus each dependency's guides, then installs the Claude Code
 and Codex hooks and prints an `amber doctor` summary. Pass `--skip-agent-setup`
-to generate the app without the agent files. With `--no-deps`, the first Minecart
-install and assistant setup are deliberately deferred; run `minecart install
+to leave out Amber's agent files. With `--no-deps`, the first Minecart install and
+its assistant files are deliberately deferred; run `minecart install
 --strict-pinning` and `minecart assistant init` before frozen installs.
 
 Since 2.0.35, `amber new` also starts a Git repository when Git is installed,
-unless a repository above the app tracks its `shard.yml` or would let you add it.
+unless the app already has one or a repository above it tracks its `shard.yml` or
+would let you add it.
 The first commit is yours, from the app's folder:
 
 ```bash
@@ -249,9 +250,11 @@ to require a photo when creating a pet. On edit, leave the input empty to
 keep the file, select a replacement, or check **Remove photo**.
 
 The `file` type also works with `amber generate model`. Keep `uploads/` on
-persistent storage outside `public/`. A file scaffold needs one unprefixed
-web route group. To restrict access, change the controller's `record_for_visitor`
-method and scope the list in `index` to the same visitor. Every record action
+persistent storage outside `public/`. A file scaffold needs exactly one
+line `routes :web do` in `config/routes.cr`, for a group without a prefix. To restrict
+access, change the controller's `record_for_visitor` method, scope the list in `index`
+to the same visitor, and take that list out of the page cache, which all visitors
+share; the comment above `index` says how. Every record action
 uses that method, including show before it checks the cache, each file read,
 edit, update, the form after a refused update, and destroy. Add fields to existing
 resources with `amber generate migration` and update their code by hand.
@@ -318,7 +321,7 @@ flowchart LR
 | `amber new APP --type web` | Supported | Create a web application with the Amber V2 release candidate |
 | `amber watch` | Supported | Rebuild and restart during development |
 | `amber build` | Supported | Build the release binary with crystal-alpha; `--target-tier` tunes it for a known deploy CPU |
-| `amber routes` | Supported | `amber routes` lists the routes written in `config/routes.cr` as plain declarations, and names, with its line, each piece of code it could not read. It leaves out by design, and says so: pipelines, `plug`, constants, `Amber.env.x?`, conditions of macros, and what a `require` of a shard brings in. Use `amber routes --check` to audit the compiled application's route table. `--check` exits 1 when a route can never be reached and 2 when the audit could not run (needs Amber 2.0.0-beta.18) |
+| `amber routes` | Supported | `amber routes` lists the routes written in `config/routes.cr` as plain declarations, and names, with its line, each piece of code it could not read. It leaves out by design: pipelines, `plug`, constants, `Amber.env.x?`, conditions of macros, and what a `require` of a shard brings in. Use `amber routes --check` to audit the compiled application's route table. `--check` exits 1 when a route can never be reached and 2 when the audit could not run (needs Amber 2.0.0-beta.18) |
 | `amber pipelines` | Supported | Inspect configured pipelines |
 | `amber generate` | Mixed | Model, scaffold, migration, and core generators supported; auth and API preview |
 | `amber database` | Supported | Apply, roll back, inspect, redo, and seed the generated database |

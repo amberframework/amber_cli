@@ -48,8 +48,8 @@ amber doctor
 ```
 
 `amber new` runs `setup:agent` by default. Since 2.0.35, it also starts a Git repository
-when Git is installed, unless a repository above the app tracks its `shard.yml` or would
-let you add it. When Git fails, a warning says what to run, unless `--skip-git` is given;
+when Git is installed, unless the app already has one or a repository above it tracks its
+`shard.yml` or would let you add it. When Git fails, a warning says what to run, unless `--skip-git` is given;
 that option starts no repository. Run `amber setup:agent` again after you upgrade Amber
 CLI, because it refreshes the generated files. It merges settings and refreshes the marked
 Agent loop section of each instruction file. Keep your own instructions outside
@@ -63,7 +63,7 @@ Then trust the project once in each agent:
 - **Codex** loads trusted project hooks. Open the app root and review
   `.codex/hooks.json`. Codex looks for that file from the folder where you
   start it up to the top of the Git repository; without a repository, only in
-  that folder. Each command in the file then runs the nearest
+  that folder. Each of Amber's commands in the file then runs the nearest
   `.amber/amber-agent-hook`, from the current folder upward, so an app inside a
   larger repository runs its own checks. Review changed hooks again after an
   upgrade.

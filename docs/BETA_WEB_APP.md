@@ -36,8 +36,8 @@ minecart install --frozen
 
 The command uses Minecart to install dependencies, write a checksummed
 `shard.lock`, and add `.claude/` assistant files unless `--no-deps` is passed. Since 2.0.35,
-it also starts a Git repository when Git is installed, unless a repository above the app
-tracks its `shard.yml` or would let you add it. When Git fails, a warning says what to run,
+it also starts a Git repository when Git is installed, unless the app already has one or a
+repository above it tracks its `shard.yml` or would let you add it. When Git fails, a warning says what to run,
 unless `--skip-git` is given; that option starts no repository. Inspect the contract before
 continuing:
 
