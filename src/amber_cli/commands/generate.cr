@@ -960,12 +960,12 @@ SPEC
 
       path = "config/routes.cr"
       routes = File.file?(path) ? File.read(path) : ""
+      reading = AmberCLI::Routes::ReadWrittenRoutes.new(routes)
+      reading.perform
       if routes.lines.count { |line| plain_web_group?(line) } != 1 || routes.lines.any?(&.matches?(/^\s*routes(?:\s+|\(\s*):web\s*,/))
         return "Add an unprefixed web group in config/routes.cr before generating #{class_name}:\n  routes :web do\n  end"
       end
 
-      reading = AmberCLI::Routes::ReadWrittenRoutes.new(routes)
-      reading.perform
       base = "/#{plural_name}"
       if reading.list_of_routes.any? { |route| route.uri_pattern == base || route.uri_pattern.starts_with?("#{base}/") }
         list_of_conflicts << "#{path} (#{base})"

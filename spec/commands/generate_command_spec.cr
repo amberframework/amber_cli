@@ -565,6 +565,25 @@ describe AmberCLI::Commands::GenerateCommand do
       end
     end
 
+    it "refuses the whole scaffold without a routes file that it can read" do
+      {
+        nil                               => "Add an unprefixed web group in config/routes.cr before generating Pet:\n  routes :web do\n  end",
+        "  routes :web do\n\xFF\n  end\n" => "Cannot read config/routes.cr: line 2: a byte is not UTF-8",
+      }.each do |routes, problem|
+        SpecHelper.within_temp_directory do
+          if routes
+            Dir.mkdir("config")
+            File.write("config/routes.cr", routes)
+          end
+          before = Dir.glob("**/*").sort
+          expect_raises(ExitRaisingGenerateCommand::ExitError, "exit 1: #{problem}") do
+            ExitRaisingGenerateCommand.new("generate").parse_and_execute(%w[scaffold Pet photo:file])
+          end
+          Dir.glob("**/*").sort.should eq(before)
+        end
+      end
+    end
+
     it "refuses the whole scaffold when one of its files is a link to nowhere, and leaves the link" do
       SpecHelper.within_temp_directory do
         Dir.mkdir_p("config")
