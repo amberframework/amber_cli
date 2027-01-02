@@ -565,6 +565,20 @@ describe AmberCLI::Commands::GenerateCommand do
       end
     end
 
+    it "refuses the whole scaffold when one of its files is a link to nowhere, and leaves the link" do
+      SpecHelper.within_temp_directory do
+        Dir.mkdir_p("config")
+        File.write("config/routes.cr", "  routes :web do\n  end\n")
+        Dir.mkdir_p("src/models")
+        File.symlink("../../nowhere.cr", "src/models/pet.cr")
+        expect_raises(ExitRaisingGenerateCommand::ExitError, "exit 1: Pet already has src/models/pet.cr.") do
+          ExitRaisingGenerateCommand.new("generate").parse_and_execute(%w[scaffold Pet photo:file])
+        end
+        File.readlink("src/models/pet.cr").should eq("../../nowhere.cr")
+        File.exists?("nowhere.cr").should be_false
+      end
+    end
+
     %w[src/models/pet.cr spec/models/pet_spec.cr db/migrations/20000101000000_create_pets.sql].each do |path|
       it "refuses a file model when only #{path} exists" do
         SpecHelper.within_temp_directory do

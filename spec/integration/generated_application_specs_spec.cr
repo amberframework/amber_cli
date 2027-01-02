@@ -604,6 +604,23 @@ private UPLOAD_EXAMPLES = <<-'CRYSTAL'
       {% end %}
     end
 
+    it "refuses a root that is a link, and leaves the folder behind it as it was" do
+      {% unless flag?(:win32) %}
+        folder = File.tempname("linked-root-", nil)
+        Dir.mkdir(folder, 0o755)
+        link = "#{folder}-link"
+        File.symlink(folder, link)
+        begin
+          expect_raises(ArgumentError, "Upload root #{link} is a symlink") { FormUploads.private_store(link, "permanent") }
+          Dir.children(folder).should be_empty
+          File.info(folder).permissions.value.should eq(0o755)
+        ensure
+          File.delete(link)
+          Dir.delete(folder)
+        end
+      {% end %}
+    end
+
     it "sweeps at startup and on each tick with a strict two-day cutoff" do
       store = Gemma.find_storage_named("temporary")
       permanent = Gemma.find_storage_named("permanent")

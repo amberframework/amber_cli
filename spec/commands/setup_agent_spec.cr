@@ -656,6 +656,15 @@ describe AmberCLI::Agent::AgentSetupGuidance do
       guide.should_not contain("__AMBER_MAIN__")
     end
 
+    it "names Gemma only in an app that has its initializer" do
+      SpecHelper.within_temp_directory do
+        AmberCLI::Agent::AgentSetupGuidance.instructions("main.cr", "Lookup").should_not contain("Gemma")
+        Dir.mkdir_p("config/initializers")
+        File.write("config/initializers/gemma.cr", "")
+        AmberCLI::Agent::AgentSetupGuidance.instructions("main.cr", "Lookup").should contain("Use Gemma for file fields, keep uploads/ private")
+      end
+    end
+
     context "at the boundary with a target outside src/" do
       it "uses the root target verbatim" do
         AmberCLI::Agent::AgentSetupGuidance.instructions("main.cr", "Lookup").should contain("`crystal-alpha watch main.cr`")

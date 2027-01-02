@@ -167,6 +167,17 @@ describe AmberCLI::Git::RunGit do
       end
     end
 
+    it "starts a Git command only for its own parent, not for values that another process left" do
+      SpecHelper.within_temp_directory do |temp_dir|
+        marker_path = File.join(temp_dir, "started")
+        {Process.ppid => false, Process.pid => true}.each do |parent_id, is_started|
+          environment = {"AMBER_GIT_PARENT" => parent_id.to_s, "AMBER_GIT_INVOCATION" => Process.quote(["touch", marker_path])}
+          Process.run(Process.executable_path.to_s, ["-e", "no example has this name"], env: environment).success?.should be_true
+          File.exists?(marker_path).should eq(is_started)
+        end
+      end
+    end
+
     it "leaves a helper running when Git finishes and the helper closed its output" do
       SpecHelper.within_temp_directory do |temp_dir|
         script = File.join(temp_dir, "starting-git")
