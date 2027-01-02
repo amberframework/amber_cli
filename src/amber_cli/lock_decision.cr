@@ -108,7 +108,7 @@ module AmberCLI
     private MANIFEST_VERSION_LINE = /\Aversion:[ \t]+(?:"([^\s"'#]+)"|'([^\s"'#]+)'|([^\s"'#]+))[ \t]*(?:[ \t]#.*)?\z/
 
     # The most characters of somebody else's text that a message repeats.
-    private LONGEST_QUOTE = 80
+    private LONGEST_QUOTE = 80_u8
 
     # *optional* releases are checked when the lock carries them. *expected_sources*
     # gives the exact Git address for each shard name it holds.
@@ -148,7 +148,7 @@ module AmberCLI
       entries = {} of String => Entry
       entry : Entry? = nil
       list_of_awaited_headings = [VERSION_HEADING, SHARDS_HEADING]
-      lines_of(@lock).each_with_index(1) do |line, number|
+      lines_of(@lock).each_with_index(1_u32) do |line, number|
         next if line.empty? || (number == 1 && OVERRIDE_NOTICE.matches?(line))
 
         if heading = list_of_awaited_headings.first?

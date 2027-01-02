@@ -126,7 +126,7 @@ module LockProof
       when "LF"   then lock
       when "CRLF" then lock.gsub("\n", "\r\n")
       else
-        number = 0
+        number = 0_u8
         lock.gsub("\n") { (number += 1).odd? ? "\r\n" : "\n" }
       end
     end
@@ -243,7 +243,7 @@ module LockProof
     {Reason::MissingChecksum, shard, "shard.lock records no checksum for #{shard.inspect}"}
   end
 
-  def self.unreadable(number : Int32, line : String, shard : String? = nil) : Said
+  def self.unreadable(number : UInt8, line : String, shard : String? = nil) : Said
     {Reason::UnreadableLine, shard, "shard.lock line #{number} is not a line that Minecart writes: #{line.inspect}"}
   end
 
@@ -561,7 +561,7 @@ describe AmberCLI::LockDecision do
       LockProof.each_world do |world, shards|
         {"my helper", "team/helper", "zébra"}.each do |name|
           lock = LockProof.lock(shards)
-          LockProof.expect(world, lock + LockProof::UNPINNED.sub("zebra", name), LockProof.unreadable(lock.count('\n') + 1, "  #{name}:", shards.max))
+          LockProof.expect(world, lock + LockProof::UNPINNED.sub("zebra", name), LockProof.unreadable(lock.count('\n').to_u8 + 1, "  #{name}:", shards.max))
         end
       end
     end
@@ -613,7 +613,7 @@ describe AmberCLI::LockDecision do
             (shards + ["zebra"]).each do |shard|
               entry = "  #{shard}:\n#{line}\n    version: 1.0.0\n#{checksum}"
               lock = shard == "zebra" ? LockProof.lock(shards, extra: entry) : LockProof.lock(shards, {shard => entry})
-              LockProof.expect(world, lock, LockProof.unreadable(lock.split('\n').index!(line) + 1, line, shard))
+              LockProof.expect(world, lock, LockProof.unreadable(lock.split('\n').index!(line).to_u8 + 1, line, shard))
             end
           end
         end
@@ -636,7 +636,7 @@ describe AmberCLI::LockDecision do
 
       world = LockProof::WORLDS.first
       shards = LockProof::REQUIRED[world.app]
-      number = LockProof.lock(shards).count('\n') + 2
+      number = LockProof.lock(shards).count('\n').to_u8 + 2
       LockProof.each_short_value do |value|
         line = "    path: #{value}"
         lock = LockProof.lock(shards, extra: "  zebra:\n#{line}\n    version: 1.0.0\n")
@@ -687,7 +687,7 @@ describe AmberCLI::LockDecision do
         LockProof.expect(world, notice + notice + lock, {LockProof::Reason::MissingHeading, nil, "shard.lock line 2 #{must_be_version} #{notice.chomp.inspect[0, 80]}..."})
         LockProof.expect(world, "\n" + notice + lock, {LockProof::Reason::MissingHeading, nil, "shard.lock line 2 #{must_be_version} #{notice.chomp.inspect[0, 80]}..."})
         LockProof.expect(world, "# NOTICE: another notice\n" + lock, {LockProof::Reason::MissingHeading, nil, "shard.lock line 1 #{must_be_version} \"# NOTICE: another notice\""})
-        LockProof.expect(world, lock + "# Overridden\n", LockProof.unreadable(lock.count('\n') + 1, "# Overridden", shards.max))
+        LockProof.expect(world, lock + "# Overridden\n", LockProof.unreadable(lock.count('\n').to_u8 + 1, "# Overridden", shards.max))
       end
     end
   end
@@ -703,7 +703,7 @@ describe AmberCLI::LockDecision do
           "\t", "---", "\u{feff}  zebra:", "  zebra:\r  yak:", "  zebra:\u{0}", "- zebra",
         }.each do |line|
           LockProof.expect(world, lock.sub("shards:\n", "shards:\n#{line}\n"), LockProof.unreadable(3, line))
-          LockProof.expect(world, lock + line + "\n", LockProof.unreadable(lock.count('\n') + 1, line, shards.max))
+          LockProof.expect(world, lock + line + "\n", LockProof.unreadable(lock.count('\n').to_u8 + 1, line, shards.max))
         end
       end
     end
@@ -711,7 +711,7 @@ describe AmberCLI::LockDecision do
     it "is refused at the first field line it cannot be" do
       LockProof.each_world do |world, shards|
         lock = LockProof.lock(shards, extra: LockProof::UNPINNED.rstrip + "\n")
-        number = lock.count('\n') + 1
+        number = lock.count('\n').to_u8 + 1
         {
           "\tlicense: MIT", "   license: MIT", "     license: MIT", "      license: MIT", "    license:", "    license: ", "    license:MIT", "    license:  MIT",
           "    license: MIT ", "    license: MIT\t", "    license: M\tIT", "    license: M\rIT", "    License: MIT", "    my license: MIT", "    my-license: MIT",
@@ -727,8 +727,8 @@ describe AmberCLI::LockDecision do
       LockProof.each_world do |world, shards|
         lock = LockProof.lock(shards)
         LockProof.expect_exactly(world, lock.sub("shards:\n", "shards:\n  zebra:\r\r\n"), LockProof.unreadable(3, "  zebra:\r"))
-        LockProof.expect_exactly(world, lock + "  zebra:\r", LockProof.unreadable(lock.count('\n') + 1, "  zebra:\r", shards.max))
-        LockProof.expect_exactly(world, lock + "\r", LockProof.unreadable(lock.count('\n') + 1, "\r", shards.max))
+        LockProof.expect_exactly(world, lock + "  zebra:\r", LockProof.unreadable(lock.count('\n').to_u8 + 1, "  zebra:\r", shards.max))
+        LockProof.expect_exactly(world, lock + "\r", LockProof.unreadable(lock.count('\n').to_u8 + 1, "\r", shards.max))
         LockProof.expect_exactly(world, lock.gsub("\n", "\r"), {LockProof::Reason::MissingHeading, nil,
                                                                 "shard.lock line 1 must be \"version: 2.0\", and it is #{lock.gsub("\n", "\r").inspect[0, 80]}..."})
       end
@@ -766,7 +766,7 @@ describe AmberCLI::LockDecision do
     it "is quoted in a message up to 80 characters" do
       world = LockProof::WORLDS.first
       lock = LockProof.lock(LockProof::REQUIRED[world.app])
-      number = lock.count('\n') + 1
+      number = lock.count('\n').to_u8 + 1
       # The two quotation marks count.
       {77 => false, 78 => false, 79 => true, 5000 => true}.each do |size, is_cut|
         line = "x" * size
