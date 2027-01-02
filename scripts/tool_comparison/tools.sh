@@ -60,6 +60,12 @@ install_comparison_tools() {
   }
 
   install_comparison_tool crimson-knight/crystal v1.22.3-incremental-12 "crystal-alpha-$target" "$alpha_hash" alpha
+  # Combining observations only builds the scorer and the page writer.
+  export PATH="$PWD/alpha/bin:$PATH" CRYSTAL_WORKERS=1
+  unset CRYSTAL_PATH CRYSTAL_LIBRARY_PATH
+  test -x "$PWD/alpha/bin/crystal-alpha"
+  crystal-alpha --version | grep -F 'Crystal 1.22.3 '
+  case "${1:-check}" in combine) return 0 ;; esac
   install_comparison_tool crystal-lang/crystal 1.22.3 "crystal-1.22.3-1-$stock" "$stock_hash" stock
   install_comparison_tool amberframework/amber_cli "$amber" "amber_cli-$target" "$amber_hash" cli
   install_comparison_tool crystal-ameba/ameba v1.7.1 "ameba-1.7.1-$ameba" "$ameba_hash" upstream
@@ -78,9 +84,7 @@ export CRYSTAL_PATH="lib:$stock_src" CRYSTAL_LIBRARY_PATH="$stock_lib"
 exec "$stock_bin" "$@"
 WRAPPER
   chmod +x bin/crystal
-  export stock_bin stock_src stock_lib PATH="$PWD/bin:$PWD/alpha/bin:$PATH" CRYSTAL_WORKERS=1
-  unset CRYSTAL_PATH CRYSTAL_LIBRARY_PATH
-  crystal-alpha --version | grep -F 'Crystal 1.22.3 '
+  export stock_bin stock_src stock_lib PATH="$PWD/bin:$PATH"
   crystal --version | grep -F 'Crystal 1.22.3 '
   amber-lsp --version | grep -F "amber_cli ${amber#v},"
   ameba --version | grep -F '1.7.1'

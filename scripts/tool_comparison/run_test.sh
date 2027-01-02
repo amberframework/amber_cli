@@ -15,7 +15,8 @@ cat > tools.sh <<'STUB'
 install_comparison_tools() { target=$TEST_TARGET; }
 crystal-alpha() {
   case "$1" in
-    tool|spec) return 0 ;;
+    tool) return 0 ;;
+    spec) echo proof >> proof-runs ;;
     build) cp "$source_dir/driver" "${!#}"; chmod +x "${!#}" ;;
     *) exit 2 ;;
   esac
@@ -99,8 +100,10 @@ bash run.sh check > difference || status=$?
 grep -Fx -- '-stale' difference
 echo "Both worker counts, worker failure and page drift passed"
 
+rm -f proof-runs
 bash run.sh even
 bash run.sh odd
+[[ $(cat proof-runs) == proof ]] || exit 1
 printf '%s\n' 'even 0/4' 'even 1/4' 'even 2/4' 'even 3/4' 'odd 0/4' 'odd 1/4' 'odd 2/4' 'odd 3/4' > results.json
 cp results.json ../../docs/tool-comparison.md
 bash run.sh combine
