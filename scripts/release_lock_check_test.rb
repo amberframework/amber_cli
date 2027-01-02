@@ -8,12 +8,11 @@ require "tmpdir"
 require "yaml"
 require_relative "check_kept_uploads"
 require_relative "probe_written_routes"
-require_relative "release_lock"
 
 # Runs scripts/verify_release_lock.cr as the smoke tests call it, and holds both
 # smoke tests to accepting nothing but exit 0 with exactly LOCK_OK. The rules for
 # a lock are proved in spec/lock_decision_spec.cr. The scripts that read a value from
-# a lock ask the same program first. The PowerShell half needs `pwsh`: the Windows job
+# a lock take it from the same program. The PowerShell half needs `pwsh`: the Windows job
 # fails without it, and another machine names what it skips.
 class ReleaseLockCheckTest < Minitest::Test
   WINDOWS = RbConfig::CONFIG["host_os"].match?(/mswin|mingw|cygwin/)
@@ -109,45 +108,116 @@ class ReleaseLockCheckTest < Minitest::Test
     assert_match(/\ALOCK_USAGE: [^\n]+\n\z/, errors.gsub("\r\n", "\n"))
   end
 
-  # The two scripts that read a value from a lock, each as a function of the app's folder.
+  # The same lock with blank lines between the fields, and with a further field that ends
+  # in a commit before the version of Amber and of Gemma.
+  def unusual_lock
+    lock.gsub("\n", "\n\n").gsub(/^(  (?:amber|gemma):\n)/, "\\1    license: extra+git.commit.#{"0" * 40}\n")
+  end
+
+  def test_the_commit_comes_from_the_entry_that_was_accepted
+    %w[amber gemma].each do |shard|
+      accepted = [0, "#{RECORDS.fetch(shard).fetch("commit")}\n", ""]
+      [lock, lock.gsub("\n", "\r\n"), unusual_lock].each do |text|
+        %w[commit-of commit-of-chosen].each { |form| assert_equal accepted, ask(form, shard, text) }
+      end
+      refusal = "LOCK_REFUSED repeated_entry #{shard}: shard.lock has more than one entry for \"#{shard}\"\n"
+      assert_equal [10, "", refusal], ask("commit-of", shard, lock + lock[/^  #{shard}:\n.*?\n\n/m])
+    end
+    assert_equal [10, "", "LOCK_REFUSED no_commit beryl: shard.lock records no commit for beryl\n"], ask("commit-of", "beryl", lock)
+    assert_usage(*ask("commit-for", "gemma", lock))
+  end
+
+  def test_a_chosen_gemma_is_free_and_its_neighbors_are_held_to_their_pins
+    gemma, grant = RECORDS.values_at("gemma", "grant")
+    chosen = lock.sub("#{gemma["version"]}+git.commit.#{gemma["commit"]}", "0.9.0+git.commit.#{"b" * 40}")
+                 .sub(gemma["checksum"], "sha256-v2:#{"c" * 64}").sub("crimson-knight/gemma.git", "example/gemma.git")
+    assert_equal [0, "#{"b" * 40}\n", ""], ask("commit-of-chosen", "gemma", chosen)
+    assert_equal [10, "", "LOCK_REFUSED other_version gemma: shard.lock does not lock Gemma at v#{gemma["version"]} (commit #{gemma["commit"]})\n"],
+                 ask("commit-of", "gemma", chosen)
+    other_grant = "LOCK_REFUSED other_version grant: shard.lock does not lock Grant at v#{grant["version"]} (commit #{grant["commit"]})\n"
+    assert_equal [10, "", other_grant], ask("commit-of-chosen", "gemma", chosen.sub(grant["commit"], "0" * 40))
+    without_gemma = chosen.sub(/^  gemma:\n.*?\n\n/m, "")
+    assert_equal [10, "", "LOCK_REFUSED no_commit gemma: shard.lock records no commit for gemma\n"], ask("commit-of-chosen", "gemma", without_gemma)
+  end
+
+  def ask(form, shard, text)
+    Dir.mktmpdir do |folder|
+      path = File.join(folder, "shard.lock")
+      File.binwrite(path, text)
+      output, errors, status = Open3.capture3(PROGRAM, form, shard, path, "sqlite")
+      [status.exitstatus, output.gsub("\r\n", "\n"), errors.gsub("\r\n", "\n")]
+    end
+  end
+
+  # The two scripts that take a commit from a lock, each as a function of the app's folder.
   READERS = {
-    "gemma" => ->(app) { Dir.chdir(app) { CheckKeptUploads.new("amber").send(:gemma_entry, "sqlite", COMPILER) } },
-    "amber" => ->(app) { pinned_amber_commit(app, compiler: COMPILER) }
+    "gemma" => ->(app, compiler) { Dir.chdir(app) { CheckKeptUploads.new("amber").send(:gemma_commit, "sqlite", compiler) } },
+    "amber" => ->(app, compiler) { pinned_amber_commit(app, compiler: compiler) }
   }.freeze
 
-  def test_each_script_asks_for_the_decision_before_it_reads_a_value
-    gemma = RECORDS.fetch("gemma")
-    values = {
-      "gemma" => "  gemma:\n    git: https://github.com/crimson-knight/gemma.git\n    version: #{gemma["version"]}+git.commit.#{gemma["commit"]}\n    checksum: #{gemma["checksum"]}",
-      "amber" => RECORDS.fetch("amber").fetch("commit")
-    }
-    values.each do |shard, value|
-      assert_equal value, read_from(shard, lock)
-      assert_equal value, read_from(shard, lock.gsub("\n", "\r\n"))
-      {
-        lock + lock[/^  #{shard}:\n.*?\n\n/m] => "LOCK_REFUSED repeated_entry #{shard}: shard.lock has more than one entry for \"#{shard}\"",
-        lock.sub(RECORDS.fetch("grant").fetch("commit"), "0" * 40) => "LOCK_REFUSED other_version grant: shard.lock does not lock Grant at ",
-        lock.sub(RECORDS.fetch(shard).fetch("checksum"), "broken") => "LOCK_REFUSED malformed_checksum #{shard}: "
-      }.each do |text, refusal|
-        error = assert_raises(ReleaseLock::Refused, refusal) { read_from(shard, text) }
-        assert error.message.start_with?(refusal), error.message
+  def read_from(shard, compiler = COMPILER)
+    Dir.mktmpdir do |app|
+      File.write(File.join(app, ".amber.yml"), "database: sqlite\n")
+      yield File.join(app, "shard.lock")
+      READERS.fetch(shard).call(app, compiler)
+    end
+  end
+
+  def test_each_script_takes_the_commit_of_an_accepted_lock_only
+    READERS.each_key do |shard|
+      assert_equal RECORDS.fetch(shard).fetch("commit"), read_from(shard) { |path| File.binwrite(path, unusual_lock) }
+      _, errors = capture_subprocess_io do
+        assert_raises(RuntimeError) { read_from(shard) { |path| File.binwrite(path, lock.sub(RECORDS.fetch("grant").fetch("commit"), "0" * 40)) } }
+      end
+      assert_match(/^LOCK_REFUSED other_version grant: shard\.lock does not lock Grant at /, errors)
+    end
+  end
+
+  # The lock is a pipe that gives the accepted lock to its first reader, and one with
+  # another commit to each later reader.
+  def test_a_lock_replaced_after_its_first_reading_changes_nothing
+    skip "a named pipe stands for the lock, which Windows has no file for" if WINDOWS
+    READERS.each_key do |shard|
+      commit = RECORDS.fetch(shard).fetch("commit")
+      writer = nil
+      answer = read_from(shard) do |path|
+        File.mkfifo(path)
+        writer = Thread.new do
+          File.write(path, lock)
+          loop { sleep 0.05; File.write(path, lock.sub(commit, "1" * 40)) }
+        end
+      end
+      assert_equal commit, answer
+    ensure
+      writer&.kill
+    end
+  end
+
+  # What a program in place of the compiler prints instead of an accepted commit.
+  def test_each_script_refuses_an_answer_that_is_no_commit
+    commit = "b" * 40
+    {
+      ["#{commit}\n", 0] => commit, ["", 0] => nil, ["LOCK_OK\n", 0] => nil, ["#{commit}\nmore\n", 0] => nil,
+      ["more\n#{commit}\n", 0] => nil, ["#{commit}0\n", 0] => nil, ["#{commit}\n", 1] => nil, ["#{commit}\n", 10] => nil
+    }.each do |(output, exit_code), expected|
+      with_stand_in(output, "", exit_code) do |compiler|
+        READERS.each_key do |shard|
+          answer = -> { read_from(shard, compiler) { |path| File.binwrite(path, lock) } }
+          expected ? assert_equal(expected, answer.call) : assert_raises(RuntimeError, output) { answer.call }
+        end
       end
     end
   end
 
-  def read_from(shard, text)
-    Dir.mktmpdir do |app|
-      File.binwrite(File.join(app, "shard.lock"), text)
-      File.write(File.join(app, ".amber.yml"), "database: sqlite\n")
-      READERS.fetch(shard).call(app)
-    end
-  end
-
-  def test_an_entry_is_read_only_when_it_stands_in_the_lock_once
-    assert_equal "  a:\n    git: b", ReleaseLock.entry_in("shards:\n  a:\r\n    git: b\r\n\r\n  c:\n    git: d\n", "a")
-    { "shards:\n" => 0, "  a:\n    git: b\n  a:\n    git: b\n" => 2 }.each do |text, number|
-      error = assert_raises(ReleaseLock::Refused) { ReleaseLock.entry_in(text, "a") }
-      assert_equal "shard.lock has #{number} entries for a", error.message
+  # Puts a program that answers like this in place of the compiler.
+  def with_stand_in(output, errors, exit_code)
+    Dir.mktmpdir do |folder|
+      program = File.join(folder, "answer.rb")
+      File.write(program, "STDOUT.write(#{output.inspect}); STDERR.write(#{errors.inspect}); exit #{exit_code}\n")
+      stand_in = File.join(folder, WINDOWS ? "crystal.cmd" : "crystal")
+      File.write(stand_in, WINDOWS ? "@\"#{RbConfig.ruby}\" \"#{program}\" %*\r\n" : "#!/bin/sh\nexec '#{RbConfig.ruby}' --disable-gems '#{program}' \"$@\"\n")
+      File.chmod(0o755, stand_in)
+      yield stand_in, folder
     end
   end
 
@@ -169,12 +239,7 @@ class ReleaseLockCheckTest < Minitest::Test
 
   def smoke_answers(list_of_commands)
     ANSWERS.each do |name, (output, errors, exit_code, expected)|
-      Dir.mktmpdir do |folder|
-        program = File.join(folder, "answer.rb")
-        File.write(program, "STDOUT.write(#{output.inspect}); STDERR.write(#{errors.inspect}); exit #{exit_code}\n")
-        stand_in = File.join(folder, WINDOWS ? "crystal.cmd" : "crystal")
-        File.write(stand_in, WINDOWS ? "@\"#{RbConfig.ruby}\" \"#{program}\" %*\r\n" : "#!/bin/sh\nexec '#{RbConfig.ruby}' --disable-gems '#{program}' \"$@\"\n")
-        File.chmod(0o755, stand_in)
+      with_stand_in(output, errors, exit_code) do |_, folder|
         environment = { "PATH" => "#{folder}#{File::PATH_SEPARATOR}#{ENV.fetch("PATH")}", "TMPDIR" => folder }
         said, status = Open3.capture2e(environment, *list_of_commands.call(folder))
         if expected
@@ -199,19 +264,6 @@ class ReleaseLockCheckTest < Minitest::Test
     smoke_answers(lambda do |folder|
       ["bash", "-c", "set -euo pipefail\nsmoke_root=$1 script_dir=$1 crystal_command=crystal\n#{function}check_release_lock shard.lock sqlite\n", "smoke", folder]
     end)
-  end
-
-  def test_the_scripts_that_read_a_lock_accept_nothing_but_lock_ok
-    code = <<~RUBY
-      begin
-        ReleaseLock.new("shard.lock", "sqlite", compiler: "crystal").check
-        puts "shard.lock records every pinned release"
-      rescue ReleaseLock::Refused => error
-        warn error.message
-        exit 1
-      end
-    RUBY
-    smoke_answers(->(_) { [RbConfig.ruby, "-r", File.join(__dir__, "release_lock.rb"), "-e", code] })
   end
 
   # What to do with the PowerShell half on a machine.

@@ -794,6 +794,35 @@ describe AmberCLI::LockDecision do
     end
   end
 
+  describe "the commit that a lock records for a shard" do
+    it "is the one in the version of its own entry, whatever else the lock holds" do
+      LockProof.each_entry do |world, shards, shard|
+        commit_in = ->(lock : String) do
+          LockProof.number_of_cases += 1
+          LockProof::Decision.new(world.text_of(lock), LockProof.releases(world.app), platform: world.platform).recorded_commit(shard)
+        end
+        commit = LockProof::RECORDED[shard].commit
+        good = LockProof.entry(shard, version: LockProof.with_commit(shard))
+        other = "    license: extra+git.commit.#{LockProof::WRONG_COMMIT}\n"
+        lock_with = ->(entry : String) { LockProof.lock(shards, {shard => entry}) }
+        {
+          good, good.gsub("\n", "\n\n"), good.sub("    git:", "#{other}    git:"), good.sub("    checksum:", "#{other}    checksum:"),
+          good.sub("  #{shard}:", "  #{shard}: # Overridden"),
+        }.each { |entry| {entry, commit_in.call(lock_with.call(entry))}.should eq({entry, commit}) }
+
+        version = LockProof::RECORDED[shard].version
+        [
+          version, "#{version}+git.commit.#{commit.rchop}", "#{version}+git.commit.#{commit}0", "#{version}+git.commit.#{commit.upcase}", "#{version}+hg.commit.#{commit}",
+        ].each do |recorded|
+          next if recorded.ends_with?("git.commit.#{commit}")
+          {recorded, commit_in.call(lock_with.call(LockProof.entry(shard, version: recorded)))}.should eq({recorded, nil})
+        end
+        commit_in.call(LockProof.lock(shards - [shard])).should be_nil
+        commit_in.call(lock_with.call(good + good)).should be_nil
+      end
+    end
+  end
+
   describe "a selected Amber" do
     chosen = "b" * 40
     selected_with = ->(manifest : String) { LockProof::Decision::SelectedAmber.new(chosen, manifest) }

@@ -11,7 +11,6 @@ require "socket"
 require "timeout"
 require "tmpdir"
 require "uri"
-require_relative "release_lock"
 
 # Exercises the generated upload form and checks the database independently.
 class CheckKeptUploads
@@ -180,16 +179,23 @@ class CheckKeptUploads
     File.write(path, source.sub(pattern) { replacement })
   end
 
-  # The Gemma entry of the new app's lock. A Gemma chosen with GEMMA_SOURCE is not the
-  # release this CLI pins, so the lock is decided before that Gemma takes its place.
-  def gemma_entry(adapter, compiler = "crystal-alpha")
-    entry = ReleaseLock.new("shard.lock", adapter, compiler: compiler).entry("gemma")
-    return entry unless @gemma
+  # The Gemma commit in the new app's lock. A Gemma chosen with GEMMA_SOURCE is not the
+  # release this CLI pins: the lock is decided before that Gemma takes its place, and
+  # then again, with every other release still held to its pin.
+  def gemma_commit(adapter, compiler = "crystal-alpha")
+    commit = commit_in_lock("commit-of", adapter, compiler)
+    return commit unless @gemma
 
     choose_gemma
-    entry = ReleaseLock.entry_in(File.read("shard.lock"), "gemma")
-    raise "wrong Gemma pin" unless entry.include?("+git.commit.#{@gemma.last}\n")
-    entry
+    commit = commit_in_lock("commit-of-chosen", adapter, compiler)
+    raise "wrong Gemma pin" unless commit == @gemma.last
+    commit
+  end
+
+  # The commit as the program that accepts the lock prints it.
+  def commit_in_lock(form, adapter, compiler)
+    answer = run_command(compiler, "run", File.join(__dir__, "verify_release_lock.cr"), "--", form, "gemma", "shard.lock", adapter)
+    answer[/\A(\h{40})\r?\n\z/, 1] || raise("shard.lock gives no Gemma commit: #{answer}")
   end
 
   def choose_gemma
@@ -199,9 +205,9 @@ class CheckKeptUploads
   end
 
   def prepare_app(adapter)
-    pin = gemma_entry(adapter)
+    commit = gemma_commit(adapter)
     run_command("minecart", "install", "--frozen", "--skip-ai-docs")
-    puts "#{adapter} #{pin}"
+    puts "#{adapter} gemma #{commit}"
     run_command(@cli, "generate", "scaffold", "Post", "title:string:required", "photo:file:required")
     run_command({"DATABASE_URL" => (@postgres || SQLITE).to_s}, @cli, "database", "migrate")
     run_command(@cli, "assets", "build")

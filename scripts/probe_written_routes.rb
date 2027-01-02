@@ -21,7 +21,6 @@ require "json"
 require "open3"
 require "tmpdir"
 require "yaml"
-require_relative "release_lock"
 
 ROOT = File.expand_path("..", __dir__)
 TABLE = File.join(ROOT, "spec/fixtures/written_routes.json")
@@ -162,10 +161,13 @@ def compiler_error_of(index, output, status)
   diagnostic
 end
 
-# The commit of the pinned Amber that the lock of *app* records.
+# The commit of the pinned Amber that the lock of *app* records, as the program that
+# accepts the lock prints it.
 def pinned_amber_commit(app, compiler: COMPILER)
   database = YAML.safe_load(File.read(File.join(app, ".amber.yml"))).fetch("database")
-  ReleaseLock.new(File.join(app, "shard.lock"), database, compiler: compiler).entry("amber")[/\+git\.commit\.(\h{40})$/, 1]
+  answer, status = Open3.capture2(compiler, "run", File.join(__dir__, "verify_release_lock.cr"), "--",
+                                  "commit-of", "amber", File.join(app, "shard.lock"), database)
+  (status.success? && answer[/\A(\h{40})\r?\n\z/, 1]) || raise("shard.lock gives no Amber commit (#{status})")
 end
 
 return unless $PROGRAM_NAME == __FILE__ # Its spec requires the file.

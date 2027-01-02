@@ -101,6 +101,8 @@ module AmberCLI
     private CHECKSUM    = /\A(?:sha256-v2:[0-9a-f]{64}|git-tree:[0-9a-f]{40})\z/
     private SOURCE_KEYS = {"git", "path", "hg", "fossil"}
 
+    private RECORDED_COMMIT = /\+git\.commit\.([0-9a-f]{40})\z/
+
     # What Minecart 2025.11.25.8 and earlier wrote. Later ones verify such a
     # checksum and keep it as it stands.
     private EARLIER_CHECKSUM = /\Asha256:[0-9a-f]{64}\z/
@@ -139,6 +141,15 @@ module AmberCLI
       nil
     rescue refused : Refused
       refused.refusal
+    end
+
+    # The commit that the lock records for *shard_name*, read as `perform` reads it.
+    # `nil` when it records none, or when the lock is no text that Minecart writes.
+    def recorded_commit(shard_name : String) : String?
+      entry = read_entries[shard_name]?
+      entry.values["version"]?.try(&.[RECORDED_COMMIT, 1]?) if entry
+    rescue Refused
+      nil
     end
 
     # Reads the lock line by line. Every line must be one that Minecart writes, and
