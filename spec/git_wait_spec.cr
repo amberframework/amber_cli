@@ -1,8 +1,25 @@
 require "spec"
 require "../src/amber_cli/git/run_git"
 
+module GitWaitSpec
+  # Runs one wait on one scheduler, as `amber` has, so its fibers take turns in a fixed order.
+  # The clock says 0 once, then *elapsed*. *arrive* comes behind three turns of another fiber.
+  # Answers the wait's result and how often it read the clock.
+  def self.run(elapsed : Time::Span, arrive : Proc(Nil)?, &wait : Proc(Time::Instant) -> T) : Tuple(T, UInt8) forall T
+    started_at = Time.instant
+    times_read = 0_u8
+    clock = -> { (times_read += 1) == 1 ? started_at : started_at + elapsed }
+    results = Channel(T).new(1)
+    Fiber::ExecutionContext::Concurrent.new("one scheduler").spawn do
+      spawn { 3.times { Fiber.yield }; arrive.try(&.call) }
+      results.send(wait.call(clock))
+    end
+    {results.receive, times_read}
+  end
+end
+
 # Proves the stopping and waiting rules of `RunGit` in memory, to the nanosecond: no process is
-# started and no clock is read. spec/commands/run_git_spec.cr stops real processes, also
+# started and no real clock is read. spec/commands/run_git_spec.cr stops real processes, also
 # when their output ends late. Only this file covers a standstill of this program and a
 # Git that is never collected. scripts/lock_decision_faults.rb shows that this file catches
 # a changed limit.
@@ -95,6 +112,32 @@ describe AmberCLI::Git::RunGit do
       number_of_cases += 2
       AmberCLI::Git::RunGit.another_turn?(turns, false).should eq(turns <= 9), turns.to_s
       AmberCLI::Git::RunGit.another_turn?(turns, true).should be_false, turns.to_s
+    end
+  end
+
+  # Each wait decides at its first look: the clock is read at the start and once after it.
+  {
+    {"takes an end that waits behind three turns after a standstill", 1.minute, true},
+    {"gives up after a standstill when nothing has arrived", 1.minute, false},
+    {"takes the same end at once without a standstill", 0.seconds, true},
+  }.each do |rule, elapsed, arrives|
+    it "#{rule}: the output" do
+      number_of_cases += 1
+      stream_ends = Channel(IO::Error?).new(2)
+      arrive = arrives ? -> : Nil { 2.times { stream_ends.send(nil) } } : nil
+      answer = GitWaitSpec.run(elapsed, arrive) do |clock|
+        AmberCLI::Git::RunGit.wait_for_streams(stream_ends, Time.instant, false, clock) { Errno::ESRCH }
+      end
+      leftover = arrives ? AmberCLI::Git::RunGit::Leftover::Nothing : AmberCLI::Git::RunGit::Leftover::OpenOutput
+      answer.should eq({ {leftover, nil}, 2 })
+    end
+
+    it "#{rule}: Git itself" do
+      number_of_cases += 1
+      events = Channel(AmberCLI::Git::RunGit::Answer?).new(3)
+      # A reader's word about the output limit comes first and does not count.
+      arrive = arrives ? -> : Nil { events.send(nil); events.send(AmberCLI::Git::RunGit::Answer.new(:failed)) } : nil
+      GitWaitSpec.run(elapsed, arrive) { |clock| AmberCLI::Git::RunGit.collected?(events, clock) }.should eq({arrives, 2})
     end
   end
 
