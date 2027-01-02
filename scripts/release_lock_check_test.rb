@@ -145,8 +145,7 @@ class ReleaseLockCheckTest < Minitest::Test
 
   def test_a_chosen_gemma_is_free_and_its_neighbors_are_held_to_their_pins
     gemma, grant = RECORDS.values_at("gemma", "grant")
-    chosen = lock.sub("#{gemma["version"]}+git.commit.#{gemma["commit"]}", "0.9.0+git.commit.#{"b" * 40}")
-                 .sub(gemma["checksum"], "sha256-v2:#{"c" * 64}").sub("crimson-knight/gemma.git", "example/gemma.git")
+    chosen = lock_with_a_chosen_gemma
     assert_equal [0, "#{"b" * 40}\n", ""], ask("commit-of-chosen", "gemma", chosen)
     assert_equal [10, "", "LOCK_REFUSED other_version gemma: shard.lock does not lock Gemma at v#{gemma["version"]} (commit #{gemma["commit"]})\n"],
                  ask("commit-of", "gemma", chosen)
@@ -154,6 +153,33 @@ class ReleaseLockCheckTest < Minitest::Test
     assert_equal [10, "", other_grant], ask("commit-of-chosen", "gemma", chosen.sub(grant["commit"], "0" * 40))
     without_gemma = chosen.sub(/^  gemma:\n.*?\n\n/m, "")
     assert_equal [10, "", "LOCK_REFUSED no_commit gemma: shard.lock records no commit for gemma\n"], ask("commit-of-chosen", "gemma", without_gemma)
+  end
+
+  def lock_with_a_chosen_gemma
+    gemma = RECORDS.fetch("gemma")
+    lock.sub("#{gemma["version"]}+git.commit.#{gemma["commit"]}", "0.9.0+git.commit.#{"b" * 40}")
+        .sub(gemma["checksum"], "sha256-v2:#{"c" * 64}").sub("crimson-knight/gemma.git", "example/gemma.git")
+  end
+
+  # GEMMA_SOURCE, with a file written where Minecart would lock the chosen Gemma.
+  def test_the_upload_check_holds_the_neighbors_of_a_chosen_gemma_to_their_pins
+    commit_beside = lambda do |chosen|
+      Dir.mktmpdir do |app|
+        Dir.chdir(app) do
+          File.binwrite("shard.lock", lock)
+          check = CheckKeptUploads.new("amber")
+          check.instance_variable_set(:@gemma, ["https://github.com/example/gemma.git", "b" * 40])
+          check.define_singleton_method(:choose_gemma) { File.binwrite("shard.lock", chosen) }
+          check.send(:gemma_commit, "sqlite", COMPILER)
+        end
+      end
+    end
+    assert_equal "b" * 40, commit_beside.call(lock_with_a_chosen_gemma)
+    assert_equal "wrong Gemma pin", assert_raises(RuntimeError) { commit_beside.call(lock) }.message
+    _, errors = capture_subprocess_io do
+      assert_raises(RuntimeError) { commit_beside.call(lock_with_a_chosen_gemma.sub(RECORDS.fetch("grant").fetch("commit"), "0" * 40)) }
+    end
+    assert_match(/^LOCK_REFUSED other_version grant: /, errors)
   end
 
   def ask(form, shard, text)
@@ -190,7 +216,7 @@ class ReleaseLockCheckTest < Minitest::Test
   end
 
   # The lock is a pipe that gives the accepted lock to its first reader, and one with
-  # another commit to each later reader.
+  # another commit to each later reader, who waits the second that the first has to finish.
   def test_a_lock_replaced_after_its_first_reading_changes_nothing
     skip "a named pipe stands for the lock, which Windows has no file for" if WINDOWS
     READERS.each_key do |shard|
@@ -200,7 +226,7 @@ class ReleaseLockCheckTest < Minitest::Test
         File.mkfifo(path)
         writer = Thread.new do
           File.write(path, lock)
-          loop { sleep 0.05; File.write(path, lock.sub(commit, "1" * 40)) }
+          loop { sleep 1; File.write(path, lock.sub(commit, "1" * 40)) }
         end
       end
       assert_equal commit, answer
