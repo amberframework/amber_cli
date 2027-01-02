@@ -6,7 +6,10 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/scripts/tool_comparison" "$work/docs"
 cd "$work/scripts/tool_comparison"
-cp "$folder/run.sh" "$folder/workers.rb" .
+cp "$folder/workers.rb" .
+# Shorten only the timeout in this disposable copy of the production entry point.
+sed 's/ "\$mode" 60$/ "$mode" 1/' "$folder/run.sh" > run.sh
+grep -F 'ruby workers.rb "$scratch" "$workers" "$mode" 1' run.sh
 shasum -a 256 run.sh > SHA256SUMS
 cat > tools.sh <<'STUB'
 install_comparison_tools() { target=$TEST_TARGET; }
@@ -57,11 +60,19 @@ export TEST_TARGET=linux-x86_64
 bash run.sh renew
 [[ $(cat results.json) == $'0/4\n1/4\n2/4\n3/4' ]] || exit 1
 bash run.sh check
-cp results.json before
+printf 'published results\n' > before-results
+printf 'published page\n' > before-page
+cp before-results results.json
+cp before-page ../../docs/tool-comparison.md
+unchanged_publications() {
+  cmp before-results results.json || { echo "Results replaced during failed renewal" >&2; exit 1; }
+  cmp before-page ../../docs/tool-comparison.md || { echo "Page replaced during failed renewal" >&2; exit 1; }
+}
 status=0
 FAIL_WORKER=2 bash run.sh renew 2>failure || status=$?
 grep -Fx 'Worker failed: Lint/Example/positive compiler-2' failure
 [[ $status == 1 ]] || { echo "Expected refusal, got $status" >&2; exit 1; }
+unchanged_publications
 cp driver measure
 chmod +x measure
 # Each command is shorter than its deadline. Their combined duration exceeds it.
@@ -70,13 +81,13 @@ TWO_COMMANDS=0 ruby workers.rb "$PWD" 1 check 1 ||
 grep -Fx "Lint/Example/control compiler-0" project-0.active
 export CHILD_FILE="$PWD/child"
 status=0
-STALL_WORKER=0 ruby workers.rb "$PWD" 2 check 1 2>stall || status=$?
+STALL_WORKER=0 bash run.sh renew 2>stall || status=$?
 [[ $status == 1 ]] || exit 1
 grep -Fx 'Command exceeded 1s: Lint/Example/positive compiler-0' stall
 sleep 0.1
 if kill -0 "$(cat child)" 2>/dev/null; then echo "Child still running" >&2; exit 1; fi
-cmp before results.json
-cmp before ../../docs/tool-comparison.md
+unchanged_publications
+bash run.sh renew
 bash run.sh check
 echo stale >> ../../docs/tool-comparison.md
 status=0

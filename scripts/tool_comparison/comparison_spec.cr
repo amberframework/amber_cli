@@ -249,3 +249,31 @@ describe Comparison::Report do
     end
   end
 end
+
+describe Comparison::Report do
+  it "retains the primary error, call frames and overload list across a later warning" do
+    text = "In a.cr:2:3\nError: can't cast Nil to Int32\n\nIn a.cr:5:2\nWarning: unrelated\n"
+    findings = Comparison::Report.new("a.cr", "", text, false).build
+    findings.last.rejection?.should be_false
+    rejection = findings.find(&.rejection?) || raise "Missing primary error"
+    rejection.line.should eq(2)
+    path = File.expand_path("a.cr")
+    frame = %({"file":"#{path}","line":5,"message":"instantiating 'rank(Nil)'"})
+    cause = %({"file":"#{path}","line":2,"message":"can't cast Nil to Int32"})
+    chain = "[#{frame},#{cause}]"
+    Comparison::Report.new("a.cr", "", chain, false).reach(rejection).first.code.should eq("build failed")
+    extra = %({"file":"#{path}","line":1,"message":"other error"})
+    {"[#{extra},#{cause}]", "[#{cause},#{extra}]", "[#{cause},#{cause}]",
+     chain.sub("a.cr", "b.cr"), chain.sub("Int32", "Int32\\nother error"),
+     chain.sub("instantiating", "interrupted")}.each do |error|
+      expect_raises(Comparison::InvalidReport, "Inconsistent report for a.cr: #{error}") do
+        Comparison::Report.new("a.cr", "", error, false).reach(rejection)
+      end
+    end
+    overload = "In a.cr:1:1\nError: expected argument #1 to 'String#includes?'\n\nOverloads are:\n - String#includes?(search : Char | String)\n"
+    target = Comparison::Report.new("a.cr", "", overload, false).build.first
+    target.message.should contain("Overloads are:")
+    response = %([{"file":"#{path}","line":1,"message":#{target.message.to_json}}])
+    Comparison::Report.new("a.cr", "", response, false).reach(target).first.code.should eq("build failed")
+  end
+end

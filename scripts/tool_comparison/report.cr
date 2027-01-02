@@ -128,11 +128,12 @@ module Comparison
       return [] of Finding if success? && text.empty?
       if !success? && text.chomp == "Error: file '#{@path}' is not a valid Crystal source file: #{BYTE_ERROR}"
         check(File.read(@path) == "1\n# caf\xff\n")
-        return [Finding.new(2_u8, "syntax", BYTE_ERROR)]
+        return [Finding.new(2_u8, "syntax", BYTE_ERROR, rejection: true)]
       end
       findings = [] of Finding
       line = 0_u8
-      text.lines.each do |row|
+      lines = text.lines
+      lines.each_with_index do |row, index|
         if location = row.match(/\AIn (.+\.cr):(\d+):\d+/)
           check(line == 0 && location[1] == @path)
           line = location[2].to_u8 { invalid }
@@ -140,13 +141,20 @@ module Comparison
         elsif diagnostic = row.match(/\A(Error|Warning): (.+)/)
           check(line > 0)
           message = diagnostic[2]
-          code = diagnostic[1] == "Warning" ? warning_code(message) : error_code(message)
-          findings << Finding.new(line, code, message)
+          if diagnostic[1] == "Warning"
+            findings << Finding.new(line, warning_code(message), message)
+          else
+            # Overload lists are part of the error. The next source frame
+            # begins a separate diagnostic, possibly just a warning.
+            detail = lines.skip(index + 1).take_while { |part| !part.starts_with?("In ") }
+            complete = ([message] + detail).join("\n").strip
+            findings << Finding.new(line, error_code(message), complete, rejection: true)
+          end
           line = 0_u8
         end
       end
       check(line == 0 && !findings.empty?)
-      check(success? == !text.lines.any?(&.starts_with?("Error: ")))
+      check(findings.count(&.rejection?) == (success? ? 0 : 1))
       findings
     end
 
@@ -205,9 +213,13 @@ module Comparison
           check(@error.chomp == "Error: file '#{@path}' is not a valid Crystal source file: #{BYTE_ERROR}")
         else
           check(@error.starts_with?("["))
-          last = Array(Rejection).from_json(@error).last? || invalid
-          check(last.file == File.expand_path(@path) && last.line == rejection.line)
-          check(last.message.lines.first? == rejection.message)
+          chain = Array(Rejection).from_json(@error)
+          check(!chain.empty?)
+          check(chain.all? { |frame| frame.file == File.expand_path(@path) && frame.line > 0 })
+          last = chain.pop
+          # The compiler can prefix the cause with same-file call frames.
+          chain.each { |frame| check(frame.message.matches?(/\Ainstantiating '[^'\r\n]+'\z/)) }
+          check(last.line == rejection.line && last.message.strip == rejection.message)
         end
         return [Finding.new(0_u8, "build failed")]
       end

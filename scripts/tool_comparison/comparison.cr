@@ -66,9 +66,10 @@ module Comparison
     getter line : UInt8
     getter code : String
     getter message : String
+    getter? rejection : Bool
 
     # Constructs one normalized diagnostic.
-    def initialize(@line : UInt8, @code : String, @message : String = "")
+    def initialize(@line : UInt8, @code : String, @message : String = "", @rejection : Bool = false)
     end
   end
 

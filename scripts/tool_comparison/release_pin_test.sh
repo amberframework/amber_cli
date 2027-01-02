@@ -59,3 +59,28 @@ fixture v2.0.35 "sha256:$mac" "$linux"
 TAG=v2.0.35 bash release_pin.sh
 [[ $(cat amber.pin) == "v2.0.35 $linux $mac" ]] || exit 1
 echo "Release, schedule, digest, tag, asset and upstream controls passed"
+
+# Check each platform independently at both sides of the count and length bounds.
+printf '%s\n' "$original" > amber.pin
+for platform in Darwin Linux; do
+  case "$platform" in
+    Darwin) asset=amber_cli-darwin-arm64.tar.gz; hash=$mac ;;
+    Linux) asset=amber_cli-linux-x86_64.tar.gz; hash=$linux ;;
+  esac
+  fixture "$TAG" "sha256:$linux" "$mac"
+  cp release.json valid
+  bash release_pin.sh
+  for mode in missing duplicate; do
+    jq --arg asset "$asset" --arg mode "$mode" '
+      .assets |= map(if .name != $asset then . elif $mode == "missing" then empty else ., . end)
+    ' valid > release.json
+    expect_release_error "Invalid $platform asset"
+  done
+  for digest in "sha256:${hash%?}" "sha256:${hash}a" "sha512:$hash" "sha256:A${hash%?}"; do
+    jq --arg asset "$asset" --arg digest "$digest" '
+      (.assets[] | select(.name == $asset)).digest = $digest
+    ' valid > release.json
+    expect_release_error "Invalid $platform asset"
+  done
+done
+echo "Both platform asset counts and digest boundaries passed"
