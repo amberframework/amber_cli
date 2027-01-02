@@ -6,8 +6,7 @@ require "../src/amber_cli/pinned_releases"
 # walked through every kind of app, platform and line ending, and every refusal is
 # compared whole: reason, shard and message. What a release must be comes from
 # scripts/pinned_releases.yml and scripts/pinned_releases.lock.yml, never from the
-# code under test. The Windows job runs this file too, and
-# scripts/lock_decision_faults.rb shows that it catches a changed value.
+# code under test. The Windows job runs this file too.
 module LockProof
   alias Decision = AmberCLI::LockDecision
   alias Reason = AmberCLI::LockDecision::Reason

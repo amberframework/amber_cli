@@ -7,8 +7,7 @@ require "../../src/amber_cli/generators/native_app"
 # spec/lock_decision_spec.cr; this file shows that the app's own check holds its
 # lock to the releases its shard.yml names, in whatever folder the app stands. What
 # those releases are comes from scripts/pinned_releases.yml and from the values
-# written here, never from the code under test. scripts/lock_decision_faults.rb shows
-# that it catches a changed value.
+# written here, never from the code under test.
 module NativeLockProof
   # A release that only a native app pins, and that it may leave out.
   struct Release
