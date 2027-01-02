@@ -73,20 +73,21 @@ module AmberCLI::Git
     # Allows up to 1 MiB each for stdout and stderr, including check-ignore patterns.
     STREAM_LIMIT = 1_048_576_u32
 
-    # After Git is stopped, its two output streams get this long to end.
-    # On a loaded hosted Mac the slowest end took 462 ms, in 8,675 stops:
+    # After Git is stopped, its two output streams get this long to end, and then the
+    # operating system gets this long to collect Git. On a loaded hosted Mac the slowest
+    # end of the output took 462 ms, in 8,675 stops:
     # https://github.com/amberframework/amber_cli/actions/runs/53225138944
-    STREAM_WAIT = 2.seconds
+    END_WAIT = 2.seconds
 
-    # During that wait the group is told to end again after each pause. One KILL can
-    # miss a program that is just being started.
+    # Git's group gets this many KILLs, `KILL_PAUSE` apart. On a Mac one KILL can miss a
+    # program that is just being started. Measured on January 2, 2027, on GitHub's
+    # macos-26 and ubuntu-24.04, with groups that kept starting programs: after one KILL a
+    # program was left in 562 of 2,912 rounds on the Mac, after two in 7 of 3,568, after
+    # three in 0 of 2,763. On Linux none was left, in 32,382 rounds. So three were enough
+    # in every round we measured.
+    NUMBER_OF_KILLS = 3_u8
+
     KILL_PAUSE = 10.milliseconds
-
-    # How long the system's answer that the group lives lets the next KILL go to the
-    # same number. The number stays taken while the group has a program, also after
-    # Git is collected. Later the system could give it to someone else, but only after
-    # all its other numbers, by default 32,000 or more. That takes longer than this.
-    KILL_TRUST = 100.milliseconds
 
     # How often other fibers may run before one look. With one scheduler, as `amber` has,
     # passing on an end takes up to 3 turns: the event loop wakes a reader, which yields
@@ -94,115 +95,59 @@ module AmberCLI::Git
     # The rest is a reserve. Turns still count after a standstill; time would run out.
     TURNS_PER_LOOK = 10_u8
 
-    # After that, the operating system gets this long to collect Git.
-    COLLECTION_WAIT = 2.seconds
-
     # stdout and stderr.
     NUMBER_OF_STREAMS = 2_u8
 
-    # What to do next while something that was stopped is still ending.
-    enum NextStep
-      Ended
-      KeepWaiting
-      GiveUp
-    end
-
-    # The next step for the output streams, *elapsed* after Git was stopped. Streams
-    # that have all ended are never given up on, however late that is noticed.
-    def self.next_step_for_streams(elapsed : Time::Span, open_streams : UInt8) : NextStep
-      return NextStep::Ended if open_streams == 0
-      elapsed > STREAM_WAIT ? NextStep::GiveUp : NextStep::KeepWaiting
-    end
-
-    # Whether the other fibers get another turn before this look counts.
-    def self.another_turn?(turns : UInt8, has_ended : Bool) : Bool
-      !has_ended && turns < TURNS_PER_LOOK
+    # How long a wait may still last, *elapsed* after it began. At `END_WAIT` itself it
+    # goes on for a moment; after that there is no more.
+    def self.remaining_wait(elapsed : Time::Span) : Time::Span?
+      END_WAIT - elapsed + 1.nanosecond if elapsed <= END_WAIT
     end
 
     # Gives the other fibers their turns and takes what has arrived after each. What came
     # while this program stood still then counts before the time does. The block takes
     # one arrival and answers whether everything has ended.
-    def self.take_arrivals(arrivals : Channel(T), has_ended : Bool, & : T -> Bool) : Bool forall T
-      turns = 0_u8
-      while another_turn?(turns, has_ended)
+    def self.take_arrivals(arrivals : Channel(T), & : T -> Bool) : Bool forall T
+      TURNS_PER_LOOK.times do
         Fiber.yield
-        turns += 1
-        until has_ended
+        loop do
           select
           when arrival = arrivals.receive
-            has_ended = yield arrival
+            return true if yield arrival
           else
             break
           end
         end
       end
-      has_ended
+      false
     end
 
-    # Whether the group may get another KILL, *since_last_kill* was answered. After
-    # that it is only asked whether it lives: this program may have stood still.
-    def self.kill_again?(since_last_kill : Time::Span) : Bool
-      since_last_kill <= KILL_TRUST
-    end
-
-    # Whether a program of the group lives, from the answer to a signal. macOS answers
-    # EPERM when all that is left is dead and not yet collected.
-    def self.group_alive?(answer : Errno) : Bool
-      answer == Errno::NONE
-    end
-
-    # Asks the group first and looks at the output second. An end that falls between
-    # the two then counts as an end.
-    def self.look_at_group_and_output(ask_group : -> Bool, count_open_streams : -> UInt8) : Tuple(Bool, UInt8)
-      is_group_alive = ask_group.call
-      open_streams = count_open_streams.call
-      {is_group_alive, open_streams}
-    end
-
-    # What a stopped Git left behind.
-    enum Leftover
-      Nothing
-      ProgramWithOutput
-      OpenOutput
-    end
-
-    # What is left, from two facts: whether the output is open and whether the group lives.
-    def self.find_leftover(open_streams : UInt8, is_group_alive : Bool) : Leftover
-      return Leftover::Nothing if open_streams == 0
-      is_group_alive ? Leftover::ProgramWithOutput : Leftover::OpenOutput
-    end
-
-    # What the answer says about it.
-    def self.words_about(leftover : Leftover) : String
-      case leftover
-      in .nothing?             then ""
-      in .program_with_output? then " and a program it started still holds its output and may still be running"
-      in .open_output?         then " and its output is still open; a program that left Git's group may still be running"
+    # Waits until the block, which takes one arrival, answers that everything has ended.
+    # Answers false when that takes longer than `END_WAIT`. An arrival that has come counts
+    # before the time does. A test hands in its own *clock*.
+    def self.wait_for_end(arrivals : Channel(T), clock : -> Time::Instant = -> { Time.instant }, &take : T -> Bool) : Bool forall T
+      started_at = clock.call
+      loop do
+        elapsed = clock.call - started_at
+        return true if take_arrivals(arrivals) { |arrival| take.call(arrival) }
+        remaining = remaining_wait(elapsed)
+        return false unless remaining
+        select
+        when arrival = arrivals.receive
+          return true if take.call(arrival)
+        when timeout(remaining)
+        end
       end
     end
 
-    # The next step for collecting Git, *elapsed* after its streams were settled.
-    def self.next_step_for_collection(elapsed : Time::Span, is_collected : Bool) : NextStep
-      return NextStep::Ended if is_collected
-      elapsed > COLLECTION_WAIT ? NextStep::GiveUp : NextStep::KeepWaiting
-    end
-
-    # What is left to do after the system was told to kill Git and all that it started.
-    enum AfterKill
-      Wait
-      EndGitAlone
-      Report
-    end
-
-    # What is left to do when that call ended with *error*, or without one. The wait for
-    # the streams and for Git has its own limits, so it is always safe.
-    def self.step_after_kill(error : Errno) : AfterKill
-      case error
-      when Errno::NONE  then AfterKill::Wait
-      when Errno::EPERM then AfterKill::Wait        # macOS: Git is dead and not yet collected.
-      when Errno::ESRCH then AfterKill::EndGitAlone # Git is collected, or has no group of its own yet.
-      else                   AfterKill::Report
+    # Sends the KILLs, and ends early only when the system answers that the group is gone.
+    # Answers whether it did. *pause* lets time pass between two KILLs.
+    def self.send_kills(send_kill : -> Errno, pause : -> Nil) : Bool
+      NUMBER_OF_KILLS.times do |kills_sent|
+        pause.call if kills_sent > 0
+        return true if send_kill.call == Errno::ESRCH
       end
+      false
     end
 
     # *git_command* is the Git program, looked up on `PATH` when it is a bare name.
@@ -239,10 +184,11 @@ module AmberCLI::Git
         exceeded_limit = false
       end
 
-      leftover, error = stop_and_wait_for_streams(process, stream_ends)
-      process.close unless leftover.nothing?
+      stop(process)
+      is_output_ended, error = RunGit.wait_for_output(stream_ends)
+      process.close unless is_output_ended
       unless RunGit.collected?(events)
-        return Answer.new(Ending::Failed, words: "Git did not stop within #{COLLECTION_WAIT.total_seconds.to_u32} s after its limit")
+        return Answer.new(Ending::Failed, words: "Git did not stop within #{END_WAIT.total_seconds.to_u32} s after its limit")
       end
       if error
         return Answer.new(Ending::Failed, words: error.message || error.class.name)
@@ -252,87 +198,35 @@ module AmberCLI::Git
                else
                  "it did not finish within #{@time_limit.total_seconds.to_u32} s"
                end
-      reason += " and was ended" if leftover.nothing? && !exceeded_limit
-      Answer.new(Ending::Failed, words: reason + RunGit.words_about(leftover))
+      if !is_output_ended
+        reason += " and its output is still open; Git or a program it started may still be running"
+      elsif !exceeded_limit
+        reason += " and was ended"
+      end
+      Answer.new(Ending::Failed, words: reason)
     rescue File::NotFoundError
       Answer.new(Ending::Missing)
     rescue error : File::Error
       Answer.new(Ending::Failed, words: error.message || error.class.name)
     end
 
-    # Stops Git and waits for both output streams to end.
-    private def stop_and_wait_for_streams(process : Process, stream_ends : Channel(IO::Error?)) : Tuple(Leftover, IO::Error?)
-      killed_at = Time.instant
-      is_group_alive = stop(process)
-      RunGit.wait_for_streams(stream_ends, killed_at, is_group_alive) { |is_kill| signal_group(process, is_kill) }
-    end
-
-    # Waits for both output streams to end. Until they do, the group is told to end
-    # again: *signal_group* sends the KILL, or only asks. Answers what is left, with
-    # the first error that a reader met. A test hands in its own *clock*.
-    def self.wait_for_streams(stream_ends : Channel(IO::Error?), killed_at : Time::Instant, is_group_alive : Bool, clock : -> Time::Instant = -> { Time.instant }, &signal_group : Bool -> Errno) : Tuple(Leftover, IO::Error?)
-      started_at = clock.call
+    # Waits for both output streams to end. Answers whether they did, with the first
+    # error that a reader met.
+    def self.wait_for_output(stream_ends : Channel(IO::Error?), clock : -> Time::Instant = -> { Time.instant }) : Tuple(Bool, IO::Error?)
       open_streams = NUMBER_OF_STREAMS
       first_error : IO::Error? = nil
-      ask_group = -> do
-        if is_group_alive
-          now = clock.call
-          is_kill = RunGit.kill_again?(now - killed_at)
-          killed_at = now if is_kill
-          RunGit.group_alive?(signal_group.call(is_kill))
-        else
-          false # An empty group is never signaled again.
-        end
+      is_output_ended = wait_for_end(stream_ends, clock) do |error|
+        first_error ||= error
+        open_streams -= 1
+        open_streams == 0
       end
-      count_open_streams = -> do
-        RunGit.take_arrivals(stream_ends, open_streams == 0) do |error|
-          open_streams -= 1
-          first_error ||= error
-          open_streams == 0
-        end
-        open_streams
-      end
-
-      loop do
-        # A stream that has ended counts before the time does.
-        elapsed = clock.call - started_at
-        is_group_alive, open_streams = RunGit.look_at_group_and_output(ask_group, count_open_streams)
-        case RunGit.next_step_for_streams(elapsed, open_streams)
-        in .ended?, .give_up?
-          return {RunGit.find_leftover(open_streams, is_group_alive), first_error}
-        in .keep_waiting?
-          pause = STREAM_WAIT - elapsed + 1.nanosecond
-          pause = KILL_PAUSE if is_group_alive && KILL_PAUSE < pause
-          select
-          when error = stream_ends.receive
-            open_streams -= 1
-            first_error ||= error
-          when timeout(pause)
-          end
-        end
-      end
+      {is_output_ended, first_error}
     end
 
-    # Waits until the operating system has collected Git. Only the final answer
-    # confirms that process.wait returned. Either reader may report overflow while
-    # Git is stopping, so keep the same deadline. A test hands in its own *clock*.
+    # Waits until the operating system has collected Git. Only the final answer says that
+    # process.wait returned. Either reader may still report its limit (nil) while Git ends.
     def self.collected?(events : Channel(Answer?), clock : -> Time::Instant = -> { Time.instant }) : Bool
-      started_at = clock.call
-      is_collected = false
-      loop do
-        elapsed = clock.call - started_at
-        is_collected = RunGit.take_arrivals(events, is_collected) { |answer| !answer.nil? }
-        case RunGit.next_step_for_collection(elapsed, is_collected)
-        in .ended?   then return true
-        in .give_up? then return false
-        in .keep_waiting?
-          select
-          when answer = events.receive
-            is_collected = true if answer
-          when timeout(COLLECTION_WAIT - elapsed + 1.nanosecond)
-          end
-        end
-      end
+      wait_for_end(events, clock) { |answer| !answer.nil? }
     end
 
     # Owns both pipes so closing them also wakes readers when a Windows
@@ -377,30 +271,27 @@ module AmberCLI::Git
       error
     end
 
-    # Tells the system to end Git and all that it started. Answers whether the group
-    # still had a living program to end.
-    private def stop(process : Process) : Bool
+    # Tells the system to end Git and all that it started.
+    #
+    # `amber` runs every fiber on one thread, and the pauses hold it. So a Git that ends here
+    # is not collected before the last KILL, and its number stays taken. One case is open: Git had
+    # ended and was collected before, only a program it started was left, and that program
+    # ends between two KILLs. The system may then give the number to another group of this
+    # user, which the next KILL would end.
+    private def stop(process : Process) : Nil
       {% if flag?(:win32) %}
         process.terminate(graceful: false) if process.exists?
-        false
       {% else %}
-        error = signal_group(process, is_kill: true)
-        case RunGit.step_after_kill(error)
-        in .wait?          then nil
-        in .end_git_alone? then process.terminate(graceful: false) if process.exists?
-        in .report?        then raise RuntimeError.from_os_error("kill Git process group", error)
-        end
-        RunGit.group_alive?(error)
+        is_group_gone = RunGit.send_kills(-> { kill_group(process) }, -> { Thread.sleep(KILL_PAUSE) })
+        # Git that is still starting has no group of its own yet.
+        process.terminate(graceful: false) if is_group_gone && process.exists?
       {% end %}
     end
 
-    # Ends Git's group, or only asks whether it lives.
-    private def signal_group(process : Process, is_kill : Bool) : Errno
-      {% if flag?(:win32) %}
-        Errno::ESRCH
-      {% else %}
-        LibC.kill(-process.pid.to_i32, is_kill ? Signal::KILL.value : 0) < 0 ? Errno.value : Errno::NONE
-      {% end %}
-    end
+    {% unless flag?(:win32) %}
+      private def kill_group(process : Process) : Errno
+        LibC.kill(-process.pid.to_i32, Signal::KILL.value) < 0 ? Errno.value : Errno::NONE
+      end
+    {% end %}
   end
 end

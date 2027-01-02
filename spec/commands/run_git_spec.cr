@@ -12,6 +12,17 @@ module RunGitSpec
     script_path
   end
 
+  # Runs the block on one thread, as `amber` runs. With CRYSTAL_WORKERS the spec runner has more,
+  # and another one could collect Git between two KILLs.
+  def self.on_one_thread(&)
+    context = Fiber::ExecutionContext.default
+    number_of_threads = context.capacity
+    context.resize(1)
+    yield
+  ensure
+    context.resize(number_of_threads) if context && number_of_threads
+  end
+
   # The operating system takes a moment to collect a program that was ended.
   def self.was_ended?(folder_path : String, id_file : String = "process-id") : Bool
     process_id = File.read(File.join(folder_path, id_file)).strip.to_i64
@@ -31,10 +42,9 @@ module RunGitSpec
     Process.signal(:kill, child) if Process.exists?(child)
   end
 
-  # Single steps of a run, for a process or a stream that the test hands in. With *kill_error* the system
-  # answers the KILL of Git's group with that error.
+  # Single steps of a run, for a process or a stream that the test hands in.
   class SingleSteps < AmberCLI::Git::RunGit
-    def initialize(@kill_error : Errno? = nil)
+    def initialize
       super(Dir.current, [] of String)
     end
 
@@ -46,12 +56,29 @@ module RunGitSpec
       read_pipe(stream, IO::Memory.new, events)
     end
 
-    def end_group(process : Process) : Bool
+    def end_git(process : Process) : Nil
       stop(process)
     end
+  end
 
-    private def signal_group(process : Process, is_kill : Bool) : Errno
-      @kill_error || super
+  # A run that notes before each KILL whether the system still keeps Git's number. A
+  # *surviving* helper is one that every KILL missed: only Git itself gets them.
+  class WatchedKills < AmberCLI::Git::RunGit
+    getter list_of_kept_numbers = [] of Bool
+
+    def initialize(folder_path : String, git_command : String, @surviving : Bool = false)
+      super(folder_path, ["status"], git_command, 2.seconds)
+    end
+
+    def perform : Answer
+      RunGitSpec.on_one_thread { super }
+    end
+
+    private def kill_group(process : Process) : Errno
+      @list_of_kept_numbers << Process.exists?(process.pid)
+      return super unless @surviving
+      process.terminate(graceful: false)
+      Errno::NONE
     end
   end
 
@@ -67,38 +94,6 @@ module RunGitSpec
       stream_ends.send(@reader_error)
       stream_ends.send(nil)
       Channel(Nil).new.receive unless @is_collected
-      Answer.new(AmberCLI::Git::RunGit::Ending::Worked)
-    end
-  end
-
-  # A run that stands still for more than 100 ms while it stops Git. Its output ends after
-  # the group was signaled again. Keeps whether each signal was a KILL.
-  class StandsStillWhileItStops < AmberCLI::Git::RunGit
-    getter list_of_kills = [] of Bool
-
-    def initialize
-      super(Dir.current, ["60"], "sleep", 100.milliseconds)
-    end
-
-    private def stop(process : Process) : Bool
-      is_group_alive = super
-      process.terminate(graceful: false) if process.exists? # A Git that starts slowly has no group yet.
-      sleep 101.milliseconds
-      is_group_alive
-    end
-
-    private def signal_group(process : Process, is_kill : Bool) : Errno
-      @list_of_kills << is_kill
-      super if is_kill
-      Errno::NONE
-    end
-
-    private def collect_answer(process : Process, events : Channel(Answer?), stream_ends : Channel(IO::Error?)) : Answer
-      process.wait
-      until @list_of_kills.size >= 2
-        sleep 1.millisecond
-      end
-      2.times { stream_ends.send(nil) }
       Answer.new(AmberCLI::Git::RunGit::Ending::Worked)
     end
   end
@@ -252,26 +247,35 @@ describe AmberCLI::Git::RunGit do
         .should eq(AmberCLI::Git::RunGit::Answer.new(:failed, words: "Git did not stop within 2 s after its limit"))
     end
 
-    it "counts the 100 ms from before the first KILL, so a standstill while it stops Git is noticed" do
-      run = RunGitSpec::StandsStillWhileItStops.new
-      run.perform.words.should eq("it did not finish within 0 s and was ended")
-      run.list_of_kills.first(2).should eq([true, false])
+    # The first KILL ends this Git. The system would collect it at the next turn of another
+    # fiber and could then give its number away.
+    it "keeps Git's number taken until the third KILL has gone out" do
+      SpecHelper.within_temp_directory do |temp_dir|
+        run = RunGitSpec::WatchedKills.new(temp_dir, RunGitSpec.stalled_git(temp_dir))
+        run.perform.words.should eq("it did not finish within 2 s and was ended")
+        run.list_of_kept_numbers.should eq([true, true, true])
+        RunGitSpec.was_ended?(temp_dir).should be_true
+      end
+    end
+
+    it "says that a program may still be running when one outlives every KILL and holds the output" do
+      SpecHelper.within_temp_directory do |temp_dir|
+        script = File.join(temp_dir, "starting-git")
+        File.write(script, "#!/bin/sh\nsleep 60 &\necho $! > child-id\nexec sleep 60\n", perm: 0o755)
+        RunGitSpec::WatchedKills.new(temp_dir, script, surviving: true).perform.should eq(AmberCLI::Git::RunGit::Answer.new(:failed,
+          words: "it did not finish within 2 s and its output is still open; Git or a program it started may still be running"))
+        Process.exists?(File.read(File.join(temp_dir, "child-id")).to_i64).should be_true
+      ensure
+        RunGitSpec.end_child(temp_dir) if temp_dir
+      end
     end
 
     it "ends Git alone when it has no group of its own yet" do
       process = Process.new("sleep", ["60"])
-      RunGitSpec::SingleSteps.new.end_group(process).should be_false
+      RunGitSpec::SingleSteps.new.end_git(process)
       process.wait.exit_signal?.should eq(Signal::KILL)
     ensure
       process.terminate(graceful: false) if process && process.exists?
-    end
-
-    it "reports an error that the system should not give for the end of Git's group" do
-      process = Process.new("sleep", ["60"])
-      expect_raises(RuntimeError, "kill Git process group") { RunGitSpec::SingleSteps.new(Errno::EINVAL).end_group(process) }
-    ensure
-      process.terminate(graceful: false) if process
-      process.try(&.wait)
     end
 
     it "reports both the byte limit and a detached helper holding only the stream that passed it" do
@@ -284,7 +288,7 @@ describe AmberCLI::Git::RunGit do
           SH
         answer = AmberCLI::Git::RunGit.new(temp_dir, ["status"], script, 4.seconds).perform
         answer.should eq(AmberCLI::Git::RunGit::Answer.new(:failed,
-          words: "Git exceeded the 1048576-byte limit on a single output stream and its output is still open; a program that left Git's group may still be running"))
+          words: "Git exceeded the 1048576-byte limit on a single output stream and its output is still open; Git or a program it started may still be running"))
         Process.exists?(File.read("child-id").to_i64).should be_true
       ensure
         RunGitSpec.end_child(temp_dir) if temp_dir
@@ -301,7 +305,7 @@ describe AmberCLI::Git::RunGit do
           SH
         answer = AmberCLI::Git::RunGit.new(temp_dir, ["status"], script, 4.seconds).perform
         answer.should eq(AmberCLI::Git::RunGit::Answer.new(:failed,
-          words: "Git exceeded the 1048576-byte limit on a single output stream and its output is still open; a program that left Git's group may still be running"))
+          words: "Git exceeded the 1048576-byte limit on a single output stream and its output is still open; Git or a program it started may still be running"))
         Process.exists?(File.read("child-id").to_i64).should be_true
       ensure
         RunGitSpec.end_child(temp_dir) if temp_dir
@@ -415,7 +419,7 @@ describe AmberCLI::Git::RunGit do
           answer = AmberCLI::Git::RunGit.new(temp_dir, ["status"], leaving_git, 3.seconds).perform
 
           Process.exists?(File.read(File.join(temp_dir, "child-id")).to_i64).should be_true
-          answer.should eq(AmberCLI::Git::RunGit::Answer.new(:failed, words: "it did not finish within 3 s and its output is still open; a program that left Git's group may still be running"))
+          answer.should eq(AmberCLI::Git::RunGit::Answer.new(:failed, words: "it did not finish within 3 s and its output is still open; Git or a program it started may still be running"))
         ensure
           RunGitSpec.end_child(temp_dir) if temp_dir
         end
