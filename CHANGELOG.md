@@ -6,7 +6,8 @@ Web and native apps now reject a lock that omits a required commit and check the
 version of crystal-db. They also refuse a `shard.lock` with two entries for one
 dependency, a repeated line in an entry, a line in a form that Minecart does not
 write, or a value that YAML reads differently. The
-[release notes](docs/releases/2.0.35.md#pinned-versions) say what to do for each form.
+[release notes](docs/releases/2.0.35.md#pinned-versions) list the forms that have a rule
+of their own.
 
 In a new native app, `make verify-lock` compiles one small checker with the Crystal
 compiler and runs it, each time. `make setup`, `make macos` and `make macos-release`
@@ -49,7 +50,7 @@ Earlier web apps lack the Gemma dependency and initializer. Their generators
 treated `file` as a string. To upgrade, compare with a fresh web app, copy its
 Gemma pin and initializer, load the initializer and start cleanup as in that
 app, ignore `uploads/`, and regenerate and verify the lock. Use Crystal 1.22.3
-or later. For existing tables use `amber generate migration` to add a nullable
+or later, below 2.0. For existing tables use `amber generate migration` to add a nullable
 `photo_data` TEXT column and migrate any old values explicitly. Add the model
 and form changes by hand. Keep the existing create migration.
 
