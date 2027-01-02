@@ -77,8 +77,8 @@ reads the "Scope" and "Pipeline" of each row in `routes`.
 
 A new web app passes `amber-lsp check --all`, and so does the code that the ten
 `amber generate` commands add to it.
-Generated page, scaffold, API and sign-in actions declare `: String | Int32 | Nil`,
-which still holds after you add a redirect or `halt!`. Jobs and the three channel hooks declare `: Nil`, and
+Generated page, scaffold CRUD, API and sign-in actions declare `: String | Int32 | Nil`.
+Generated attachment-serving actions declare `: Nil`. Jobs and the three channel hooks declare `: Nil`, and
 the generated specs call the job, those hooks and the account's password methods.
 A model whose name is vague or a Crystal keyword gets local names with `_record`:
 `amber generate scaffold Item` writes `item_record`, and `Case` writes
@@ -101,14 +101,13 @@ checks neither history nor objects of a repository; `git fsck` does. Pass
 `--skip-git` to start none. An app with no `.git` in its folder or above it gets a
 warning on what Codex then needs, unless `--skip-agent-setup` is given.
 
-Amber allows 30 seconds per Git call and 1 MiB per output stream. At either limit it
-ends Git. On macOS and Linux it signals Git's process group up to three times, 10 ms apart,
-so a program that Git started ends too, unless it left that group. On Windows it ends
-Git alone. It then allows 2 seconds for the output to end. Output that is still open is
-closed, and the message says that Git or a program it started may still be running. A
-program that has closed its output itself can go on without being noticed. Amber then
-waits up to 2 seconds for Git itself, and otherwise reports "Git did not stop within 2 s
-after its limit".
+Amber allows 30 seconds per Git call and up to 1 MiB per output stream. When the time
+limit expires or a stream exceeds 1 MiB, Amber attempts to stop Git.
+Amber ends Git itself. A helper that Git started may keep running.
+Amber allows two seconds for the output to end, closes outstanding pipes, then
+allows two seconds for Git's final answer. A missing final answer takes precedence
+over a reader error, which takes precedence over the warning about outstanding
+output. A helper that closes both streams can continue unnoticed.
 
 Its `.gitignore` also covers the lock file that a migration leaves beside a SQLite
 database. In an app you already have, add the line `*.db.grant-lock-*`.

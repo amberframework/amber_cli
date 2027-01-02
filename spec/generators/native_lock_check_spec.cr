@@ -6,15 +6,15 @@ require "../../src/amber_cli/generators/native_app"
 # Runs `make verify-lock` of new native apps. The rules for a lock are proved in
 # spec/lock_decision_spec.cr; this file shows that the app's own check holds its
 # lock to the releases its shard.yml names, in whatever folder the app stands. What
-# those releases are comes from scripts/pinned_releases.yml and from the values
-# written here, never from the code under test.
+# those releases are comes from scripts/pinned_releases.yml, its lock and the
+# values written here.
 module NativeLockProof
-  # A release that only a native app pins, and that it may leave out.
+  # Only the native rows carry the name and repository beside the pin.
   struct Release
     include YAML::Serializable
 
-    getter name : String
-    getter repo : String
+    getter name = ""
+    getter repo = ""
     getter version : String
     getter commit : String
     getter tree : String
@@ -52,11 +52,12 @@ module NativeLockProof
   end
 
   # Whether `make verify-lock` accepts *lock*, and what it prints.
-  def self.verify(app : String, lock : String) : {Bool, String}
-    File.write(File.join(app, "shard.lock"), lock)
+  def self.verify(app : String, lock : String?, list_of_arguments : Array(String) = [] of String) : {Bool, String}
+    path = File.join(app, "shard.lock")
+    lock ? File.write(path, lock) : File.delete(path)
     output = IO::Memory.new
     errors = IO::Memory.new
-    status = Process.run("make", ["verify-lock"], chdir: app, output: output, error: errors)
+    status = Process.run("make", ["verify-lock"] + list_of_arguments, chdir: app, output: output, error: errors)
     # Exit status 75 means "try again later" (EX_TEMPFAIL): a busy machine refused to start
     # the compiler. That says nothing about the lock, so it is no answer.
     raise "make verify-lock could not start its compiler: #{errors}" if errors.to_s.includes?("Error 75")
@@ -69,6 +70,69 @@ module NativeLockProof
 end
 
 describe "make verify-lock in a new native app" do
+  it "refuses a missing or changed lock when the compiler skips execution" do
+    NativeLockProof.with_app("apps") do |app, _|
+      lock = File.read(File.join(app, "shard.lock"))
+      changed = lock.sub(NativeLockProof::RELEASES.first.commit, "0" * 40)
+      NativeLockProof.verify(app, lock).should eq({true, NativeLockProof::ACCEPTED})
+      {nil, changed}.each do |text|
+        NativeLockProof.verify(app, text, ["CRYSTAL_OPTS=--no-codegen"]).should eq({false, "The lock check did not run.\n"})
+      end
+    end
+  end
+
+  it "requires both the exact answer and a successful exit" do
+    NativeLockProof.with_app("apps") do |app, _|
+      lock = File.read(File.join(app, "shard.lock"))
+      accepted = NativeLockProof::ACCEPTED
+      { {accepted, 1_u8}, {"one line more\n" + accepted, 0_u8}, {"another answer\n", 0_u8} }.each do |answer, status|
+        File.write(File.join(app, "compiler"), "#!/bin/sh\nprintf '%s' '#{answer}'\nexit #{status}\n", perm: 0o755)
+        NativeLockProof.verify(app, lock, ["CRYSTAL=./compiler"]).should eq({false, answer})
+      end
+    end
+  end
+
+  it "requires each shared release and checks every release's checksum or Git tree" do
+    NativeLockProof.with_app("apps") do |app, _|
+      lock_path = File.join(app, "shard.lock")
+      lock = File.read(lock_path)
+      checker = File.join(app, "verify_lock")
+      Process.run("crystal-alpha", ["build", "tooling/verify_lock/verify_lock.cr", "--no-debug", "-o", checker],
+        chdir: app, error: STDERR).success?.should be_true
+      check = ->(text : String) do
+        File.write(lock_path, text)
+        output = IO::Memory.new
+        status = Process.run(checker, ["shard.lock"], chdir: app, output: output)
+        {status.exit_code?, output.to_s}
+      end
+      accepted = {0, NativeLockProof::ACCEPTED}
+      check.call(lock).should eq(accepted)
+      check.call(lock.gsub("\n", "\r\n")).should eq(accepted)
+      local_library = "  helper:\n    path: ../helper\n    version: 0.1.0\n\n"
+      check.call(lock + local_library).should eq(accepted)
+      check.call(lock + local_library.sub("path:", "git:")).should eq({1, %(shard.lock records no checksum for "helper"\n)})
+
+      shared = {"amber" => "Amber", "grant" => "Grant", "asset_pipeline" => "asset_pipeline", "beryl" => "Beryl", "mica" => "Mica", "db" => "crystal-db"}
+      records = Hash(String, NativeLockProof::Release).from_yaml(File.read(File.join(__DIR__, "..", "..", "scripts", "pinned_releases.lock.yml")))
+      NativeLockProof::RELEASES.each { |release| records[release.name] = release }
+      shared.merge(NativeLockProof::DISPLAY_NAMES).merge({"mysql" => "crystal-mysql"}).each do |name, display|
+        release = records[name]
+        if shared.has_key?(name)
+          without_release = lock.sub(/\n  #{name}:\n(    .+\n)+/, "\n")
+          check.call(without_release).should eq({1, "shard.lock does not lock #{display} at v#{release.version} (commit #{release.commit})\n"})
+        end
+        checksum = release.checksum
+        tree = "git-tree:#{release.tree}"
+        check.call(lock.sub(checksum, tree)).should eq(accepted), name
+        wrong = {1, "shard.lock does not record the #{display} checksum #{checksum}\n"}
+        {checksum, tree}.each do |value|
+          check.call(lock.sub(checksum, NativeLockProof.change_last(value))).should eq(wrong), name
+        end
+        check.call(lock.sub("    checksum: #{checksum}\n", "")).should eq({1, "shard.lock records no checksum for #{name.inspect}\n"})
+      end
+    end
+  end
+
   it "works in a folder whose path has a space, and leaves nothing beside the app" do
     NativeLockProof.with_app("my apps") do |app, work_folder|
       lock = File.read(File.join(app, "shard.lock"))

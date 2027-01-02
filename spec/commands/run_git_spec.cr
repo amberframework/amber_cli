@@ -12,20 +12,9 @@ module RunGitSpec
     script_path
   end
 
-  # Runs the block on one thread, as `amber` runs. With CRYSTAL_WORKERS the spec runner has more,
-  # and another one could collect Git between two KILLs.
-  def self.on_one_thread(&)
-    context = Fiber::ExecutionContext.default
-    number_of_threads = context.capacity
-    context.resize(1)
-    yield
-  ensure
-    context.resize(number_of_threads) if context && number_of_threads
-  end
-
   # The operating system takes a moment to collect a program that was ended.
-  def self.was_ended?(folder_path : String, id_file : String = "process-id") : Bool
-    process_id = File.read(File.join(folder_path, id_file)).strip.to_i64
+  def self.was_ended?(folder_path : String) : Bool
+    process_id = File.read(File.join(folder_path, "process-id")).strip.to_i64
     100.times do
       return true unless Process.exists?(process_id)
       sleep 20.milliseconds
@@ -58,27 +47,6 @@ module RunGitSpec
 
     def end_git(process : Process) : Nil
       stop(process)
-    end
-  end
-
-  # A run that notes before each KILL whether the system still keeps Git's number. A
-  # *surviving* helper is one that every KILL missed: only Git itself gets them.
-  class WatchedKills < AmberCLI::Git::RunGit
-    getter list_of_kept_numbers = [] of Bool
-
-    def initialize(folder_path : String, git_command : String, @surviving : Bool = false)
-      super(folder_path, ["status"], git_command, 2.seconds)
-    end
-
-    def perform : Answer
-      RunGitSpec.on_one_thread { super }
-    end
-
-    private def kill_group(process : Process) : Errno
-      @list_of_kept_numbers << Process.exists?(process.pid)
-      return super unless @surviving
-      process.terminate(graceful: false)
-      Errno::NONE
     end
   end
 
@@ -145,6 +113,16 @@ describe AmberCLI::Git::RunGit do
       end
     end
 
+    it "reports a Git that the system refuses to start for another reason" do
+      SpecHelper.within_temp_directory do |temp_dir|
+        link = File.join(temp_dir, "link to itself")
+        File.symlink(link, link)
+        answer = AmberCLI::Git::RunGit.new(temp_dir, ["status"], link).perform
+        answer.ending.failed?.should be_true
+        answer.words.should start_with("Error executing process: '#{link}'")
+      end
+    end
+
     context "at the boundary: Git ends shortly before the time limit" do
       it "waits for its answer" do
         SpecHelper.within_temp_directory do |temp_dir|
@@ -152,28 +130,6 @@ describe AmberCLI::Git::RunGit do
           File.write(slow_git, "#!/bin/sh\nsleep 1\necho late\n", perm: 0o755)
 
           AmberCLI::Git::RunGit.new(temp_dir, ["status"], slow_git, 20.seconds).perform.output.should eq("late\n")
-        end
-      end
-    end
-
-    it "gives Git none of the two values that start its own session" do
-      SpecHelper.within_temp_directory do |temp_dir|
-        script = File.join(temp_dir, "printing-git")
-        File.write(script, "#!/bin/sh\nenv\n", perm: 0o755)
-
-        output = AmberCLI::Git::RunGit.new(temp_dir, ["status"], script).perform.output
-        output.should contain("PATH=")
-        output.should_not contain("AMBER_GIT_")
-      end
-    end
-
-    it "starts a Git command only for its own parent, not for values that another process left" do
-      SpecHelper.within_temp_directory do |temp_dir|
-        marker_path = File.join(temp_dir, "started")
-        {Process.ppid => false, Process.pid => true}.each do |parent_id, is_started|
-          environment = {"AMBER_GIT_PARENT" => parent_id.to_s, "AMBER_GIT_INVOCATION" => Process.quote(["touch", marker_path])}
-          Process.run(Process.executable_path.to_s, ["-e", "no example has this name"], env: environment).success?.should be_true
-          File.exists?(marker_path).should eq(is_started)
         end
       end
     end
@@ -258,30 +214,26 @@ describe AmberCLI::Git::RunGit do
         .should eq(AmberCLI::Git::RunGit::Answer.new(:failed, words: "Git did not stop within 2 s after its limit"))
     end
 
-    # The first KILL ends this Git. The system would collect it at the next turn of another
-    # fiber and could then give its number away.
-    it "keeps Git's number taken until the third KILL has gone out" do
-      SpecHelper.within_temp_directory do |temp_dir|
-        run = RunGitSpec::WatchedKills.new(temp_dir, RunGitSpec.stalled_git(temp_dir))
-        run.perform.words.should eq("it did not finish within 2 s and was ended")
-        run.list_of_kept_numbers.should eq([true, true, true])
-        RunGitSpec.was_ended?(temp_dir).should be_true
-      end
-    end
-
-    it "says that a program may still be running when one outlives every KILL and holds the output" do
+    it "ends Git and reports open output when its helper keeps running" do
       SpecHelper.within_temp_directory do |temp_dir|
         script = File.join(temp_dir, "starting-git")
-        File.write(script, "#!/bin/sh\nsleep 60 &\necho $! > child-id\nexec sleep 60\n", perm: 0o755)
-        RunGitSpec::WatchedKills.new(temp_dir, script, surviving: true).perform.should eq(AmberCLI::Git::RunGit::Answer.new(:failed,
+        File.write(script, "#!/bin/sh\necho $$ > process-id\nsleep 60 &\necho $! > child-id\nexec sleep 60\n", perm: 0o755)
+        AmberCLI::Git::RunGit.new(temp_dir, ["status"], script, 2.seconds).perform.should eq(AmberCLI::Git::RunGit::Answer.new(:failed,
           words: "it did not finish within 2 s and its output is still open; Git or a program it started may still be running"))
+        RunGitSpec.was_ended?(temp_dir).should be_true
         Process.exists?(File.read(File.join(temp_dir, "child-id")).to_i64).should be_true
       ensure
         RunGitSpec.end_child(temp_dir) if temp_dir
       end
     end
 
-    it "ends Git alone when it has no group of its own yet" do
+    it "sends no signal to a Git that Crystal has already collected" do
+      process = Process.new("git", ["--version"])
+      process.wait.success?.should be_true
+      RunGitSpec::SingleSteps.new.end_git(process)
+    end
+
+    it "ends a running Git with a KILL signal" do
       process = Process.new("sleep", ["60"])
       RunGitSpec::SingleSteps.new.end_git(process)
       process.wait.exit_signal?.should eq(Signal::KILL)
@@ -343,9 +295,10 @@ describe AmberCLI::Git::RunGit do
           answer = AmberCLI::Git::RunGit.new(temp_dir, ["status"], leaving_git, 2.seconds).perform
 
           (2.seconds..7.seconds).should contain(Time.instant - started_at)
-          answer.should eq(AmberCLI::Git::RunGit::Answer.new(:failed, words: "it did not finish within 2 s and was ended"))
+          answer.should eq(AmberCLI::Git::RunGit::Answer.new(:failed,
+            words: "it did not finish within 2 s and its output is still open; Git or a program it started may still be running"))
           RunGitSpec.was_ended?(temp_dir).should be_true
-          RunGitSpec.was_ended?(temp_dir, "child-id").should be_true
+          Process.exists?(File.read(File.join(temp_dir, "child-id")).to_i64).should be_true
           AmberCLI::Git::RunGit.new(temp_dir, ["--version"]).perform.output.should start_with("git version ")
         ensure
           RunGitSpec.end_child(temp_dir) if temp_dir

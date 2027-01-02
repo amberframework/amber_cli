@@ -1,34 +1,9 @@
-{% unless flag?(:win32) %}
-  private lib GitProcessGroup
-    fun setsid : LibC::PidT
-  end
-
-  # Process.new has no group option. The child runs this executable just
-  # long enough to start a session, then exec keeps its PID as Git's group.
-  if ENV["AMBER_GIT_PARENT"]? == Process.ppid.to_s
-    ENV.delete("AMBER_GIT_PARENT")
-    if invocation = ENV.delete("AMBER_GIT_INVOCATION")
-      arguments = Process.parse_arguments(invocation)
-      begin
-        raise IO::Error.from_errno("setsid") if GitProcessGroup.setsid < 0
-        Process.exec(arguments.shift, arguments)
-      rescue error : IO::Error
-        # Distinguish an exec failure from Git itself exiting with 127.
-        STDERR << '\0'
-        STDERR << (error.message || error.class.name) unless error.is_a?(File::NotFoundError)
-        STDERR.flush
-        Process.exit(127)
-      end
-    end
-  end
-{% end %}
-
 module AmberCLI::Git
   # Runs one Git command in a folder and ends it after a time limit.
   #
   # The command sees the folder's own repository: the settings with which a Git hook
   # points every command at another one are cleared.
-  # A helper that starts its own session and closes both output pipes is invisible to the runner.
+  # A helper that closes both output pipes can keep running unnoticed.
   #
   # ```
   # AmberCLI::Git::RunGit.new("/work/my_app", ["init", "--quiet"]).perform.ending
@@ -78,16 +53,6 @@ module AmberCLI::Git
     # end of the output took 462 ms, in 8,675 stops:
     # https://github.com/amberframework/amber_cli/actions/runs/53225138944
     END_WAIT = 2.seconds
-
-    # Git's group gets this many KILLs, `KILL_PAUSE` apart. On a Mac one KILL can miss a
-    # program that is just being started. Measured on January 2, 2027, on GitHub's
-    # macos-26 and ubuntu-24.04, with groups that kept starting programs: after one KILL a
-    # program was left in 562 of 2,912 rounds on the Mac, after two in 7 of 3,568, after
-    # three in 0 of 2,763. On Linux none was left, in 32,382 rounds. So three were enough
-    # in every round we measured.
-    NUMBER_OF_KILLS = 3_u8
-
-    KILL_PAUSE = 10.milliseconds
 
     # How often other fibers may run before one look. With one scheduler, as `amber` has,
     # passing on an end takes up to 3 turns: the event loop wakes a reader, which yields
@@ -140,16 +105,6 @@ module AmberCLI::Git
       end
     end
 
-    # Sends the KILLs, and ends early only when the system answers that the group is gone.
-    # Answers whether it did. *pause* lets time pass between two KILLs.
-    def self.send_kills(send_kill : -> Errno, pause : -> Nil) : Bool
-      NUMBER_OF_KILLS.times do |kills_sent|
-        pause.call if kills_sent > 0
-        return true if send_kill.call == Errno::ESRCH
-      end
-      false
-    end
-
     # *git_command* is the Git program, looked up on `PATH` when it is a bare name.
     # *input* is all that the command can read from its standard input.
     def initialize(@folder_path : String, @list_of_arguments : Array(String), @git_command : String = "git", @time_limit : Time::Span = TIME_LIMIT, *, @input : String = "")
@@ -157,19 +112,7 @@ module AmberCLI::Git
 
     # Runs the command and says how it ended. A missing or stalled Git is an answer too.
     def perform : Answer
-      command = @git_command
-      arguments = @list_of_arguments
-      environment = ENVIRONMENT
-      {% unless flag?(:win32) %}
-        command = Process.executable_path
-        return Answer.new(Ending::Failed, words: "Cannot locate the running executable") unless command
-        arguments = [] of String
-        environment = ENVIRONMENT.merge({
-          "AMBER_GIT_PARENT"     => Process.pid.to_s,
-          "AMBER_GIT_INVOCATION" => Process.quote([@git_command] + @list_of_arguments),
-        })
-      {% end %}
-      process = Process.new(command, arguments, env: environment, chdir: @folder_path,
+      process = Process.new(@git_command, @list_of_arguments, env: ENVIRONMENT, chdir: @folder_path,
         input: IO::Memory.new(@input), output: :pipe, error: :pipe)
       # Each reader can report one overflow (nil), followed by one final answer.
       events = Channel(Answer?).new(NUMBER_OF_STREAMS.to_i32 + 1)
@@ -193,6 +136,14 @@ module AmberCLI::Git
       if error
         return Answer.new(Ending::Failed, words: error.message || error.class.name)
       end
+      Answer.new(Ending::Failed, words: limit_message(exceeded_limit, is_output_ended))
+    rescue File::NotFoundError
+      Answer.new(Ending::Missing)
+    rescue error : IO::Error
+      Answer.new(Ending::Failed, words: error.message || error.class.name)
+    end
+
+    private def limit_message(exceeded_limit : Bool, is_output_ended : Bool) : String
       reason = if exceeded_limit
                  "Git exceeded the #{STREAM_LIMIT}-byte limit on a single output stream"
                else
@@ -203,11 +154,7 @@ module AmberCLI::Git
       elsif !exceeded_limit
         reason += " and was ended"
       end
-      Answer.new(Ending::Failed, words: reason)
-    rescue File::NotFoundError
-      Answer.new(Ending::Missing)
-    rescue error : File::Error
-      Answer.new(Ending::Failed, words: error.message || error.class.name)
+      reason
     end
 
     # Waits for both output streams to end. Answers whether they did, with the first
@@ -247,15 +194,8 @@ module AmberCLI::Git
       if error = first_error
         return Answer.new(Ending::Failed, words: error.message || error.class.name)
       end
-      words = errors.to_s
-      {% unless flag?(:win32) %}
-        if status.exit_code? == 127 && words.starts_with?('\0')
-          return Answer.new(Ending::Missing) if words == "\0"
-          return Answer.new(Ending::Failed, words: words.lchop('\0'))
-        end
-      {% end %}
       ending = status.success? ? Ending::Worked : Ending::Failed
-      Answer.new(ending, output.to_s, words.strip, status.exit_code?)
+      Answer.new(ending, output.to_s, errors.to_s.strip, status.exit_code?)
     rescue error : IO::Error
       Answer.new(Ending::Failed, words: error.message || error.class.name)
     end
@@ -271,27 +211,11 @@ module AmberCLI::Git
       error
     end
 
-    # Tells the system to end Git and all that it started.
-    #
-    # `amber` runs every fiber on one thread, and the pauses hold it. So a Git that ends here
-    # is not collected before the last KILL, and its number stays taken. One case is open: Git had
-    # ended and was collected before, only a program it started was left, and that program
-    # ends between two KILLs. The system may then give the number to another group of this
-    # user, which the next KILL would end.
     private def stop(process : Process) : Nil
-      {% if flag?(:win32) %}
-        process.terminate(graceful: false) if process.exists?
-      {% else %}
-        is_group_gone = RunGit.send_kills(-> { kill_group(process) }, -> { Thread.sleep(KILL_PAUSE) })
-        # Git that is still starting has no group of its own yet.
-        process.terminate(graceful: false) if is_group_gone && process.exists?
-      {% end %}
+      # Crystal collects an ended Git and closes its channel in one go. `amber` runs one
+      # fiber at a time, so Git's number stays its own between the check and the signal.
+      # A program that runs fibers in parallel could collect Git in between.
+      process.terminate(graceful: false) if process.exists?
     end
-
-    {% unless flag?(:win32) %}
-      private def kill_group(process : Process) : Errno
-        LibC.kill(-process.pid.to_i32, Signal::KILL.value) < 0 ? Errno.value : Errno::NONE
-      end
-    {% end %}
   end
 end

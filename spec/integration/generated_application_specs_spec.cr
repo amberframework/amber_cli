@@ -607,7 +607,8 @@ private UPLOAD_EXAMPLES = <<-'CRYSTAL'
     it "refuses a root that is a link, and leaves the folder behind it as it was" do
       {% unless flag?(:win32) %}
         folder = File.tempname("linked-root-", nil)
-        Dir.mkdir(folder, 0o755)
+        Dir.mkdir(folder)
+        File.chmod(folder, 0o755)
         link = "#{folder}-link"
         File.symlink(folder, link)
         begin

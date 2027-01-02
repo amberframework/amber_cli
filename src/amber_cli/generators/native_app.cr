@@ -268,6 +268,9 @@ GITIGNORE
       write_generated_file(File.join(path, ".gitignore"), content)
     end
 
+    private LOCK_ACCEPTED = "shard.lock records the pinned Amber, Grant, asset_pipeline, Beryl, Mica and db releases, " \
+                            "and the pinned crystal-audio, crystal-mysql, crystal-pg and crystal-sqlite3 when it records them"
+
     private def create_makefile
       content = <<-MAKEFILE
 PROJECT_DIR := $(shell pwd)
@@ -366,8 +369,10 @@ setup: verify-lock
 # fetched. Each run compiles it, so it always answers with the pins as they are now.
 verify-lock:
 	@command -v $(firstword $(CRYSTAL)) > /dev/null || { echo "$(firstword $(CRYSTAL)) not found: make verify-lock needs the Crystal compiler to build its check"; exit 1; }
-	@$(CRYSTAL) run tooling/verify_lock/verify_lock.cr --no-debug -- shard.lock
-	@echo "shard.lock records the pinned Amber, Grant, asset_pipeline, Beryl, Mica and db releases, and the pinned crystal-audio, crystal-mysql, crystal-pg and crystal-sqlite3 when it records them"
+	@answer=$$($(CRYSTAL) run tooling/verify_lock/verify_lock.cr --no-debug -- shard.lock); status=$$?; \\
+	printf '%s\\n' "$${answer:-The lock check did not run.}"; \\
+	test "$$status" -eq 0 || exit "$$status"; \\
+	test "$$answer" = '#{LOCK_ACCEPTED}'
 
 # Every build starts here: the lock must pass, the shards must be installed,
 # and swiftc must be on hand.
@@ -451,7 +456,7 @@ MAKEFILE
       folder_path = File.join(path, "tooling", "verify_lock")
       File.write(File.join(folder_path, "lock_decision.cr"), LOCK_DECISION_SOURCE)
       write_generated_file(File.join(folder_path, "pins.cr"), lock_check_pins)
-      write_generated_file(File.join(folder_path, "verify_lock.cr"), <<-'CRYSTAL')
+      write_generated_file(File.join(folder_path, "verify_lock.cr"), <<-CRYSTAL)
 # Checks shard.lock against the releases in pins.cr. `make verify-lock` compiles and runs it.
 require "./lock_decision"
 require "./pins"
@@ -460,7 +465,7 @@ lock_path = ARGV[0]? || "shard.lock"
 begin
   lock = File.read(lock_path)
 rescue error : File::Error
-  puts "shard.lock cannot be read: #{error.message}"
+  puts "shard.lock cannot be read: \#{error.message}"
   exit 1
 end
 
@@ -474,6 +479,7 @@ if refusal
   puts refusal.message
   exit 1
 end
+puts #{LOCK_ACCEPTED.inspect}
 CRYSTAL
     end
 

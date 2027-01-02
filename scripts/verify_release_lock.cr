@@ -8,12 +8,12 @@
 # shard.yml. Every release must also come from the repository that
 # scripts/pinned_releases.yml names for it.
 #
-# Two more forms print the commit that the accepted lock records for SHARD. The second
-# is for a SHARD chosen on purpose in place of its release: its entry needs the right
-# form only, and every other release is still held to its pin.
+# The first form below prints the commit the accepted lock records for SHARD.
+# The second prints the commit of a chosen Gemma. Its entry needs the right
+# form and every other release is still held to its pin.
 #
 #   crystal-alpha run scripts/verify_release_lock.cr -- commit-of SHARD LOCK DATABASE
-#   crystal-alpha run scripts/verify_release_lock.cr -- commit-of-chosen SHARD LOCK DATABASE
+#   crystal-alpha run scripts/verify_release_lock.cr -- commit-of-chosen-gemma LOCK DATABASE
 #
 # Accepted: exit 0 and exactly LOCK_OK, or the commit, on stdout.
 # Refused:  exit 10 and "LOCK_REFUSED <reason> <shard or ->: <message>" on stderr.
@@ -44,16 +44,21 @@ def git_address(repository : String) : String
   "https://github.com/#{repository}.git"
 end
 
-form = ARGV.shift if ARGV.size == 4 && ARGV[0].in?("commit-of", "commit-of-chosen")
-shard_name = ARGV.shift if form
-unless ARGV.size == 2 || ARGV.size == 5
-  refuse_the_call("verify_release_lock [commit-of SHARD | commit-of-chosen SHARD] LOCK DATABASE, or LOCK DATABASE AMBER_COMMIT AMBER_REPOSITORY AMBER_MANIFEST")
+chosen_gemma = ARGV.size == 3 && ARGV[0] == "commit-of-chosen-gemma"
+if chosen_gemma
+  ARGV.shift
+  shard_name = "gemma"
+elsif ARGV.size == 4 && ARGV[0] == "commit-of"
+  ARGV.shift
+  shard_name = ARGV.shift
+elsif ARGV.size != 2 && ARGV.size != 5
+  refuse_the_call("verify_release_lock [commit-of SHARD | commit-of-chosen-gemma] LOCK DATABASE, or LOCK DATABASE AMBER_COMMIT AMBER_REPOSITORY AMBER_MANIFEST")
 end
 
 begin
   lock = File.read(ARGV[0])
   required = AmberCLI.list_of_pinned_releases_for(ARGV[1]).map(&.for_the_lock)
-  required.reject! { |release| release.shard_name == shard_name } if form == "commit-of-chosen"
+  required.reject! { |release| release.shard_name == "gemma" } if chosen_gemma
   pinned_repositories = PinnedRepositories.from_yaml(File.read(File.join(__DIR__, "pinned_releases.yml")))
   expected_sources = pinned_repositories.releases.to_h { |row| {row.name, git_address(row.repo)} }
   if ARGV.size == 5

@@ -183,18 +183,18 @@ class CheckKeptUploads
   # release this CLI pins: the lock is decided before that Gemma takes its place, and
   # then again, with every other release still held to its pin.
   def gemma_commit(adapter, compiler = "crystal-alpha")
-    commit = commit_in_lock("commit-of", adapter, compiler)
+    commit = commit_in_lock(["commit-of", "gemma"], adapter, compiler)
     return commit unless @gemma
 
     choose_gemma
-    commit = commit_in_lock("commit-of-chosen", adapter, compiler)
+    commit = commit_in_lock(["commit-of-chosen-gemma"], adapter, compiler)
     raise "wrong Gemma pin" unless commit == @gemma.last
     commit
   end
 
   # The commit as the program that accepts the lock prints it.
   def commit_in_lock(form, adapter, compiler)
-    answer = run_command(compiler, "run", File.join(__dir__, "verify_release_lock.cr"), "--", form, "gemma", "shard.lock", adapter)
+    answer = run_command(compiler, "run", File.join(__dir__, "verify_release_lock.cr"), "--", *form, "shard.lock", adapter)
     answer[/\A(\h{40})\r?\n\z/, 1] || raise("shard.lock gives no Gemma commit: #{answer}")
   end
 

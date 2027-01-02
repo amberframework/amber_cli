@@ -57,10 +57,8 @@ module GitWaitSpec
   end
 end
 
-# Proves the stopping and waiting rules of `RunGit` in memory, to the nanosecond: no process is
-# started and no wait looks at a real clock. spec/commands/run_git_spec.cr stops real processes, also
-# when their output ends late. Only this file covers a standstill of this program and a
-# Git that is never collected.
+# Checks Git's waits with a clock the examples control. One example also measures
+# real time. spec/commands/run_git_spec.cr stops real processes.
 describe AmberCLI::Git::RunGit do
   number_of_cases = 0_u8
   Spec.after_suite { puts "\ngit wait proof: #{number_of_cases} cases" }
@@ -80,40 +78,22 @@ describe AmberCLI::Git::RunGit do
     end
   end
 
-  # Every order of answers: accepted, all dead (macOS, before Git is collected), one the
-  # system should not give, and gone.
-  it "sends three KILLs with a pause between them, and ends early only when the group is gone" do
-    list_of_answers = [Errno::NONE, Errno::EPERM, Errno::EINVAL, Errno::ESRCH]
-    Array.each_product(Array.new(3, list_of_answers)) do |answers|
-      number_of_cases += 1
-      steps = [] of String
-      remaining = answers.dup
-      is_gone = AmberCLI::Git::RunGit.send_kills(-> { steps << "KILL"; remaining.shift }, -> : Nil { steps << "pause" })
-      expected = case answers.index(Errno::ESRCH)
-                 when 0 then ["KILL"]
-                 when 1 then ["KILL", "pause", "KILL"]
-                 else        ["KILL", "pause", "KILL", "pause", "KILL"]
-                 end
-      {steps, is_gone}.should eq({expected, answers.includes?(Errno::ESRCH)}), answers.to_s
-    end
-    AmberCLI::Git::RunGit::KILL_PAUSE.should eq(10.milliseconds)
-  end
-
-  # Each wait decides at its first look: the clock is read at the start and once after it. A look
-  # has 10 turns; what arrives behind 9 of them comes on the last one.
+  # Each wait decides at its first look. A sender that yields nine times arrives
+  # on the last turn. A sender that yields ten times is too late.
   {
-    {"takes an end that waits behind 3 turns after a standstill", 1.minute, 3_u8},
-    {"takes an end that arrives on the last turn after a standstill", 1.minute, 9_u8},
-    {"takes the same end at once without a standstill", 0.seconds, 3_u8},
-    {"gives up after a standstill when nothing has arrived", 1.minute, nil},
-  }.each do |rule, elapsed, turns|
+    {"takes an end that waits behind 3 turns after a standstill", 1.minute, 3_u8, true},
+    {"takes an end that arrives on the last turn after a standstill", 1.minute, 9_u8, true},
+    {"gives up when the sender yields ten times after a standstill", 1.minute, 10_u8, false},
+    {"takes the same end at once without a standstill", 0.seconds, 3_u8, true},
+    {"gives up after a standstill when nothing has arrived", 1.minute, nil, false},
+  }.each do |rule, elapsed, turns, expected|
     it "#{rule}: the output" do
       number_of_cases += 1
       clock = GitWaitSpec::Clock.new([elapsed])
       stream_ends = Channel(IO::Error?).new(2)
       arrive = turns ? -> : Nil { GitWaitSpec.let_others_run(turns); 2.times { stream_ends.send(nil) } } : nil
       answer = GitWaitSpec.run(clock, arrive) { |time| AmberCLI::Git::RunGit.wait_for_output(stream_ends, time) }
-      {answer, clock.times_read}.should eq({ {!turns.nil?, nil}, 2 })
+      {answer, clock.times_read}.should eq({ {expected, nil}, 2 })
     end
 
     # A reader's word about the output limit (nil) comes right before the end.
@@ -123,7 +103,7 @@ describe AmberCLI::Git::RunGit do
       events = Channel(AmberCLI::Git::RunGit::Answer?).new(3)
       arrive = turns ? -> : Nil { GitWaitSpec.let_others_run(turns); events.send(nil); events.send(AmberCLI::Git::RunGit::Answer.new(:failed)) } : nil
       answer = GitWaitSpec.run(clock, arrive) { |time| AmberCLI::Git::RunGit.collected?(events, time) }
-      {answer, clock.times_read}.should eq({!turns.nil?, 2})
+      {answer, clock.times_read}.should eq({expected, 2})
     end
   end
 
@@ -187,6 +167,7 @@ describe AmberCLI::Git::RunGit do
   end
 
   it "allows a Git call 30 seconds, and 1 MiB on each of its two output streams" do
+    number_of_cases += 1
     AmberCLI::Git::RunGit::TIME_LIMIT.should eq(30.seconds)
     AmberCLI::Git::RunGit::STREAM_LIMIT.should eq(1_048_576)
     AmberCLI::Git::RunGit::NUMBER_OF_STREAMS.should eq(2)

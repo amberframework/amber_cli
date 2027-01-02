@@ -49,11 +49,11 @@ class ReleaseLockCheckTest < Minitest::Test
     end
   end
 
-  def verify(text, *arguments)
+  def verify(text, *arguments, form: [])
     Dir.mktmpdir do |folder|
       path = File.join(folder, "shard.lock")
       File.binwrite(path, text)
-      output, errors, status = Open3.capture3(PROGRAM, path, *arguments)
+      output, errors, status = Open3.capture3(PROGRAM, *form, path, *arguments)
       [status.exitstatus, output.gsub("\r\n", "\n"), errors.gsub("\r\n", "\n")]
     end
   end
@@ -134,25 +134,34 @@ class ReleaseLockCheckTest < Minitest::Test
     %w[amber gemma].each do |shard|
       accepted = [0, "#{RECORDS.fetch(shard).fetch("commit")}\n", ""]
       [lock, lock.gsub("\n", "\r\n"), unusual_lock].each do |text|
-        %w[commit-of commit-of-chosen].each { |form| assert_equal accepted, ask(form, shard, text) }
+        assert_equal accepted, verify(text, "sqlite", form: ["commit-of", shard])
+        assert_equal accepted, verify(text, "sqlite", form: ["commit-of-chosen-gemma"]) if shard == "gemma"
       end
       refusal = "LOCK_REFUSED repeated_entry #{shard}: shard.lock has more than one entry for \"#{shard}\"\n"
-      assert_equal [10, "", refusal], ask("commit-of", shard, lock + lock[/^  #{shard}:\n.*?\n\n/m])
+      assert_equal [10, "", refusal], verify(lock + lock[/^  #{shard}:\n.*?\n\n/m], "sqlite", form: ["commit-of", shard])
     end
-    assert_equal [10, "", "LOCK_REFUSED no_commit beryl: shard.lock records no commit for beryl\n"], ask("commit-of", "beryl", lock)
-    assert_usage(*ask("commit-for", "gemma", lock))
+    assert_equal [10, "", "LOCK_REFUSED no_commit beryl: shard.lock records no commit for beryl\n"], verify(lock, "sqlite", form: %w[commit-of beryl])
+    assert_usage(*verify(lock, "sqlite", form: %w[commit-for gemma]))
+  end
+
+  def test_only_gemma_can_be_chosen_and_the_form_takes_no_shard_name
+    usage = "LOCK_USAGE: verify_release_lock [commit-of SHARD | commit-of-chosen-gemma] LOCK DATABASE, or LOCK DATABASE AMBER_COMMIT AMBER_REPOSITORY AMBER_MANIFEST\n"
+    [%w[commit-of-chosen gemma], %w[commit-of-chosen mysql], %w[commit-of-chosen-gemma gemma]].each do |form|
+      assert_equal [64, "", usage], verify(lock(mysql: true), "mysql", form: form)
+    end
   end
 
   def test_a_chosen_gemma_is_free_and_its_neighbors_are_held_to_their_pins
     gemma, grant = RECORDS.values_at("gemma", "grant")
     chosen = lock_with_a_chosen_gemma
-    assert_equal [0, "#{"b" * 40}\n", ""], ask("commit-of-chosen", "gemma", chosen)
+    form = ["commit-of-chosen-gemma"]
+    assert_equal [0, "#{"b" * 40}\n", ""], verify(chosen, "sqlite", form: form)
     assert_equal [10, "", "LOCK_REFUSED other_version gemma: shard.lock does not lock Gemma at v#{gemma["version"]} (commit #{gemma["commit"]})\n"],
-                 ask("commit-of", "gemma", chosen)
+                 verify(chosen, "sqlite", form: %w[commit-of gemma])
     other_grant = "LOCK_REFUSED other_version grant: shard.lock does not lock Grant at v#{grant["version"]} (commit #{grant["commit"]})\n"
-    assert_equal [10, "", other_grant], ask("commit-of-chosen", "gemma", chosen.sub(grant["commit"], "0" * 40))
+    assert_equal [10, "", other_grant], verify(chosen.sub(grant["commit"], "0" * 40), "sqlite", form: form)
     without_gemma = chosen.sub(/^  gemma:\n.*?\n\n/m, "")
-    assert_equal [10, "", "LOCK_REFUSED no_commit gemma: shard.lock records no commit for gemma\n"], ask("commit-of-chosen", "gemma", without_gemma)
+    assert_equal [10, "", "LOCK_REFUSED no_commit gemma: shard.lock records no commit for gemma\n"], verify(without_gemma, "sqlite", form: form)
   end
 
   def lock_with_a_chosen_gemma
@@ -176,19 +185,36 @@ class ReleaseLockCheckTest < Minitest::Test
     end
     assert_equal "b" * 40, commit_beside.call(lock_with_a_chosen_gemma)
     assert_equal "wrong Gemma pin", assert_raises(RuntimeError) { commit_beside.call(lock) }.message
-    _, errors = capture_subprocess_io do
-      assert_raises(RuntimeError) { commit_beside.call(lock_with_a_chosen_gemma.sub(RECORDS.fetch("grant").fetch("commit"), "0" * 40)) }
+    assert_grant_refusal("gemma") do |grant|
+      commit_beside.call(lock_with_a_chosen_gemma.sub(grant.fetch("commit"), "0" * 40))
     end
-    assert_match(/^LOCK_REFUSED other_version grant: /, errors)
   end
 
-  def ask(form, shard, text)
-    Dir.mktmpdir do |folder|
-      path = File.join(folder, "shard.lock")
-      File.binwrite(path, text)
-      output, errors, status = Open3.capture3(PROGRAM, form, shard, path, "sqlite")
-      [status.exitstatus, output.gsub("\r\n", "\n"), errors.gsub("\r\n", "\n")]
+  private def assert_grant_refusal(shard)
+    grant = RECORDS.fetch("grant")
+    _, errors = capture_subprocess_io do
+      assert_reader_refusal(shard, COMPILER, 10, "") { yield grant }
     end
+    assert_equal "LOCK_REFUSED other_version grant: shard.lock does not lock Grant at v#{grant["version"]} (commit #{grant["commit"]})\n",
+                 errors.gsub("\r\n", "\n")
+  end
+
+  # Only the process number in Ruby's status changes from run to run.
+  private def assert_reader_refusal(shard, compiler, exit_code, output, &read)
+    message = assert_raises(RuntimeError, &read).message
+    if shard == "amber" || !exit_code.zero?
+      pid = message[/\(pid (\d+) exit /, 1]
+      refute_nil pid
+      status = "pid #{pid} exit #{exit_code}"
+    end
+    expected = if shard == "amber"
+                 "shard.lock gives no Amber commit (#{status})"
+               elsif exit_code.zero?
+                 "shard.lock gives no Gemma commit: #{output}"
+               else
+                 "#{compiler} failed (#{status}): #{output}"
+               end
+    assert_equal expected, message
   end
 
   # The two scripts that take a commit from a lock, each as a function of the app's folder.
@@ -208,10 +234,9 @@ class ReleaseLockCheckTest < Minitest::Test
   def test_each_script_takes_the_commit_of_an_accepted_lock_only
     READERS.each_key do |shard|
       assert_equal RECORDS.fetch(shard).fetch("commit"), read_from(shard) { |path| File.binwrite(path, unusual_lock) }
-      _, errors = capture_subprocess_io do
-        assert_raises(RuntimeError) { read_from(shard) { |path| File.binwrite(path, lock.sub(RECORDS.fetch("grant").fetch("commit"), "0" * 40)) } }
+      assert_grant_refusal(shard) do |grant|
+        read_from(shard) { |path| File.binwrite(path, lock.sub(grant.fetch("commit"), "0" * 40)) }
       end
-      assert_match(/^LOCK_REFUSED other_version grant: shard\.lock does not lock Grant at /, errors)
     end
   end
 
@@ -245,7 +270,11 @@ class ReleaseLockCheckTest < Minitest::Test
       with_stand_in(output, "", exit_code) do |compiler|
         READERS.each_key do |shard|
           answer = -> { read_from(shard, compiler) { |path| File.binwrite(path, lock) } }
-          expected ? assert_equal(expected, answer.call) : assert_raises(RuntimeError, output) { answer.call }
+          if expected
+            assert_equal expected, answer.call
+          else
+            assert_reader_refusal(shard, compiler, exit_code, output, &answer)
+          end
         end
       end
     end
