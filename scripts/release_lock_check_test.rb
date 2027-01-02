@@ -37,9 +37,9 @@ class ReleaseLockCheckTest < Minitest::Test
     path
   end
 
-  # The lock that Minecart writes for a new SQLite app.
-  def lock(amber_repository: "amberframework/amber")
-    RELEASES.reject { |release| release["name"] == "mysql" }.sort_by { |release| release["name"] }
+  # The lock that Minecart writes for a new SQLite app, and with *mysql* for a MySQL app.
+  def lock(amber_repository: "amberframework/amber", mysql: false)
+    RELEASES.reject { |release| release["name"] == "mysql" && !mysql }.sort_by { |release| release["name"] }
             .each_with_object(+"version: 2.0\nshards:\n") do |release, text|
       record = RECORDS.fetch(release["name"])
       repository = release["name"] == "amber" ? amber_repository : release["repo"]
@@ -77,6 +77,22 @@ class ReleaseLockCheckTest < Minitest::Test
       assert_equal [10, ""], [status, output]
       assert_match(/\ALOCK_REFUSED other_source #{release["name"]}: shard\.lock does not take \S+ from #{Regexp.escape(address)}\n\z/, errors)
     end
+  end
+
+  def test_crystal_mysql_is_required_by_a_mysql_app_and_held_to_its_release_wherever_it_stands
+    mysql = RECORDS.fetch("mysql")
+    other_version = "shard.lock does not lock crystal-mysql at v#{mysql["version"]} (commit #{mysql["commit"]})\n"
+    other_checksum = [10, "", "LOCK_REFUSED other_checksum mysql: shard.lock does not record the crystal-mysql checksum #{mysql["checksum"]}\n"]
+    address = "https://github.com/crimson-knight/crystal-mysql.git"
+    text = lock(mysql: true)
+    %w[sqlite pg mysql].each do |database|
+      assert_equal [0, "LOCK_OK\n", ""], verify(text, database)
+      assert_equal [10, "", "LOCK_REFUSED other_version mysql: #{other_version}"], verify(text.sub(mysql["commit"], "0" * 40), database)
+      assert_equal WINDOWS ? [0, "LOCK_OK\n", ""] : other_checksum, verify(text.sub(mysql["checksum"], "sha256-v2:#{"0" * 64}"), database)
+      assert_equal [10, "", "LOCK_REFUSED other_source mysql: shard.lock does not take crystal-mysql from #{address}\n"],
+                   verify(text.sub(address, "https://github.com/other/fork.git"), database)
+    end
+    assert_equal [10, "", "LOCK_REFUSED release_not_locked mysql: #{other_version}"], verify(lock, "mysql")
   end
 
   def test_a_chosen_amber_is_held_to_its_commit_repository_and_manifest
