@@ -92,10 +92,10 @@ the same types and add an example under `describe "#perform"`,
 `".authenticate"`, as the generated specs now do.
 
 `amber new` starts a Git repository for a new web, native or game app when Git is
-installed, unless a repository above the app tracks its `shard.yml` or would let you
-add it. It commits nothing. When a call of Git fails or does not finish within 30
-seconds, or Git is missing, the app is still made, and a warning says what to run
-unless `--skip-git` is given. A `.git` that is already in the app's folder stays as
+installed, unless a repository above the app tracks its `shard.yml`, would let you
+add it or cannot be read. It commits nothing. When Git is missing, or a call of Git
+fails or takes longer than 30 seconds while the repository is set up, the app is still
+made, and a warning says what to run unless `--skip-git` is given. A `.git` that is already in the app's folder stays as
 it is; when Git cannot read it, a warning says so unless `--skip-git` is given. Amber
 checks neither history nor objects of a repository; `git fsck` does. Pass
 `--skip-git` to start none. An app with no `.git` in its folder or above it gets a
@@ -103,17 +103,18 @@ warning on what Codex then needs, unless `--skip-agent-setup` is given.
 
 Amber allows 30 seconds per Git call and up to 1 MiB per output stream. When the time
 limit expires or a stream exceeds 1 MiB, Amber attempts to stop Git.
-Amber ends Git itself. A helper that Git started may keep running.
+Amber signals Git alone, so a helper that Git started may keep running.
 Amber allows two seconds for the output to end, closes outstanding pipes, then
 allows two seconds for Git's final answer. A missing final answer takes precedence
 over a reader error, which takes precedence over the warning about outstanding
 output. A helper that closes both streams can continue unnoticed.
 
-Its `.gitignore` also covers the lock file that a migration leaves beside a SQLite
-database. In an app you already have, add the line `*.db.grant-lock-*`.
+The `.gitignore` of a new web app also covers the lock file that a migration leaves
+beside a SQLite database. In an app you already have, add the line `*.db.grant-lock-*`.
 
 `amber setup:agent`, `amber new` and `amber doctor` no longer report an agent settings
-file that Git tracks already or that an ignore rule with `!` keeps. A wrong option is
+file that Git tracks already or that an ignore rule with `!` keeps. When Git cannot
+answer, they go by the project's own ignore files. A wrong option is
 named once: `Error: Invalid option: --skip-gits`.
 
 Codex runs the checks of an app that lies below another Git repository. Through
