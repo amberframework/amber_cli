@@ -19,7 +19,8 @@ build_comparison() {
 case "$mode" in
   combine)
     for part in even odd; do
-      cmp amber.pin "reports/$part/amber.pin"
+      cmp -s amber.pin "reports/$part/amber.pin" ||
+        { echo "Release pin mismatch for $part" >&2; exit 1; }
       for file in "reports/$part"/part-*.json; do
         cp "$file" "$scratch/part-$part-${file##*/}"
       done

@@ -47,7 +47,7 @@ case ${0##*/} in
     output=$1
     shift 2
     cat "$@" > "$output/results.json" ;;
-  render) cp "$1" "$2" ;;
+  render) { echo "Measured page"; cat "$1"; } > "$2" ;;
 esac
 STUB
 ruby -r ./workers.rb -e '
@@ -105,11 +105,32 @@ bash run.sh even
 bash run.sh odd
 [[ $(cat proof-runs) == proof ]] || exit 1
 printf '%s\n' 'even 0/4' 'even 1/4' 'even 2/4' 'even 3/4' 'odd 0/4' 'odd 1/4' 'odd 2/4' 'odd 3/4' > results.json
-cp results.json ../../docs/tool-comparison.md
+{ echo "Measured page"; cat results.json; } > ../../docs/tool-comparison.md
 bash run.sh combine
-echo changed >> reports/odd/amber.pin
-if bash run.sh combine; then echo "Accepted different release pins" >&2; exit 1; fi
-cp amber.pin reports/odd/amber.pin
+for part in even odd; do
+  echo changed >> "reports/$part/amber.pin"
+  status=0
+  bash run.sh combine > pin-error 2>&1 || status=$?
+  [[ $status == 1 ]] || { echo "Expected $part pin rejection" >&2; exit 1; }
+  grep -Fx "Release pin mismatch for $part" pin-error
+  cp amber.pin "reports/$part/amber.pin"
+done
+# With the measured inputs held fixed, each published file must fail on its own.
+for expected in results.json ../../docs/tool-comparison.md; do
+  cp "$expected" saved
+  echo "stale $expected" >> "$expected"
+  status=0
+  bash run.sh combine > difference 2>&1 || status=$?
+  [[ $status == 1 ]] || { echo "Missing drift rejection for $expected" >&2; exit 1; }
+  grep -F -- "--- $expected" difference
+  grep -Fx -- "-stale $expected" difference
+  mv saved "$expected"
+done
+bash run.sh combine
 echo stale >> reports/even/part-0.json
-if bash run.sh combine; then echo "Accepted changed partition" >&2; exit 1; fi
+status=0
+bash run.sh combine > difference 2>&1 || status=$?
+[[ $status == 1 ]] || { echo "Expected changed partition refusal" >&2; exit 1; }
+grep -F -- '--- ../../docs/tool-comparison.md' difference
+grep -Fx -- '+stale' difference
 echo "Both measured halves, mismatched pins and drift passed"

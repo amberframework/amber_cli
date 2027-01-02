@@ -29,8 +29,9 @@ module Comparison
           findings["library"] = execute("amber-lsp", %w(check --all --root . --format json), path).library
           {"alpha" => "crystal-alpha", "stock" => "crystal"}.each do |tool, binary|
             build = execute(binary, %w(build --no-color --no-codegen --warnings all), path)
-            findings[tool] = build.build
-            rejection = findings[tool].find(&.rejection?)
+            parsed = build.build
+            findings[tool] = parsed.list_of_findings
+            rejection = parsed.primary_error
             format = execute(binary, %w(tool format --no-color --check), path, source)
             findings["#{tool}-format"] = format.format(source, @pair.good, rejection)
             if @pair.measure_reach?(@full)

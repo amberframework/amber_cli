@@ -60,6 +60,16 @@ module Comparison
     getter message : String
   end
 
+  # Keeps warnings alongside the sole primary error of a rejected build.
+  struct BuildResult
+    getter list_of_findings : Array(Finding)
+    getter primary_error : Finding?
+
+    # Keeps the selected cause for both secondary reports.
+    def initialize(@list_of_findings : Array(Finding), @primary_error : Finding?)
+    end
+  end
+
   # Decodes each protocol and rejects incomplete or inconsistent output.
   struct Report
     getter? success : Bool
@@ -123,12 +133,12 @@ module Comparison
     end
 
     # Requires a compiler diagnostic for this source, including strict warnings.
-    def build : Array(Finding)
+    def build : BuildResult
       text = @output + @error
-      return [] of Finding if success? && text.empty?
+      return checked_build([] of Finding) if success? && text.empty?
       if !success? && text.chomp == "Error: file '#{@path}' is not a valid Crystal source file: #{BYTE_ERROR}"
         check(File.read(@path) == "1\n# caf\xff\n")
-        return [Finding.new(2_u8, "syntax", BYTE_ERROR, rejection: true)]
+        return checked_build([Finding.new(2_u8, "syntax", BYTE_ERROR, rejection: true)])
       end
       findings = [] of Finding
       line = 0_u8
@@ -154,8 +164,13 @@ module Comparison
         end
       end
       check(line == 0 && !findings.empty?)
-      check(findings.count(&.rejection?) == (success? ? 0 : 1))
-      findings
+      checked_build(findings)
+    end
+
+    private def checked_build(findings : Array(Finding)) : BuildResult
+      errors = findings.select(&.rejection?)
+      check(success? ? errors.empty? : errors.size == 1)
+      BuildResult.new(findings, errors.first?)
     end
 
     private def warning_code(message : String) : String

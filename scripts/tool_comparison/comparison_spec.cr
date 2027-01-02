@@ -46,10 +46,10 @@ describe Comparison::Report do
   it "separates conflicting declarations from an unrelated compiler failure" do
     {"class", "struct"}.each do |kind|
       report = Comparison::Report.new("a.cr", "", "In a.cr:4:3\nError: Location is not a #{kind}", false)
-      report.build.first.code.should eq("class conflict")
+      report.build.list_of_findings.first.code.should eq("class conflict")
     end
     strict = "Showing last frame.\n\nIn a.cr:3:5\n\nWarning: strict file: missing type\n"
-    Comparison::Report.new("a.cr", "", strict, true).build.first.line.should eq(3)
+    Comparison::Report.new("a.cr", "", strict, true).build.list_of_findings.first.line.should eq(3)
     expect_raises(Comparison::InvalidReport, "Inconsistent report for a.cr: missing compiler") do
       Comparison::Report.new("a.cr", "", "missing compiler", false).build
     end
@@ -146,7 +146,7 @@ describe Comparison::Report do
   it "accepts lines 1 through 255 and names invalid locations" do
     [1_u8, 255_u8].each do |line|
       message = "In a.cr:#{line}:1\nError: unexpected token"
-      Comparison::Report.new("a.cr", "", message, false).build.first.line.should eq(line)
+      Comparison::Report.new("a.cr", "", message, false).build.list_of_findings.first.line.should eq(line)
     end
     {"0", "256"}.each do |line|
       message = "In a.cr:#{line}:1\nError: unexpected token"
@@ -206,7 +206,7 @@ describe Comparison::Report do
     other = "In a.cr:3:1\nWarning: strict file: another warning\n"
     earlier = "In a.cr:2:1\nWarning: strict file: write the return type\n"
     {parameter_warning, return_warning, other, earlier, earlier + parameter_warning, other + return_warning}.each_with_index do |text, index|
-      findings = Comparison::Report.new("a.cr", "", text, true).build
+      findings = Comparison::Report.new("a.cr", "", text, true).build.list_of_findings
       observed = Comparison::Observation.new(findings, [] of Comparison::Finding)
       observed.caught?(parameter).should eq({0, 4}.includes?(index))
       observed.caught?(result).should eq({1, 5}.includes?(index))
@@ -216,7 +216,7 @@ describe Comparison::Report do
   it "accepts only the source, line and message of the primary rejection" do
     path = File.expand_path("a.cr")
     reason = "unexpected token"
-    primary = Comparison::Report.new("a.cr", "", "In a.cr:1:5\nError: #{reason}", false).build.first
+    primary = Comparison::Report.new("a.cr", "", "In a.cr:1:5\nError: #{reason}", false).build.list_of_findings.first
     json = %([{"file":"#{path}","line":1,"message":"#{reason}"}])
     Comparison::Report.new("a.cr", "", json, false).reach(primary).first.code.should eq("build failed")
     {json.sub("a.cr", "b.cr"), json.sub(reason, "unrelated"), json.sub(":1,", ":2,"), "[", ""}.each do |error|
@@ -253,9 +253,9 @@ end
 describe Comparison::Report do
   it "retains the primary error, call frames and overload list across a later warning" do
     text = "In a.cr:2:3\nError: can't cast Nil to Int32\n\nIn a.cr:5:2\nWarning: unrelated\n"
-    findings = Comparison::Report.new("a.cr", "", text, false).build
-    findings.last.rejection?.should be_false
-    rejection = findings.find(&.rejection?) || raise "Missing primary error"
+    parsed = Comparison::Report.new("a.cr", "", text, false).build
+    parsed.list_of_findings.last.rejection?.should be_false
+    rejection = parsed.primary_error || raise "Missing primary error"
     rejection.line.should eq(2)
     path = File.expand_path("a.cr")
     frame = %({"file":"#{path}","line":5,"message":"instantiating 'rank(Nil)'"})
@@ -271,7 +271,7 @@ describe Comparison::Report do
       end
     end
     overload = "In a.cr:1:1\nError: expected argument #1 to 'String#includes?'\n\nOverloads are:\n - String#includes?(search : Char | String)\n"
-    target = Comparison::Report.new("a.cr", "", overload, false).build.first
+    target = Comparison::Report.new("a.cr", "", overload, false).build.list_of_findings.first
     target.message.should contain("Overloads are:")
     response = %([{"file":"#{path}","line":1,"message":#{target.message.to_json}}])
     Comparison::Report.new("a.cr", "", response, false).reach(target).first.code.should eq("build failed")
@@ -294,6 +294,23 @@ describe Comparison do
     Comparison.partition([pairs.first], "even").should eq([pairs.first])
     expect_raises(Comparison::InvalidReport, "Invalid measurement partition") do
       Comparison.partition(pairs, "missing")
+    end
+  end
+end
+
+describe Comparison::Report do
+  it "accepts zero errors on success and exactly one on failure" do
+    warning = "In a.cr:5:2\nWarning: strict file: write the return type\n"
+    error = "In a.cr:2:3\nError: can't cast Nil to Int32\n"
+    second = "In a.cr:5:2\nError: unexpected token\n"
+    Comparison::Report.new("a.cr", "", warning, true).build.primary_error.should be_nil
+    cause = Comparison::Report.new("a.cr", "", error + warning, false).build.primary_error || raise "Expected primary error"
+    cause.line.should eq(2)
+    cause.message.should eq("can't cast Nil to Int32")
+    [{true, error}, {false, warning}, {false, error + second}].each do |success, text|
+      expect_raises(Comparison::InvalidReport, "Inconsistent report for a.cr: #{text}") do
+        Comparison::Report.new("a.cr", "", text, success).build
+      end
     end
   end
 end
