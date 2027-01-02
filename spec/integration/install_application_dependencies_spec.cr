@@ -44,12 +44,12 @@ private def with_fake_minecart(directory : String, exit_status : UInt8, & : ->) 
   minecart = File.join(directory, "bin", "minecart")
   Dir.mkdir_p(File.dirname(minecart))
   File.write(minecart, FAKE_MINECART, perm: 0o755)
-  path = "#{File.dirname(minecart)}:#{ENV["PATH"]}"
+  path = "#{File.dirname(minecart)}:#{ENV["PATH"]?}"
   with_environment({"PATH" => path, "FAKE_MINECART_STATUS" => exit_status.to_s, "FAKE_MINECART_LOCK" => "shards:"}) { yield }
 end
 
 describe Integration::InstallApplicationDependencies do
-  context "when the next action is chosen" do
+  describe ".next_action" do
     list_of_limits = [Installer::TIME_LIMIT, Installer::STOP_TIME_LIMIT, Time::Span.zero]
 
     context "at the boundary" do
@@ -80,7 +80,7 @@ describe Integration::InstallApplicationDependencies do
     end
   end
 
-  context "when the output is cut to its last lines" do
+  describe ".last_lines" do
     ten_lines = (1..10).join("\n")
 
     context "at the boundary" do
@@ -109,7 +109,7 @@ describe Integration::InstallApplicationDependencies do
     end
   end
 
-  context "when a command passes its time limit" do
+  describe ".time_limit_message" do
     it "names the phase, the limit, the command and the last lines" do
       Installer.time_limit_message("Fetch", ["minecart", "install"], 60.seconds, "one\ntwo\n")
         .should eq("Fetch exceeded 60.0 seconds running minecart install\none\ntwo")
@@ -184,7 +184,7 @@ describe Integration::InstallApplicationDependencies do
     end
   end
 
-  context "when an application is created" do
+  describe ".create_application" do
     it "asks for Minecart when it is not installed" do
       SpecHelper.within_temp_directory do |directory|
         with_environment({"PATH" => directory}) do
@@ -204,11 +204,11 @@ describe Integration::InstallApplicationDependencies do
       end
     end
 
-    it "reports a lock without the pinned releases" do
+    it "reports a refused lock with the reason" do
       SpecHelper.within_temp_directory do |directory|
         with_fake_minecart(directory, 0_u8) do
           error = expect_raises(Installer::DependencyCommandFailed) { Installer.create_application("shop") }
-          error.message.should eq("Dependency install failed. Minecart did not lock every dependency with exactly one checksum")
+          error.message.should eq(%(Dependency install failed. shard.lock line 1 must be "version: 2.0", and it is "shards:"))
         end
       end
     end

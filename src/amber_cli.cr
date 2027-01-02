@@ -44,7 +44,7 @@ end
 Log.builder.bind "*", :info, backend
 
 module AmberCLI
-  VERSION = "2.0.34"
+  VERSION = "2.0.35"
 
   # Answers a request for the help or the version, or runs the command.
   def self.run(args : Array(String) = ARGV) : Nil

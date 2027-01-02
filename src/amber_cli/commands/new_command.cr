@@ -6,6 +6,7 @@ require "../generators/application_name"
 require "../generators/new_app_folder"
 require "../generators/yaml_scalar"
 require "../static_assets"
+require "../git/start_git_repository"
 require "./setup_agent_command"
 require "./check_amber_agent_setup_command"
 
@@ -114,13 +115,43 @@ module AmberCLI::Commands
     TLS_KEY_EXCHANGE_GROUPS  = ["x25519", "secp256r1"]
     TLS_SESSION_TICKET_COUNT = 1
 
+    # What Codex does with no `.git` in the app or above it, tried with Codex 0.180.0:
+    # it looks for the project's hooks only in the folder it starts in.
+    CODEX_WITHOUT_GIT = "Without Git, Codex runs Amber's checks only when you start it in the app's own folder, " \
+                        "and `codex exec` also needs `--skip-git-repo-check`. `git init` lifts both limits."
+
     getter database : String = "sqlite"
     getter template : String = "ecr"
     getter app_type : String = "web"
-    getter should_assume_yes : Bool = false
-    getter should_skip_dependency_installation : Bool = false
-    getter should_skip_agent_setup : Bool = false
-    getter should_serve_tls : Bool = false
+    getter? should_assume_yes : Bool = false
+
+    # Preserves the command's existing option reader.
+    def should_assume_yes : Bool
+      should_assume_yes?
+    end
+
+    getter? should_skip_dependency_installation : Bool = false
+
+    # Preserves the command's existing option reader.
+    def should_skip_dependency_installation : Bool
+      should_skip_dependency_installation?
+    end
+
+    getter? should_skip_agent_setup : Bool = false
+
+    # Preserves the command's existing option reader.
+    def should_skip_agent_setup : Bool
+      should_skip_agent_setup?
+    end
+
+    getter? should_skip_git : Bool = false
+    getter? should_serve_tls : Bool = false
+
+    # Preserves the command's existing option reader.
+    def should_serve_tls : Bool
+      should_serve_tls?
+    end
+
     getter application_name : String = ""
 
     # :nodoc:
@@ -180,6 +211,11 @@ module AmberCLI::Commands
         @should_skip_agent_setup = true
       end
 
+      option_parser.on("--skip-git", "Don't start a Git repository (started by default when Git is installed)") do
+        @parsed_options["skip_git"] = true
+        @should_skip_git = true
+      end
+
       option_parser.separator ""
       option_parser.separator "Usage: amber new [NAME] [options]"
       option_parser.separator ""
@@ -194,6 +230,12 @@ module AmberCLI::Commands
       option_parser.separator "  game    Co-op browser game on the Amber Game Kit: Crystal rules in"
       option_parser.separator "          WebAssembly, an Amber V2 relay, invites, device saves,"
       option_parser.separator "          a performance budget and a 3-minute playtest."
+      option_parser.separator ""
+      option_parser.separator "Git:"
+      option_parser.separator "  By default a new app gets its own Git repository when Git is installed,"
+      option_parser.separator "  unless a repository above it tracks the app's shard.yml or would let you"
+      option_parser.separator "  add it. Nothing is committed. When Git fails, a warning says what to run,"
+      option_parser.separator "  unless --skip-git is given."
       option_parser.separator ""
       option_parser.separator "Examples:"
       option_parser.separator "  amber new my_app"
@@ -238,7 +280,7 @@ module AmberCLI::Commands
 
     private def execute_native(full_path_name : String, project_name : String)
       info "Creating new Amber V2 native application: #{project_name}"
-      warning "Native application generation is a preview surface in this beta."
+      warning "Native application generation is a preview surface in this release candidate."
       info "Type: native (cross-platform: macOS, iOS, Android)"
       info "Location: #{full_path_name}"
 
@@ -248,6 +290,8 @@ module AmberCLI::Commands
       info "Created native project structure"
       info "Native manifest: config/native.yml"
       info "Generator-owned Apple shell files: mobile/apple/generated/"
+
+      set_up_agents_and_git(full_path_name)
 
       success "Successfully created #{project_name}!"
       puts ""
@@ -265,7 +309,7 @@ module AmberCLI::Commands
       info "Test suite:"
       info "  ./mobile/run_all_tests.sh          # L1 + L2 tests"
       info "  ./mobile/run_all_tests.sh --e2e    # Full E2E tests"
-      setup_project_agent_loop(full_path_name)
+      show_doctor_summary(full_path_name)
     end
 
     # The options given that only a web app uses, as typed, so `--type game`
@@ -312,10 +356,10 @@ module AmberCLI::Commands
     private def execute_game(full_path_name : String, project_name : String)
       begin
         generator = AmberCLI::Generators::GameApp.new(full_path_name, project_name)
-      rescue refusal : AmberCLI::Generators::GameApp::InvalidGameName
-        refuse(with_folder_name_advice("#{refusal.message}."))
-      rescue refusal : AmberCLI::Generators::GameApp::GenerationRefused
-        refuse(refusal.message.to_s)
+      rescue error : AmberCLI::Generators::GameApp::InvalidGameName
+        refuse(with_folder_name_advice("#{error.message}."))
+      rescue error : AmberCLI::Generators::GameApp::GenerationRefused
+        refuse(error.message.to_s)
       end
 
       list_of_ignored_options = list_of_options_the_game_ignores
@@ -329,6 +373,8 @@ module AmberCLI::Commands
       info "Location: #{full_path_name}"
       generator.generate
 
+      set_up_agents_and_git(full_path_name)
+
       success "Successfully created #{generator.identity.snake_name}!"
       puts ""
       info "To play it:"
@@ -337,7 +383,7 @@ module AmberCLI::Commands
       puts ""
       info "README.md says how to install the pinned toolchain, play with a friend,"
       info "change the rules, page, relay messages and budget, and run the 3-minute playtest."
-      setup_project_agent_loop(full_path_name)
+      show_doctor_summary(full_path_name)
     end
 
     private def execute_web(full_path_name : String, project_name : String)
@@ -359,13 +405,15 @@ module AmberCLI::Commands
         Dir.cd(cwd)
       end
 
+      set_up_agents_and_git(full_path_name)
+
       success "Successfully created #{project_name}!"
       puts ""
       info "To get started:"
       NewCommand.list_of_getting_started_lines(application_name, should_skip_dependency_installation).each do |line|
         info line
       end
-      setup_project_agent_loop(full_path_name)
+      show_doctor_summary(full_path_name)
     end
 
     # The commands `amber new` prints after "To get started:", ending with how
@@ -387,21 +435,37 @@ module AmberCLI::Commands
       list_of_lines
     end
 
-    private def setup_project_agent_loop(project_path : String) : Nil
-      previous_directory = Dir.current
-      Dir.cd(project_path)
-      begin
-        if should_skip_agent_setup
-          info "Skipped Claude Code and Codex setup (--skip-agent-setup)."
-        else
-          AmberCLI::Commands::SetupAgentCommand.new("setup:agent").execute
-        end
+    # Writes the agents' files, starts the repository, and asks Git about the agents'
+    # settings once the app has its repository.
+    private def set_up_agents_and_git(project_path : String) : Nil
+      agent_setup = AmberCLI::Commands::SetupAgentCommand.new("setup:agent")
+      if should_skip_agent_setup
+        info "Skipped Claude Code and Codex setup (--skip-agent-setup)."
+      else
+        Dir.cd(project_path) { agent_setup.write_agent_files }
+      end
 
+      start_git_repository(project_path)
+      return if should_skip_agent_setup
+
+      Dir.cd(project_path) { agent_setup.list_of_ignore_rule_warnings }.each { |message| warning message }
+    end
+
+    private def start_git_repository(project_path : String) : Nil
+      report = AmberCLI::Git::StartGitRepository.new(project_path, is_wanted: !should_skip_git?).perform
+      if report.outcome.as_wished?
+        info report.message
+      else
+        warning report.message
+      end
+      warning CODEX_WITHOUT_GIT unless report.has_a_git_folder? || should_skip_agent_setup
+    end
+
+    private def show_doctor_summary(project_path : String) : Nil
+      Dir.cd(project_path) do
         info ""
         info "Amber doctor summary:"
         puts AmberCLI::Commands::CheckAmberAgentSetupCommand.new("doctor").perform
-      ensure
-        Dir.cd(previous_directory)
       end
     end
 
@@ -432,7 +496,7 @@ module AmberCLI::Commands
       unless File.exists?(File.join(path, ".claude", "CLAUDE.md"))
         stop_and_keep_the_files("Minecart assistant setup did not create .claude/CLAUDE.md", path)
       end
-    rescue ex : File::NotFoundError
+    rescue File::NotFoundError
       stop_and_keep_the_files("Minecart disappeared during project setup", path)
     end
 
@@ -461,71 +525,15 @@ module AmberCLI::Commands
       end
     end
 
-    private LOCK_CHECKSUM_LINE = /^    checksum: (?:sha256-v2:[0-9a-f]{64}|git-tree:[0-9a-f]{40})$/
-
-    # Describes what is wrong with the `shard.lock` of an application generated
-    # for `database`, or returns nil when each dependency entry carries exactly
-    # one checksum and every release in `list_of_pinned_releases_for(database)`
-    # (Amber, Grant, asset_pipeline, Beryl and Mica; crystal-mysql as well for
-    # `mysql`) is locked at its version and commit with its `sha256-v2:`
-    # checksum, or with its `git-tree:` checksum from a Minecart older than
-    # 2025.11.25.9. A release that every dependency asks for by version only
-    # (Beryl and Mica) is locked at its bare version, and its checksum is then
-    # the entry's only pin.
+    # Says why a generated app's `shard.lock` is refused, or `nil` when it records
+    # every pinned release. crystal-mysql is checked in every lock that carries it.
     def self.minecart_lock_problem(lock : String, database : String) : String?
-      entries = lock_entries(lock)
-      if entries.empty? || entries.values.any? { |entry_lines| entry_lines.count { |line| LOCK_CHECKSUM_LINE.matches?(line) } != 1 }
-        return "Minecart did not lock every dependency with exactly one checksum"
-      end
-
-      AmberCLI.list_of_pinned_releases_for(database).each do |release|
-        if problem = pinned_release_problem(entries, release)
-          return problem
-        end
-      end
-
-      nil
-    end
-
-    private def self.pinned_release_problem(entries : Hash(String, Array(String)), release : PinnedRelease) : String?
-      entry_lines = entries[release.shard_name]?
-      return "Minecart did not lock #{release.display_name}" unless entry_lines
-
-      locks_the_version = entry_lines.includes?(release.version_line_with_commit) ||
-                          entry_lines.includes?(release.version_line_without_commit)
-      return nil if locks_the_version && records_the_release_checksum?(entry_lines, release)
-
-      "Minecart locked #{release.display_name} at a revision other than v#{release.version} " \
-      "(commit #{release.commit}, checksum #{release.checksum})"
-    end
-
-    # A Windows checkout can rewrite line endings and has no executable bit, so it
-    # hashes differently from the release. There the version line is the pin, and
-    # the entry still has to carry exactly one checksum.
-    private def self.records_the_release_checksum?(entry_lines : Array(String), release : PinnedRelease) : Bool
-      {% if flag?(:win32) %}
-        true
-      {% else %}
-        entry_lines.includes?("    checksum: #{release.checksum}") ||
-          entry_lines.includes?("    checksum: git-tree:#{release.tree}")
-      {% end %}
-    end
-
-    # Groups a `shard.lock` into its entries: each shard name maps to the
-    # indented lines that follow it.
-    private def self.lock_entries(lock : String) : Hash(String, Array(String))
-      entries = {} of String => Array(String)
-      current_entry_lines : Array(String)? = nil
-      lock.each_line(chomp: true) do |line|
-        if entry_name = line.match(/^  ([^\s:]+):$/).try(&.[1])
-          current_entry_lines = entries[entry_name] = [] of String
-        elsif line.starts_with?("    ")
-          current_entry_lines.try(&.<<(line))
-        else
-          current_entry_lines = nil
-        end
-      end
-      entries
+      LockDecision.new(
+        lock,
+        AmberCLI.list_of_pinned_releases_for(database).map(&.for_the_lock),
+        LIST_OF_MYSQL_PINNED_RELEASES.map(&.for_the_lock),
+        platform: LockDecision::Platform.of_this_program,
+      ).perform.try(&.message)
     end
 
     private def create_project_structure(path : String, name : String)
@@ -590,7 +598,7 @@ version: 0.1.0
 authors:
   - Your Name <your.email@example.com>
 
-crystal: ">= 1.22.0, < 2.0"
+crystal: ">= 1.22.3, < 2.0"
 
 license: UNLICENSED
 
@@ -605,6 +613,9 @@ dependencies:
   grant:
     github: crimson-knight/grant
     commit: #{GrantRelease::COMMIT} # v#{GrantRelease::VERSION}
+  gemma:
+    github: crimson-knight/gemma
+    commit: #{GemmaRelease::COMMIT} # v#{GemmaRelease::VERSION}
   asset_pipeline:
     github: amberframework/asset_pipeline
     commit: #{AssetPipelineRelease::COMMIT} # v#{AssetPipelineRelease::VERSION}
@@ -633,8 +644,11 @@ AMBER
       readme_content = <<-README
 # #{name}
 
-An ECR web application generated by Amber CLI for Amber `#{AmberRelease::VERSION}`
+An ECR web application generated by Amber CLI for the Amber V2 release candidate `#{AmberRelease::VERSION}`
 with Grant `#{GrantRelease::VERSION}`.
+
+Add a photo:file field to a scaffold to store a Gemma attachment under uploads/
+and serve it through the record’s controller.
 
 ## Run it
 
@@ -649,7 +663,10 @@ amber watch
 ```
 
 `amber new` uses Minecart to write a `shard.lock` with `sha256-v2:` checksums and
-install `.claude/` assistant files. Commit the lock and `.minecart-policy.yml`.
+install `.claude/` assistant files. It also starts a Git repository when Git is
+installed, unless a repository above the app tracks its `shard.yml` or would let you
+add it, or `--skip-git` is given. The first commit is yours. Commit the lock and
+`.minecart-policy.yml`.
 For later installs, use `minecart install --frozen`. If the project was created
 with `--no-deps`, first run `minecart install --strict-pinning` and
 `minecart assistant init`, then commit the lock.
@@ -687,7 +704,7 @@ openssl rand -hex 32
 Set the result as `AMBER_SERVER_SECRET_KEY_BASE` before the first production
 start, the same value for every process and host of this app. Keep it out of
 version control. Amber reads the secret from that exact name. See the
-[Amber V2 beta guide](https://github.com/amberframework/amber/blob/v2.0.0-beta.26/docs/beta-installation.md).
+[Amber V2 guide](https://github.com/amberframework/amber/blob/v2.0.0-rc.1/docs/release-candidate-1/first-app.md).
 
 ## What is on by default
 
@@ -798,11 +815,13 @@ Thumbs.db
 # Build artifacts
 /tmp/
 /public/assets/
+/uploads/
 
-# SQLite databases (WAL mode also writes -wal and -shm files)
+# SQLite databases (WAL mode also writes -wal and -shm files, a migration leaves a lock file)
 *.db
 *.db-wal
 *.db-shm
+*.db.grant-lock-*
 GITIGNORE
 
       write_text(File.join(path, ".gitignore"), gitignore_content)
@@ -820,7 +839,7 @@ POLICY
     end
 
     private def create_main_file(path : String, name : String)
-      main_content = <<-MAIN
+      main_content = <<-'MAIN'
 require "../config/*"
 require "./pipes/**"
 require "./components/**"
@@ -842,9 +861,10 @@ Amber.settings.logging.apply_severity_to_log
 # Stateless views render once here, before the server accepts traffic.
 warm_report = Components::StatelessView.warm_all
 Log.for("boot").info do
-  "warmed \#{warm_report.list_of_warmed_view_names.size} stateless views (\#{warm_report.held_bytes} bytes, \#{warm_report.list_of_failed_view_names.size} failed)"
+  "warmed #{warm_report.list_of_warmed_view_names.size} stateless views (#{warm_report.held_bytes} bytes, #{warm_report.list_of_failed_view_names.size} failed)"
 end
 
+FormUploads.start_cleanup if Amber::Cluster.master?
 Amber::Server.start
 MAIN
 
@@ -884,6 +904,8 @@ connections_in_pool = (ENV["DB_POOL_SIZE"]? || "4").to_i
 CONFIG
 
       write_text(File.join(path, "config/database.cr"), database_config)
+
+      write_text(File.join(path, "config/initializers/gemma.cr"), {{ read_file("#{__DIR__}/../templates/app/config/initializers/gemma.cr.ecr") }})
 
       page_cache_config = <<-CONFIG
 require "asset_pipeline/components/base/stateless_view"
@@ -947,6 +969,9 @@ class ApplicationController < Amber::Controller::Base
 
   # Add shared before_action filters, helpers, etc.
   # All controllers inherit from this class.
+  #
+  # An action returns String | Int32 | Nil: the body from `render` or `respond_with`,
+  # the status from `redirect_to` or `halt!`, or nil after the page cache has answered.
 end
 CONTROLLER
 
@@ -1143,7 +1168,7 @@ YML
       home_controller = <<-CONTROLLER
 class HomeController < ApplicationController
   # The page is the same for every visitor, so it comes from the page cache.
-  def index
+  def index : String | Int32 | Nil
     Components::Cache.page_cache.answer(context, "home") do
       render("index.#{template}")
     end
@@ -1232,7 +1257,7 @@ COMPONENT
     <%= image_tag("images/amber-crystal.svg", class: "starter-crystal", alt: "") %>
     <span><%= escape_text(Amber.settings.name) %></span>
   </a>
-  <span class="starter-status"><span aria-hidden="true"></span> Amber V2 beta</span>
+  <span class="starter-status"><span aria-hidden="true"></span> Amber V2 release candidate</span>
 </header>
 VIEW
       write_text(File.join(path, "src/views/components/site_header.ecr"), header_view)
@@ -1839,7 +1864,10 @@ ROBOTS
         "Set `DATABASE_URL` to use a database on another machine."
       when "sqlite"
         "SQLite gets an 8 MiB page cache per connection (`cache_size=-8000`). It is set in\n" \
-        "`config/database.cr`; a `cache_size` written in the URL takes its place."
+        "`config/database.cr`; a `cache_size` written in the URL takes its place.\n\n" \
+        "Every commit is written through to storage before it is reported as saved\n" \
+        "(`synchronous=full`, also in `config/database.cr`), so that a power cut does not\n" \
+        "undo a saved record whose old upload is already gone. Keep it in an app that takes files."
       else
         "Set `DATABASE_URL` to the production MySQL server."
       end
@@ -1851,10 +1879,12 @@ ROBOTS
       end
 
       <<-SOURCE
-      # An 8 MiB page cache per connection; a cache_size in the URL takes its place.
+      # An 8 MiB page cache per connection. With synchronous=full a commit reaches storage
+      # before it counts as saved, which an app that keeps uploads needs in a power cut.
+      # A cache_size or synchronous in the URL takes the place of the value here.
       connection_url = Grant::Adapter::Sqlite.url_with_pragmas(
         ENV["DATABASE_URL"]? || Amber.settings.database_url,
-        {"cache_size" => "-8000"}
+        {"cache_size" => "-8000", "synchronous" => "full"}
       )
 
 

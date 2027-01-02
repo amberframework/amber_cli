@@ -110,10 +110,89 @@ end
 class CheckTest < Minitest::Test
   include BuildsAProject
 
+  def test_both_web_writers_follow_the_highest_numeric_compiler_floor
+    entries = lock_entries
+    entries['grant']['minimum_crystal'] = '1.22.9'
+    entries['mica']['minimum_crystal'] = '1.22.10'
+    put_lock(entries)
+    command = 'src/amber_cli/commands/new_command.cr'
+    [command, PinnedReleases::TEMPLATE_PATH].each { |path| put(path, 'crystal: ">= 1.22.10, < 2.0"') }
+    output, = capture_io { pinned_releases.check_web_compiler }
+    assert_equal "web Crystal minimum: 1.22.10\n", output
+    [command, PinnedReleases::TEMPLATE_PATH].each do |path|
+      put(path, 'crystal: ">= 1.22.9, < 2.0"')
+      error = assert_raises(PinnedReleases::Failure) { pinned_releases.check_web_compiler }
+      assert_equal %(#{path}: expected crystal: ">= 1.22.10, < 2.0"), error.message
+      put(path, 'crystal: ">= 1.22.10, < 2.0"')
+    end
+  end
+
+  def test_the_two_web_guides_publish_the_manifest_minimum
+    {
+      'README.md' => "New web apps require Crystal\n1.22.3 or later in the 1.x series.",
+      'docs/BETA_WEB_APP.md' => 'Crystal must be at least 1.22.3 and earlier than 2.0.'
+    }.each { |path, text| put(path, text) }
+    releases = pinned_releases
+    releases.check_published_web_minimum('1.22.3')
+    %w[README.md docs/BETA_WEB_APP.md].each do |path|
+      original = get(path)
+      put(path, original.sub('1.22.3', '1.22'))
+      error = assert_raises(PinnedReleases::Failure) { releases.check_published_web_minimum('1.22.3') }
+      assert_equal "#{path}: expected web Crystal minimum 1.22.3", error.message
+      put(path, original)
+    end
+  end
+
+  def test_writer_requires_the_manifest_commit_and_checks_any_recorded_commit
+    releases = pinned_releases
+    lock = lock_entries
+    lock['grant']['version'] += "+git.commit.#{COMMIT}"
+    releases.stub(:commit_of, ->(release) { lock[release.name]['commit'] }) do
+      releases.stub(:tree_and_compiler_floor, [TREE, '1.22.3']) do
+        releases.stub(:minecart_lock, lock) do
+          assert_equal CHECKSUM, releases.send(:resolve)['grant']['checksum']
+          %w[grant mica].each do |name|
+            original = lock[name]['version']
+            expected = "#{lock_entries[name]['version']}+git.commit.#{lock[name]['commit']}"
+            wrong = "#{expected[0...-1]}0"
+            lock[name]['version'] = expected
+            assert_equal lock[name]['checksum'], releases.send(:resolve)[name]['checksum']
+            [wrong, '9.9.9', (name == 'grant' ? '0.31.3' : nil)].compact.each do |bad|
+              lock[name]['version'] = bad
+              error = assert_raises(PinnedReleases::Failure) { releases.send(:resolve) }
+              assert_equal "minecart locked #{name} #{bad}, expected #{expected}", error.message
+            end
+            lock[name]['version'] = original
+          end
+        end
+      end
+    end
+  end
+
   def test_passes_when_code_template_and_lock_agree
     output, = capture_io { pinned_releases.check }
 
     assert_equal "pinned releases: 2 agree with #{PinnedReleases::LOCK_PATH}\n", output
+  end
+
+  def test_holds_the_native_releases_to_the_values_beside_their_names
+    fields = { 'version' => '0.32.0', 'commit' => '1' * 40, 'tree' => '2' * 40, 'checksum' => "sha256-v2:#{'3' * 64}" }
+    row = { 'name' => 'pg', 'repo' => 'will/crystal-pg', 'pin' => 'commit', 'crystal_module' => 'PgRelease' }.merge(fields)
+    put(PinnedReleases::SOURCE_PATH, YAML.dump(YAML.safe_load(SOURCE).merge('native_releases' => [row])))
+    module_of = lambda do |values|
+      constants = values.map { |field, value| "    #{field.upcase} = \"#{value}\"\n" }.join
+      put('src/amber_cli/amber_release.cr', "module AmberCLI\n  module PgRelease\n#{constants}  end\nend\n")
+    end
+    module_of.call(fields)
+    output, = capture_io { pinned_releases.check }
+    assert_equal "pinned releases: 2 agree with #{PinnedReleases::LOCK_PATH}\nnative releases: 1 agree with #{PinnedReleases::SOURCE_PATH}\n", output
+
+    fields.each do |field, value|
+      module_of.call(fields.merge(field => "#{value[0...-1]}9"))
+      assert_equal "PgRelease::#{field.upcase} is not #{value.inspect}", check_failure
+    end
+    put('src/amber_cli/amber_release.cr', "module AmberCLI\nend\n")
+    assert_match(/\APgRelease: module not found in /, check_failure)
   end
 
   def test_fails_when_the_lock_has_no_entry_for_a_release
@@ -156,6 +235,26 @@ class CheckTest < Minitest::Test
     assert_equal "#{PinnedReleases::TEMPLATE_PATH}: no `commit: #{BuildsAProject::COMMIT}` for grant", check_failure
   end
 
+  def test_rejects_incomplete_or_longer_release_comments
+    version = '2.0.0-rc.1'
+    put(PinnedReleases::SOURCE_PATH, SOURCE.sub('v0.31.3', "v#{version}"))
+    put_lock(lock_entries.tap { |lock| lock['grant']['version'] = version })
+    put('src/amber_cli/pinned_releases.cr', crystal_modules(grant_version: version))
+    template = get(PinnedReleases::TEMPLATE_PATH)
+    [' # v2.0.0', ' # v2.0.0-rc.10', ' # v2.0.0-rc.1.1', ''].each do |comment|
+      put(PinnedReleases::TEMPLATE_PATH, template.sub(' # v0.31.3', comment))
+      assert_equal "#{PinnedReleases::TEMPLATE_PATH}: expected # v#{version} after the commit for grant", check_failure, comment.inspect
+    end
+  end
+
+  def test_accepts_a_bare_version_with_a_note_and_crlf
+    template = get(PinnedReleases::TEMPLATE_PATH)
+    ["0.31.3 (note)\n", "v0.31.3\r\n"].each do |ending|
+      put(PinnedReleases::TEMPLATE_PATH, template.sub("v0.31.3\n", ending))
+      output, = capture_io { pinned_releases.check }
+      assert_equal "pinned releases: 2 agree with #{PinnedReleases::LOCK_PATH}\n", output
+    end
+  end
 end
 
 class StandaloneVersionTest < Minitest::Test

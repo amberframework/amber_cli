@@ -17,7 +17,7 @@ private def expect_compile_error(fixture : AgentHookFixture, environment : Hash(
 end
 
 module AgentHookSpecHelper
-  def self.create_ready_project(project_root : String, version : String = "1.0.0", coverage : String = "amber-lsp: covered no diagnostics", coverage_exit : String = "0") : AgentHookFixture
+  def self.create_ready_project(project_root : String, version : String = "1.0.0", coverage : String = "amber-lsp: covered no diagnostics", coverage_exit : String = "0", minimum_version : String = "1.0.0") : AgentHookFixture
     Dir.mkdir_p("src")
     Dir.mkdir_p(".amber/claude-marketplace/.claude-plugin")
     Dir.mkdir_p(".amber/claude-marketplace/amber-lsp/.claude-plugin")
@@ -27,7 +27,7 @@ module AgentHookSpecHelper
     File.write("src/app.cr", "puts :ready\n")
     File.write(".amber/agent_setup.json", AmberCLI::Agent::AgentSetupManifest.new(
       AmberCli::VERSION,
-      "1.0.0",
+      minimum_version,
       AmberCLI::Agent::AgentSetupGuidance::GENERATED_HOOK_VERSION,
     ).to_pretty_json + "\n")
     File.write(".amber/claude-marketplace/.claude-plugin/marketplace.json", <<-JSON)
@@ -320,6 +320,50 @@ describe "amber-agent-hook readiness and preflight" do
         error: IO::Memory.new, env: environment)
 
       status.exit_code.should eq(0)
+    end
+  end
+
+  it "orders every version pair and refuses unreadable versions on either side" do
+    hook = File.read("#{__DIR__}/../../src/amber_cli/templates/agent/amber-agent-hook")
+    comparison = hook[/^version_is_at_least\(\) \{.*?^\}/m]
+    check_pair = ->(actual : String, minimum : String, expected : Int32) do
+      status = Process.run("sh", ["-c", "#{comparison}\nversion_is_at_least \"$1\" \"$2\"", "sh", actual, minimum])
+      {actual, minimum, status.exit_code?}.should eq({actual, minimum, expected})
+    end
+
+    # A hyphen is a legal nonnumeric identifier that sorts before digits as text.
+    list_of_versions = %w[
+      2.0.0-0 2.0.0-1 2.0.0-- 2.0.0-01a 2.0.0-beta.26.1 2.0.0-beta.27
+      2.0.0-rc.1 2.0.0-rc.1.0 2.0.0-rc.2 2.0.0-rc.10
+      2.0.0-rc.99999999999999999999 2.0.0-rc.100000000000000000000 2.0.0-rc.100000000000000000001
+      2.0.0 2.0.1-rc.1 2.0.1 2.10.0 3.0.0
+      99999999999999999999.0.0 100000000000000000000.0.0 100000000000000000001.0.0
+    ]
+    list_of_versions.each_with_index do |actual, rank|
+      list_of_versions.each_with_index do |minimum, minimum_rank|
+        check_pair.call(actual, minimum, rank >= minimum_rank ? 0 : 1)
+      end
+    end
+    check_pair.call("2.0.0-rc.1+build-1", "2.0.0-rc.1", 0)
+    check_pair.call("2.0.0-rc.1", "2.0.0-rc.1+build-1", 0)
+    %w[2 2.0 2.0.0.1 2..0 2.0. 2.0.0- 2.0.0-+build 2.0.0-.rc 2.0.0-rc..1 2.0.0-rc. 2.0.0-01 2.0.0-rc.01].each do |invalid|
+      check_pair.call(invalid, "1.0.0", 1)
+      check_pair.call("3.0.0", invalid, 1)
+    end
+  end
+
+  it "orders dotted prereleases against the setup minimum and ignores build metadata" do
+    %w[2.0.0-beta.26.1 2.0.0-beta.27 2.0.0-rc.1+build-1 2.0.0-rc.2 2.0.0-rc.10 2.0.0].each do |version|
+      SpecHelper.within_temp_directory do |project_root|
+        fixture = AgentHookSpecHelper.create_ready_project(project_root, version: version, minimum_version: "2.0.0-rc.1")
+        check = AgentHookSpecHelper.run_hook(fixture, "check")
+        if version.starts_with?("2.0.0-beta")
+          check[0].should eq(2)
+          check[1].should contain("The amber-lsp version #{version} is below the required 2.0.0-rc.1; update amber-lsp.")
+        else
+          check[0].should eq(0)
+        end
+      end
     end
   end
 
@@ -678,7 +722,7 @@ describe "generated agent contracts" do
       before = run.call(root)
       before[0].should eq(0)
       before[1].should contain("Amber agent setup is OK.")
-      Process.run("git", ["init", "-q"]).success?.should be_true
+      SpecHelper.git(Dir.current, "init", "-q")
       run.call("src").should eq(before)
       File.chmod(fixture.hook_path, 0o644)
       missing = run.call("src")
@@ -721,9 +765,33 @@ describe "agent command list" do
       command = AmberCLI::Commands::SetupAgentCommand.new("setup:agent")
       command.execute
       codex = File.read(".codex/hooks.json")
-      File.write(".codex/hooks.json", codex.gsub(" || pwd", ""))
-      command.execute
-      File.read(".codex/hooks.json").should eq(codex)
+      current_start = %(root=$PWD; while [ -n \\"$root\\" ] && [ ! -f \\"$root/.amber/amber-agent-hook\\" ]; do [ \\"$root\\" = \\"${root%/*}\\" ] && break; root=${root%/*}; done; exec)
+      codex.scan(current_start).size.should eq(4_u8)
+      # Both forms that earlier versions wrote give way to today's, once each.
+      ["", " || pwd"].each do |fallback|
+        File.write(".codex/hooks.json", codex.gsub(current_start, "root=$(git rev-parse --show-toplevel 2>/dev/null#{fallback}) && exec"))
+        File.read(".codex/hooks.json").should_not eq(codex)
+        command.execute
+        File.read(".codex/hooks.json").should eq(codex)
+      end
+      # A command of the person's own stays, also when it begins with a generated one.
+      AmberCLI::Agent::MergeAgentHooksIntoSettings::LIST_OF_EARLIER_CODEX_PREFIXES.each do |prefix|
+        earlier = AmberCLI::Agent::HookSettings.from_json(codex)
+        events = earlier.agent_hook_events || raise "Missing Codex events"
+        generated = events.list_of_pre_tool_use_hook_groups.first.list_of_hooks.first
+        current_command = generated.command
+        generated.command = "#{prefix}pre'"
+        own_command = "#{prefix}pre' && echo done"
+        events.list_of_pre_tool_use_hook_groups.first.list_of_hooks << AmberCLI::Agent::HookHandler.new("command", own_command)
+        File.write(".codex/hooks.json", earlier.to_pretty_json)
+        2.times do
+          command.execute
+          refreshed = AmberCLI::Agent::HookSettings.from_json(File.read(".codex/hooks.json"))
+          events = refreshed.agent_hook_events || raise "Missing Codex events"
+          events.list_of_pre_tool_use_hook_groups.flat_map(&.list_of_hooks).map(&.command).should eq([own_command, current_command])
+        end
+      end
+      File.write(".codex/hooks.json", codex)
       hook = File.read(".amber/amber-agent-hook")
       hook.should contain(AmberCLI::Agent::AgentSetupGuidance::LIST_OF_COMMANDS[:setup])
       hook.should contain(AmberCLI::Agent::AgentSetupGuidance::LOOKUP)

@@ -1,3 +1,4 @@
+require "uuid"
 require "../amber_cli_spec"
 require "../../src/amber_cli/amber_release"
 require "../../src/amber_cli/commands/generate"
@@ -48,11 +49,132 @@ describe AmberCLI::Commands::GenerateCommand do
       end
     end
 
+    {
+      "Pet"  => "pet = Pet.new",
+      "Item" => "item_record = Item.new",
+      "y"    => "y_record = Y.new",
+      "Re"   => "re_record = Re.new", # its plural, res, is the vague one
+      "Case" => "case_record = Case.new",
+      "Alia" => "alia_record = Alia.new", # its plural, alias, is the keyword
+      "Cast" => "cast = Cast.new",
+    }.each do |name, assignment|
+      it "names the record of #{name} so that the compiler and library/vague-internal-name accept it" do
+        SpecHelper.within_temp_directory do
+          AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["model", name])
+          File.read("spec/models/#{name.downcase}_spec.cr").should contain("    #{assignment}\n")
+        end
+      end
+    end
+
+    it "names the record of every Crystal keyword so that the parser reads a variable" do
+      list_of_keywords = Crystal::Keyword.values.map(&.to_s).reject(&.ends_with?('?'))
+      list_of_keywords.should contain("case")
+      SpecHelper.within_temp_directory do
+        list_of_keywords.each do |keyword|
+          model_name = keyword.camelcase
+          AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["model", model_name])
+          record_name = File.read("spec/models/#{keyword}_spec.cr")[/^ +(\w+) = #{model_name}\.new$/m, 1]
+          Crystal::Parser.parse("#{record_name} = 1").as(Crystal::Assign).target.should eq(Crystal::Var.new(record_name))
+          Crystal::Parser.parse("[1].each { |#{record_name}| #{record_name}.to_s }").should be_a(Crystal::Call)
+        end
+      end
+    end
+
+    {"uuid", "uuid:required"}.each do |field_type|
+      it "gives a #{field_type} field a sample that Amber reads as a UUID" do
+        SpecHelper.within_temp_directory do
+          AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["schema", "Entry", "email:string:required", "token:#{field_type}"])
+          schema_spec = File.read("spec/schemas/entry_schema_spec.cr")
+          sample = schema_spec.match!(/"token" => JSON::Any\.new\("([^"]*)"\)/)[1]
+          UUID.parse?(sample).to_s.should eq(sample)
+        end
+      end
+    end
+
+    AmberCLI::Commands::GenerateCommand::SCHEMA_TYPE_MAP.each do |field_type, schema_field|
+      it "gives a #{field_type} field of a schema a sample of the type #{schema_field[:type]}" do
+        SpecHelper.within_temp_directory do
+          AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["schema", "Entry", "subject:#{field_type}"])
+          sample = File.read("spec/schemas/entry_schema_spec.cr").match!(/"subject(?:_id)?" +=> JSON::Any\.new\((.+)\),\n/)[1]
+          form = {"Int32" => /\A1\z/, "Int64" => /\A1_i64\z/, "Float64" => /\A1\.0\z/, "Bool" => /\Afalse\z/}[schema_field[:type]]? || /\A"[^"]+"\z/
+          sample.should match(form)
+        end
+      end
+    end
+
+    it "names the list of an API's records so that library/vague-internal-name accepts it" do
+      SpecHelper.within_temp_directory do
+        AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["api", "Re"])
+        File.read("src/controllers/api/re_controller.cr").should contain("    re_records = Re.order(id: :desc).to_a\n")
+      end
+    end
+
+    {
+      [] of String                           => %(schema = EntrySchema.new({"undeclared" => JSON::Any.new("sample")})\n    schema.validate.success?.should be_true),
+      ["age:int32"]                          => %(schema = EntrySchema.new({} of String => JSON::Any)\n    schema.validate.success?.should be_true),
+      ["email:string:required", "age:int32"] => %(result.failure?.should be_true\n    result.errors.map(&.field).should eq(["email"])),
+      ["fee:money:required", "note:string"]  => %(result.failure?.should be_true\n    result.errors.map(&.field).should eq(["fee", "fee_currency"])),
+      ["fee:money{USD}:required"]            => %(result.failure?.should be_true\n    result.errors.map(&.field).should eq(["fee"])),
+      ["price:decimal:required"]             => %(result.failure?.should be_true\n    result.errors.map(&.field).should eq(["price"])),
+    }.each do |list_of_fields, assertion|
+      it "writes a schema spec that says what the fields #{list_of_fields} require" do
+        SpecHelper.within_temp_directory do
+          AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["schema", "Entry"] + list_of_fields)
+          schema_spec = File.read("spec/schemas/entry_schema_spec.cr")
+          schema_spec.should contain("    #{assertion}\n  end\n")
+          Crystal::Parser.parse(schema_spec).should be_a(Crystal::Expressions)
+        end
+      end
+    end
+
     it "gives the channel hooks that return Nil, as Amber declares them" do
       SpecHelper.within_temp_directory do
         AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["channel", "Chat"])
-        list_of_hooks = File.read_lines("src/channels/chat_channel.cr").select(/def handle_(joined|message)/)
-        list_of_hooks.should eq ["  def handle_joined(client_socket, message) : Nil", "  def handle_message(client_socket, msg) : Nil"]
+        list_of_hooks = File.read_lines("src/channels/chat_channel.cr").select(/def handle_/)
+        list_of_hooks.should eq [
+          "  def handle_joined(client_socket, message) : Nil",
+          "  def handle_leave(client_socket : Amber::WebSockets::ClientSocket) : Nil",
+          "  def handle_message(client_socket, msg) : Nil",
+        ]
+      end
+    end
+
+    {
+      "job"     => {"spec/jobs/pet_spec.cr", ["#perform"]},
+      "channel" => {"spec/channels/pet_channel_spec.cr", ["#handle_joined", "#handle_leave", "#handle_message"]},
+      "auth"    => {"spec/models/pet_spec.cr", ["#password=", ".authenticate"]},
+    }.each do |generator_type, (spec_path, list_of_selectors)|
+      it "writes a spec for each public method of a new #{generator_type}" do
+        SpecHelper.within_temp_directory do
+          AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute([generator_type, "Pet"])
+          File.read(spec_path).scan(/describe "([#.][^"]+)" do/).map(&.[1]).should eq(list_of_selectors)
+        end
+      end
+    end
+
+    it "gives a job's perform the return type Nil" do
+      SpecHelper.within_temp_directory do
+        AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["job", "Publish"])
+        File.read_lines("src/jobs/publish.cr").should contain("  def perform : Nil")
+      end
+    end
+
+    {
+      {"controller", "src/controllers/pet_controller.cr", %w[index archive]},
+      {"scaffold", "src/controllers/pet_controller.cr", %w[index show new create edit update destroy]},
+      {"api", "src/controllers/api/pet_controller.cr", %w[index show create update destroy]},
+      {"auth", "src/controllers/session_controller.cr", %w[new create destroy]},
+      {"auth", "src/controllers/registration_controller.cr", %w[new create]},
+    }.each do |generator_type, controller_path, list_of_actions|
+      it "gives every action in #{controller_path} from the #{generator_type} generator one return type" do
+        SpecHelper.within_temp_directory do
+          list_of_arguments = [generator_type, "Pet"]
+          list_of_arguments.concat(list_of_actions) if generator_type == "controller"
+          AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(list_of_arguments)
+
+          list_of_definitions = File.read_lines(controller_path).map(&.strip).select(&.starts_with?("def "))
+          list_of_definitions.should eq(list_of_actions.map { |action| "def #{action} : String | Int32 | Nil" })
+        end
       end
     end
 
@@ -101,11 +223,11 @@ describe AmberCLI::Commands::GenerateCommand do
       File.write(".amber.yml", "template: ecr\ndatabase: sqlite\nmodel: grant\n")
       Dir.mkdir_p("config")
       File.write("config/routes.cr", <<-CRYSTAL)
-      Amber::Server.configure do |app|
-        routes :web do
+        Amber::Server.configure do |app|
+          routes :web do
+          end
         end
-      end
-      CRYSTAL
+        CRYSTAL
 
       command = AmberCLI::Commands::GenerateCommand.new("generate")
       command.parse_and_execute([
@@ -126,7 +248,9 @@ describe AmberCLI::Commands::GenerateCommand do
 
       File.read("config/routes.cr").should contain(%(resources "/pets", PetController))
       schema = File.read("src/schemas/pet_schema.cr")
-      schema.should contain(%(content_type "application/x-www-form-urlencoded"))
+      schema.should contain("https://github.com/amberframework/amber/blob/v#{AmberCLI::AmberRelease::VERSION}/docs/guides/schema-api.md")
+      schema.should contain(%(content_type "application/x-www-form-urlencoded", "multipart/form-data"\n))
+      File.read("spec/controllers/pet_controller_spec.cr").should contain(%(it "accepts the form when a browser sends files with it" do))
 
       controller = File.read("src/controllers/pet_controller.cr")
       controller.should contain("schema :create, PetSchema")
@@ -149,6 +273,7 @@ describe AmberCLI::Commands::GenerateCommand do
       command.parse_and_execute(["schema", "Post", "title:string:required"])
 
       schema = File.read("src/schemas/post_schema.cr")
+      schema.should contain("https://github.com/amberframework/amber/blob/v#{AmberCLI::AmberRelease::VERSION}/docs/guides/schema-api.md")
       schema.should contain("schema :create, PostSchema")
       schema.should contain("validated_as(PostSchema)")
       schema.should_not contain("PostSchema.new(data)")
@@ -162,16 +287,17 @@ describe AmberCLI::Commands::GenerateCommand do
     SpecHelper.within_temp_directory do
       File.write(".amber.yml", "template: ecr\ndatabase: sqlite\nmodel: grant\n")
 
-      command = AmberCLI::Commands::GenerateCommand.new("generate")
+      command = ExitRaisingGenerateCommand.new("generate")
       command.parse_and_execute([
         "api",
         "Pet",
         "name:string:required",
         "adopted:bool",
       ])
+      command.list_of_warnings.should contain("api generation is a preview surface in this release candidate.")
 
       schema = File.read("src/schemas/pet_schema.cr")
-      schema.should contain(%(content_type "application/json"))
+      schema.should contain(%(content_type "application/json"\n))
 
       controller = File.read("src/controllers/api/pet_controller.cr")
       controller.should contain("schema :create, PetSchema")
@@ -247,14 +373,14 @@ describe AmberCLI::Commands::GenerateCommand do
       File.write(".amber.yml", "template: ecr\ndatabase: sqlite\nmodel: grant\n")
       Dir.mkdir_p("config")
       File.write("config/routes.cr", <<-CRYSTAL)
-      Amber::Server.configure do
-        routes :lean_read do
-        end
+        Amber::Server.configure do
+          routes :lean_read do
+          end
 
-        routes :web do
+          routes :web do
+          end
         end
-      end
-      CRYSTAL
+        CRYSTAL
 
       AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["scaffold", "Pet", "name:string"])
 
@@ -309,6 +435,281 @@ describe AmberCLI::Commands::GenerateCommand do
         File.write(".amber.yml", "template: ecr\ndatabase: sqlite\nmodel: grant\n")
         AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["scaffold", "by", "first_name:string"])
         File.read("src/views/by/index.ecr").should contain("<h1>Bies</h1>")
+      end
+    end
+  end
+
+  describe "file fields" do
+    it "keeps two independent file routes in the plain web group" do
+      SpecHelper.within_temp_directory do
+        Dir.mkdir("config")
+        File.write("config/routes.cr", "  routes :lean_read do\n  end\n  # routes(:web, \"/account\") do\n  routes :web do\n  end\n")
+        ExitRaisingGenerateCommand.new("generate").parse_and_execute(%w[scaffold Album owner:reference cover:file receipt:file cover_detail:string])
+        routes = File.read("config/routes.cr").split("  routes :web do").last
+        routes.should contain(%(resources "/albums", AlbumController))
+        %w[cover receipt].each do |field|
+          routes.should contain(%(get "/albums/:id/#{field}", AlbumController, :serve_#{field}))
+        end
+        controller = File.read("src/controllers/album_controller.cr")
+        controller.scan(/record_for_visitor/).size.should eq(8)
+        controller.should_not contain("Album.find(params[:id])")
+      end
+    end
+
+    it "checks the stored replacement on each side of removal for each upload" do
+      SpecHelper.within_temp_directory do
+        Dir.mkdir("config")
+        File.write("config/routes.cr", "  routes :web do\n  end\n")
+        ExitRaisingGenerateCommand.new("generate").parse_and_execute(%w[scaffold Album cover:file receipt:file])
+        examples = File.read("spec/controllers/album_controller_spec.cr")
+        %w[cover receipt].each do |field|
+          examples.should contain(%(replaced = Album.find!(saved.id).#{field} || fail "Missing replacement"))
+          examples.should contain(%(replaced.exists_in_storage?.should be_true\n      assert_response_redirect(submit_album(form_values, "#{field}", png, saved.id, remove_file: true))))
+          examples.should contain("Album.find!(saved.id).#{field}.should be_nil\n      replaced.exists_in_storage?.should be_false")
+        end
+      end
+    end
+
+    plain = "  routes :web do\n  end\n"
+    {
+      "missing"       => "",
+      "comment"       => "  #  routes :web do\n",
+      "mounted"       => "  routes :web, \"/account\" do\n  end\n",
+      "mixed"         => plain + "  routes :web, \"/account\" do\n  end\n",
+      "parenthesized" => plain + "  routes(:web, \"/account\") do\n  end\n",
+      "spaced"        => plain + "  routes( :web , \"/account\") do\n  end\n",
+    }.each do |kind, group|
+      it "refuses a #{kind} web group before editing any files" do
+        SpecHelper.within_temp_directory do
+          Dir.mkdir("config")
+          original = "  routes :lean_read do\n  end\n#{group}"
+          File.write("config/routes.cr", original)
+          expect_raises(ExitRaisingGenerateCommand::ExitError,
+            "exit 1: Add an unprefixed web group in config/routes.cr before generating Pet:\n  routes :web do\n  end") do
+            ExitRaisingGenerateCommand.new("generate").parse_and_execute(%w[scaffold Pet photo:file])
+          end
+          Dir.children(".").should eq(["config"])
+          File.read("config/routes.cr").should eq(original)
+        end
+      end
+    end
+
+    it "preserves a routes file the reader cannot finish" do
+      SpecHelper.within_temp_directory do
+        Dir.mkdir("config")
+        original = "  routes :web do\n  end\n\0"
+        File.write("config/routes.cr", original)
+        error = expect_raises(ExitRaisingGenerateCommand::ExitError) do
+          ExitRaisingGenerateCommand.new("generate").parse_and_execute(%w[scaffold Pet photo:file])
+        end
+        error.message.should eq("exit 1: Cannot read config/routes.cr: line 3: a NUL byte ends the code")
+        Dir.glob("**/*").sort.should eq(["config", "config/routes.cr"])
+        File.read("config/routes.cr").should eq(original)
+      end
+    end
+
+    [%("pets"), ":pets", %("/pets"), %("/pets/")].each do |resource|
+      it "refuses resources #{resource} before writing the Pet scaffold" do
+        SpecHelper.within_temp_directory do
+          Dir.mkdir("config")
+          original = "  routes :web do\n    resources #{resource}, PetController\n  end\n"
+          File.write("config/routes.cr", original)
+          before = Dir.glob("**/*").sort
+          error = expect_raises(ExitRaisingGenerateCommand::ExitError) do
+            ExitRaisingGenerateCommand.new("generate").parse_and_execute(%w[scaffold Pet photo:file])
+          end
+          error.message.should eq("exit 1: Pet already has config/routes.cr (/pets). Use amber generate migration to add a field.")
+          Dir.glob("**/*").sort.should eq(before)
+          File.read("config/routes.cr").should eq(original)
+        end
+      end
+    end
+
+    [%(resources "/shop/pets", PetController), %(resources "petshop", PetController), "# resources :pets, PetController"].each do |neighbor|
+      it "adds the Pet scaffold beside #{neighbor}" do
+        SpecHelper.within_temp_directory do
+          Dir.mkdir("config")
+          File.write("config/routes.cr", "  routes :web do\n    #{neighbor}\n  end\n")
+          ExitRaisingGenerateCommand.new("generate").parse_and_execute(%w[scaffold Pet photo:file])
+          routes = File.read("config/routes.cr")
+          routes.should contain(neighbor)
+          routes.should contain(%(resources "/pets", PetController))
+        end
+      end
+    end
+
+    %w[src/models/pet.cr spec/models/pet_spec.cr src/schemas/pet_schema.cr src/controllers/pet_controller.cr
+      spec/controllers/pet_controller_spec.cr src/components/pet_row.cr src/components/pet_details.cr
+      src/views/pet/index.ecr src/views/pet/show.ecr src/views/pet/edit.ecr src/views/pet/new.ecr
+      src/views/pet/_form.ecr src/views/pet/_row.ecr src/views/pet/_details.ecr db/migrations/20000101000000_create_pets.sql route].each do |path|
+      it "preserves an existing #{path} and refuses the whole scaffold" do
+        SpecHelper.within_temp_directory do
+          Dir.mkdir("config")
+          route = path == "route" ? "    get \"/pets/:id/photo\", PetController, :serve_photo\n" : ""
+          original = "  routes :web do\n#{route}  end\n"
+          File.write("config/routes.cr", original)
+          if route.empty?
+            Dir.mkdir_p(File.dirname(path))
+            File.write(path, "old")
+          end
+          conflict = route.empty? ? path : "config/routes.cr (/pets)"
+          before = Dir.glob("**/*").sort
+          expect_raises(ExitRaisingGenerateCommand::ExitError,
+            "exit 1: Pet already has #{conflict}. Use amber generate migration to add a field.") do
+            ExitRaisingGenerateCommand.new("generate").parse_and_execute(%w[scaffold Pet photo:file])
+          end
+          Dir.glob("**/*").sort.should eq(before)
+          File.read("config/routes.cr").should eq(original)
+          File.read(path).should eq("old") if route.empty?
+        end
+      end
+    end
+
+    it "refuses the whole scaffold without a routes file that it can read" do
+      {
+        nil                               => "Add an unprefixed web group in config/routes.cr before generating Pet:\n  routes :web do\n  end",
+        "  routes :web do\n\xFF\n  end\n" => "Cannot read config/routes.cr: line 2: a byte is not UTF-8",
+      }.each do |routes, problem|
+        SpecHelper.within_temp_directory do
+          if routes
+            Dir.mkdir("config")
+            File.write("config/routes.cr", routes)
+          end
+          before = Dir.glob("**/*").sort
+          expect_raises(ExitRaisingGenerateCommand::ExitError, "exit 1: #{problem}") do
+            ExitRaisingGenerateCommand.new("generate").parse_and_execute(%w[scaffold Pet photo:file])
+          end
+          Dir.glob("**/*").sort.should eq(before)
+        end
+      end
+    end
+
+    it "refuses the whole scaffold when one of its files is a link to nowhere, and leaves the link" do
+      SpecHelper.within_temp_directory do
+        Dir.mkdir_p("config")
+        File.write("config/routes.cr", "  routes :web do\n  end\n")
+        Dir.mkdir_p("src/models")
+        File.symlink("../../nowhere.cr", "src/models/pet.cr")
+        expect_raises(ExitRaisingGenerateCommand::ExitError, "exit 1: Pet already has src/models/pet.cr.") do
+          ExitRaisingGenerateCommand.new("generate").parse_and_execute(%w[scaffold Pet photo:file])
+        end
+        File.readlink("src/models/pet.cr").should eq("../../nowhere.cr")
+        File.exists?("nowhere.cr").should be_false
+      end
+    end
+
+    %w[src/models/pet.cr spec/models/pet_spec.cr db/migrations/20000101000000_create_pets.sql].each do |path|
+      it "refuses a file model when only #{path} exists" do
+        SpecHelper.within_temp_directory do
+          Dir.mkdir_p(File.dirname(path))
+          File.write(path, "old")
+          before = Dir.glob("**/*").sort
+          expect_raises(ExitRaisingGenerateCommand::ExitError,
+            "exit 1: Pet already has #{path}. Use amber generate migration to add a field.") do
+            ExitRaisingGenerateCommand.new("generate").parse_and_execute(%w[model Pet photo:file])
+          end
+          Dir.glob("**/*").sort.should eq(before)
+          File.read(path).should eq("old")
+        end
+      end
+    end
+
+    %w[first_name:string photo:file].each do |original|
+      it "refuses a file model after generating #{original} and preserves all three outputs" do
+        SpecHelper.within_temp_directory do
+          ExitRaisingGenerateCommand.new("generate").parse_and_execute(["model", "Pet", original])
+          migration = Dir.glob("db/migrations/*_create_pets.sql").first
+          list_of_paths = ["src/models/pet.cr", "spec/models/pet_spec.cr", migration]
+          before = list_of_paths.map { |path| File.read(path) }
+          expect_raises(ExitRaisingGenerateCommand::ExitError,
+            "exit 1: Pet already has #{list_of_paths.join(", ")}. Use amber generate migration to add a field.") do
+            ExitRaisingGenerateCommand.new("generate").parse_and_execute(%w[model Pet photo:file])
+          end
+          Dir.glob("db/migrations/*").should eq([migration])
+          list_of_paths.map { |path| File.read(path) }.should eq(before)
+        end
+      end
+    end
+
+    it "allows neighboring names and a model without a web group" do
+      SpecHelper.within_temp_directory do
+        ExitRaisingGenerateCommand.new("generate").parse_and_execute(%w[model Pet photo:file photo_urls:string photo_changed_at:time])
+        File.read("src/models/pet.cr").should contain("has_one_attached_file :photo")
+      end
+    end
+
+    %w[model scaffold].each do |generator|
+      %w[photo photo_data remove_photo url_of_photo serve_photo _photo_attachment _prepare__photo_attachment _gemma_files_for_photo has_photo_changed photo_url photo_changed].each do |reserved|
+        list_of_types = reserved == "photo_changed" ? %w[string bool file] : %w[string file]
+        list_of_types.each do |type|
+          other = "#{reserved}:#{type}"
+          [["photo:file", other], [other, "photo:file"]].each do |pair|
+            it "protects #{reserved} in #{generator} #{pair.join(" ")}" do
+              SpecHelper.within_temp_directory do
+                expect_raises(ExitRaisingGenerateCommand::ExitError,
+                  "exit 1: photo:file needs #{reserved}, which conflicts with another field.") do
+                  ExitRaisingGenerateCommand.new("generate").parse_and_execute([generator, "Pet"] + pair)
+                end
+                Dir.children(".").should be_empty
+              end
+            end
+          end
+        end
+      end
+    end
+
+    it "reserves the resource edit path" do
+      SpecHelper.within_temp_directory do
+        expect_raises(ExitRaisingGenerateCommand::ExitError,
+          "exit 1: edit:file conflicts with the resource path /pets/:id/edit.") do
+          ExitRaisingGenerateCommand.new("generate").parse_and_execute(%w[scaffold Pet edit:file])
+        end
+        Dir.children(".").should be_empty
+      end
+    end
+
+    %w[sqlite pg mysql].each do |database|
+      %w[model scaffold].each do |generator|
+        it "maps a required file to one nullable TEXT attachment in a #{database} #{generator}" do
+          SpecHelper.within_temp_directory do
+            File.write(".amber.yml", "template: ecr\ndatabase: #{database}\nmodel: grant\n")
+            Dir.mkdir("config")
+            File.write("config/routes.cr", "  routes :web do\n  end\n")
+            AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(
+              [generator, "Pet", "first_name:string:required", "photo:file:required", "fee:money", "price:decimal", "owner:reference"])
+            model = File.read("src/models/pet.cr")
+            model.should contain("has_one_attached_file :photo")
+            model.should contain("validates_attached_file_presence_of :photo, on: :create")
+            model.should_not contain("column photo")
+            migration = File.read(Dir.glob("db/migrations/*_create_pets.sql").first)
+            migration.lines.select(&.includes?("photo")).should eq([database == "mysql" ? "  `photo_data` TEXT," : %(  "photo_data" TEXT,)])
+            next if generator == "model"
+
+            File.read("src/schemas/pet_schema.cr").should_not contain("field :photo")
+            form = File.read("src/views/pet/_form.ecr")
+            form.should contain(%(enctype="multipart/form-data"))
+            form.should contain(%(type="file" name="photo"))
+            form.should contain("Remove photo")
+            examples = File.read("spec/controllers/pet_controller_spec.cr")
+            examples.should contain("10_000_000_u32 - png.bytesize.to_u32")
+            examples.should contain("[1_u32, 1_000_000_u32]")
+            examples.should contain("refuses a missing owner")
+            examples.should contain("deletes the record and its files")
+            File.read("src/views/pet/_details.ecr").should contain("/photo")
+          end
+        end
+      end
+    end
+
+    (AmberCLI::Commands::GenerateCommand::VALID_TYPES - %w[model scaffold]).each do |generator|
+      it "stops #{generator} before writing a file field" do
+        SpecHelper.within_temp_directory do
+          expect_raises(ExitRaisingGenerateCommand::ExitError,
+            "exit 1: Use photo:file with generate model or an HTML scaffold.") do
+            ExitRaisingGenerateCommand.new("generate").parse_and_execute([generator, "Pet", "first_name:string", "photo:file"])
+          end
+          Dir.children(".").should be_empty
+        end
       end
     end
   end
@@ -534,18 +935,18 @@ describe AmberCLI::Commands::GenerateCommand do
       File.write(".amber.yml", "template: ecr\ndatabase: sqlite\nmodel: grant\n")
       Dir.mkdir_p("config")
       File.write("config/routes.cr", <<-CRYSTAL)
-      Amber::Server.configure do
-        routes :web do
-        end
+        Amber::Server.configure do
+          routes :web do
+          end
 
-        # routes :api do
-        # end
+          # routes :api do
+          # end
 
-        routes :static do
-          get "/*", Amber::Controller::Static, :index
+          routes :static do
+            get "/*", Amber::Controller::Static, :index
+          end
         end
-      end
-      CRYSTAL
+        CRYSTAL
 
       command = AmberCLI::Commands::GenerateCommand.new("generate")
       command.parse_and_execute(["api", "Product", "name:string"])
@@ -689,13 +1090,15 @@ describe AmberCLI::Commands::GenerateCommand do
       Dir.mkdir_p("config")
       File.write("config/routes.cr", "Amber::Server.configure do\n  routes :web do\n  end\nend\n")
 
-      command = AmberCLI::Commands::GenerateCommand.new("generate")
+      command = ExitRaisingGenerateCommand.new("generate")
       command.parse_and_execute(["auth"])
+      command.list_of_warnings.should contain("auth generation is a preview surface in this release candidate.")
 
       model = File.read("src/models/user.cr")
       model.should contain(%(require "crypto/bcrypt/password"))
       model.should contain("column password_digest : String?")
       model.should contain("def password=(value : String)")
+      model.should contain("  MINIMUM_PASSWORD_LENGTH = 8\n")
       model.should contain("def self.authenticate(email : String?, password : String?) : User?")
       model.should contain("Crypto::Bcrypt::Password.create(value)")
 
@@ -718,7 +1121,9 @@ describe AmberCLI::Commands::GenerateCommand do
         contents.should_not contain("{ %>")
       end
 
-      File.exists?("spec/models/user_spec.cr").should be_true
+      user_spec = File.read("spec/models/user_spec.cr")
+      sample_phrase = "correct horse"
+      user_spec.should contain(%(def create_user(email : String = "person@example.com", password : String = "#{sample_phrase}") : User))
       File.read("spec/controllers/authentication_controller_spec.cr").should contain("csrf_headers")
 
       routes = File.read("config/routes.cr")
@@ -747,6 +1152,20 @@ describe AmberCLI::Commands::GenerateCommand do
       File.read("src/models/member.cr").should contain("class Member < Grant::Base")
       File.read("src/controllers/session_controller.cr").should contain("Member.authenticate(")
       File.exists?("src/models/user.cr").should be_false
+    end
+  end
+
+  it "gives an account named with a vague word a local name with _record and keeps its table and session key" do
+    SpecHelper.within_temp_directory do
+      File.write(".amber.yml", "template: ecr\ndatabase: sqlite\nmodel: grant\n")
+
+      AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["auth", "Item"])
+
+      File.read("src/models/item.cr").should contain("do |item_record|\n    plain_text = item_record.password\n")
+      File.read("src/models/item.cr").should contain("  table items\n")
+      %w[session registration].each do |controller|
+        File.read("src/controllers/#{controller}_controller.cr").should contain("      session[:item_id] = item_record.id.to_s\n")
+      end
     end
   end
 
@@ -926,9 +1345,55 @@ describe AmberCLI::Commands::GenerateCommand do
         controller = File.read("src/controllers/product_controller.cr")
         controller.should contain(%(product.price = exact_decimal(submitted_text("price"))))
         controller.should contain(%(product.total = exact_money(submitted_text("total"), submitted_text("total_currency"))))
-        controller.should contain("request.params.form_params[field_name]?")
+        controller.should contain("form = request.params.url_encoded_form? ? request.params.form_params : request.params.multipart_form_params")
+        controller.should contain("form[field_name]?")
         controller.should contain("Grant::Decimal128.parse(trimmed_text)")
         controller.should contain("Grant::Money.new(amount, currency_code.strip.upcase)")
+      end
+    end
+
+    it "checks required and optional amounts after both form submissions" do
+      SpecHelper.within_temp_directory do
+        File.write(".amber.yml", "template: ecr\ndatabase: sqlite\nmodel: grant\n")
+        AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute([
+          "scaffold", "Invoice", "subtotal:decimal:required", "discount:decimal{2,1}", "total:money:required", "fee:money{3,2}",
+        ])
+        spec = File.read("spec/controllers/invoice_controller_spec.cr")
+        ordinary, _, multipart = spec.partition(%(it "accepts the form when a browser sends files with it"))
+        [ordinary, multipart.partition(%(it "rejects a request without a CSRF token")).first].each do |submission|
+          submission.should contain(%(created.subtotal.should eq(Grant::Decimal128.parse("19.99"))))
+          submission.should contain(%(created.discount.should eq(Grant::Decimal128.parse("9.9"))))
+          submission.should contain(%(created.total.should eq(Grant::Money.new(Grant::Decimal128.parse("19.99"), "USD"))))
+          submission.should contain(%(created.fee.should eq(Grant::Money.new(Grant::Decimal128.parse("9.99"), "USD"))))
+        end
+      end
+    end
+
+    it "leaves only the example of a form with files pending, and only on Windows" do
+      SpecHelper.within_temp_directory do
+        File.write(".amber.yml", "template: ecr\ndatabase: sqlite\nmodel: grant\n")
+        AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["scaffold", "Pet", "name:string"])
+        spec = File.read("spec/controllers/pet_controller_spec.cr")
+
+        everywhere, _, from_condition = spec.partition("    {% unless flag?(:win32) %}\n")
+        off_windows, _, from_windows = from_condition.partition("    {% else %}\n")
+        on_windows, _, after_condition = from_windows.partition("    {% end %}\n")
+
+        off_windows.scan(/^ *(?:it|pending) ".+"/).map(&.[0]).should eq([%(      it "accepts the form when a browser sends files with it")])
+        on_windows.should eq(%(      pending "accepts the form when a browser sends files with it (Windows: https://github.com/amberframework/amber/issues/2519)"\n))
+        "#{everywhere}#{after_condition}".should_not match(/pending|flag\?|\{%/)
+      end
+    end
+
+    it "keeps the file part separate from similarly named text columns" do
+      SpecHelper.within_temp_directory do
+        File.write(".amber.yml", "template: ecr\ndatabase: sqlite\nmodel: grant\n")
+        AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute([
+          "scaffold", "Memo", "attached_note:string", "attached_note_:string",
+        ])
+        spec = File.read("spec/controllers/memo_controller_spec.cr")
+        spec.should contain("form.file(\"attached_note__\",")
+        spec.should contain(%(created.attached_note.should eq("Sample")))
       end
     end
 
@@ -998,12 +1463,12 @@ describe AmberCLI::Commands::GenerateCommand do
         File.write(".amber.yml", "template: ecr\ndatabase: sqlite\nmodel: grant\n")
         Dir.mkdir_p("src/models")
         File.write("src/models/account.cr", <<-CRYSTAL)
-        class Account < Grant::Base
-          column balance : Grant::Decimal128, precision: 18, scale: 4
-          column limit_amount : Grant::Money, precision: 18, scale: 2, currency: "EUR"
-          column note : Grant::Decimal128?, precision: 18, scale: 4
-        end
-        CRYSTAL
+          class Account < Grant::Base
+            column balance : Grant::Decimal128, precision: 18, scale: 4
+            column limit_amount : Grant::Money, precision: 18, scale: 2, currency: "EUR"
+            column note : Grant::Decimal128?, precision: 18, scale: 4
+          end
+          CRYSTAL
 
         AmberCLI::Commands::GenerateCommand.new("generate").parse_and_execute(["scaffold", "Payment", "account:reference"])
 

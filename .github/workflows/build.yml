@@ -64,6 +64,15 @@ jobs:
           done
 
   build:
+    services:
+      postgres:
+        image: postgres:17.12@sha256:87c8b42f423b45d5247e6aa8fdb2e7762fec164c68a50fe3eb07e7bfcaf4dbcf
+        env:
+          POSTGRES_USER: gemma
+          POSTGRES_PASSWORD: gemma-spec # secret-scan-gate:allow (local test credential)
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U gemma" --health-interval 2s --health-timeout 2s --health-retries 45
     name: Build ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
     
@@ -140,6 +149,12 @@ jobs:
     - name: Smoke test generated Amber V2 web app
       # Exercise the exact published framework emitted by the template.
       run: scripts/smoke_generated_web.sh ./amber
+    - name: Test the upload checks
+      run: ruby scripts/check_kept_uploads_test.rb
+    - name: Check saved uploads on PostgreSQL and SQLite
+      env:
+        DATABASE_URL: postgres://gemma:gemma-spec@127.0.0.1:5432/gemma # secret-scan-gate:allow (local test credential)
+      run: ruby scripts/check_kept_uploads.rb ./amber
 
     - name: Smoke test generated native macOS app
       # amber new --type native, make setup macos, then bin/<app> must open its
@@ -231,6 +246,8 @@ jobs:
     - name: Smoke test generated Amber V2 web app
       # Exercise the exact published framework emitted by the template.
       run: scripts/smoke_generated_web.sh ./amber
+    - name: Check saved uploads on SQLite
+      run: ruby scripts/check_kept_uploads.rb ./amber
 
     - name: Smoke test generated native macOS app
       # amber new --type native, make setup macos, then bin/<app> must open its

@@ -67,14 +67,14 @@ Set `version:` in `shard.yml` to the release version you want to publish, then r
 ruby scripts/version_references.rb write
 ```
 
-It updates `AmberCLI::VERSION`, the beta contract check, the README and the
+It updates `AmberCLI::VERSION`, the release candidate contract check, the README and the
 guides listed in [`scripts/version_references.yml`](scripts/version_references.yml).
 CI runs `ruby scripts/version_references.rb check` on every pull request. It also
 finds the version typed by hand in a guide; `docs/ONBOARDING.md` names none, because
 it installs whatever the tap releases.
 
-To move the releases `amber new` pins (Amber, Grant, asset_pipeline,
-crystal-mysql, and the Beryl and Mica Amber brings in), change only their
+To move the tagged releases `amber new` pins (Amber, Grant, Gemma, asset_pipeline,
+crystal-mysql, Beryl, Mica and crystal-db), change only their
 `tag:` in [`scripts/pinned_releases.yml`](scripts/pinned_releases.yml), then run:
 
 ```bash
@@ -85,6 +85,21 @@ It resolves each commit and tree with git and each checksum with `minecart lock`
 records them in `scripts/pinned_releases.lock.yml`, and rewrites the files the
 source lists. CI runs `ruby scripts/pinned_releases.rb check`; `verify` resolves
 the tags again and compares without writing.
+
+crystal-audio, crystal-pg and crystal-sqlite3, which only native apps pin, move by hand:
+change their values under `native_releases:` in that file and in
+`src/amber_cli/pinned_releases.cr`. `check` fails while the two differ.
+
+When the Amber pin moves, draw the route table again. Use the CLI you just built
+and the Crystal Alpha compiler:
+
+```bash
+amber new /tmp/shop --assume-yes --skip-agent-setup
+ruby scripts/probe_written_routes.rb /tmp/shop
+```
+
+It records in `spec/fixtures/written_routes.json` what that Amber's router holds
+for each route form. The specs fail until the table names the pinned Amber.
 
 ### 2. Run the local release build
 

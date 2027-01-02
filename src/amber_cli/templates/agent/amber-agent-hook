@@ -177,7 +177,7 @@ generated_hook_commands_are_current() {
     }
     function expected_command(mode) {
       if (platform == "claude") return "\"$CLAUDE_PROJECT_DIR\"/.amber/amber-agent-hook " mode
-      return "sh -c '\''root=$(git rev-parse --show-toplevel 2>/dev/null || pwd) && exec \"$root/.amber/amber-agent-hook\" " mode "'\''"
+      return "sh -c '\''root=$PWD; while [ -n \"$root\" ] && [ ! -f \"$root/.amber/amber-agent-hook\" ]; do [ \"$root\" = \"${root%/*}\" ] && break; root=${root%/*}; done; exec \"$root/.amber/amber-agent-hook\" " mode "'\''"
     }
     { document = document $0 "\n" }
     END {
@@ -211,20 +211,53 @@ $1"
 }
 
 version_is_at_least() {
-  awk -v actual="$1" -v required="$2" '
-    function core(value) { sub(/[-+].*$/, "", value); return value }
+  LC_ALL=C awk -v actual="$1" -v required="$2" '
+    function core(value) {
+      sub(/[-+].*$/, "", value)
+      if (value !~ /^[0-9]+(\.[0-9]+)*$/) exit 1
+      return value
+    }
+    # Keep digits as text so awk never rounds a long component.
+    function compare_digits(x, y) {
+      sub(/^0+/, "", x)
+      sub(/^0+/, "", y)
+      if (length(x) != length(y)) return length(x) - length(y)
+      return (("v" x) > ("v" y)) - (("v" x) < ("v" y))
+    }
+    function prerelease(value) {
+      sub(/\+.*/, "", value)
+      if (!sub(/^[^-]*-/, "", value)) return ""
+      if (value !~ /^[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*$/) exit 1
+      if (value ~ /(^|\.)0[0-9]+(\.|$)/) exit 1
+      return value
+    }
     BEGIN {
+      # An unreadable prerelease on either side invalidates even a different core.
+      a = prerelease(actual)
+      b = prerelease(required)
       actual_version = core(actual)
       required_version = core(required)
       actual_count = split(actual_version, actual_parts, ".")
       required_count = split(required_version, required_parts, ".")
-      if (actual_count < 2 || required_count < 2) exit 1
+      if (actual_count != 3 || required_count != 3) exit 1
       for (part = 1; part <= 3; part++) {
-        if ((actual_parts[part] + 0) > (required_parts[part] + 0)) exit 0
-        if ((actual_parts[part] + 0) < (required_parts[part] + 0)) exit 1
+        order = compare_digits(actual_parts[part], required_parts[part])
+        if (order) exit (order < 0)
       }
-      if (actual ~ /-/ && actual_version == required_version) exit 1
-      exit 0
+      # Stable follows every prerelease. Compare dotted identifiers in order.
+      if (a == "") exit 0
+      if (b == "") exit 1
+      na = split(a, left, ".")
+      nb = split(b, right, ".")
+      for (part = 1; part <= na && part <= nb; part++) {
+        x = left[part]
+        y = right[part]
+        if (("v" x) == ("v" y)) continue
+        if ((x ~ /^[0-9]+$/) != (y ~ /^[0-9]+$/)) exit (x ~ /^[0-9]+$/)
+        if (x ~ /^[0-9]+$/) exit (compare_digits(x, y) < 0)
+        exit (("v" x) < ("v" y))
+      }
+      exit (na < nb)
     }
   '
 }

@@ -1,10 +1,19 @@
-# Amber V2 Beta Web App
+# Amber V2 Release Candidate Web App
 
-This guide is the consumer smoke test for Amber CLI `2.0.34` and Amber
-`2.0.0-beta.26`. It is expected to pass on Apple Silicon macOS, x86_64 Linux,
-and ARM64 Linux. Windows x86-64 runs the complete generated-app smoke in CI. A
-`shard.lock` written on Windows records different `sha256-v2:` values from one
-written on macOS or Linux, so a team on both needs a lock for each.
+This guide is the release candidate smoke test for Amber CLI `2.0.35` and Amber
+`2.0.0-rc.1`. It is expected to pass on Apple Silicon macOS, x86_64 Linux, and
+ARM64 Linux. Windows x86-64 runs the generated-app smoke with one multipart form
+example pending because of
+[Amber #2519](https://github.com/amberframework/amber/issues/2519). A `shard.lock`
+written on Windows records different `sha256-v2:` values from one written on
+macOS or Linux, so a team on both needs a lock for each.
+
+On Windows the CLI checks Amber, Grant, Gemma, Asset Pipeline and crystal-mysql by version and commit,
+and Beryl, Mica and crystal-db by version only, or also by commit when `shard.lock` records one.
+A local `path:` dependency may have no checksum, because Minecart can lock a folder without one. Every other entry, and
+every release the CLI pins, must contain one well-formed checksum. The CLI compares checksum values only on macOS and Linux.
+A Windows build is for trying Amber. Full Windows verification is tracked in
+[CLI #267](https://github.com/amberframework/amber_cli/issues/267) for 2.1.0.
 
 ## 1. Verify the toolchain
 
@@ -14,8 +23,8 @@ minecart --version
 amber --version
 ```
 
-Crystal must be at least 1.22 and earlier than 2.0. Amber CLI must be 2.0.34 or
-newer.
+Crystal must be at least 1.22.3 and earlier than 2.0.
+Amber CLI must be 2.0.35 or newer.
 
 ## 2. Generate the web app
 
@@ -26,8 +35,11 @@ minecart install --frozen
 ```
 
 The command uses Minecart to install dependencies, write a checksummed
-`shard.lock`, and add `.claude/` assistant files unless `--no-deps` is passed. Inspect the
-contract before continuing:
+`shard.lock`, and add `.claude/` assistant files unless `--no-deps` is passed. Since 2.0.35,
+it also starts a Git repository when Git is installed, unless the app already has one or a
+repository above it tracks its `shard.yml` or would let you add it. When Git fails, a warning says what to run,
+unless `--skip-git` is given; that option starts no repository. Inspect the contract before
+continuing:
 
 ```bash
 grep -A2 'amber:' shard.yml
@@ -37,10 +49,10 @@ grep -E '^(template|database|model):' .amber.yml
 ```
 
 The dependency must be `amberframework/amber` at commit
-`0ebea9c8314bcfc6a166840e43715888d6c68099` (`v2.0.0-beta.26`); the
+`a946d294d17d771972dc0da7dd67af58824d6748` (`v2.0.0-rc.1`); the
 template must be `ecr`, the database must be `sqlite`, and the model layer must
 be `grant`. `shard.lock` must record Grant
-`0.32.5+git.commit.5e6e3dbd77194c699ac4da30b0fc57a4cb7dba4b`.
+`0.32.6+git.commit.2d187a4f2e6a9daa7664a34aa90c6786dc3f46b2`.
 `shard.yml` must pin Grant and Asset Pipeline by commit. SQLite uses Grant's
 own engine. Only MySQL needs a separate driver shard.
 
@@ -77,8 +89,8 @@ downloads in `app/assets/files/`.
 ```bash
 amber assets build
 amber assets check
-crystal spec
-crystal build src/amber_beta_smoke.cr -o bin/amber_beta_smoke
+crystal-alpha spec  # or crystal spec with Crystal 1.22.3 or later
+crystal-alpha build src/amber_beta_smoke.cr -o bin/amber_beta_smoke  # or crystal build with Crystal 1.22.3 or later
 ```
 
 `amber new` already performs the first asset build. Running both commands here
@@ -142,7 +154,7 @@ amber generate scaffold Pet name:string:required species:string:required adopted
 amber database migrate
 AMBER_ENV=test amber database migrate
 amber database status
-crystal spec
+crystal-alpha spec  # or crystal spec with Crystal 1.22.3 or later
 ```
 
 That one scaffold command creates:
@@ -172,7 +184,7 @@ amber generate migration CreatePosts
 ```
 
 Review generated files before adding them to an application. Run
-`amber database migrate`, `crystal tool format --check src spec`, and
-`crystal spec` after generation. The release smoke test generates, migrates,
+`amber database migrate`, `crystal-alpha tool format --check src spec`, and
+`crystal-alpha spec` after generation. The release smoke test generates, migrates,
 compiles, and exercises a Pet create/update flow. See
 [Generator support](GENERATOR_SUPPORT.md) for the remaining preview surfaces.

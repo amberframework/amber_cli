@@ -28,25 +28,12 @@ module AmberCLI::Generators
       CoreFoundation CoreMedia ScreenCaptureKit
     ]
 
-    # Commits shard.yml pins for the dependencies that are not Amber releases.
-    CRYSTAL_AUDIO_COMMIT = "e99105e46a5d5793fe4fcc69c7e3cf3fc65c0966" # 0.1.0
-    PG_COMMIT            = "c306b5876760f373c73d472769bc3cf296ed91ef" # v0.32.0
-    SQLITE3_COMMIT       = "91f6c13d8f1df08f2659dfce7261ec9c40666302" # v0.24.0
-
     # One entry of the shard.lock a generated native app ships with.
     record LockedShard, shard_name : String, git : String, version : String, checksum : String
 
     # The shard.lock every generated native app starts from, so `make setup`
     # installs with `--frozen` and Minecart checks every dependency's checksum
-    # before the build uses it. The Amber, Grant, asset_pipeline, Beryl, Mica
-    # and crystal-mysql entries come from the release constants. Amber and
-    # crystal-mysql ask for Beryl, and Amber for Mica, by version only, so
-    # Minecart locks those two at their bare version. The others are the
-    # commits above (and
-    # crystal-db 0.15.0, which Grant, pg, mysql and sqlite3 require). The
-    # checksums are what Minecart recorded on 2026-12-16 for a fresh
-    # `minecart install --strict-pinning` of these pins; moving a pin means
-    # re-recording its checksum the same way.
+    # before the build uses it. Beryl, Mica and db are requested by version.
     LIST_OF_LOCKED_SHARDS = [
       LockedShard.new("amber", "https://github.com/amberframework/amber.git",
         "#{AmberCLI::AmberRelease::VERSION}+git.commit.#{AmberCLI::AmberRelease::COMMIT}", AmberCLI::AmberRelease::CHECKSUM),
@@ -55,9 +42,9 @@ module AmberCLI::Generators
       LockedShard.new("beryl", "https://github.com/amberframework/beryl.git",
         AmberCLI::BerylRelease::VERSION, AmberCLI::BerylRelease::CHECKSUM),
       LockedShard.new("crystal-audio", "https://github.com/crimson-knight/crystal-audio.git",
-        "0.1.0+git.commit.#{CRYSTAL_AUDIO_COMMIT}", "sha256-v2:09bc387831f6d1aa463aae10000228606a2e86268dff9a97bcf3a49901c633b0"),
+        "#{AmberCLI::CrystalAudioRelease::VERSION}+git.commit.#{AmberCLI::CrystalAudioRelease::COMMIT}", AmberCLI::CrystalAudioRelease::CHECKSUM),
       LockedShard.new("db", "https://github.com/crystal-lang/crystal-db.git",
-        "0.15.0", "sha256-v2:e7bed32e11b4d05384a5f2795808ac86682594a390c3c7b5a12d7e961f7b07f8"),
+        AmberCLI::CrystalDbRelease::VERSION, AmberCLI::CrystalDbRelease::CHECKSUM),
       LockedShard.new("grant", "https://github.com/crimson-knight/grant.git",
         "#{AmberCLI::GrantRelease::VERSION}+git.commit.#{AmberCLI::GrantRelease::COMMIT}", AmberCLI::GrantRelease::CHECKSUM),
       LockedShard.new("mica", "https://github.com/amberframework/mica.git",
@@ -65,9 +52,9 @@ module AmberCLI::Generators
       LockedShard.new("mysql", "https://github.com/crimson-knight/crystal-mysql.git",
         "#{AmberCLI::CrystalMysqlRelease::VERSION}+git.commit.#{AmberCLI::CrystalMysqlRelease::COMMIT}", AmberCLI::CrystalMysqlRelease::CHECKSUM),
       LockedShard.new("pg", "https://github.com/will/crystal-pg.git",
-        "0.32.0+git.commit.#{PG_COMMIT}", "sha256-v2:831cfc37854e8d71700729d5263df6404677dfe0ab101aad812c098c6291b86b"),
+        "#{AmberCLI::PgRelease::VERSION}+git.commit.#{AmberCLI::PgRelease::COMMIT}", AmberCLI::PgRelease::CHECKSUM),
       LockedShard.new("sqlite3", "https://github.com/crystal-lang/crystal-sqlite3.git",
-        "0.24.0+git.commit.#{SQLITE3_COMMIT}", "sha256-v2:a9ce0fcbdb63c08a80adf5dc1633994dce711b8bcd970d4315bb9afb679b5e55"),
+        "#{AmberCLI::Sqlite3Release::VERSION}+git.commit.#{AmberCLI::Sqlite3Release::COMMIT}", AmberCLI::Sqlite3Release::CHECKSUM),
     ]
 
     getter path : String
@@ -85,6 +72,7 @@ module AmberCLI::Generators
       create_amber_yml
       create_gitignore
       create_makefile
+      create_lock_check
       create_claude_md
       create_main_file
       create_config_files
@@ -136,6 +124,8 @@ module AmberCLI::Generators
         "mobile/android/app/src/androidTest/java/com/#{name}/app",
         # macOS test scripts
         "test/macos",
+        # The check behind `make verify-lock`
+        "tooling/verify_lock",
         # FSDD documentation
         "docs/fsdd", "docs/fsdd/feature-stories", "docs/fsdd/conventions",
         "docs/fsdd/knowledge-gaps", "docs/fsdd/process-managers",
@@ -188,19 +178,19 @@ dependencies:
   # Audio recording, playback, and transcription
   crystal-audio:
     github: crimson-knight/crystal-audio
-    commit: #{CRYSTAL_AUDIO_COMMIT}
+    commit: #{AmberCLI::CrystalAudioRelease::COMMIT} # #{AmberCLI::CrystalAudioRelease::VERSION}
 
   # Database drivers for Grant (pg, mysql, sqlite3); remove the ones the app
   # does not use, then run `minecart update` to re-record shard.lock.
   pg:
     github: will/crystal-pg
-    commit: #{PG_COMMIT} # v0.32.0
+    commit: #{AmberCLI::PgRelease::COMMIT} # v#{AmberCLI::PgRelease::VERSION}
   mysql:
     github: crimson-knight/crystal-mysql
     commit: #{AmberCLI::CrystalMysqlRelease::COMMIT} # #{AmberCLI::CrystalMysqlRelease::VERSION}
   sqlite3:
     github: crystal-lang/crystal-sqlite3
-    commit: #{SQLITE3_COMMIT} # v0.24.0
+    commit: #{AmberCLI::Sqlite3Release::COMMIT} # v#{AmberCLI::Sqlite3Release::VERSION}
 SHARD
 
       write_generated_file(File.join(path, "shard.yml"), content)
@@ -277,6 +267,9 @@ GITIGNORE
 
       write_generated_file(File.join(path, ".gitignore"), content)
     end
+
+    private LOCK_ACCEPTED = "shard.lock records the pinned Amber, Grant, asset_pipeline, Beryl, Mica and db releases, " \
+                            "and the pinned crystal-audio, crystal-mysql, crystal-pg and crystal-sqlite3 when it records them"
 
     private def create_makefile
       content = <<-MAKEFILE
@@ -360,9 +353,9 @@ all: macos
 
 # --- First-time setup ---
 
-# Checks that shard.lock still pins the Amber, Grant and asset_pipeline
-# releases, and crystal-mysql and Beryl whenever it carries them, then
-# installs exactly what it records (Minecart checks each checksum). Any
+# Checks that shard.lock records the releases in tooling/verify_lock/pins.cr:
+# the shared ones always; crystal-audio and each database driver when it is
+# there. Then installs exactly what it records (Minecart checks each checksum). Any
 # mismatch stops before anything is fetched. Minecart refuses a lib/ that holds
 # anything else, so what an earlier setup and build added goes first.
 setup: verify-lock
@@ -372,9 +365,14 @@ setup: verify-lock
 	@# Crystal's require resolution needs the underscore directory
 	ln -s crystal-audio lib/crystal_audio
 
+# The lock check needs the compiler and no shard, so it runs before anything is
+# fetched. Each run compiles it, so it always answers with the pins as they are now.
 verify-lock:
-#{lock_verification_recipe}
-	@echo "shard.lock records the pinned Amber, Grant, asset_pipeline, Beryl and Mica releases (and crystal-mysql when it carries it)"
+	@command -v $(firstword $(CRYSTAL)) > /dev/null || { echo "$(firstword $(CRYSTAL)) not found: make verify-lock needs the Crystal compiler to build its check"; exit 1; }
+	@answer=$$($(CRYSTAL) run tooling/verify_lock/verify_lock.cr --no-debug -- shard.lock); status=$$?; \\
+	printf '%s\\n' "$${answer:-The lock check did not run.}"; \\
+	test "$$status" -eq 0 || exit "$$status"; \\
+	test "$$answer" = '#{LOCK_ACCEPTED}'
 
 # Every build starts here: the lock must pass, the shards must be installed,
 # and swiftc must be on hand.
@@ -450,38 +448,69 @@ MAKEFILE
       write_generated_file(File.join(path, "Makefile"), content)
     end
 
-    # Make recipe lines that fail unless shard.lock locks each pinned release
-    # it carries at that release's version, with its commit or bare, and with
-    # its recorded checksum (`sha256-v2:` from Minecart 2025.11.25.9 and
-    # newer, `git-tree:` before). Amber, Grant, asset_pipeline, Beryl and
-    # Mica are always checked. crystal-mysql is checked whenever shard.lock
-    # has an entry for it, so an app that drops the MySQL driver and runs
-    # `minecart update` (which removes the entry) still passes, and a lock
-    # that keeps it holds it to its pin however shard.yml spells the
-    # dependency.
-    private def lock_verification_recipe : String
-      String.build do |recipe|
-        AmberCLI::LIST_OF_PINNED_RELEASES.each do |release|
-          recipe << "\t@" << lock_entry_checks(release).join(" \\\n\t\t&& ") << "\n"
-        end
-        AmberCLI::LIST_OF_MYSQL_PINNED_RELEASES.each do |release|
-          recipe << "\t@if grep -qxF '  #{release.shard_name}:' shard.lock; then \\\n\t\t"
-          recipe << lock_entry_checks(release).join(" \\\n\t\t&& ") << "; \\\n\tfi\n"
-        end
-      end.chomp
+    # The exact file this CLI decides with, so an app checks its lock without `amber`.
+    LOCK_DECISION_SOURCE = {{ read_file("#{__DIR__}/../lock_decision.cr") }}
+
+    # The program behind `make verify-lock`, with the releases it holds shard.lock to.
+    private def create_lock_check : Nil
+      folder_path = File.join(path, "tooling", "verify_lock")
+      File.write(File.join(folder_path, "lock_decision.cr"), LOCK_DECISION_SOURCE)
+      write_generated_file(File.join(folder_path, "pins.cr"), lock_check_pins)
+      write_generated_file(File.join(folder_path, "verify_lock.cr"), <<-CRYSTAL)
+# Checks shard.lock against the releases in pins.cr. `make verify-lock` compiles and runs it.
+require "./lock_decision"
+require "./pins"
+
+lock_path = ARGV[0]? || "shard.lock"
+begin
+  lock = File.read(lock_path)
+rescue error : File::Error
+  puts "shard.lock cannot be read: \#{error.message}"
+  exit 1
+end
+
+refusal = AmberCLI::LockDecision.new(
+  lock,
+  REQUIRED_RELEASES,
+  OPTIONAL_RELEASES,
+  platform: AmberCLI::LockDecision::Platform.of_this_program,
+).perform
+if refusal
+  puts refusal.message
+  exit 1
+end
+puts #{LOCK_ACCEPTED.inspect}
+CRYSTAL
     end
 
-    # Shell commands that each fail with a message unless shard.lock locks
-    # `release` at its version, with its commit or bare, and records its
-    # checksum.
-    private def lock_entry_checks(release : AmberCLI::PinnedRelease) : Array(String)
-      entry = "grep -A3 -xF '  #{release.shard_name}:' shard.lock"
-      [
-        "{ #{entry} | grep -qxF -e '#{release.version_line_with_commit}' -e '#{release.version_line_without_commit}' " \
-        "|| { echo \"shard.lock does not lock #{release.display_name} at v#{release.version} (commit #{release.commit})\"; exit 1; }; }",
-        "{ #{entry} | grep -qxE '    checksum: (#{release.checksum}|git-tree:#{release.tree})' " \
-        "|| { echo \"shard.lock does not record the #{release.display_name} checksum #{release.checksum}\"; exit 1; }; }",
-      ]
+    # The app's own copy of this CLI's pins. crystal-audio and the database drivers are
+    # optional, because an app may drop them.
+    private def lock_check_pins : String
+      String.build do |pins|
+        pins << "# The releases that `make verify-lock` holds shard.lock to. They are this app's own:\n"
+        pins << "# when you move to another release, change its values here and in shard.yml, run\n"
+        pins << "# `minecart update`, and commit the three files together.\n"
+        pins << "\n# Every lock must record these.\n"
+        append_pins(pins, "REQUIRED_RELEASES", AmberCLI::LIST_OF_PINNED_RELEASES)
+        pins << "\n# A lock that records one of these must record this release.\n"
+        append_pins(pins, "OPTIONAL_RELEASES", AmberCLI::LIST_OF_OPTIONAL_NATIVE_RELEASES)
+      end
+    end
+
+    private def append_pins(pins : String::Builder, constant_name : String, list_of_releases : Array(AmberCLI::PinnedRelease)) : Nil
+      pins << constant_name << " = [\n"
+      list_of_releases.each do |release|
+        pins << "  AmberCLI::LockDecision::Release.new(\n"
+        pins << "    shard_name: " << release.shard_name.inspect << ",\n"
+        pins << "    display_name: " << release.display_name.inspect << ",\n"
+        pins << "    version: " << release.version.inspect << ",\n"
+        pins << "    commit: " << release.commit.inspect << ",\n"
+        pins << "    tree: " << release.tree.inspect << ",\n"
+        pins << "    checksum: " << release.checksum.inspect << ",\n"
+        pins << "    pinned_by_commit: " << release.pin.commit? << ",\n"
+        pins << "  ),\n"
+      end
+      pins << "]\n"
     end
 
     private def create_claude_md

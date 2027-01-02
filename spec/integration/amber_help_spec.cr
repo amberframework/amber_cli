@@ -37,6 +37,12 @@ describe "AmberCLI" do
     end
 
     context "just past the boundary" do
+      it "names a wrong option of a command once" do
+        exit_code, refusal = run_amber(["new", "my_app", "--skip-gits", "--no-color"])
+        exit_code.should eq(1)
+        refusal.lines.first.gsub(/\e\[\d+m/, "").should eq("Error: Invalid option: --skip-gits")
+      end
+
       it "refuses a word that is no command" do
         exit_code, refusal = run_amber(["--helps"])
         {exit_code, refusal.lines.first}.should eq({1, "Unknown command: --helps"})

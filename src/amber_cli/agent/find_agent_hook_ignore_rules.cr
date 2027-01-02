@@ -1,42 +1,50 @@
+require "../git/run_git"
+
 module AmberCLI::Agent
   record IgnoredAgentHookSetting, path : String, matching_line : String
 
-  # Finds ignore rules that keep an agent hook settings file out of Git worktrees.
+  # Finds ignore rules that keep an agent hook settings file out of Git worktrees. A
+  # file that Git tracks already, or that a rule with `!` keeps, is in them.
   class FindAgentHookIgnoreRules
     LIST_OF_SETTINGS_PATHS = [".claude/settings.json", ".codex/hooks.json"]
 
-    def initialize(@project_root : String)
+    # *git_command* and *time_limit* are those of `AmberCLI::Git::RunGit`. When Git gives
+    # no answer, the project's own ignore files are read instead.
+    def initialize(@project_root : String, @git_command : String = "git", @time_limit : Time::Span = AmberCLI::Git::RunGit::TIME_LIMIT)
     end
 
+    # Returns each excluded settings path with its source, line number and pattern.
     def perform : Array(IgnoredAgentHookSetting)
-      git_matches = read_git_matches
-      return git_matches if git_matches
-
-      read_ignore_files
+      perform { }
     end
 
-    private def read_git_matches : Array(IgnoredAgentHookSetting)?
-      output = IO::Memory.new
-      errors = IO::Memory.new
-      status = Process.run(
-        "git",
-        ["check-ignore", "-v", "--no-index", "--", *LIST_OF_SETTINGS_PATHS],
-        chdir: @project_root,
-        output: output,
-        error: errors,
-      )
-      return [] of IgnoredAgentHookSetting if status.exit_code == 1 && output.to_s.empty?
-      return nil unless status.success?
-
-      output.to_s.lines.compact_map do |result_line|
-        list_of_line_fields = result_line.split('\t')
-        next unless matching_path = list_of_line_fields.last?
-        next unless LIST_OF_SETTINGS_PATHS.includes?(matching_path)
-        rule_line = list_of_line_fields.first? || result_line
-        IgnoredAgentHookSetting.new(matching_path, rule_line)
+    # Reports interrupted checks before falling back to local rules.
+    def perform(& : String ->) : Array(IgnoredAgentHookSetting)
+      answer = AmberCLI::Git::RunGit.new(
+        @project_root,
+        ["check-ignore", "-v", "-z", "--stdin"],
+        @git_command,
+        @time_limit,
+        input: "#{LIST_OF_SETTINGS_PATHS.join('\0')}\0",
+      ).perform
+      return [] of IgnoredAgentHookSetting if answer.exit_code == 1 && answer.output.empty?
+      unless answer.ending.worked?
+        if answer.ending.failed? && !answer.exit_code && !answer.words.empty?
+          yield "Git could not check ignore rules: #{answer.words}. Checked only the project's ignore files."
+        end
+        return read_ignore_files
       end
-    rescue ex : File::NotFoundError
-      nil
+
+      # Only NUL separates fields reliably. A source path can contain a line feed or :1:!.
+      list_of_matches = [] of IgnoredAgentHookSetting
+      answer.output.split('\0').each_slice(4) do |fields|
+        next unless fields.size == 4
+        source, line_number, pattern, matching_path = fields
+        next if pattern.starts_with?('!')
+
+        list_of_matches << IgnoredAgentHookSetting.new(matching_path, "#{source}:#{line_number}:#{pattern}")
+      end
+      list_of_matches
     end
 
     private def read_ignore_files : Array(IgnoredAgentHookSetting)

@@ -17,19 +17,20 @@
   <a href="https://amberframework.github.io/amber_cli/"><img src="https://img.shields.io/badge/docs-available-brightgreen.svg" alt="Documentation"></a>
 </p>
 
-Amber CLI is the standalone command-line companion for Amber V2. CLI `2.0.34`
-creates the supported Amber `2.0.0-beta.26` ECR web application and includes
-development, generator, database, and LSP tooling. New web and native apps
-require Crystal 1.22 or later in the 1.x series. Its agent tooling also
-works in plain Crystal apps and shards; see
-[Agent tooling](#agent-tooling-for-any-crystal-project).
+Amber CLI is the standalone command-line companion for Amber V2. CLI `2.0.35`
+creates the supported Amber `2.0.0-rc.1` ECR web application and includes
+development, generator, database, and LSP tooling. New web apps require Crystal
+1.22.3 or later in the 1.x series. Native apps require Crystal 1.22.0 or later
+in the 1.x series. Its agent tooling also works in plain Crystal apps and
+shards; see [Agent tooling](#agent-tooling-for-any-crystal-project).
 
-Amber V2 is a beta. The release-gated path is a web application on Apple
-Silicon macOS, x86_64 Linux, or ARM64 Linux. Windows x86-64 passes the complete
-generated-app smoke in CI, but has no release archive yet, and its `shard.lock`
-checksums differ from those written on macOS and Linux. See
-[Generator support](docs/GENERATOR_SUPPORT.md) before relying
-on authentication, API-resource, or native output.
+Amber V2 is a release candidate. The release-gated path is a web application on
+Apple Silicon macOS, x86_64 Linux, or ARM64 Linux. Windows x86-64 passes the
+generated-app smoke with one multipart form example pending because of
+[Amber #2519](https://github.com/amberframework/amber/issues/2519). Windows has no
+release archive yet, and its `shard.lock` checksums differ from those written on
+macOS and Linux. See [Generator support](docs/GENERATOR_SUPPORT.md) before
+relying on authentication, API-resource, or native output.
 
 **Upgrading an existing SQLite app?** Stop every program that uses the file and
 [check your databases before restarting](docs/releases/2.0.31.md).
@@ -43,8 +44,9 @@ Minecart, and the native libraries used by the default web app.
 
 ### Homebrew on macOS or Linux
 
-Tap the compiler and Amber taps, trust the three formulae the install loads,
-then install the released packages:
+Add the compiler and Amber taps, trust the three formulae the install loads,
+then install the tools. On macOS 15, Homebrew builds them from source. That took
+about 15 minutes in our run.
 
 ```bash
 brew tap crimson-knight/agent-crystal
@@ -79,13 +81,22 @@ this tap.
 
 ### Direct release archive
 
-The CLI `2.0.34` release has `darwin-arm64`, `linux-x86_64`, and
-`linux-arm64` binary archives. A direct archive does not install Minecart or
-the native dependencies, so Homebrew is the beginner path. Windows x86-64 has
-no release archive.
+The CLI `2.0.35` release has `darwin-arm64`, `linux-x86_64`, and
+`linux-arm64` binary archives. The CLI archive alone leaves Minecart and the
+native dependencies to you, so Homebrew is the beginner path. For a faster start
+on macOS 15, follow the
+[three-archive instructions](https://amberframework.org/docs/v2/getting-started/installation#release-archives-for-macos-15).
+Windows x86-64 has no release archive.
+
+On Windows the CLI checks Amber, Grant, Gemma, Asset Pipeline and crystal-mysql by version and commit,
+and Beryl, Mica and crystal-db by version only, or also by commit when `shard.lock` records one.
+A local `path:` dependency may have no checksum, because Minecart can lock a folder without one. Every other entry, and
+every release the CLI pins, must contain one well-formed checksum. The CLI compares checksum values only on macOS and Linux.
+A Windows build is for trying Amber. Full Windows verification is tracked in
+[CLI #267](https://github.com/amberframework/amber_cli/issues/267) for 2.1.0.
 
 ```bash
-version=v2.0.34
+version=v2.0.35
 platform=darwin-arm64
 asset="amber_cli-${platform}.tar.gz"
 
@@ -110,8 +121,8 @@ amber new my_app --type web -y
 cd my_app
 minecart install --frozen
 amber assets check
-crystal spec
-crystal build src/my_app.cr -o bin/my_app
+crystal-alpha spec  # or crystal spec with Crystal 1.22.3 or later
+crystal-alpha build src/my_app.cr -o bin/my_app  # or crystal build with Crystal 1.22.3 or later
 amber watch
 ```
 
@@ -121,11 +132,30 @@ and leaves it as it is.
 
 `amber new` runs Minecart by default. It writes exact root dependency pins,
 a `shard.lock` with SHA-256 checksums, `.minecart-policy.yml`, and `.claude/`
-assistant files, plus each dependency's guides, then installs the Claude Code and Codex hooks and prints an
-`amber doctor` summary. Commit the generated files. With `--no-deps`, the first
-Minecart install and assistant setup are deliberately deferred; run `minecart
-install --strict-pinning` and `minecart assistant init` before frozen installs. Pass `--skip-agent-setup` to generate
-the app without the agent files.
+assistant files, plus each dependency's guides, then installs the Claude Code
+and Codex hooks and prints an `amber doctor` summary. Pass `--skip-agent-setup`
+to leave out Amber's agent files. With `--no-deps`, the first Minecart install and
+its assistant files are deliberately deferred; run `minecart install
+--strict-pinning` and `minecart assistant init` before frozen installs.
+
+Since 2.0.35, `amber new` also starts a Git repository when Git is installed,
+unless the app already has one or a repository above it tracks its `shard.yml` or
+would let you add it.
+The first commit is yours, from the app's folder:
+
+```bash
+git add -- .
+git status
+git commit -m "New Amber app" -- .
+```
+
+Pass `--skip-git` to start none. When Git is missing, fails or cannot read a
+repository, the app is still made, and a warning says what to run unless
+`--skip-git` is given. Amber checks neither history nor objects of a repository;
+`git fsck` does. With no `.git` in the app's folder or above it, Codex runs Amber's
+checks only when you start it in the app's own folder, and `codex exec` needs
+`--skip-git-repo-check`.
+
 TLS is opt-in: a generated app links no OpenSSL. Pass `--tls` when the app
 serves HTTPS itself (`server.ssl`) or sends mail over SMTP STARTTLS; it adds
 `require "amber/tls"` to `config/application.cr`.
@@ -134,14 +164,14 @@ or a file under `app/assets/` changes. Open `http://127.0.0.1:3000`.
 
 The web template is deliberately small:
 
-- Amber from `amberframework/amber`, pinned to `2.0.0-beta.26` by commit
-  (`0ebea9c8314bcfc6a166840e43715888d6c68099`), with its checksum (`sha256-v2:03479f99679d7ba717e1ddedea386fdc7b82f8fe870c7aec8621b63caed0a4b4`) checked in `shard.lock`
+- Amber from `amberframework/amber`, pinned to `2.0.0-rc.1` by commit
+  (`a946d294d17d771972dc0da7dd67af58824d6748`), with its macOS and Linux checksum (`sha256-v2:b8b2a313696e8dd1c81262dadac9eee9be600aabcec67a7d7ecc11b376499b03`) checked in `shard.lock`
 - ECR views (Slang and Kilt are not supported in Amber V2)
 - typed development, test, and production YAML
 - branded homepage, controller spec, and fingerprinted CSS, JavaScript, SVG,
   font, image, and general static-file support
 - a browser-native import map with a local JavaScript module entry point
-- Grant `v0.32.5` and asset_pipeline `v0.44.3`, pinned by commit and checked
+- Grant `v0.32.6`, Gemma `v0.8.2`, and asset_pipeline `v0.45.0`, pinned by commit and checked
   in `shard.lock` the same way, so the built app links no PCRE2; built with
   `-Dwithout_zlib -Dwithout_openssl`, it also links no libz and no OpenSSL
 - `src/<app>.cr` applies `logging.severity` from the environment file to
@@ -203,7 +233,7 @@ Create the first complete resource and its database table:
 amber generate scaffold Pet name:string:required species:string:required adopted:bool
 amber database migrate
 AMBER_ENV=test amber database migrate
-crystal spec
+crystal-alpha spec  # or crystal spec with Crystal 1.22.3 or later
 amber watch
 ```
 
@@ -211,6 +241,23 @@ The generator writes the Grant model to `src/models/pet.cr`, the request schema
 to `src/schemas/pet_schema.cr`, the controller to
 `src/controllers/pet_controller.cr`, ECR views to `src/views/pet/`, a Micrate
 SQL migration to `db/migrations/`, and the resource route to `config/routes.cr`.
+
+To include a photo, add `photo:file` to the scaffold command above before
+running it. Open `/pets/new`, choose a file, and save. The Pet page shows
+PNG, JPEG, GIF, and WebP images and links to PDF downloads. Gemma checks
+the file's bytes and accepts up to 10,000,000 bytes. Use `photo:file:required`
+to require a photo when creating a pet. On edit, leave the input empty to
+keep the file, select a replacement, or check **Remove photo**.
+
+The `file` type also works with `amber generate model`. Keep `uploads/` on
+persistent storage outside `public/`. A file scaffold needs exactly one
+line `routes :web do` in `config/routes.cr`, for a group without a prefix. To restrict
+access, change the controller's `record_for_visitor` method, scope the list in `index`
+to the same visitor, and take that list out of the page cache, which all visitors
+share; the comment above `index` says how. Every record action
+uses that method, including show before it checks the cache, each file read,
+edit, update, the form after a refused update, and destroy. Add fields to existing
+resources with `amber generate migration` and update their code by hand.
 
 ## Build a release binary
 
@@ -271,16 +318,16 @@ flowchart LR
 
 | Command | Status | Purpose |
 |---|---|---|
-| `amber new APP --type web` | Supported | Create the beta web application |
+| `amber new APP --type web` | Supported | Create a web application with the Amber V2 release candidate |
 | `amber watch` | Supported | Rebuild and restart during development |
 | `amber build` | Supported | Build the release binary with crystal-alpha; `--target-tier` tunes it for a known deploy CPU |
-| `amber routes` | Supported | Inspect application routes; `--check` exits 1 when a route can never be reached and 2 when the audit could not run (needs Amber 2.0.0-beta.18) |
+| `amber routes` | Supported | `amber routes` lists the routes written in `config/routes.cr` as plain declarations, and names, with its line, each piece of code it could not read. It leaves out by design: pipelines, `plug`, constants, `Amber.env.x?`, conditions of macros, and what a `require` of a shard brings in. Use `amber routes --check` to audit the compiled application's route table. `--check` exits 1 when a route can never be reached and 2 when the audit could not run (needs Amber 2.0.0-beta.18) |
 | `amber pipelines` | Supported | Inspect configured pipelines |
 | `amber generate` | Mixed | Model, scaffold, migration, and core generators supported; auth and API preview |
 | `amber database` | Supported | Apply, roll back, inspect, redo, and seed the generated database |
 | `amber assets build` | Supported | Fingerprint `app/assets/` into generated `public/assets/` output |
 | `amber assets check` | Supported | Verify manifest, bytes, integrity, MIME, and compressed output without changing it |
-| `amber new APP --type native` | Preview | Not part of the beta platform guarantee |
+| `amber new APP --type native` | Preview | Outside the release candidate’s platform guarantees |
 | `amber new APP --type game` | Preview | Co-op browser game on the [Amber Game Kit](https://github.com/amberframework/amber_game_kit); see the [game guide](docs/guides/game.md) |
 | `amber setup:lsp` | Available | Register only the project-local Claude `amber-lsp` plugin |
 | `amber setup:agent` (`amber agent`) | Available | Set up Claude Code and Codex in any Crystal project |
@@ -326,7 +373,7 @@ The agent then looks up each library method before calling it:
 ```bash
 amber-lsp lookup 'Dir.mkdir_p'      # class method
 amber-lsp lookup 'String#split'     # instance method
-crystal build src/my_app.cr 2>&1 | amber-lsp hint
+crystal-alpha build src/my_app.cr 2>&1 | amber-lsp hint
 ```
 
 Lookup answers from the project's own code, every shard in `lib/`, and the

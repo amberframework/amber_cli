@@ -1,3 +1,4 @@
 require "../config/application"
 
+FormUploads.start_cleanup if Amber::Cluster.master?
 Amber::Server.start

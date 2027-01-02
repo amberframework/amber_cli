@@ -83,6 +83,90 @@ class VisionBuildTest < Minitest::Test
     end
   end
 
+  # A gate that writes down when each build starts and ends.
+  class Timeline < Recorder
+    attr_reader :events, :list_of_messages
+    attr_accessor :raising
+
+    def log(line)
+      (@list_of_messages ||= []) << line
+    end
+
+    def build(cell)
+      note(cell.name)
+    end
+
+    def build_controls
+      note("controls")
+    end
+
+    def note(name)
+      (@events ||= Queue.new) << [:start, name]
+      sleep 0.1
+      @events << [:end, name]
+      raise "stopped" if name == raising
+    end
+  end
+
+  # Returns the names in the order they were started and the most builds that ran at
+  # the same time after the first, and checks that the first one ran alone.
+  def timeline(cell_count, jobs, raising: nil)
+    gate = nil
+    Dir.mktmpdir do |root|
+      gate = Timeline.new(root, "pull_request")
+      gate.instance_variable_set(:@cells, VisionGate::ALL_CELLS.first(cell_count).map { |args| VisionGate::Cell.new(*args) })
+      gate.raising = raising
+      gate.stub(:jobs, jobs) { gate.build_all }
+    end
+    events = Array.new(gate.events.size) { gate.events.pop }
+    assert_equal events[0][1], events[1][1], "the first build ends before another starts"
+    running = 0
+    most = events.drop(2).map { |kind, _| running += kind == :start ? 1 : -1 }.max || 0
+    [events.select { |kind, _| kind == :start }.map(&:last), most, gate]
+  end
+
+  def test_refuses_nonpositive_jobs
+    %w[0 -1].each do |jobs|
+      _, message = capture_io do
+        error = assert_raises(SystemExit) { VisionGate.parse(%W[--amber a --minecart m --out o --jobs #{jobs}]) }
+        assert_equal 1, error.status
+      end
+      assert_equal "--jobs must be at least 1, got #{jobs}\n", message
+    end
+  end
+
+  def test_accepts_one_or_two_jobs
+    [1, 2].each do |jobs|
+      assert_equal jobs, VisionGate.parse(%W[--amber a --minecart m --out o --jobs #{jobs}])[:jobs]
+    end
+  end
+
+  def test_logs_a_single_control_build
+    started, _, gate = timeline(0, 1)
+    assert_equal ["controls"], started
+    assert_equal ["building 1 program"], gate.list_of_messages
+    _, _, gate = timeline(1, 2)
+    assert_equal ["building 2 programs: one alone, then 1 at a time"], gate.list_of_messages
+  end
+
+  def test_one_program_is_built_alone_before_the_others
+    all = VisionGate::ALL_CELLS.map(&:first)
+    [[0, 4], [1, 4], [all.size, 1], [all.size, 2], [all.size, 99]].each do |cell_count, jobs|
+      started, most, = timeline(cell_count, jobs)
+      assert_equal (all.first(cell_count) + ["controls"]).sort, started.sort, "each program is built once"
+      assert_equal [jobs, cell_count].min, most, "#{cell_count} apps, #{jobs} jobs"
+    end
+  end
+
+  def test_the_others_are_built_when_the_first_one_stops
+    name = VisionGate::ALL_CELLS.first.first
+    started, _, gate = timeline(2, 2, raising: name)
+    assert_equal 3, started.size
+    assert_equal [["build raised stopped"], []], gate.instance_variable_get(:@cells).map(&:problems)
+    _, _, gate = timeline(0, 2, raising: "controls")
+    assert_equal ["control build raised stopped"], gate.instance_variable_get(:@gate_problems)
+  end
+
   def test_a_command_finds_its_cache_folder
     Dir.mktmpdir do |root|
       sqlite = File.join(root, "cache", "sqlite")

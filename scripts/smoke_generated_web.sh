@@ -34,22 +34,47 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Asks verify_release_lock.cr about the lock. Only exit 0 together with exactly
+# LOCK_OK counts as accepted.
+check_release_lock() {
+  local status=0
+  "$crystal_command" run "$script_dir/verify_release_lock.cr" -- "$@" \
+    >"$smoke_root/lock_answer" 2>"$smoke_root/lock_message" || status=$?
+  if [[ "$status" -eq 0 ]] && printf 'LOCK_OK\n' | cmp -s - "$smoke_root/lock_answer"; then
+    echo "shard.lock records every pinned release"
+    return 0
+  fi
+  if [[ "$status" -ne 10 ]] || ! grep -q '^LOCK_REFUSED ' "$smoke_root/lock_message"; then
+    echo "the lock check itself failed (exit $status)" >&2
+    cat "$smoke_root/lock_answer" >&2
+  fi
+  cat "$smoke_root/lock_message" >&2
+  return 1
+}
+
 "$cli_path" --version | grep -E "Amber CLI v2\.0\.[0-9]+"
 "$cli_path" new "$app_path" --type web
 test -s "$app_path/shard.lock"
 
 grep -F 'minecart install --frozen' "$app_path/README.md"
+grep -F 'Amber V2 release candidate' "$app_path/README.md"
+grep -F '[Amber V2 guide](https://github.com/amberframework/amber/blob/v2.0.0-rc.1/docs/release-candidate-1/first-app.md)' "$app_path/README.md"
 grep -Fx 'crystal-alpha spec  # or crystal spec with Crystal 1.22.3 or later' "$app_path/README.md"
 grep -F 'sha256-v2:' "$app_path/README.md"
-! grep -F 'crystal-alpha' "$app_path/.amber.yml"
+if grep -F 'crystal-alpha' "$app_path/.amber.yml"; then
+  echo "generated .amber.yml names one compiler" >&2
+  exit 1
+fi
 grep -F 'AMBER_ENV=test crystal-alpha spec  # or crystal spec with Crystal 1.22.3 or later' "$script_dir/../src/amber_cli/templates/app/.amber.yml.ecr"
 
 grep -F "github: amberframework/amber" "$app_path/shard.yml"
-grep -F "commit: 0ebea9c8314bcfc6a166840e43715888d6c68099 # v2.0.0-beta.26" "$app_path/shard.yml"
+grep -F "commit: a946d294d17d771972dc0da7dd67af58824d6748 # v2.0.0-rc.1" "$app_path/shard.yml"
+grep -A2 '^  gemma:$' "$app_path/shard.yml" | grep -Fx '    github: crimson-knight/gemma'
+grep -A2 '^  gemma:$' "$app_path/shard.yml" | grep -Fx '    commit: 2b79e810e86ada133f79cb689a9eac473e130f32 # v0.8.2'
 grep -F "github: crimson-knight/grant" "$app_path/shard.yml"
 grep -F "github: amberframework/asset_pipeline" "$app_path/shard.yml"
-grep -F "commit: 8cf6749bfc6df133d0fcc646a37216141e97906d # v0.44.3" "$app_path/shard.yml"
-grep -F "commit: 5e6e3dbd77194c699ac4da30b0fc57a4cb7dba4b" "$app_path/shard.yml"
+grep -F "commit: f585e791b462632c8d71d28c6afc1273b2b0d1ba # v0.45.0" "$app_path/shard.yml"
+grep -F "commit: 2d187a4f2e6a9daa7664a34aa90c6786dc3f46b2" "$app_path/shard.yml"
 if grep -F "crystal-sqlite3" "$app_path/shard.yml"; then
   echo "Generated shard.yml lists a separate SQLite driver" >&2
   exit 1
@@ -64,14 +89,14 @@ test -s "$app_path/public/assets/manifest.json"
 test ! -e "$app_path/public/css/app.css"
 test ! -e "$app_path/public/js/app.js"
 
-if grep -Eiq 'gemma:|slang' "$app_path/shard.yml" "$app_path/.amber.yml"; then
-  echo "generated app contains an unsupported beta dependency or template" >&2
+if grep -Eiq 'slang' "$app_path/shard.yml" "$app_path/.amber.yml"; then
+  echo "generated app contains a dependency or template unsupported in this release candidate" >&2
   exit 1
 fi
 
 if [[ -n "$framework_commit" ]]; then
   sed -i.bak -E "s#    github: amberframework/amber#    github: ${framework_repository}#" "$app_path/shard.yml"
-  sed -i.bak -E "s/    commit: 0ebea9c8314bcfc6a166840e43715888d6c68099( # [^#]+)?$/    commit: ${framework_commit}/" "$app_path/shard.yml"
+  sed -i.bak -E "s/    commit: a946d294d17d771972dc0da7dd67af58824d6748( # [^#]+)?$/    commit: ${framework_commit}/" "$app_path/shard.yml"
   rm -f "$app_path/shard.yml.bak"
 fi
 
@@ -81,7 +106,10 @@ test -s .claude/CLAUDE.md
 assistant_kib="$(du -sk .claude | awk '{print $1}')"
 test "$assistant_kib" -lt 10240
 grep -F 'require_exact: true' .minecart-policy.yml
-! grep -F "shard.lock" .gitignore
+if grep -F "shard.lock" .gitignore; then
+  echo "generated .gitignore leaves out shard.lock" >&2
+  exit 1
+fi
 "$cli_path" assets check
 if [[ -n "$framework_commit" ]]; then
   minecart install --strict-pinning
@@ -89,38 +117,16 @@ else
   minecart install --frozen
 fi
 test -s shard.lock
-grep -F "version: 0.32.5+git.commit.5e6e3dbd77194c699ac4da30b0fc57a4cb7dba4b" shard.lock
-grep -A3 '^  grant:$' shard.lock | grep -qE '^    checksum: (sha256-v2:785fdd77cc8b05ba3171326f577379a5acaa6c8caf0d41ed0c28faa84918239b|git-tree:c2ec349f37a0cdb6bf83f4f5a3aabeb335c5a532)$'
-grep -F "version: 0.44.3+git.commit.8cf6749bfc6df133d0fcc646a37216141e97906d" shard.lock
-grep -A3 '^  asset_pipeline:$' shard.lock | grep -qE '^    checksum: (sha256-v2:b1a8a42f52a0c13ab4dc0b2818be37726a70c1273221f900a851e2c0b121ca0a|git-tree:54a57793cb3724e0a3ce2973a28251ccdd824582)$'
-grep -A3 '^  db:$' shard.lock | grep -qF '    version: 0.15.0'
-grep -A3 '^  db:$' shard.lock | grep -qE '^    checksum: (sha256-v2:e7bed32e11b4d05384a5f2795808ac86682594a390c3c7b5a12d7e961f7b07f8|git-tree:947ce919a48fc8faa01d10a6e1fadfffd6dde369)$'
-# Each shard entry carries exactly one checksum.
-awk '
-  /^  [[:alnum:]_-]+:$/ { if (entries > 0 && checksums != 1) bad = 1; entries++; checksums = 0; next }
-  /^    checksum: sha256-v2:[0-9a-f]{64}$/ { checksums++ }
-  END { if (entries == 0 || checksums != 1 || bad) exit 1 }
-' shard.lock
-# The Amber entry is the repository and commit this run asked for.
-amber_entry="$(awk '/^  amber:$/ { inside = 1; next } inside && /^    / { print; next } inside { exit }' shard.lock)"
 if [[ -n "$framework_commit" ]]; then
-  expected_amber_commit="$framework_commit"
-  expected_amber_git="https://github.com/${framework_repository}.git"
+  check_release_lock shard.lock sqlite "$framework_commit" "$framework_repository" lib/amber/shard.yml
 else
-  expected_amber_commit="0ebea9c8314bcfc6a166840e43715888d6c68099"
-  expected_amber_git="https://github.com/amberframework/amber.git"
-fi
-grep -qxF "    git: ${expected_amber_git}" <<<"$amber_entry"
-grep -qE "^    version: [^ ]+\+git\.commit\.${expected_amber_commit}$" <<<"$amber_entry"
-if [[ -z "$framework_commit" ]]; then
-  grep -qxF "    version: 2.0.0-beta.26+git.commit.0ebea9c8314bcfc6a166840e43715888d6c68099" <<<"$amber_entry"
-  grep -qxF "    checksum: sha256-v2:03479f99679d7ba717e1ddedea386fdc7b82f8fe870c7aec8621b63caed0a4b4" <<<"$amber_entry"
+  check_release_lock shard.lock sqlite
 fi
 "$cli_path" assets build
 "$cli_path" assets check
 "$crystal_command" spec
 
-"$cli_path" generate scaffold Pet name:string:required species:string:required adopted:bool
+"$cli_path" generate scaffold Pet name:string:required species:string:required adopted:bool photo:file
 "$cli_path" generate job PublishPost --queue=default
 "$cli_path" generate mailer Digest --actions=weekly
 "$cli_path" generate channel Updates --topics=posts
@@ -191,6 +197,9 @@ test -n "$logo_url"
 test -n "$favicon_url"
 grep -F "$logo_url" "public/${css_url#/}"
 
+umask 022
+mkdir -p uploads/temporary uploads/permanent
+chmod 755 uploads uploads/temporary uploads/permanent
 AMBER_SERVER_PORT=3210 ./bin/amber_beta_smoke >server.log 2>&1 &
 server_pid="$!"
 
@@ -202,6 +211,7 @@ for _ in {1..30}; do
 done
 
 curl --fail --silent http://127.0.0.1:3210/ | grep -F "Your new idea"
+curl --fail --silent http://127.0.0.1:3210/ | grep -F "Amber V2 release candidate"
 curl --fail --silent http://127.0.0.1:3210/ | grep -F "Ready to customize"
 curl --fail --silent http://127.0.0.1:3210/ | grep -F 'type="importmap"'
 curl --fail --silent http://127.0.0.1:3210/ | grep -F "$css_url"
@@ -242,7 +252,11 @@ response_headers="$smoke_root/response-headers.txt"
 
 curl --fail --silent --cookie-jar "$cookie_jar" http://127.0.0.1:3210/pets/new >"$new_page"
 test "$(grep -c '<!DOCTYPE html>' "$new_page")" -eq 1
-grep -F 'form action="/pets" method="POST"' "$new_page"
+grep -F 'form action="/pets" method="POST" enctype="multipart/form-data"' "$new_page"
+grep -F 'type="file" name="photo"' "$new_page"
+# One 1x1 PNG, decoded the same way on macOS and Linux.
+printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' | openssl base64 -d -A >"$smoke_root/pet.png"
+test -s "$smoke_root/pet.png"
 grep -F 'name="adopted"' "$new_page" | grep -F 'value="true"'
 csrf_token="$(sed -n 's/.*name="_csrf" value="\([^"]*\)".*/\1/p' "$new_page" | head -1)"
 test -n "$csrf_token"
@@ -267,16 +281,41 @@ test -n "$csrf_token"
 
 curl --fail --silent --output /dev/null --dump-header "$response_headers" \
   --cookie "$cookie_jar" --request POST \
-  --data-urlencode "_csrf=$csrf_token" \
-  --data-urlencode "name=Ruby" \
-  --data-urlencode "species=Dog" \
+  --form-string "_csrf=$csrf_token" \
+  --form-string "name=Ruby" \
+  --form-string "species=Dog" \
+  --form "photo=@$smoke_root/pet.png;type=image/png" \
   http://127.0.0.1:3210/pets
 grep -F "Location: /pets/1" "$response_headers"
-curl --fail --silent http://127.0.0.1:3210/pets/1 | grep -F "Ruby"
+curl --fail --silent http://127.0.0.1:3210/pets/1 >"$smoke_root/pet.html"
+grep -F "Ruby" "$smoke_root/pet.html"
+grep -F 'src="/pets/1/photo"' "$smoke_root/pet.html"
+curl --fail --silent --dump-header "$response_headers" --output "$smoke_root/saved.png" http://127.0.0.1:3210/pets/1/photo
+grep -iF 'Content-Type: image/png' "$response_headers"
+grep -iF 'Content-Disposition: inline' "$response_headers"
+grep -iF 'Cache-Control: private' "$response_headers"
+grep -iF 'X-Content-Type-Options: nosniff' "$response_headers"
+cmp "$smoke_root/pet.png" "$smoke_root/saved.png"
+echo "Pet photo matched the uploaded PNG"
+photo_url=http://127.0.0.1:3210/pets/1/photo
+curl --fail --silent --head "$photo_url" > "$response_headers"
+grep -iF 'Cache-Control: private' "$response_headers"
+grep -iF 'X-Content-Type-Options: nosniff' "$response_headers"
+test "$(curl --silent --header 'If-None-Match: *' --output /dev/null --write-out '%{http_code} %{size_download}' "$photo_url")" = "304 0"
+ruby -e '
+  paths = %w[uploads uploads/temporary uploads/permanent]
+  files = Dir.glob("uploads/permanent/**/*").select { |path| File.file?(path) }
+  abort "Expected one saved file" unless files.size == 1
+  (paths + files).each do |path|
+    mode = File.stat(path).mode & 0777
+    puts "%04o %s" % [mode, path]
+    abort "Unexpected upload permissions" unless mode == (File.directory?(path) ? 0700 : 0600)
+  end
+'
 
 curl --fail --silent --cookie "$cookie_jar" --cookie-jar "$cookie_jar" \
   http://127.0.0.1:3210/pets/1/edit >"$edit_page"
-grep -F 'form action="/pets/1" method="POST"' "$edit_page"
+grep -F 'form action="/pets/1?_method=PATCH" method="POST"' "$edit_page"
 grep -F 'name="_method"' "$edit_page" | grep -F 'value="PATCH"'
 csrf_token="$(sed -n 's/.*name="_csrf" value="\([^"]*\)".*/\1/p' "$edit_page" | head -1)"
 test -n "$csrf_token"
@@ -334,4 +373,4 @@ kill "$server_pid"
 wait "$server_pid" || true
 server_pid=""
 
-echo "Amber V2 beta web-app smoke test passed"
+echo "Amber V2 release candidate web-app smoke test passed"

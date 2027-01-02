@@ -2,8 +2,8 @@
 
 This page takes a new developer from a bare machine to an Amber V2 app with
 checksum-verified dependencies, and with editor and coding-assistant rules active
-from the first edit, on Apple Silicon macOS and Linux. New apps use
-the newest Amber 2.0 beta that the CLI knows. To move an app you already have, follow
+from the first edit, on Apple Silicon macOS and Linux. New web and native apps use
+the Amber V2 release candidate pinned by the CLI. To move an app you already have, follow
 [Upgrade an existing app](#upgrade-an-existing-app).
 
 ## What you get
@@ -22,7 +22,9 @@ the newest Amber 2.0 beta that the CLI knows. To move an app you already have, f
 ## 1. Install the tools
 
 You need [Homebrew](https://brew.sh) 7 or newer and Git. These lines install the
-released packages. Homebrew checks each download against the SHA-256 in its formula:
+released tools. On macOS 15, Homebrew builds Crystal Alpha, Minecart and Amber CLI
+first, which took about 15 minutes in our run. Homebrew checks each download against
+the SHA-256 in its formula:
 
 ```bash
 brew tap crimson-knight/agent-crystal
@@ -54,16 +56,23 @@ amber doctor
 
 `amber new` pins every dependency, writes a `shard.lock` with SHA-256 checksums,
 installs the assistant guides and connects Claude Code and Codex to `amber-lsp`.
+Since 2.0.35, it also starts a Git repository when Git is installed, unless the app
+already has one or a repository above it tracks its `shard.yml` or would let you add it. When Git
+fails, a warning says what to run, unless `--skip-git` is given; that option starts
+no repository.
 SQLite is the default database, and it needs no server. Pass `-d pg` or `-d mysql`
 to choose another.
 
-Commit everything it generated, including `shard.lock`, `.minecart-policy.yml`,
-`.amber/`, `.claude/` and `.codex/`, so every clone gets the same setup.
+Nothing is committed yet. Commit everything it generated, including
+`shard.lock`, `.minecart-policy.yml`, `.amber/`, `.claude/` and `.codex/`, so
+every clone gets the same setup.
 
 `amber doctor` ends with exit 0 when the project is ready. It names the fix for
 each item it reports. On a new project it asks you to open it once in Claude Code
 and accept the trust prompt. Open the app root in Codex and trust
-`.codex/hooks.json`. This also works before you initialize Git.
+`.codex/hooks.json`. With no `.git` in the app's folder or above it, start Codex in
+the app's own folder: from a subfolder it finds Amber's checks only in a Git
+repository.
 
 `amber-lsp lookup` indexes Mica, Amber and the app itself along with the
 standard library.
@@ -178,7 +187,7 @@ end
   `AMBER_SERVER_SECRET_KEY_BASE`, the same value for every process and host.
   Amber signs login cookies with it.
 - Set `AMBER_ENV=production` and run `amber database migrate` as a release step.
-- Amber V2 is a beta. See [Generator support](GENERATOR_SUPPORT.md) for which
+- Amber V2 is a release candidate. See [Generator support](GENERATOR_SUPPORT.md) for which
   generators are release-gated and which are previews.
 
 ## Upgrade an existing app
@@ -190,28 +199,28 @@ Set `crystal: ">= 1.22.0, < 2.0"` in `shard.yml`. Keep `config/environments/prod
 or its encrypted counterpart in production. Pin the release commits and move the lock.
 If `shard.yml` lists `mica` or `beryl`, pin
 them by commit too: `mica` to `commit: 6ca707ab9a78413087b37b6c9863f72c37ccea9c # v0.10.6`
-and `beryl` to `commit: 9a21a4b6ec97c81e07bc89ec1089742b19578eb5 # v0.2.10`. The update line
+and `beryl` to `commit: af2e750604e45348df12811db25b1655908d11b4 # v0.2.14`. The update line
 always moves `mica`, which Amber depends on; add `beryl` to it if `shard.yml` lists it. A MySQL app also moves `mysql`
 (`github: crimson-knight/crystal-mysql`) to
-`commit: ab5128bfe473618e9c86d6303fbf486d61430e8a # v0.22.0` and adds `mysql` to the
+`commit: afe68eb535ab65347aaf4ad1b46409a05f6214d5 # v0.22.2` and adds `mysql` to the
 `minecart update` line:
 
 ```yaml
 dependencies:
   amber:
     github: amberframework/amber
-    commit: 0ebea9c8314bcfc6a166840e43715888d6c68099 # v2.0.0-beta.26
+    commit: a946d294d17d771972dc0da7dd67af58824d6748 # v2.0.0-rc.1
   grant:
     github: crimson-knight/grant
-    commit: 5e6e3dbd77194c699ac4da30b0fc57a4cb7dba4b # v0.32.5
+    commit: 2d187a4f2e6a9daa7664a34aa90c6786dc3f46b2 # v0.32.6
   asset_pipeline:
     github: amberframework/asset_pipeline
-    commit: 8cf6749bfc6df133d0fcc646a37216141e97906d # v0.44.3
+    commit: f585e791b462632c8d71d28c6afc1273b2b0d1ba # v0.45.0
 ```
 
 ```bash
 minecart update amber grant asset_pipeline mica
-grep -A3 '^  amber:' shard.lock   # checksum: sha256-v2:03479f99679d7ba717e1ddedea386fdc7b82f8fe870c7aec8621b63caed0a4b4
+grep -A3 '^  amber:' shard.lock   # checksum: sha256-v2:b8b2a313696e8dd1c81262dadac9eee9be600aabcec67a7d7ecc11b376499b03
 amber setup:agent
 ```
 
@@ -225,4 +234,4 @@ notice about them. Since 2025.11.25.9, Minecart stops on a folder in `lib/` that
 `shard.lock` does not pin, and names it. Remove that folder and install again.
 
 Then read the release notes of each release you pass, such as
-[Amber 2.0.0-beta.26](https://github.com/amberframework/amber/releases/tag/v2.0.0-beta.26).
+[Amber 2.0.0-rc.1](https://github.com/amberframework/amber/releases/tag/v2.0.0-rc.1).

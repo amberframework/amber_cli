@@ -23,6 +23,38 @@ function Invoke-Checked {
   }
 }
 
+# Asks verify_release_lock.cr about the lock. Only exit 0 together with exactly
+# LOCK_OK counts as accepted.
+function Assert-ReleaseLock([string[]]$LockArguments) {
+  # A refusal arrives as an exit code and words on stderr, so it is read here.
+  $PSNativeCommandUseErrorActionPreference = $false
+  $messagePath = Join-Path ([System.IO.Path]::GetTempPath()) "amber-lock-message-$PID.txt"
+  try {
+    $answer = @(& crystal run "$PSScriptRoot/verify_release_lock.cr" "--" @LockArguments 2> $messagePath)
+    $status = $LASTEXITCODE
+    $message = [System.IO.File]::ReadAllText($messagePath).Trim()
+  } finally {
+    Remove-Item -Force -ErrorAction SilentlyContinue $messagePath
+  }
+  if ($status -eq 0 -and $answer.Count -eq 1 -and $answer[0] -ceq "LOCK_OK") {
+    Write-Host "shard.lock records every pinned release"
+    return
+  }
+  if ($status -eq 10 -and $message -cmatch '(?m)^LOCK_REFUSED ') {
+    throw $message
+  }
+  throw "the lock check itself failed (exit $status)`n$($answer -join "`n")`n$message"
+}
+
+function Assert-UploadPending([string[]]$lines) {
+  $summary = @($lines -cmatch '^\d+ examples, ')
+  $issue = "https://github.com/amberframework/amber/issues/2519"
+  if ($summary.Count -ne 1 -or $summary[0] -cnotmatch '^\d+ examples, 0 failures, 0 errors, 1 pending$' -or
+      -not ($lines -clike "*accepts the form when a browser sends files with it (Windows: $issue)")) {
+    throw "Expected one pending multipart form example for $issue"
+  }
+}
+
 $cliPath = (Resolve-Path $Cli).Path
 $null = Get-Command minecart -ErrorAction Stop
 $smokeRoot = Join-Path $env:RUNNER_TEMP "amber-v2-windows-smoke"
@@ -39,17 +71,24 @@ $shardPath = Join-Path $appPath "shard.yml"
 $amberConfigPath = Join-Path $appPath ".amber.yml"
 $manifest = [System.IO.File]::ReadAllText($shardPath)
 $amberConfig = [System.IO.File]::ReadAllText($amberConfigPath)
+$readme = [System.IO.File]::ReadAllText((Join-Path $appPath "README.md"))
+
+foreach ($expected in @("Amber V2 release candidate", "[Amber V2 guide](https://github.com/amberframework/amber/blob/v2.0.0-rc.1/docs/release-candidate-1/first-app.md)")) {
+  if (-not $readme.Contains($expected)) {
+    throw "Generated README.md is missing $expected"
+  }
+}
 
 if (-not $manifest.Contains("github: amberframework/amber")) {
   throw "Generated shard.yml does not include Amber"
 }
-if (-not $manifest.Contains("commit: 0ebea9c8314bcfc6a166840e43715888d6c68099 # v2.0.0-beta.26")) {
-  throw "Generated shard.yml does not pin the supported Amber beta"
+if (-not $manifest.Contains("commit: a946d294d17d771972dc0da7dd67af58824d6748 # v2.0.0-rc.1")) {
+  throw "Generated shard.yml does not pin the supported Amber release candidate"
 }
 if (-not $manifest.Contains("github: crimson-knight/grant")) {
   throw "Generated shard.yml does not include Grant"
 }
-if (-not $manifest.Contains("commit: 5e6e3dbd77194c699ac4da30b0fc57a4cb7dba4b # v0.32.5")) {
+if (-not $manifest.Contains("commit: 2d187a4f2e6a9daa7664a34aa90c6786dc3f46b2 # v0.32.6")) {
   throw "Generated shard.yml does not pin the supported Grant release"
 }
 if ($manifest.Contains("crystal-sqlite3")) {
@@ -58,7 +97,7 @@ if ($manifest.Contains("crystal-sqlite3")) {
 if (-not $manifest.Contains("github: amberframework/asset_pipeline")) {
   throw "Generated shard.yml does not include Asset Pipeline"
 }
-if (-not $manifest.Contains("commit: 8cf6749bfc6df133d0fcc646a37216141e97906d # v0.44.3")) {
+if (-not $manifest.Contains("commit: f585e791b462632c8d71d28c6afc1273b2b0d1ba # v0.45.0")) {
   throw "Generated shard.yml does not pin the supported Asset Pipeline release"
 }
 if (-not (Test-Path (Join-Path $appPath ".claude/CLAUDE.md"))) {
@@ -77,12 +116,12 @@ if (-not $amberConfig.Contains("database: sqlite") -or -not $amberConfig.Contain
 
 if ($FrameworkCommit) {
   $releasedRepository = "    github: amberframework/amber"
-  $releasedFramework = "    commit: 0ebea9c8314bcfc6a166840e43715888d6c68099 # v2.0.0-beta.26"
+  $releasedFramework = "    commit: a946d294d17d771972dc0da7dd67af58824d6748 # v2.0.0-rc.1"
   if (-not $manifest.Contains($releasedRepository)) {
     throw "Generated shard.yml does not contain the expected Amber repository"
   }
   if (-not $manifest.Contains($releasedFramework)) {
-    throw "Generated shard.yml does not contain the expected Amber beta pin"
+    throw "Generated shard.yml does not contain the expected Amber release candidate pin"
   }
   $manifest = $manifest.Replace(
       $releasedRepository,
@@ -103,33 +142,11 @@ try {
   } else {
     Invoke-Checked -Command "minecart" -Arguments @("install", "--frozen")
   }
-  $lock = [System.IO.File]::ReadAllText((Join-Path $appPath "shard.lock"))
-  $entries = @([regex]::Split($lock, '(?m)^(?=  [A-Za-z0-9_-]+:\r?$)') | Where-Object { $_ -match '^  [A-Za-z0-9_-]+:' })
-  if ($entries.Count -eq 0) {
-    throw "Minecart lock is missing a checksum for a dependency"
-  }
-  foreach ($entry in $entries) {
-    if ([regex]::Matches($entry, '(?m)^    checksum: sha256-v2:[0-9a-f]{64}\r?$').Count -ne 1) {
-      throw "Minecart lock is missing a checksum for a dependency"
-    }
-  }
-  $amberEntry = $entries | Where-Object { $_ -match '^  amber:' } | Select-Object -First 1
-  if (-not $amberEntry) {
-    throw "Minecart did not lock Amber"
-  }
+  $lockArguments = @("shard.lock", "sqlite")
   if ($FrameworkCommit) {
-    $expectedAmberCommit = $FrameworkCommit
-    $expectedAmberGit = "https://github.com/$FrameworkRepository.git"
-  } else {
-    $expectedAmberCommit = "0ebea9c8314bcfc6a166840e43715888d6c68099"
-    $expectedAmberGit = "https://github.com/amberframework/amber.git"
+    $lockArguments += @($FrameworkCommit, $FrameworkRepository, "lib/amber/shard.yml")
   }
-  if ($amberEntry -notmatch "(?m)^    git: $([regex]::Escape($expectedAmberGit))\r?$") {
-    throw "Minecart locked Amber from a repository other than $expectedAmberGit"
-  }
-  if ($amberEntry -notmatch "(?m)^    version: \S+\+git\.commit\.$expectedAmberCommit\r?$") {
-    throw "Minecart locked Amber at a commit other than $expectedAmberCommit"
-  }
+  Assert-ReleaseLock $lockArguments
   Invoke-Checked -Command $cliPath -Arguments @("assets", "build")
   Invoke-Checked -Command $cliPath -Arguments @("assets", "check")
 
@@ -189,7 +206,8 @@ try {
   # caller sets AMBER_ENV. Mirror the Unix smoke test and migrate both stores.
   Invoke-Checked -Command $cliPath -Arguments @("database", "migrate")
 
-  Invoke-Checked -Command "crystal" -Arguments @("spec")
+  Invoke-Checked -Command "crystal" -Arguments @("spec", "--no-color") | Tee-Object -Variable specOutput
+  Assert-UploadPending $specOutput
   Invoke-Checked -Command $cliPath -Arguments @("assets", "build")
   Invoke-Checked -Command $cliPath -Arguments @("assets", "check")
   New-Item -ItemType Directory -Force bin | Out-Null
@@ -226,7 +244,7 @@ try {
       $serverOutput = if (Test-Path $serverErrorLog) { [System.IO.File]::ReadAllText($serverErrorLog) } else { "" }
       throw "Generated Windows app did not serve its homepage. $serverOutput"
     }
-    foreach ($expected in @("Your new idea", $css.path, $javascript.path, $logo.path, $favicon.path, 'integrity="sha256-')) {
+    foreach ($expected in @("Your new idea", "Amber V2 release candidate", $css.path, $javascript.path, $logo.path, $favicon.path, 'integrity="sha256-')) {
       if (-not $homepage.Content.Contains($expected)) {
         throw "Generated homepage did not contain expected asset/page content: $expected"
       }

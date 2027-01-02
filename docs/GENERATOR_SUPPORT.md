@@ -1,9 +1,9 @@
-# Generator Support for the Amber V2 Beta
+# Generator Support for the Amber V2 Release Candidate
 
 The support label describes whether output can be evaluated in the core web app
 without adding an unreleased ecosystem dependency.
 
-| Command | Beta status | Notes |
+| Command | Release candidate status | Notes |
 |---|---|---|
 | `generate controller` | Supported | Controller, ECR action views, and specs |
 | `generate schema` | Supported | Uses Amber's built-in Schema API |
@@ -18,9 +18,23 @@ without adding an unreleased ecosystem dependency.
 | `new --type native` | Preview | Has a separate multi-platform dependency and validation matrix |
 | `new --type game` | Preview | Writes the Amber Game Kit v0.1.5 sample game under the new name, both `shard.lock` files pinned to the kit commit, and `tooling/first_run.rb`; CI generates one, builds it and holds it to the kit's 3-minute playtest and hosted budget on macos-26. See [the game guide](guides/game.md) |
 
-Preview does not mean removed. It means the CLI may generate the files, but the
-Amber beta release does not promise production-ready behavior without review.
-The CLI prints a warning before generating a preview surface.
+Review preview output before using it in production. In this release candidate,
+the CLI warns before generating an API resource, authentication, or a native app.
 
 Amber V2 supports ECR only. The CLI ignores legacy Slang settings for new
 output; migrate old `.slang` files before using V2 generators.
+
+## File fields
+
+`amber generate scaffold Pet name:string photo:file` adds a multipart form,
+a nullable `photo_data` TEXT column, and `GET /pets/:id/photo` alongside
+`show`. The action streams images inline and sends PDFs as downloads.
+Gemma detects PNG, JPEG, GIF, WebP, and PDF from the bytes and accepts
+files up to 10,000,000 bytes. `photo:file:required` requires a file on
+create. An empty edit keeps the saved file. **Remove photo** clears it.
+
+`generate model` provides the same attachment and migration. Use an HTML
+scaffold for uploads. The JSON API and other generators reject `file`
+before writing. Web apps configure Gemma in `config/initializers/gemma.cr`.
+Keep `uploads/permanent` on persistent storage. At startup and daily the
+server removes files older than two days from `uploads/temporary`.

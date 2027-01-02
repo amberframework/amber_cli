@@ -2,7 +2,9 @@
 # frozen_string_literal: true
 
 # Keeps every release `amber new` pins equal to one source,
-# scripts/pinned_releases.yml, which names each release by its tag.
+# scripts/pinned_releases.yml, which names each release by its tag. The three
+# releases only a native app pins stand there with all their values: `check`
+# compares them, and `write` and `verify` leave them alone.
 #
 #   ruby scripts/pinned_releases.rb write    # at a release: resolve, record, rewrite, check
 #   ruby scripts/pinned_releases.rb check    # CI: the code and the template name the recorded pins
@@ -42,10 +44,16 @@ class PinnedReleases
     end
   end
 
+  # A release of `native_releases`, with the values its module must hold.
+  NativeRelease = Struct.new(:name, :crystal_module, :fields)
+
   def initialize(root)
     @root = root
     source = YAML.safe_load(read(SOURCE_PATH))
     @list_of_releases = source.fetch('releases').map { |entry| Release.new(**entry.transform_keys(&:to_sym)) }
+    @list_of_native_releases = source.fetch('native_releases', []).map do |entry|
+      NativeRelease.new(entry.fetch('name'), entry.fetch('crystal_module'), FIELDS.to_h { |field| [field, entry.fetch(field)] })
+    end
     @list_of_reference_paths = source.fetch('references')
   end
 
@@ -82,11 +90,46 @@ class PinnedReleases
       next unless release.pin == 'commit'
 
       line = "commit: #{fields['commit']}"
-      list_of_problems << "#{TEMPLATE_PATH}: no `#{line}` for #{release.name}" unless template.include?(line)
+      if !template.include?(line)
+        list_of_problems << "#{TEMPLATE_PATH}: no `#{line}` for #{release.name}"
+      elsif !template.match?(/^[ \t]*#{Regexp.escape(line)} # v?#{Regexp.escape(release.version)}(?:[ \t]|\r?$)/)
+        list_of_problems << "#{TEMPLATE_PATH}: expected # v#{release.version} after the commit for #{release.name}"
+      end
     end
+    @list_of_native_releases.each { |release| list_of_problems.concat(problems_in_module(crystal, release, release.fields)) }
     raise Failure, list_of_problems.join("\n") unless list_of_problems.empty?
 
     puts "pinned releases: #{@list_of_releases.size} agree with #{LOCK_PATH}"
+    puts "native releases: #{@list_of_native_releases.size} agree with #{SOURCE_PATH}" unless @list_of_native_releases.empty?
+  end
+
+  # Both web writers support exactly the intersection of the pinned lower bounds.
+  def check_web_compiler
+    lock = recorded_lock
+    floor = @list_of_releases.map do |release|
+      version = lock.fetch(release.name).fetch('minimum_crystal')
+      raise Failure, "#{release.name}: invalid Crystal floor" unless version.match?(/\A\d+\.\d+\.\d+\z/)
+
+      version.split('.').map(&:to_i)
+    end.max.join('.')
+    expected = %(crystal: ">= #{floor}, < 2.0")
+    [TEMPLATE_PATH, 'src/amber_cli/commands/new_command.cr'].each do |path|
+      declarations = read(path).lines.map(&:strip).grep(/\Acrystal:/)
+      raise Failure, "#{path}: expected #{expected}" unless declarations == [expected]
+    end
+    puts "web Crystal minimum: #{floor}"
+    floor
+  end
+
+  def check_published_web_minimum(floor)
+    {
+      'README.md' => "New web apps require Crystal #{floor} or later in the 1.x series.",
+      'docs/BETA_WEB_APP.md' => "Crystal must be at least #{floor} and earlier than 2.0."
+    }.each do |path, sentence|
+      next if read(path).split.join(' ').include?(sentence)
+
+      raise Failure, "#{path}: expected web Crystal minimum #{floor}"
+    end
   end
 
   private
@@ -113,16 +156,18 @@ class PinnedReleases
     lock = {}
     @list_of_releases.each do |release|
       commit = commit_of(release)
-      lock[release.name] = { 'version' => release.version, 'commit' => commit, 'tree' => tree_of(release, commit) }
+      tree, floor = tree_and_compiler_floor(release, commit)
+      lock[release.name] = { 'version' => release.version, 'commit' => commit, 'tree' => tree, 'minimum_crystal' => floor }
     end
     checksums_and_versions = minecart_lock(lock)
     @list_of_releases.each do |release|
       locked = checksums_and_versions[release.name]
       raise Failure, "minecart lock has no entry for #{release.name}" unless locked
 
-      locked_version = locked['version'].split('+').first
-      unless locked_version == release.version
-        raise Failure, "minecart locked #{release.name} #{locked_version}, the source says #{release.version}"
+      expected = "#{release.version}+git.commit.#{lock.fetch(release.name).fetch('commit')}"
+      locked_version = locked.fetch('version')
+      unless locked_version == expected || (release.pin == 'version' && locked_version == release.version)
+        raise Failure, "minecart locked #{release.name} #{locked_version}, expected #{expected}"
       end
 
       lock[release.name]['checksum'] = locked.fetch('checksum')
@@ -137,11 +182,17 @@ class PinnedReleases
       raise(Failure, "#{release.repo} has no tag #{release.tag}")
   end
 
-  def tree_of(release, commit)
+  def tree_and_compiler_floor(release, commit)
     Dir.mktmpdir('pinned-release-') do |dir|
       run('git', 'init', '--quiet', '--bare', dir)
       run('git', '-C', dir, 'fetch', '--quiet', '--depth', '1', '--filter=tree:0', release.url, commit)
-      run('git', '-C', dir, 'rev-parse', "#{commit}^{tree}").strip
+      tree = run('git', '-C', dir, 'rev-parse', "#{commit}^{tree}").strip
+      manifest = YAML.safe_load(run('git', '-C', dir, 'show', "#{commit}:shard.yml"))
+      requirement = manifest.fetch('crystal')
+      floor = requirement[/\A>=\s*(\d+\.\d+\.\d+)(?:\s*,|\z)/, 1]
+      raise Failure, "#{release.name}: expected a Crystal minimum in #{requirement.inspect}" unless floor
+
+      [tree, floor]
     end
   end
 

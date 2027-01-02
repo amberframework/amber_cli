@@ -1,20 +1,20 @@
-# Amber V2 Beta Release Checklist
+# Amber V2 Release Candidate Checklist
 
 Release order matters because generated apps pin a framework version and the
 Homebrew formula pins Amber and Minecart source archives and checksums.
 
 ## 1. Framework prerequisite
 
-1. Confirm the published `v2.0.0-beta.26` prerelease has its source archive and
+1. Confirm the published `v2.0.0-rc.1` prerelease has its source archive and
    checksum and matches the generated app's exact framework pin.
 2. Check the framework's migration and support-matrix links.
 
 ## 2. CLI release
 
-1. Confirm `shard.yml` and `AmberCLI::VERSION` both say `2.0.34`, committed on
+1. Confirm `shard.yml` and `AmberCLI::VERSION` both say `2.0.35`, committed on
    `release/X.Y.Z` or merged to `main`: that commit is the release commit.
 2. Generate a web app and verify it pins the framework prerelease.
-3. Verify the generated app pins Grant `0.32.5` and Asset Pipeline `0.44.3`
+3. Verify the generated app pins Grant `0.32.6` and Asset Pipeline `0.45.0`
    by commit, has a Minecart SHA-256 checksum for every dependency, and has
    assistant files. Confirm SQLite uses Grant's own engine without `crystal-sqlite3`.
 4. On macOS, x86-64 Linux, and ARM64 Linux, run `minecart install --frozen`; run
@@ -46,7 +46,7 @@ Homebrew formula pins Amber and Minecart source archives and checksums.
 9. Confirm the CI job "Generated game build, 3-minute playtest, budget
    (hosted)" is green in that run on the release commit: `amber new my_game --type game`
    builds, runs its specs, and plays 3 minutes headless within the kit budget.
-10. Tag `v2.0.34`, publish the release, and wait for the binary and source
+10. Tag `v2.0.35`, publish the release, and wait for the binary and source
     archives and checksum files to upload. Tag only the commit whose macOS run
     passed in step 8. Compare the published source archive hash with the
     reviewed Homebrew formula before pushing the tap.
@@ -89,7 +89,7 @@ Homebrew formula pins Amber and Minecart source archives and checksums.
 3. Download each platform artifact (`vision-gate-<target>`) and keep its
    `gate/summary.md` with the release record.
 
-Do not mark the beta complete if macOS, x86-64 Linux, or ARM64 Linux cannot
+Do not mark the release candidate complete if macOS, x86-64 Linux, or ARM64 Linux cannot
 install the CLI and complete the generated web-app and asset smoke, or if the
 vision gate is red on any of them. Record a
 Windows CI failure as a failed generated-app release gate; Windows packaging

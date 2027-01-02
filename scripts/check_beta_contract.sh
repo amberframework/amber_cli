@@ -3,15 +3,30 @@ set -euo pipefail
 
 shard_version="$(awk '/^version:/ { print $2; exit }' shard.yml)"
 cli_version="$(sed -n 's/.*VERSION = "\([^"]*\)".*/\1/p' src/amber_cli.cr | head -1)"
-test "$shard_version" = "2.0.34"
+test "$shard_version" = "2.0.35"
 test "$cli_version" = "$shard_version"
 
 grep -F 'github: amberframework/amber' src/amber_cli/commands/new_command.cr
-grep -Fx 'crystal: ">= 1.22.0, < 2.0"' src/amber_cli/templates/app/shard.yml.ecr
+ruby -r ./scripts/pinned_releases -e '
+  releases = PinnedReleases.new(Dir.pwd)
+  releases.check_published_web_minimum(releases.check_web_compiler)
+'
 grep -F 'commit: #{AmberRelease::COMMIT} # v#{AmberRelease::VERSION}' src/amber_cli/commands/new_command.cr
-grep -F 'COMMIT  = "0ebea9c8314bcfc6a166840e43715888d6c68099"' src/amber_cli/amber_release.cr
-grep -F 'TREE    = "4054ca7fc5025fc575a03435f325f1eff6c89110"' src/amber_cli/amber_release.cr
-grep -F 'CHECKSUM = "sha256-v2:03479f99679d7ba717e1ddedea386fdc7b82f8fe870c7aec8621b63caed0a4b4"' src/amber_cli/amber_release.cr
+grep -F 'COMMIT  = "a946d294d17d771972dc0da7dd67af58824d6748"' src/amber_cli/amber_release.cr
+grep -F 'TREE    = "5ceed45ae52bd81743d69ad4f5b91c75af0d83d7"' src/amber_cli/amber_release.cr
+grep -F 'CHECKSUM = "sha256-v2:b8b2a313696e8dd1c81262dadac9eee9be600aabcec67a7d7ecc11b376499b03"' src/amber_cli/amber_release.cr
+ruby scripts/pinned_releases.rb check
+ruby <<'RUBY'
+{
+  'src/amber_cli/commands/new_command.cr' => 'commit: #{GemmaRelease::COMMIT} # v#{GemmaRelease::VERSION}',
+  'src/amber_cli/templates/app/shard.yml.ecr' => 'commit: 2b79e810e86ada133f79cb689a9eac473e130f32 # v0.8.2'
+}.each do |path, pin|
+  expected = ['gemma:', 'github: crimson-knight/gemma', pin]
+  blocks = File.readlines(path).map(&:strip).each_cons(3).select { |lines| lines.first == 'gemma:' }
+  abort "#{path}: expected one Gemma dependency with #{pin}" unless blocks == [expected]
+end
+RUBY
+grep -F 'CHECKSUM = "sha256-v2:38926cc074766e5ecfe99e3aa9bf1030c5dc3ef5e3e39ed60d36e95573e2591e"' src/amber_cli/pinned_releases.cr
 grep -F 'template: ecr' src/amber_cli/commands/new_command.cr
 grep -F 'model: grant' src/amber_cli/commands/new_command.cr
 grep -F 'database: #{database}' src/amber_cli/commands/new_command.cr
@@ -19,13 +34,13 @@ grep -F 'github: crimson-knight/grant' src/amber_cli/commands/new_command.cr
 grep -F 'github: amberframework/asset_pipeline' src/amber_cli/commands/new_command.cr
 grep -F 'commit: #{GrantRelease::COMMIT} # v#{GrantRelease::VERSION}' src/amber_cli/commands/new_command.cr
 grep -F 'commit: #{AssetPipelineRelease::COMMIT} # v#{AssetPipelineRelease::VERSION}' src/amber_cli/commands/new_command.cr
-grep -F 'COMMIT   = "5e6e3dbd77194c699ac4da30b0fc57a4cb7dba4b"' src/amber_cli/pinned_releases.cr
-grep -F 'CHECKSUM = "sha256-v2:785fdd77cc8b05ba3171326f577379a5acaa6c8caf0d41ed0c28faa84918239b"' src/amber_cli/pinned_releases.cr
-grep -F 'COMMIT   = "8cf6749bfc6df133d0fcc646a37216141e97906d"' src/amber_cli/pinned_releases.cr
-grep -F 'CHECKSUM = "sha256-v2:b1a8a42f52a0c13ab4dc0b2818be37726a70c1273221f900a851e2c0b121ca0a"' src/amber_cli/pinned_releases.cr
-grep -F 'commit: 5e6e3dbd77194c699ac4da30b0fc57a4cb7dba4b # v0.32.5' src/amber_cli/templates/app/shard.yml.ecr
+grep -F 'COMMIT   = "2d187a4f2e6a9daa7664a34aa90c6786dc3f46b2"' src/amber_cli/pinned_releases.cr
+grep -F 'CHECKSUM = "sha256-v2:c29116f168a3e5a4efda8b04d4a27988ac8d15a54de0cf37b5d622a33e706284"' src/amber_cli/pinned_releases.cr
+grep -F 'COMMIT   = "f585e791b462632c8d71d28c6afc1273b2b0d1ba"' src/amber_cli/pinned_releases.cr
+grep -F 'CHECKSUM = "sha256-v2:4eeca3dc5c99a2094f5f33b1d4545c87a847401f0b9994932f03f547d6a876f0"' src/amber_cli/pinned_releases.cr
+grep -F 'commit: 2d187a4f2e6a9daa7664a34aa90c6786dc3f46b2 # v0.32.6' src/amber_cli/templates/app/shard.yml.ecr
 grep -F 'github: amberframework/asset_pipeline' src/amber_cli/templates/app/shard.yml.ecr
-grep -F 'commit: 8cf6749bfc6df133d0fcc646a37216141e97906d # v0.44.3' src/amber_cli/templates/app/shard.yml.ecr
+grep -F 'commit: f585e791b462632c8d71d28c6afc1273b2b0d1ba # v0.45.0' src/amber_cli/templates/app/shard.yml.ecr
 grep -F 'github: amberframework/amber' src/amber_cli/generators/native_app.cr
 grep -F 'commit: #{AmberCLI::AmberRelease::COMMIT} # v#{AmberCLI::AmberRelease::VERSION}' src/amber_cli/generators/native_app.cr
 grep -F 'commit: #{AmberCLI::AssetPipelineRelease::COMMIT} # v#{AmberCLI::AssetPipelineRelease::VERSION}' src/amber_cli/generators/native_app.cr
@@ -54,7 +69,8 @@ for driver in amberframework/micrate will/crystal-pg crystal-lang/crystal-sqlite
   fi
 done
 grep -F 'info "  2. Bind it in a controller: schema :create, #{class_name}Schema"' src/amber_cli/commands/generate.cr
-grep -F 'content_type "#{content_type}"' src/amber_cli/commands/generate.cr
+grep -F 'FORM_CONTENT_TYPES = ["application/x-www-form-urlencoded", "multipart/form-data"]' src/amber_cli/commands/generate.cr
+grep -F 'content_type #{accepted_content_types.map(&.inspect).join(", ")}' src/amber_cli/commands/generate.cr
 grep -F 'schema :create, #{class_name}Schema' src/amber_cli/commands/generate.cr
 grep -F 'schema :update, #{class_name}Schema' src/amber_cli/commands/generate.cr
 grep -F 'schema = validated_as(#{class_name}Schema)' src/amber_cli/commands/generate.cr
@@ -71,6 +87,7 @@ if grep -R -F 'AMBER_CANDIDATE_FRAMEWORK' .github/workflows; then
   echo "CI workflows must test the published framework emitted by the template" >&2
   exit 1
 fi
+ruby "$(dirname "$0")/release_lock_check_test.rb"
 grep -F '[string]$FrameworkRepository = "amberframework/amber"' scripts/smoke_generated_web.ps1
 grep -F '"    github: $FrameworkRepository"' scripts/smoke_generated_web.ps1
 grep -Fx 'require "grant/adapter/sqlite/grant_engine"' src/amber_cli/templates/app/config/database.cr.ecr
@@ -78,6 +95,15 @@ test -s src/amber_cli/templates/app/config/assets.cr.ecr
 grep -F 'Your new idea' src/amber_cli/commands/new_command.cr
 grep -F -- '--amber-accent: #e96918' src/amber_cli/commands/new_command.cr
 grep -F 'Your new idea' src/amber_cli/templates/app/src/views/home/index.ecr.ecr
+for page in src/amber_cli/commands/new_command.cr src/amber_cli/templates/app/src/views/home/index.ecr.ecr; do
+  grep -F 'Amber V2 release candidate</span>' "$page"
+done
+for readme in src/amber_cli/commands/new_command.cr src/amber_cli/templates/app/README.md.ecr; do
+  grep -F 'for the Amber V2 release candidate' "$readme"
+  grep -F '[Amber V2 guide](https://github.com/amberframework/amber/blob/v2.0.0-rc.1/docs/release-candidate-1/first-app.md)' "$readme"
+done
+grep -F 'Amber V2 is a release candidate.' README.md
+grep -F 'Amber V2 is a release candidate.' .github/SECURITY.md
 test -s src/amber_cli/templates/app/app/assets/stylesheets/app.css
 test -s src/amber_cli/templates/app/app/assets/javascript/app.js
 test -s src/amber_cli/templates/app/app/assets/images/amber-crystal.svg
@@ -125,8 +151,8 @@ if grep -Ein 'amberframework/amber-cli|brew install amber-cli|brew install amber
   exit 1
 fi
 
-if grep -Eir 'crimson-knight/(amber|gemma)' src/amber_cli/templates/app src/amber_cli/commands/new_command.cr; then
-  echo "supported web template contains a personal Amber or Gemma dependency" >&2
+if grep -Eir 'crimson-knight/amber' src/amber_cli/templates/app src/amber_cli/commands/new_command.cr; then
+  echo "supported web template contains a personal Amber dependency" >&2
   exit 1
 fi
 
@@ -135,4 +161,4 @@ if find src/amber_cli/templates/app -iname '*slang*' -print | grep -q .; then
   exit 1
 fi
 
-echo "Amber CLI beta contract checks passed"
+echo "Amber CLI release candidate contract checks passed"

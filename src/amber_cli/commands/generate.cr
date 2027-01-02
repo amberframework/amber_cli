@@ -1,7 +1,11 @@
+require "compiler/crystal/syntax"
+require "ecr"
 require "../core/base_command"
 require "../config"
+require "../routes/read_written_routes"
 require "../generators/exact_amount_field"
 require "../generators/choose_next_migration_version"
+require "../../amber_lsp/rules/library/support/vague_name"
 
 # The `generate` command creates models, controllers, migrations, scaffolds,
 # jobs, mailers, schemas, and channels for an Amber V2 application.
@@ -37,8 +41,9 @@ require "../generators/choose_next_migration_version"
 # ```
 module AmberCLI::Commands
   class GenerateCommand < AmberCLI::Core::BaseCommand
-    VALID_TYPES   = %w[model controller scaffold migration mailer job schema channel api auth]
-    PREVIEW_TYPES = %w[api auth]
+    VALID_TYPES     = %w[model controller scaffold migration mailer job schema channel api auth]
+    PREVIEW_TYPES   = %w[api auth]
+    FILE_GENERATORS = %w[model scaffold]
 
     FIELD_TYPE_MAP = {
       "string"    => "String",
@@ -138,6 +143,7 @@ module AmberCLI::Commands
 
       Field format: name:type[:required]
         string, text, integer, int64, float, decimal, money, bool, time, email, uuid, reference
+        file (model and HTML scaffold only, e.g. photo:file or photo:file:required)
 
       Exact amounts (quote braces that hold a comma, or the shell expands them):
         price:decimal               Grant::Decimal128, NUMERIC(18,4)
@@ -165,20 +171,20 @@ module AmberCLI::Commands
       option_parser.separator ""
       option_parser.separator "Options:"
 
-      option_parser.on("--queue=QUEUE", "Default queue name for jobs (default: \"default\")") do |q|
-        @queue_name = q
+      option_parser.on("--queue=QUEUE", "Default queue name for jobs (default: \"default\")") do |queue|
+        @queue_name = queue
       end
 
-      option_parser.on("--max-retries=N", "Max retry attempts for jobs (default: 3)") do |n|
-        @max_retries = n.to_i
+      option_parser.on("--max-retries=N", "Max retry attempts for jobs (default: 3)") do |retries|
+        @max_retries = retries.to_i
       end
 
       option_parser.on("--actions=ACTIONS", "Comma-separated mailer actions (default: \"welcome\")") do |a|
         @mailer_actions = a.split(",").map(&.strip)
       end
 
-      option_parser.on("--topics=TOPICS", "Comma-separated channel topics") do |t|
-        @topics = t.split(",").map(&.strip)
+      option_parser.on("--topics=TOPICS", "Comma-separated channel topics") do |topics|
+        @topics = topics.split(",").map(&.strip)
       end
     end
 
@@ -251,6 +257,9 @@ module AmberCLI::Commands
         exact_amount_fields[field_name] = AmberCLI::Generators::ExactAmountField.parse(field_name, field_type, options)
       elsif !brace.empty?
         raise AmberCLI::Generators::ExactAmountField::InvalidOptionsError.new("#{field_name}: #{field_type} takes no options in braces")
+      elsif field_type == "file" && !FILE_GENERATORS.includes?(generator_type)
+        error "Use #{field_name}:file with generate model or an HTML scaffold."
+        exit(1)
       elsif field_type.matches?(/\A(decimal|money)\d+\z/)
         # An unquoted `price:decimal{12,2}` reaches us as `price:decimal12 price:decimal2`.
         raise AmberCLI::Generators::ExactAmountField::InvalidOptionsError.new(
@@ -261,8 +270,13 @@ module AmberCLI::Commands
     end
 
     def execute
+      prepare_generation
+      generate_requested_files
+    end
+
+    private def prepare_generation : Nil
       if PREVIEW_TYPES.includes?(generator_type)
-        warning "#{generator_type} generation is a preview surface in the Amber V2 beta."
+        warning "#{generator_type} generation is a preview surface in this release candidate."
         warning "Review the generated authentication or API behavior before production use."
       end
 
@@ -270,8 +284,11 @@ module AmberCLI::Commands
         warning "Amber V2 supports ECR only; generating ECR output despite the legacy Slang setting."
       end
 
+      check_file_fields unless list_of_file_fields.empty?
       load_application_controller_first if CONTROLLER_GENERATOR_TYPES.includes?(generator_type)
+    end
 
+    private def generate_requested_files
       case generator_type
       when "model"
         generate_model
@@ -366,7 +383,7 @@ RETRIES
 #   #{class_name}.new.enqueue(delay: 5.minutes)
 #   #{class_name}.new.enqueue(queue: "critical")
 #
-# See: https://github.com/amberframework/amber/blob/v2.0.0-beta.26/docs/guides/background-jobs.md
+# See: https://github.com/amberframework/amber/blob/v2.0.0-rc.1/docs/guides/background-jobs.md
 class #{class_name} < Amber::Jobs::Job
   include JSON::Serializable
 
@@ -376,7 +393,8 @@ class #{class_name} < Amber::Jobs::Job
   def initialize
   end
 
-  def perform
+  # Does the job's work. The worker calls it again when a failed job is retried.
+  def perform : Nil
     # Implement your job logic here
   end
 #{queue_override}
@@ -405,6 +423,13 @@ describe #{class_name} do
     envelope = job.enqueue
     envelope.job_class.should eq("#{class_name}")
     envelope.queue.should eq("#{expected_queue}")
+  end
+
+  # collar: none, the job takes no input yet; give each input its limits here
+  describe "#perform" do
+    it "finishes without an error" do
+      #{class_name}.new.perform.should be_nil
+    end
   end
 end
 SPEC
@@ -464,7 +489,7 @@ METHOD
 #     .subject("Welcome!")
 #     .deliver
 #
-# See: https://github.com/amberframework/amber/blob/v2.0.0-beta.26/docs/guides/mailer.md
+# See: https://github.com/amberframework/amber/blob/v2.0.0-rc.1/docs/guides/mailer.md
 class #{class_name}Mailer < Amber::Mailer::Base
   def initialize(@user_name : String, @user_email : String)
   end
@@ -565,7 +590,7 @@ SPEC
 #   input = validated_as(#{class_name}Schema)
 #
 # Direct construction remains useful in this schema's isolated unit spec.
-# See: https://amberframework.org/docs/v2/guides/schema-api/
+# See: https://github.com/amberframework/amber/blob/v2.0.0-rc.1/docs/guides/schema-api.md
 class #{class_name}Schema < Amber::Schema::Definition
 #{field_definitions}
 #{exact_amount_validations_source}end
@@ -581,7 +606,7 @@ SCHEMA
         end
         list_of_pairs
       end
-      schema_field_width = list_of_sample_pairs.map { |pair| pair[0].size }.max? || 0
+      schema_field_width = list_of_sample_pairs.max_of?(&.[0].size) || 0
       valid_data_entries = list_of_sample_pairs.map do |field_name, value|
         padding = " " * (schema_field_width - field_name.size)
         "      \"#{field_name}\"#{padding} => JSON::Any.new(#{value}),"
@@ -589,7 +614,7 @@ SCHEMA
 
       # Fall back to regular fields if schema_fields is empty
       if valid_data_entries.empty? && !fields.empty?
-        field_width = fields.map { |field| field[0].size }.max? || 0
+        field_width = fields.max_of?(&.[0].size) || 0
         valid_data_entries = fields.map do |field_name, field_type|
           value = schema_sample_value(field_name, field_type)
           padding = " " * (field_width - field_name.size)
@@ -597,29 +622,64 @@ SCHEMA
         end.join("\n")
       end
 
+      valid_data = valid_data_entries.empty? ? "{} of String => JSON::Any" : "{\n#{valid_data_entries}\n    }"
+
       <<-SPEC
 require "../spec_helper"
 
 describe #{class_name}Schema do
   it "validates with valid data" do
-    data = {
-#{valid_data_entries}
-    }
+    data = #{valid_data}
     schema = #{class_name}Schema.new(data)
     result = schema.validate
     result.success?.should be_true
   end
 
-  it "fails validation when required fields are missing" do
-    data = {} of String => JSON::Any
-    schema = #{class_name}Schema.new(data)
-    result = schema.validate
-    # If you have required fields, this should fail:
-    # result.failure?.should be_true
-    result.should_not be_nil
-  end
+#{schema_boundary_example(valid_data)}
 end
 SPEC
+    end
+
+    # Tests required fields together and one at a time, or the least the schema accepts.
+    private def schema_boundary_example(valid_data : String) : String
+      list_of_required_names = schema_fields.select(&.[2]).flat_map do |field_name, _, _|
+        amount_field = exact_amount_fields[field_name]?
+        amount_field && amount_field.has_a_currency_column? ? [field_name, amount_field.currency_column_name] : [field_name]
+      end
+
+      if !list_of_required_names.empty?
+        <<-EXAMPLE
+  it "names each required field that is missing" do
+    result = #{class_name}Schema.new({} of String => JSON::Any).validate
+    result.failure?.should be_true
+    result.errors.map(&.field).should eq(#{list_of_required_names})
+  end
+
+  #{list_of_required_names}.each do |missing_field|
+    it "rejects valid data missing only \#{missing_field}" do
+      data = #{valid_data.gsub("\n", "\n  ")}
+      data.delete(missing_field).should_not be_nil
+      result = #{class_name}Schema.new(data).validate
+      result.failure?.should be_true
+      result.errors.map(&.field).should eq([missing_field])
+    end
+  end
+EXAMPLE
+      elsif schema_fields.empty?
+        <<-EXAMPLE
+  it "accepts any data while it declares no field" do
+    schema = #{class_name}Schema.new({"undeclared" => JSON::Any.new("sample")})
+    schema.validate.success?.should be_true
+  end
+EXAMPLE
+      else
+        <<-EXAMPLE
+  it "accepts data without its fields while none is required" do
+    schema = #{class_name}Schema.new({} of String => JSON::Any)
+    schema.validate.success?.should be_true
+  end
+EXAMPLE
+      end
     end
 
     # =========================================================================
@@ -649,27 +709,25 @@ SPEC
     end
 
     private def channel_template
-      topic_name = file_name
-
       <<-CHANNEL
 # WebSocket channel for #{class_name.underscore.gsub("_", " ")} communication.
 #
 # Clients subscribe to this channel through a ClientSocket.
 # Messages sent to this channel are handled by `handle_message`.
 #
-# See: https://github.com/amberframework/amber/blob/v2.0.0-beta.26/docs/guides/websockets.md
+# See: https://github.com/amberframework/amber/blob/v2.0.0-rc.1/docs/guides/websockets.md
 class #{class_name}Channel < Amber::WebSockets::Channel
-  # Called when a client subscribes to this channel.
+  # Runs when a client subscribes to this channel.
   # Use this for authorization or sending initial state. To refuse the join:
   #   raise Amber::WebSockets::JoinRefused.new
   def handle_joined(client_socket, message) : Nil
   end
 
-  # Called when a client unsubscribes from this channel.
-  def handle_leave(client_socket)
+  # Runs when a client unsubscribes from this channel.
+  def handle_leave(client_socket : Amber::WebSockets::ClientSocket) : Nil
   end
 
-  # Called when a client sends a message to this channel.
+  # Runs when a client sends a message to this channel.
   # Implement your message handling logic here.
   def handle_message(client_socket, msg) : Nil
     # Rebroadcast to all subscribers:
@@ -692,7 +750,7 @@ CHANNEL
 # A browser page on another origin gets 403 unless websockets.allowed_origins
 # lists that origin.
 #
-# See: https://github.com/amberframework/amber/blob/v2.0.0-beta.26/docs/guides/websockets.md
+# See: https://github.com/amberframework/amber/blob/v2.0.0-rc.1/docs/guides/websockets.md
 struct #{class_name}Socket < Amber::WebSockets::ClientSocket
   channel "#{file_name}:*", #{class_name}Channel
 
@@ -712,14 +770,124 @@ SOCKET
       <<-SPEC
 require "../spec_helper"
 
+private #{file_name.upcase}_LOBBY  = "#{file_name}:lobby"
+private #{file_name.upcase}_OFFICE = "#{file_name}:office"
+
+# Connects *count* clients and yields each one's socket with the bytes the server
+# sends it. Afterward these clients leave both topics and disconnect, also when a
+# later one failed to connect. Clients that something else connected stay as they are.
+private def with_#{file_name}_clients(count : UInt8, & : Array({#{class_name}Socket, IO::Memory}) -> Nil) : Nil
+  list_of_clients = [] of {#{class_name}Socket, IO::Memory}
+  begin
+    count.times do
+      sent_bytes = IO::Memory.new
+      context = Amber::Testing::ContextBuilder.new.path("/#{file_name}").build
+      client_socket = #{class_name}Socket.new(HTTP::WebSocket.new(sent_bytes), context)
+      list_of_clients << {client_socket, sent_bytes}
+      Amber::WebSockets::ClientSockets.add_client_socket(client_socket)
+    end
+    yield list_of_clients
+  ensure
+    list_of_clients.each do |client_socket, _|
+      [#{file_name.upcase}_LOBBY, #{file_name.upcase}_OFFICE].each { |topic| send_#{file_name}_event(client_socket, "leave", topic) }
+      Amber::WebSockets::ClientSockets.remove_client_socket(client_socket)
+      client_socket.socket.close
+    end
+  end
+end
+
+# Hands the server what a browser sends to join or leave *topic*.
+private def send_#{file_name}_event(client_socket : #{class_name}Socket, event : String, topic : String) : Nil
+  client_socket.on_text_bytes({event: event, topic: topic}.to_json.to_slice)
+end
+
+# The bytes that one client receives when the server sends it *text*.
+private def #{file_name}_frame(text : String) : Bytes
+  frame = IO::Memory.new
+  HTTP::WebSocket.new(frame).send(text)
+  frame.to_slice
+end
+
+private def in_#{file_name}_topic?(client_socket : #{class_name}Socket, topic : String) : Bool
+  Amber::WebSockets::ClientSockets.get_subscribers_for_topic(topic).values.any? do |subscriber|
+    subscriber.connection_id == client_socket.connection_id
+  end
+end
+
 describe #{class_name}Channel do
-  it "can be instantiated" do
-    channel = #{class_name}Channel.new("#{file_name}:lobby")
-    channel.should_not be_nil
+  # collar: none, every client may join until you refuse one with JoinRefused
+  describe "#handle_joined" do
+    it "lets a client join the topic" do
+      with_#{file_name}_clients(1_u8) do |list_of_clients|
+        client_socket, _ = list_of_clients[0]
+        in_#{file_name}_topic?(client_socket, #{file_name.upcase}_LOBBY).should be_false
+        send_#{file_name}_event(client_socket, "join", #{file_name.upcase}_LOBBY)
+        in_#{file_name}_topic?(client_socket, #{file_name.upcase}_LOBBY).should be_true
+      end
+    end
+  end
+
+  # collar: none, leaving takes no input
+  describe "#handle_leave" do
+    it "lets a client leave the topic" do
+      with_#{file_name}_clients(1_u8) do |list_of_clients|
+        client_socket, _ = list_of_clients[0]
+        send_#{file_name}_event(client_socket, "join", #{file_name.upcase}_LOBBY)
+        in_#{file_name}_topic?(client_socket, #{file_name.upcase}_LOBBY).should be_true
+        send_#{file_name}_event(client_socket, "leave", #{file_name.upcase}_LOBBY)
+        in_#{file_name}_topic?(client_socket, #{file_name.upcase}_LOBBY).should be_false
+      end
+    end
+  end
+
+  describe "#handle_message" do
+    it "sends the message to every client in the topic" do
+      with_#{file_name}_clients(2_u8) do |list_of_clients|
+        list_of_clients.each { |client_socket, _| send_#{file_name}_event(client_socket, "join", #{file_name.upcase}_LOBBY) }
+        list_of_clients.each { |_, sent_bytes| sent_bytes.clear }
+        message = Amber::WebSockets::Message.new("message", #{file_name.upcase}_LOBBY, {"text" => "hello"})
+
+        #{class_name}Channel.new("#{file_name}").handle_message(list_of_clients[0][0], message)
+
+        list_of_clients.each { |_, sent_bytes| sent_bytes.to_slice.should eq(#{file_name}_frame(message.to_json)) }
+      end
+    end
+
+    context "at the boundary: a message without a payload" do
+      it "sends it as it is" do
+        with_#{file_name}_clients(1_u8) do |list_of_clients|
+          sender, bytes_to_sender = list_of_clients[0]
+          send_#{file_name}_event(sender, "join", #{file_name.upcase}_LOBBY)
+          bytes_to_sender.clear
+          #{class_name}Channel.new("#{file_name}").handle_message(sender, Amber::WebSockets::Message.new("ping", #{file_name.upcase}_LOBBY))
+          bytes_to_sender.to_slice.should eq(#{file_name}_frame(%({"event":"ping","topic":"#{file_name}:lobby"})))
+        end
+      end
+    end
+
+    context "just past the boundary: a client in another topic" do
+      it "sends that client nothing" do
+        with_#{file_name}_clients(2_u8) do |list_of_clients|
+          sender, bytes_to_sender = list_of_clients[0]
+          other_client, bytes_to_other_client = list_of_clients[1]
+          send_#{file_name}_event(sender, "join", #{file_name.upcase}_LOBBY)
+          send_#{file_name}_event(other_client, "join", #{file_name.upcase}_OFFICE)
+          in_#{file_name}_topic?(other_client, #{file_name.upcase}_OFFICE).should be_true
+          in_#{file_name}_topic?(other_client, #{file_name.upcase}_LOBBY).should be_false
+          list_of_clients.each { |_, sent_bytes| sent_bytes.clear }
+          #{class_name}Channel.new("#{file_name}").handle_message(sender, Amber::WebSockets::Message.new("ping", #{file_name.upcase}_LOBBY))
+          bytes_to_sender.to_slice.should eq(#{file_name}_frame(%({"event":"ping","topic":"#{file_name}:lobby"})))
+          bytes_to_other_client.to_slice.should be_empty
+        end
+      end
+    end
   end
 end
 SPEC
     end
+
+    # What the generated account spec signs in with. It is not a secret.
+    private SAMPLE_PHRASE = "correct horse"
 
     # =========================================================================
     # Model Generator
@@ -743,9 +911,117 @@ SPEC
       success "Model #{class_name} generated successfully!"
     end
 
+    # Runs before even the controller require order can change.
+    private def check_file_fields : Nil
+      problem = file_field_problem || file_generation_problem
+      if problem
+        error problem
+        exit(1)
+      end
+    end
+
+    private def file_field_problem : String?
+      list_of_names = list_of_scalar_fields.map(&.first) + references + %w[id created_at updated_at]
+      exact_amount_fields.each_value do |amount|
+        list_of_names << amount.currency_column_name if amount.has_a_currency_column?
+      end
+
+      # A shorter name owns its derived methods in either argument order.
+      owners = {} of String => String
+      list_of_file_fields.sort_by { |field, _| field.size }.each do |field, _|
+        if field == "edit" && generator_type == "scaffold"
+          return "edit:file conflicts with the resource path /#{plural_name}/:id/edit."
+        end
+        list_of_reserved_names(field).each do |reserved|
+          owner = owners[reserved]?
+          if owner || list_of_names.includes?(reserved)
+            return "#{owner || field}:file needs #{reserved}, which conflicts with another field."
+          end
+          owners[reserved] = field
+        end
+      end
+      nil
+    end
+
+    # Includes the column and methods emitted by Gemma's has_one_attached_file.
+    private def list_of_reserved_names(field : String) : Array(String)
+      [field, "#{field}_data", "remove_#{field}", "url_of_#{field}", "serve_#{field}", "#{field}_url", "#{field}_changed",
+       "has_#{field}_changed", "_#{field}_attachment", "_prepare__#{field}_attachment", "_gemma_files_for_#{field}"]
+    end
+
+    private def plain_web_group?(line : String) : Bool
+      line.partition('#').first.strip == "routes :web do"
+    end
+
+    private def file_generation_problem : String?
+      list_of_conflicts = list_of_output_paths.select { |output_path| File.exists?(output_path) || File.symlink?(output_path) }
+      list_of_conflicts.concat(Dir.glob("#{MIGRATIONS_DIRECTORY}/*_create_#{table_name}.sql").sort)
+      return file_conflict_message(list_of_conflicts) if generator_type == "model"
+
+      path = "config/routes.cr"
+      routes = File.file?(path) ? File.read(path) : ""
+      reading = AmberCLI::Routes::ReadWrittenRoutes.new(routes)
+      reading.perform
+      if routes.lines.count { |line| plain_web_group?(line) } != 1 || routes.lines.any?(&.matches?(/^\s*routes(?:\s+|\(\s*):web\s*,/))
+        return "Add an unprefixed web group in config/routes.cr before generating #{class_name}:\n  routes :web do\n  end"
+      end
+
+      base = "/#{plural_name}"
+      if reading.list_of_routes.any? { |route| route.uri_pattern == base || route.uri_pattern.starts_with?("#{base}/") }
+        list_of_conflicts << "#{path} (#{base})"
+      end
+      file_conflict_message(list_of_conflicts)
+    rescue error : AmberCLI::Routes::UnreadableRoutesFileError
+      "Cannot read config/routes.cr: #{error.message}"
+    end
+
+    private def file_conflict_message(list_of_conflicts : Array(String)) : String?
+      return if list_of_conflicts.empty?
+
+      "#{class_name} already has #{list_of_conflicts.join(", ")}. Use amber generate migration to add a field."
+    end
+
+    # The CSRF helper belongs to the application and is shared by all scaffolds.
+    private def list_of_output_paths : Array(String)
+      list_of_paths = ["src/models/#{file_name}.cr", "spec/models/#{file_name}_spec.cr"]
+      return list_of_paths if generator_type == "model"
+
+      list_of_paths.concat([
+        "src/schemas/#{file_name}_schema.cr",
+        "src/controllers/#{file_name}_controller.cr", "spec/controllers/#{file_name}_controller_spec.cr",
+        "src/components/#{file_name}_row.cr", "src/components/#{file_name}_details.cr",
+      ])
+      %w[index show edit new _form _row _details].each do |view|
+        list_of_paths << "src/views/#{file_name}/#{view}.ecr"
+      end
+      list_of_paths
+    end
+
+    private def list_of_file_fields : Array(Tuple(String, String))
+      fields.select { |_, type| type == "file" }
+    end
+
+    private def list_of_scalar_fields : Array(Tuple(String, String))
+      fields.reject { |_, type| type == "file" }
+    end
+
+    private def attachment_declaration(field_name : String) : String
+      list_of_declarations = [
+        "  has_one_attached_file :#{field_name}",
+        "  validates_attached_file_size_of :#{field_name}, maximum_size_in_bytes: FormUploads::MAXIMUM_BYTES",
+        "  validates_attached_file_type_of :#{field_name}, list_of_accepted_mime_types: FormUploads::ACCEPTED_TYPES",
+      ]
+      if field_required?(field_name)
+        list_of_declarations << "  validates_attached_file_presence_of :#{field_name}, on: :create"
+      end
+      list_of_declarations.join("\n")
+    end
+
     private def model_template
       field_definitions = fields.map do |field_name, field_type|
-        if field_type == "reference"
+        if field_type == "file"
+          attachment_declaration(field_name)
+        elsif field_type == "reference"
           # belongs_to declares the `<name>_id` Int64? foreign key column itself.
           "  belongs_to :#{field_name.chomp("_id")}"
         else
@@ -755,6 +1031,10 @@ SPEC
           "  column #{field_name} : #{crystal_type}#{column_options}"
         end
       end.join("\n")
+
+      unless list_of_file_fields.empty?
+        field_definitions = "  include Gemma::Grant::ModelWithAttachedFiles\n  include Gemma::Grant::AttachedFileValidationRules\n\n#{field_definitions}"
+      end
 
       <<-MODEL
 class #{class_name} < Grant::Base
@@ -829,7 +1109,8 @@ SPEC
 
       methods = action_methods.map do |action|
         <<-METHOD
-  def #{action}
+  # Answers with the #{action} page.
+  def #{action} : String | Int32 | Nil
     render("#{action}.#{template_ext}")
   end
 METHOD
@@ -864,13 +1145,7 @@ VIEW
                        end
 
       action_specs = action_methods.map do |action|
-        verb = case action
-               when "index", "show", "new", "edit" then "GET"
-               when "create"                       then "POST"
-               when "update"                       then "PUT"
-               when "destroy"                      then "DELETE"
-               else                                     "GET"
-               end
+        verb = {"create" => "POST", "update" => "PUT", "destroy" => "DELETE"}[action]? || "GET"
 
         path = case action
                when "index"   then "/#{controller_resource_name}"
@@ -917,10 +1192,16 @@ SPEC
       info "Run 'amber database migrate' before opening /#{plural_name}."
     end
 
-    private def generate_scaffold_schema(content_type = "application/x-www-form-urlencoded")
+    # A browser sends a form with a file field as `multipart/form-data`.
+    FORM_CONTENT_TYPES = ["application/x-www-form-urlencoded", "multipart/form-data"]
+    # Amber 2.0.0-rc.1 reads no uploaded file on Windows, so there the generated
+    # example of such a form is pending. It leaves with the repair of this issue.
+    WINDOWS_UPLOAD_ISSUE = "https://github.com/amberframework/amber/issues/2519"
+
+    private def generate_scaffold_schema(accepted_content_types : Array(String) = FORM_CONTENT_TYPES)
       schema_path = "src/schemas/#{file_name}_schema.cr"
 
-      field_definitions = schema_fields.map do |field_name, field_type, is_required|
+      field_definitions = schema_fields.reject { |_, type, _| type == "file" }.map do |field_name, field_type, is_required|
         schema_info = SCHEMA_TYPE_MAP[field_type]? || {type: "String", options: ""}
         crystal_type = schema_info[:type]
         extra_options = schema_info[:options]
@@ -928,14 +1209,16 @@ SPEC
         "  field :#{field_name}, #{crystal_type}#{required_option}#{extra_options}#{currency_schema_field(field_name, is_required)}"
       end.join("\n")
 
+      field_definitions = "  # Gemma validates the uploaded files." if field_definitions.empty? && !list_of_file_fields.empty?
+
       content = <<-SCHEMA
 # Schema for validating #{class_name} create/update parameters.
 #
 # Used by #{controller_name} for request validation.
 #
-# See: https://amberframework.org/docs/v2/guides/schema-api/
+# See: https://github.com/amberframework/amber/blob/v2.0.0-rc.1/docs/guides/schema-api.md
 class #{class_name}Schema < Amber::Schema::Definition
-  content_type "#{content_type}"
+  content_type #{accepted_content_types.map(&.inspect).join(", ")}
 
 #{field_definitions}
 #{exact_amount_validations_source}end
@@ -954,18 +1237,67 @@ SCHEMA
       create_file(spec_path, scaffold_spec_template)
     end
 
+    private def show_lookup : String
+      if list_of_file_fields.empty?
+        return "    record_id = params[:id].to_i64?\n    return redirect_to(\"/#{plural_name}\") unless record_id"
+      end
+
+      "    #{variable_name} = record_for_visitor\n    return redirect_to(\"/#{plural_name}\") unless #{variable_name}\n    record_id = #{variable_name}.id"
+    end
+
+    private def file_actions : String
+      return "" if list_of_file_fields.empty?
+
+      lookup = <<-LOOKUP
+          # Scope every record read and write here, including the form after a refused update.
+          # Scope the list in index to the same visitor.
+          private def record_for_visitor : #{class_name}?
+            record_id = params[:id].to_i64?
+            #{class_name}.find(record_id) if record_id
+          end
+
+        LOOKUP
+      actions = list_of_file_fields.join("\n") do |field_name, _|
+        <<-ACTION
+            # Streams the file through the same visitor check as show.
+            def serve_#{field_name} : Nil
+              FormUploads.respond_with_file(request, response, record_for_visitor.try(&.#{field_name}))
+            end
+
+          ACTION
+      end
+      assignments = list_of_file_fields.join("\n") do |field_name, _|
+        <<-ASSIGN
+              upload = raw_params.files["#{field_name}"]?
+              case FormUploads.edit_action(raw_params["remove_#{field_name}"]?, !upload.nil?)
+              when .remove?
+                record.remove_#{field_name}
+              when .replace?
+                record.#{field_name} = upload if upload
+              end
+          ASSIGN
+      end
+      "#{lookup}\n#{actions}\n  private def apply_uploads(record : #{class_name}) : Nil\n#{assignments}\n  end\n\n"
+    end
+
     private def scaffold_controller_template
       template_ext = detect_template_extension
 
-      schema_field_assignments = fields.map do |field_name, field_type|
+      schema_field_assignments = list_of_scalar_fields.map do |field_name, field_type|
         suffix = field_required?(field_name) ? " || raise(ArgumentError.new(\"#{field_name} is required\"))" : ""
         "    #{variable_name}.#{field_name} = #{assigned_value_source(field_name, field_type, from_form: true)}#{suffix}"
       end.join("\n")
 
-      update_field_assignments = fields.map do |field_name, field_type|
+      update_field_assignments = list_of_scalar_fields.map do |field_name, field_type|
         suffix = field_required?(field_name) ? " || raise(ArgumentError.new(\"#{field_name} is required\"))" : ""
         "      #{variable_name}.#{field_name} = #{assigned_value_source(field_name, field_type, from_form: true)}#{suffix}"
       end.join("\n")
+
+      record_lookup = list_of_file_fields.empty? ? "#{class_name}.find(params[:id])" : "record_for_visitor"
+      if !list_of_file_fields.empty? && list_of_scalar_fields.empty?
+        schema_field_assignments = "    # Gemma validates the uploads on save."
+        update_field_assignments = "      # Gemma validates the uploads on save."
+      end
 
       <<-CONTROLLER
 class #{controller_name} < ApplicationController
@@ -988,12 +1320,14 @@ class #{controller_name} < ApplicationController
   @errors = [] of Amber::Schema::Error
   @list_of_save_error_messages = [] of String
 
+  # Answers with one page of the list, newest first.
+  #
   # Everything built inside `Components::Cache.page_cache.answer` is the same for every
   # visitor, and the page cache holds exactly that. To mark a page per-visitor (a name,
   # a flash message, a form with a CSRF token), move its route to `routes :web` in
   # config/routes.cr and replace its `answer` block with a plain `render`. Nothing is
   # stored for that page then.
-  def index
+  def index : String | Int32 | Nil
     page_number = requested_page_number
     Components::Cache.page_cache.answer(context, list_page_key(page_number)) do |build|
       first_row = (page_number - 1) * ROWS_PER_PAGE
@@ -1008,13 +1342,12 @@ class #{controller_name} < ApplicationController
     end
   end
 
-  def show
-    record_id = params[:id].to_i64?
-    return redirect_to("/#{plural_name}") unless record_id
+  # Answers with one record, or goes back to the list when there is none.
+  def show : String | Int32 | Nil
+#{show_lookup}
 
     Components::Cache.page_cache.answer(context, show_page_key(record_id)) do |build|
-      #{variable_name} = #{class_name}.find!(record_id)
-      @#{variable_name} = #{variable_name}
+#{list_of_file_fields.empty? ? "      #{variable_name} = #{class_name}.find!(record_id)\n" : ""}      @#{variable_name} = #{variable_name}
       details = #{class_name}Details.new(#{variable_name})
       @#{variable_name}_details = build.fragment(details.cache_key) { details.to_s }
       render("show.#{template_ext}")
@@ -1024,15 +1357,17 @@ class #{controller_name} < ApplicationController
     redirect_to("/#{plural_name}")
   end
 
-  def new
+#{file_actions}  # Answers with an empty form.
+  def new : String | Int32 | Nil
     @#{variable_name} = #{class_name}.new
     render("new.#{template_ext}")
   end
 
-  def create
+  # Saves the submitted form as a new record, or shows the form again with what is wrong.
+  def create : String | Int32 | Nil
     schema = validated_as(#{class_name}Schema)
     #{variable_name} = #{class_name}.new
-#{schema_field_assignments}
+#{schema_field_assignments}#{list_of_file_fields.empty? ? "" : "\n    apply_uploads(#{variable_name})"}
 
     if #{variable_name}.save
       clear_pages_after_create
@@ -1047,8 +1382,9 @@ class #{controller_name} < ApplicationController
     end
   end
 
-  def edit
-    if #{variable_name} = #{class_name}.find(params[:id])
+  # Answers with the form of one record.
+  def edit : String | Int32 | Nil
+    if #{variable_name} = #{record_lookup}
       @#{variable_name} = #{variable_name}
       render("edit.#{template_ext}")
     else
@@ -1057,10 +1393,11 @@ class #{controller_name} < ApplicationController
     end
   end
 
-  def update
-    if #{variable_name} = #{class_name}.find(params[:id])
+  # Saves the submitted form to one record, or shows the form again with what is wrong.
+  def update : String | Int32 | Nil
+    if #{variable_name} = #{record_lookup}
       schema = validated_as(#{class_name}Schema)
-#{update_field_assignments}
+#{update_field_assignments}#{list_of_file_fields.empty? ? "" : "\n      apply_uploads(#{variable_name})"}
 
       if #{variable_name}.save
         clear_pages_after_update(#{variable_name})
@@ -1079,8 +1416,9 @@ class #{controller_name} < ApplicationController
     end
   end
 
-  def destroy
-    if #{variable_name} = #{class_name}.find(params[:id])
+  # Deletes one record and goes back to the list.
+  def destroy : String | Int32 | Nil
+    if #{variable_name} = #{record_lookup}
       list_page_number = list_page_number_of(#{variable_name})
       #{variable_name}.destroy
       clear_pages_after_destroy(#{variable_name}, list_page_number)
@@ -1106,7 +1444,7 @@ class #{controller_name} < ApplicationController
       @#{variable_name} = #{class_name}.new
       context.content = render("new.#{template_ext}")
     when :update
-      if #{variable_name} = #{class_name}.find(params[:id])
+      if #{variable_name} = #{record_lookup}
         @#{variable_name} = #{variable_name}
         context.content = render("edit.#{template_ext}")
       else
@@ -1143,7 +1481,7 @@ class #{controller_name} < ApplicationController
   end
 
   private def show_page_key(record_id : Int64?) : String
-    "#{variable_name}:\#{record_id}"
+    "#{file_name}:\#{record_id}"
   end
 
   private def list_page_key(page_number : Int32) : String
@@ -1172,7 +1510,7 @@ CONTROLLER
       <<-SPEC
 
     it "shows the change on the next read of a stored page" do
-      saved = create_sample_#{variable_name}
+      saved = create_sample_#{file_name}
       get("/#{plural_name}/\#{saved.id}")
       get("/#{plural_name}/\#{saved.id}")
       headers = csrf_headers("/#{plural_name}/\#{saved.id}/edit")
@@ -1183,9 +1521,18 @@ SPEC
     end
 
     private def scaffold_spec_template
+      unless list_of_file_fields.empty?
+        return ECR.render("#{__DIR__}/../templates/scaffold/file_controller_spec.cr.ecr")
+      end
+
       changed_field = fields.find { |_, type| %w[string text email].includes?(type) }
       updated_value = changed_field ? updated_text_value(changed_field[1]) : nil
       sample_hash = form_hash_literal
+      file_part = "attached_note"
+      while fields.any? { |field_name, _| field_name == file_part }
+        file_part += "_"
+      end
+      saved_values = saved_form_checks
       updated_hash = if changed_field && updated_value
                        form_hash_literal(changed_field[0], updated_value)
                      else
@@ -1209,7 +1556,7 @@ CHECK
 require "../spec_helper"
 require "../support/csrf_helpers"
 
-#{parent_helpers_source}def create_sample_#{variable_name} : #{class_name}
+#{parent_helpers_source}def create_sample_#{file_name} : #{class_name}
   saved = #{class_name}.new
 #{fields.map { |field_name, field_type| "  saved.#{field_name} = #{sample_expression(field_name, field_type)}" }.join("\n")}
   saved.save.should be_true
@@ -1230,8 +1577,8 @@ describe #{controller_name} do
     end
 
     it "lists the newest #{plural_name} first" do
-      older = create_sample_#{variable_name}
-      newer = create_sample_#{variable_name}
+      older = create_sample_#{file_name}
+      newer = create_sample_#{file_name}
       #{class_name}.order(id: :desc).to_a.map(&.id).should eq([newer.id, older.id])
     end
   end
@@ -1245,7 +1592,7 @@ describe #{controller_name} do
 
   describe "GET /#{plural_name}/:id" do
     it "responds successfully" do
-      saved = create_sample_#{variable_name}
+      saved = create_sample_#{file_name}
       response = get("/#{plural_name}/\#{saved.id}")
       assert_response_success(response)
     end
@@ -1253,7 +1600,7 @@ describe #{controller_name} do
 
   describe "GET /#{plural_name}/:id/edit" do
     it "responds successfully" do
-      saved = create_sample_#{variable_name}
+      saved = create_sample_#{file_name}
       response = get("/#{plural_name}/\#{saved.id}/edit")
       assert_response_success(response)
     end
@@ -1261,11 +1608,29 @@ describe #{controller_name} do
 
   describe "POST /#{plural_name}" do
     it "creates a new #{class_name.underscore}" do
+      form_values = #{sample_hash}
       headers = csrf_headers("/#{plural_name}/new")
-      response = post("/#{plural_name}", body: HTTP::Params.encode(#{sample_hash}), headers: headers)
+      response = post("/#{plural_name}", body: HTTP::Params.encode(form_values), headers: headers)
       assert_response_redirect(response)
-      #{class_name}.all.to_a.size.should eq(1)
+#{saved_values}
     end
+
+    {% unless flag?(:win32) %}
+      it "accepts the form when a browser sends files with it" do
+        form_values = #{sample_hash}
+        form_body = IO::Memory.new
+        form = HTTP::FormData::Builder.new(form_body)
+        form_values.each { |name, value| form.field(name, value) }
+        form.file(#{file_part.inspect}, IO::Memory.new("A note"), HTTP::FormData::FileMetadata.new(filename: "note.txt"))
+        form.finish
+        headers = csrf_headers("/#{plural_name}/new", form.content_type)
+        response = post("/#{plural_name}", body: form_body.to_s, headers: headers)
+        assert_response_redirect(response)
+#{saved_values.lines.map { |line| "  #{line}" }.join("\n")}
+      end
+    {% else %}
+      pending "accepts the form when a browser sends files with it (Windows: #{WINDOWS_UPLOAD_ISSUE})"
+    {% end %}
 
     it "rejects a request without a CSRF token" do
       headers = HTTP::Headers{"Content-Type" => "application/x-www-form-urlencoded"}
@@ -1277,7 +1642,7 @@ describe #{controller_name} do
 
   describe "PUT /#{plural_name}/:id" do
     it "updates the #{class_name.underscore}" do
-      saved = create_sample_#{variable_name}
+      saved = create_sample_#{file_name}
       headers = csrf_headers("/#{plural_name}/\#{saved.id}/edit")
       response = put("/#{plural_name}/\#{saved.id}", body: HTTP::Params.encode(#{updated_hash}), headers: headers)
       assert_response_redirect(response)
@@ -1288,7 +1653,7 @@ describe #{controller_name} do
 
   describe "DELETE /#{plural_name}/:id" do
     it "deletes the #{class_name.underscore}" do
-      saved = create_sample_#{variable_name}
+      saved = create_sample_#{file_name}
       headers = csrf_headers("/#{plural_name}/\#{saved.id}/edit")
       response = delete("/#{plural_name}/\#{saved.id}", headers: headers)
       assert_response_redirect(response)
@@ -1315,7 +1680,7 @@ struct #{class_name}#{suffix} < Components::StatelessView
   end
 
   def cache_key : String
-    "#{key_prefix}:#{variable_name}:\#{@#{variable_name}.id}"
+    "#{key_prefix}:#{file_name}:\#{@#{variable_name}.id}"
   end
 
   ECR.def_to_s "src/views/#{file_name}/#{view_name}.ecr"
@@ -1323,11 +1688,26 @@ end
 COMPONENT
     end
 
+    private def field_view(field_name : String, field_type : String) : String
+      return "<%= escape_text(@#{variable_name}.#{field_name}) %>" unless field_type == "file"
+
+      url = "/#{plural_name}/<%= @#{variable_name}.id %>/#{field_name}"
+      <<-VIEW
+        <% if attachment = @#{variable_name}.#{field_name} %>
+          <% if FormUploads::INLINE_TYPES.includes?(attachment.mime_type) %>
+            <img src="#{url}" alt="#{field_name.camelcase}" loading="lazy">
+          <% else %>
+            <a href="#{url}"><%= escape_text(attachment.original_filename || "Download") %></a>
+          <% end %>
+        <% end %>
+        VIEW
+    end
+
     private def row_view_source : String
       <<-VIEW
 <tr>
   <td><%= @#{variable_name}.id %></td>
-#{fields.map { |field_name, _| "  <td><%= escape_text(@#{variable_name}.#{field_name}) %></td>" }.join("\n")}
+#{fields.map { |field_name, type| "  <td>#{field_view(field_name, type)}</td>" }.join("\n")}
   <td>
     <a href="/#{plural_name}/<%= @#{variable_name}.id %>">Show</a>
     <a href="/#{plural_name}/<%= @#{variable_name}.id %>/edit">Edit</a>
@@ -1339,7 +1719,7 @@ VIEW
     private def details_view_source : String
       <<-VIEW
 <dl>
-#{fields.map { |field_name, _| "  <dt>#{field_name.camelcase}</dt>\n  <dd><%= escape_text(@#{variable_name}.#{field_name}) %></dd>" }.join("\n")}
+#{fields.map { |field_name, type| "  <dt>#{field_name.camelcase}</dt>\n  <dd>#{field_view(field_name, type)}</dd>" }.join("\n")}
 </dl>
 VIEW
     end
@@ -1414,7 +1794,7 @@ SQL
       generate_model
 
       # Generate schema for API validation
-      generate_scaffold_schema("application/json")
+      generate_scaffold_schema(["application/json"])
 
       # API controller (JSON only)
       api_dir = "src/controllers/api"
@@ -1451,12 +1831,14 @@ module Api
     schema :create, #{class_name}Schema
     schema :update, #{class_name}Schema
 
-    def index
+    # Answers with every record, newest first.
+    def index : String | Int32 | Nil
       #{plural_variable_name} = #{class_name}.order(id: :desc).to_a
       respond_with { json #{plural_variable_name}.to_json }
     end
 
-    def show
+    # Answers with one record, or 404 when there is none.
+    def show : String | Int32 | Nil
       if #{variable_name} = #{class_name}.find(params[:id])
         respond_with { json #{variable_name}.to_json }
       else
@@ -1464,7 +1846,8 @@ module Api
       end
     end
 
-    def create
+    # Saves the body as a new record: 201 when saved, 422 when it cannot be saved.
+    def create : String | Int32 | Nil
       schema = validated_as(#{class_name}Schema)
       #{variable_name} = #{class_name}.new
 #{schema_field_assignments}
@@ -1476,7 +1859,8 @@ module Api
       end
     end
 
-    def update
+    # Saves the body to one record: 404 when there is none, 422 when it cannot be saved.
+    def update : String | Int32 | Nil
       if #{variable_name} = #{class_name}.find(params[:id])
         schema = validated_as(#{class_name}Schema)
 #{update_field_assignments}
@@ -1491,7 +1875,8 @@ module Api
       end
     end
 
-    def destroy
+    # Deletes one record, or answers 404 when there is none.
+    def destroy : String | Int32 | Nil
       if #{variable_name} = #{class_name}.find(params[:id])
         #{variable_name}.destroy
         respond_with { json({message: "#{class_name} deleted"}.to_json) }
@@ -1556,7 +1941,7 @@ RECORD
 require "../spec_helper"
 
 #{api_record_source(changed_field)}
-#{parent_helpers_source}def create_sample_#{variable_name} : #{class_name}
+#{parent_helpers_source}def create_sample_#{file_name} : #{class_name}
   saved = #{class_name}.new
 #{sample_assignments}  saved.save.should be_true
   saved
@@ -1569,8 +1954,8 @@ describe Api::#{controller_name} do
 
   describe "GET /api/#{plural_name}" do
     it "responds with a JSON list, newest first" do
-      older = create_sample_#{variable_name}
-      newer = create_sample_#{variable_name}
+      older = create_sample_#{file_name}
+      newer = create_sample_#{file_name}
       response = get("/api/#{plural_name}")
       assert_response_success(response)
       assert_json_content_type(response)
@@ -1580,7 +1965,7 @@ describe Api::#{controller_name} do
 
   describe "GET /api/#{plural_name}/:id" do
     it "responds with the record" do
-      saved = create_sample_#{variable_name}
+      saved = create_sample_#{file_name}
       response = get("/api/#{plural_name}/\#{saved.id}")
       assert_response_success(response)
       assert_json_content_type(response)
@@ -1606,7 +1991,7 @@ describe Api::#{controller_name} do
 
   describe "PUT /api/#{plural_name}/:id" do
     it "updates the #{class_name.underscore}" do
-      saved = create_sample_#{variable_name}
+      saved = create_sample_#{file_name}
       response = put_json("/api/#{plural_name}/\#{saved.id}", #{put_body})
       assert_response_success(response)
       assert_json_content_type(response)
@@ -1616,7 +2001,7 @@ describe Api::#{controller_name} do
 
   describe "DELETE /api/#{plural_name}/:id" do
     it "deletes the #{class_name.underscore}" do
-      saved = create_sample_#{variable_name}
+      saved = create_sample_#{file_name}
       response = delete("/api/#{plural_name}/\#{saved.id}")
       assert_response_success(response)
       #{class_name}.find(saved.id).should be_nil
@@ -1712,7 +2097,7 @@ class #{class_name} < Grant::Base
     plain_text.nil? || plain_text.size >= MINIMUM_PASSWORD_LENGTH
   end
 
-  # Returns the #{variable_name} when the email and password match, otherwise nil.
+  # Returns the #{file_name} when the email and password match, otherwise nil.
   def self.authenticate(email : String?, password : String?) : #{class_name}?
     return nil if email.nil? || password.nil?
 
@@ -1734,7 +2119,8 @@ MODEL
       <<-SPEC
 require "../spec_helper"
 
-def create_#{variable_name}(email = "person@example.com", password = "correct horse") : #{class_name}
+# Saves a #{class_name} with the supplied sign-in credentials.
+def create_#{file_name}(email : String = "person@example.com", password : String = "#{SAMPLE_PHRASE}") : #{class_name}
   #{variable_name} = #{class_name}.new
   #{variable_name}.email = email
   #{variable_name}.password = password
@@ -1751,46 +2137,70 @@ describe #{class_name} do
     #{class_name}.table_name.should eq("#{table_name}")
   end
 
-  it "stores a bcrypt digest and never the plain-text password" do
-    #{variable_name} = create_#{variable_name}
-    #{variable_name}.password_digest.to_s.should_not contain("correct horse")
-    #{variable_name}.password_digest.to_s.should start_with("$2")
+  describe "#password=" do
+    it "stores a bcrypt digest and never the plain-text password" do
+      #{variable_name} = create_#{file_name}
+      #{variable_name}.password_digest.to_s.should_not contain("correct horse")
+      #{variable_name}.password_digest.to_s.should start_with("$2")
+    end
+
+    context "at the boundary: the shortest password" do
+      it "saves the #{file_name}" do
+        create_#{file_name}(password: "p" * #{class_name}::MINIMUM_PASSWORD_LENGTH)
+        #{class_name}.count.should eq(1)
+      end
+    end
+
+    context "just past the boundary: one character less" do
+      it "does not save the #{file_name}" do
+        #{variable_name} = #{class_name}.new
+        #{variable_name}.email = "short@example.com"
+        #{variable_name}.password = "p" * (#{class_name}::MINIMUM_PASSWORD_LENGTH - 1)
+        #{variable_name}.save.should be_false
+        #{variable_name}.errors[:password].should eq(["is too short"])
+      end
+    end
   end
 
-  it "authenticates with the right email and password" do
-    created = create_#{variable_name}
-    found = #{class_name}.authenticate("person@example.com", "correct horse")
-    found.should_not be_nil
-    found.try(&.id).should eq(created.id)
-  end
+  describe ".authenticate" do
+    it "authenticates with the right email and password" do
+      created = create_#{file_name}
+      found = #{class_name}.authenticate("person@example.com", "correct horse")
+      found.should_not be_nil
+      found.try(&.id).should eq(created.id)
+    end
 
-  it "rejects a wrong password" do
-    create_#{variable_name}
-    #{class_name}.authenticate("person@example.com", "wrong password").should be_nil
-  end
+    context "at the boundary: the shortest password" do
+      it "authenticates" do
+        shortest_password = "p" * #{class_name}::MINIMUM_PASSWORD_LENGTH
+        created = create_#{file_name}(password: shortest_password)
+        #{class_name}.authenticate("person@example.com", shortest_password).try(&.id).should eq(created.id)
+      end
+    end
 
-  it "rejects an unknown email" do
-    #{class_name}.authenticate("nobody@example.com", "correct horse").should be_nil
-  end
+    context "just past the boundary: an email or password that does not match" do
+      it "rejects a wrong password" do
+        create_#{file_name}
+        #{class_name}.authenticate("person@example.com", "wrong password").should be_nil
+      end
 
-  it "rejects a missing email or password" do
-    #{class_name}.authenticate(nil, "correct horse").should be_nil
-    #{class_name}.authenticate("person@example.com", nil).should be_nil
+      it "rejects an unknown email" do
+        #{class_name}.authenticate("nobody@example.com", "correct horse").should be_nil
+      end
+
+      it "rejects a missing email or password" do
+        #{class_name}.authenticate(nil, "correct horse").should be_nil
+        #{class_name}.authenticate("person@example.com", nil).should be_nil
+      end
+    end
   end
 
   it "does not save a duplicate email" do
-    create_#{variable_name}
+    create_#{file_name}
     duplicate = #{class_name}.new
     duplicate.email = "person@example.com"
     duplicate.password = "another password"
     duplicate.save.should be_false
-  end
-
-  it "does not save a password that is too short" do
-    #{variable_name} = #{class_name}.new
-    #{variable_name}.email = "short@example.com"
-    #{variable_name}.password = "short"
-    #{variable_name}.save.should be_false
   end
 end
 SPEC
@@ -1799,16 +2209,18 @@ SPEC
     private def session_controller_template(template_ext : String)
       <<-CONTROLLER
 class SessionController < ApplicationController
-  def new
+  # Answers with the login form.
+  def new : String | Int32 | Nil
     render("new.#{template_ext}")
   end
 
-  def create
+  # Logs in with the submitted email and password, or shows the form again.
+  def create : String | Int32 | Nil
     #{variable_name} = #{class_name}.authenticate(params["email"]?, params["password"]?)
 
     if #{variable_name}
       context.regenerate_session!
-      session[:#{variable_name}_id] = #{variable_name}.id.to_s
+      session[:#{file_name}_id] = #{variable_name}.id.to_s
       flash[:success] = "Welcome back!"
       redirect_to "/"
     else
@@ -1818,7 +2230,8 @@ class SessionController < ApplicationController
     end
   end
 
-  def destroy
+  # Logs out and goes to the home page.
+  def destroy : String | Int32 | Nil
     session.destroy
     flash[:info] = "You have been logged out"
     redirect_to "/"
@@ -1830,11 +2243,13 @@ CONTROLLER
     private def registration_controller_template(template_ext : String)
       <<-CONTROLLER
 class RegistrationController < ApplicationController
-  def new
+  # Answers with the form for a new account.
+  def new : String | Int32 | Nil
     render("new.#{template_ext}")
   end
 
-  def create
+  # Saves a new account and logs it in, or shows the form again.
+  def create : String | Int32 | Nil
     password = params["password"]?.to_s
 
     #{variable_name} = #{class_name}.new
@@ -1843,7 +2258,7 @@ class RegistrationController < ApplicationController
 
     if #{variable_name}.save
       context.regenerate_session!
-      session[:#{variable_name}_id] = #{variable_name}.id.to_s
+      session[:#{file_name}_id] = #{variable_name}.id.to_s
       flash[:success] = "Welcome! Your account has been created."
       redirect_to "/"
     else
@@ -1999,25 +2414,29 @@ SPEC
     # SQL Migration Templates
     # =========================================================================
 
+    private def column_type_for(field_type : String) : String
+      case field_type
+      when "string", "email"         then "VARCHAR(255)"
+      when "uuid"                    then database_type == "pg" ? "UUID" : "VARCHAR(36)"
+      when "text"                    then "TEXT"
+      when "integer", "int", "int32" then "INTEGER"
+      when "int64", "reference"      then "BIGINT"
+      when "float", "float64"        then "DOUBLE PRECISION"
+      when "bool", "boolean"         then "BOOLEAN DEFAULT FALSE"
+      when "time", "timestamp"       then "TIMESTAMP"
+      else                                "VARCHAR(255)"
+      end
+    end
+
     private def create_table_migration
       column_definitions = fields.map do |field_name, field_type|
+        next "  #{quoted_identifier("#{field_name}_data")} TEXT" if field_type == "file"
         nullability = field_required?(field_name) ? " NOT NULL" : ""
         if amount_field = exact_amount_fields[field_name]?
           next exact_amount_column_sql(amount_field, nullability)
         end
 
-        sql_type = case field_type
-                   when "string", "email"         then "VARCHAR(255)"
-                   when "uuid"                    then database_type == "pg" ? "UUID" : "VARCHAR(36)"
-                   when "text"                    then "TEXT"
-                   when "integer", "int", "int32" then "INTEGER"
-                   when "int64", "reference"      then "BIGINT"
-                   when "float", "float64"        then "DOUBLE PRECISION"
-                   when "bool", "boolean"         then "BOOLEAN DEFAULT FALSE"
-                   when "time", "timestamp"       then "TIMESTAMP"
-                   else                                "VARCHAR(255)"
-                   end
-        "  #{quoted_identifier(field_name)} #{sql_type}#{nullability}"
+        "  #{quoted_identifier(field_name)} #{column_type_for(field_type)}#{nullability}"
       end.join(",\n")
 
       field_sql = column_definitions.empty? ? "" : "#{column_definitions},\n"
@@ -2057,13 +2476,13 @@ table
   thead
     tr
       th ID
-#{fields.map { |f, _| "      th #{f.camelcase}" }.join("\n")}
+#{fields.map { |field_name, _| "      th #{field_name.camelcase}" }.join("\n")}
       th Actions
   tbody
     - @#{plural_variable_name}.each do |#{variable_name}|
       tr
         td = #{variable_name}.id
-#{fields.map { |f, _| "        td = #{variable_name}.#{f}" }.join("\n")}
+#{fields.map { |field_name, _| "        td = #{variable_name}.#{field_name}" }.join("\n")}
         td
           a href="/#{plural_name}/\#{#{variable_name}.id}" Show
           a href="/#{plural_name}/\#{#{variable_name}.id}/edit" Edit
@@ -2078,7 +2497,7 @@ VIEW
   <thead>
     <tr>
       <th>ID</th>
-#{fields.map { |f, _| "      <th>#{f.camelcase}</th>" }.join("\n")}
+#{fields.map { |field_name, _| "      <th>#{field_name.camelcase}</th>" }.join("\n")}
       <th>Actions</th>
     </tr>
   </thead>
@@ -2107,7 +2526,7 @@ VIEW
 h1 #{class_name}
 
 dl
-#{fields.map { |f, _| "  dt #{f.camelcase}\n  dd = @#{variable_name}.#{f}" }.join("\n")}
+#{fields.map { |field_name, _| "  dt #{field_name.camelcase}\n  dd = @#{variable_name}.#{field_name}" }.join("\n")}
 
 a href="/#{plural_name}" Back
 a href="/#{plural_name}/\#{@#{variable_name}.id}/edit" Edit
@@ -2164,39 +2583,38 @@ VIEW
       end
     end
 
-    private def form_partial_template(ext : String)
-      if ext == "slang"
-        form_fields = fields.map do |field_name, field_type|
-          input_type = case field_type
-                       when "text"                                                              then "textarea"
-                       when "bool", "boolean"                                                   then "checkbox"
-                       when "integer", "int", "int32", "int64", "reference", "float", "decimal" then "number"
-                       else                                                                          "text"
-                       end
+    private def legacy_form_partial : String
+      form_fields = fields.map do |field_name, field_type|
+        input_type = case field_type
+                     when "text"                                                              then "textarea"
+                     when "bool", "boolean"                                                   then "checkbox"
+                     when "integer", "int", "int32", "int64", "reference", "float", "decimal" then "number"
+                     else                                                                          "text"
+                     end
 
-          if input_type == "textarea"
-            <<-FIELD
+        if input_type == "textarea"
+          <<-FIELD
   .form-group
     label #{field_name.camelcase}
     textarea name="#{field_name}" = @#{variable_name}.try(&.#{field_name})
 FIELD
-          elsif input_type == "checkbox"
-            <<-FIELD
+        elsif input_type == "checkbox"
+          <<-FIELD
   .form-group
     label
       input type="checkbox" name="#{field_name}" checked=@#{variable_name}.try(&.#{field_name})
       | #{field_name.camelcase}
 FIELD
-          else
-            <<-FIELD
+        else
+          <<-FIELD
   .form-group
     label #{field_name.camelcase}
     input type="#{input_type}" name="#{field_name}" value=@#{variable_name}.try(&.#{field_name})
 FIELD
-          end
-        end.join("\n")
+        end
+      end.join("\n")
 
-        <<-VIEW
+      <<-VIEW
 - form_action = @#{variable_name}.persisted? ? "/#{plural_name}/\#{@#{variable_name}.id}" : "/#{plural_name}"
 == form(action: form_action, method: "post") do
   - if @#{variable_name}.persisted?
@@ -2204,64 +2622,86 @@ FIELD
 #{form_fields}
   button type="submit" Save
 VIEW
-      else
-        form_fields = fields.map do |field_name, field_type|
-          case field_type
-          when "text"
-            <<-FIELD
+    end
+
+    private def file_input(field_name : String) : String
+      # The typed column still holds the saved file when a replacement fails validation.
+      <<-FIELD
+                <div class="form-group">
+                  <%= label("#{field_name}") %>
+                  <input id="#{field_name}" type="file" name="#{field_name}" accept="<%= FormUploads::ACCEPTED_TYPES.join(",") %>"#{field_required?(field_name) ? %( <%= "required" unless @#{variable_name}.persisted? %>) : ""}>
+                  <% if @#{variable_name}.persisted? && (attachment = @#{variable_name}.#{field_name}_data) %>
+                    <span><%= HTML.escape(attachment.original_filename || "Download") %></span>
+                    <label><input type="checkbox" name="remove_#{field_name}" value="1"> Remove #{field_name}</label>
+                  <% end %>
+                  <% @#{variable_name}.errors[:#{field_name}].each do |message| %>
+                    <span role="alert"><%= HTML.escape(message) %></span>
+                  <% end %>
+                </div>
+              FIELD
+    end
+
+    private def form_partial_template(ext : String)
+      return legacy_form_partial if ext == "slang"
+      form_fields = fields.map do |field_name, field_type|
+        case field_type
+        when "file"
+          file_input(field_name)
+        when "text"
+          <<-FIELD
   <div class="form-group">
     <%= label("#{field_name}") %>
     <%= text_area("#{field_name}", value: @#{variable_name}.#{field_name}?) %>
   </div>
 FIELD
-          when "bool", "boolean"
-            <<-FIELD
+        when "bool", "boolean"
+          <<-FIELD
   <div class="form-group">
     <%= checkbox("#{field_name}", checked: @#{variable_name}.#{field_name}? || false, value: "true") %>
     <%= label("#{field_name}") %>
   </div>
 FIELD
-          when "email"
-            <<-FIELD
+        when "email"
+          <<-FIELD
   <div class="form-group">
     <%= label("#{field_name}") %>
     <%= email_field("#{field_name}", value: @#{variable_name}.#{field_name}?) %>
   </div>
 FIELD
-          when "time", "timestamp"
-            <<-FIELD
+        when "time", "timestamp"
+          <<-FIELD
   <div class="form-group">
     <%= label("#{field_name}") %>
     <%= text_field("#{field_name}", value: @#{variable_name}.#{field_name}?.try(&.to_rfc3339)) %>
   </div>
 FIELD
-          when "reference"
-            <<-FIELD
+        when "reference"
+          <<-FIELD
   <div class="form-group">
     <%= label("#{field_name}") %>
     <%= number_field("#{field_name}", value: @#{variable_name}.#{field_name}?, required: true, min: 1) %>
   </div>
 FIELD
-          when "decimal", "money"
-            exact_amount_form_field(exact_amount_field_of(field_name, field_type))
-          when "integer", "int", "int32", "int64", "float", "float64"
-            <<-FIELD
+        when "decimal", "money"
+          exact_amount_form_field(exact_amount_field_of(field_name, field_type))
+        when "integer", "int", "int32", "int64", "float", "float64"
+          <<-FIELD
   <div class="form-group">
     <%= label("#{field_name}") %>
     <%= number_field("#{field_name}", value: @#{variable_name}.#{field_name}?) %>
   </div>
 FIELD
-          else
-            <<-FIELD
+        else
+          <<-FIELD
   <div class="form-group">
     <%= label("#{field_name}") %>
     <%= text_field("#{field_name}", value: @#{variable_name}.#{field_name}?) %>
   </div>
 FIELD
-          end
-        end.join("\n")
+        end
+      end.join("\n")
 
-        <<-VIEW
+      <<-VIEW
 <% unless @errors.empty? && @list_of_save_error_messages.empty? %>
   <div class="form-errors" role="alert">
     <p>Please correct the following:</p>
@@ -2276,7 +2716,7 @@ FIELD
   </div>
 <% end %>
 
-<form action="<%= @#{variable_name}.persisted? ? "/#{plural_name}/\#{@#{variable_name}.id}" : "/#{plural_name}" %>" method="POST">
+<form action="<%= @#{variable_name}.persisted? ? "/#{plural_name}/\#{@#{variable_name}.id}#{list_of_file_fields.empty? ? "" : "?_method=PATCH"}" : "/#{plural_name}" %>" method="POST"#{list_of_file_fields.empty? ? "" : %( enctype="multipart/form-data")}>
   <%= csrf_tag %>
   <% if @#{variable_name}.persisted? %>
     <%= hidden_field("_method", "PATCH") %>
@@ -2285,7 +2725,6 @@ FIELD
   <%= submit_button("Save") %>
 </form>
 VIEW
-      end
     end
 
     # =========================================================================
@@ -2312,12 +2751,21 @@ VIEW
       pluralize(name.underscore)
     end
 
-    private def variable_name
-      name.underscore
+    # The local variable that holds one record: `pet` for a `Pet`. A model such
+    # as `Item` or `Case` holds it in `item_record` or `case_record`.
+    private def variable_name : String
+      [file_name, plural_name].any? { |local_name| needs_record_suffix?(local_name) } ? "#{file_name}_record" : file_name
     end
 
-    private def plural_variable_name
-      pluralize(name.underscore)
+    # Returns whether *local_name* is a Crystal keyword, most of which the
+    # compiler refuses as a variable, or a name `amber-lsp check` reports as vague.
+    private def needs_record_suffix?(local_name : String) : Bool
+      Crystal::Keyword.values.any? { |keyword| keyword.to_s == local_name } ||
+        AmberLSP::Rules::Library::Support::VagueName.vague?(local_name)
+    end
+
+    private def plural_variable_name : String
+      pluralize(variable_name)
     end
 
     private def plural_name
@@ -2361,7 +2809,7 @@ VIEW
     end
 
     private def csrf_helpers_template
-      <<-SUPPORT
+      <<-'SUPPORT'
 require "../spec_helper"
 
 class CsrfTokenNotFound < Exception
@@ -2377,7 +2825,7 @@ module CsrfSpecHelpers
   def csrf_headers(form_path : String, content_type : String = "application/x-www-form-urlencoded") : HTTP::Headers
     page = get(form_path)
     token_match = page.body.match(/name="_csrf" value="([^"]+)"/)
-    raise CsrfTokenNotFound.new("No CSRF token found in GET \#{form_path}; render csrf_tag in that page") if token_match.nil?
+    raise CsrfTokenNotFound.new("No CSRF token found in GET #{form_path}; render csrf_tag in that page") if token_match.nil?
 
     headers = HTTP::Headers{"X-CSRF-TOKEN" => token_match[1], "Content-Type" => content_type}
     set_cookies = page.headers.get?("Set-Cookie")
@@ -2392,10 +2840,24 @@ include CsrfSpecHelpers
 SUPPORT
     end
 
+    # Both encodings must save the same typed values. Reuse each submitted
+    # parent ID because evaluating its sample expression creates a new parent.
+    private def saved_form_checks : String
+      checks = ["      list_of_records = #{class_name}.all.to_a", "      list_of_records.size.should eq(1)"]
+      unless list_of_scalar_fields.empty?
+        checks << "      created = list_of_records.first"
+        list_of_scalar_fields.each do |field_name, field_type|
+          expected = field_type == "reference" ? %(form_values[#{field_name.inspect}].to_i64) : sample_expression(field_name, field_type)
+          checks << "      created.#{field_name}.should eq(#{expected})"
+        end
+      end
+      checks.join("\n")
+    end
+
     # A Crystal Hash(String, String) literal of sample form values, used to
     # build request bodies in generated specs.
     private def form_hash_literal(override_field : String? = nil, override_value : String? = nil) : String
-      pairs = fields.map do |field_name, field_type|
+      pairs = list_of_scalar_fields.map do |field_name, field_type|
         value = if field_name == override_field
                   override_value.to_s.inspect
                 elsif field_type == "reference"
@@ -2535,9 +2997,7 @@ SPEC
     end
 
     # A schema check that each amount is an exact decimal and each currency an
-    # ISO 4217 code, so bad input answers 422 before the action runs. It uses
-    # Amber's method-based `validate :name`; blank input passes here, and a
-    # required field is caught by `required: true`.
+    # ISO 4217 code, so bad input answers 422 before the action runs.
     private def exact_amount_validations_source : String
       return "" if exact_amount_fields.empty?
 
@@ -2550,7 +3010,7 @@ SPEC
 
 
     %w[#{currency_names}].each do |field_name|
-      currency_code = @raw_data[field_name]?.to_s.strip.upcase
+      currency_code = amount_field_text(field_name).upcase
       next if currency_code.empty? || Grant::Currency.find?(currency_code)
 
       @errors << Amber::Schema::CustomValidationError.new(field_name, "is not an ISO 4217 currency code", "invalid_currency")
@@ -2565,11 +3025,20 @@ CHECK
   # Amounts arrive as text so that every digit is kept.
   def check_exact_amounts : Nil
     %w[#{amount_names}].each do |field_name|
-      amount_text = @raw_data[field_name]?.to_s.strip
+      amount_text = amount_field_text(field_name)
       next if amount_text.empty? || Grant::Decimal128.parse?(amount_text)
 
       @errors << Amber::Schema::CustomValidationError.new(field_name, "is not an exact decimal number", "invalid_decimal")
     end#{currency_check}
+  end
+
+  # Amber checks for missing keys. A browser sends a present but empty value.
+  private def amount_field_text(field_name : String) : String
+    text = @raw_data[field_name]?.to_s.strip
+    if text.empty? && @raw_data.has_key?(field_name) && self.class.required_fields.includes?(field_name)
+      @errors << Amber::Schema::RequiredFieldError.new(field_name)
+    end
+    text
   end
 
 SOURCE
@@ -2606,7 +3075,8 @@ SOURCE
         list_of_methods << <<-METHOD
 # The text the form posted for one field, before any number parsing.
 private def submitted_text(field_name : String) : String?
-  request.params.form_params[field_name]?
+  form = request.params.url_encoded_form? ? request.params.form_params : request.params.multipart_form_params
+  form[field_name]?
 end
 METHOD
       end
@@ -2656,10 +3126,11 @@ METHOD
     # Crystal source for a sample `JSON::Any` value in a generated schema spec.
     private def schema_sample_value(field_name : String, field_type : String) : String
       case field_type
-      when "string", "text", "uuid"  then "\"test_value\""
+      when "string", "text"          then "\"test_value\""
+      when "uuid"                    then sample_form_value(field_type).inspect
       when "email"                   then "\"test@example.com\""
       when "integer", "int", "int32" then "1"
-      when "int64"                   then "1_i64"
+      when "int64", "reference"      then "1_i64"
       when "float", "float64"        then "1.0"
       when "decimal", "money"        then exact_amount_field_of(field_name, field_type).sample_amount.inspect
       when "bool", "boolean"         then "false"
@@ -2744,8 +3215,19 @@ SPEC
 
     # Public reads go on the lean pipeline; everything else keeps the session pipes.
     private def add_resource_route
+      attachment_routes = list_of_file_fields.map do |field_name, _|
+        %(    get "/#{plural_name}/:id/#{field_name}", #{controller_name}, :serve_#{field_name}, constraints: {"id" => :numeric})
+      end
       routes_path = "config/routes.cr"
-      if File.exists?(routes_path) && File.read(routes_path).includes?(LEAN_READ_ROUTES_ANCHOR)
+      if !attachment_routes.empty?
+        routes = File.read(routes_path)
+        newline = routes.includes?("\r\n") ? "\r\n" : "\n"
+        lines = [%(    resources "/#{plural_name}", #{controller_name})] + attachment_routes
+        updated = routes.lines(chomp: false).map do |line|
+          plain_web_group?(line) ? line.chomp + newline + lines.join(newline) + newline : line
+        end
+        File.write(routes_path, updated.join)
+      elsif File.exists?(routes_path) && File.read(routes_path).includes?(LEAN_READ_ROUTES_ANCHOR)
         add_routes([
           "    get \"/#{plural_name}\", #{controller_name}, :index",
           "    get \"/#{plural_name}/:id\", #{controller_name}, :show, constraints: {\"id\" => :numeric}",

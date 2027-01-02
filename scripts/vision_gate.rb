@@ -367,8 +367,17 @@ module VisionGate
       queue = Queue.new
       @cells.each { |cell| queue << [:cell, cell] if cell.pass? }
       queue << [:control, nil]
-      workers = [jobs, queue.size].min
-      log "building #{queue.size} programs, #{workers} at a time"
+      # The first builds of a new computer share one compiler helper, also with a
+      # cache folder each, and can stop with "Permission denied" when they prepare
+      # it at the same time: https://github.com/crimson-knight/crystal/issues/764
+      # So one program is built alone. Build all at once again when that is repaired.
+      workers = [jobs, queue.size - 1].min
+      if queue.size == 1
+        log "building 1 program"
+      else
+        log "building #{queue.size} programs: one alone, then #{workers} at a time"
+      end
+      build_next(*queue.pop)
       threads = Array.new(workers) do
         Thread.new do
           loop do
@@ -377,17 +386,18 @@ module VisionGate
             rescue ThreadError
               break
             end
-            kind, cell = next_build
-            begin
-              kind == :cell ? build(cell) : build_controls
-            rescue StandardError => error
-              log "#{kind} build raised #{error.class}: #{error.message}"
-              cell ? cell.problem("build raised #{error.message}") : @gate_problems << "control build raised #{error.message}"
-            end
+            build_next(*next_build)
           end
         end
       end
       threads.each(&:join)
+    end
+
+    def build_next(kind, cell)
+      kind == :cell ? build(cell) : build_controls
+    rescue StandardError => error
+      log "#{kind} build raised #{error.class}: #{error.message}"
+      cell ? cell.problem("build raised #{error.message}") : @gate_problems << "control build raised #{error.message}"
     end
 
     def build(cell)
@@ -768,7 +778,10 @@ module VisionGate
       opts.on("--out DIR", "evidence directory (replaced)") { |value| options[:out] = value }
       opts.on("--work DIR", "scratch directory for apps and builds") { |value| options[:work] = value }
       opts.on("--cells LIST", "comma-separated subset of #{ALL_CELLS.map(&:first).join(",")}") { |value| options[:cells] = value.split(",") }
-      opts.on("--jobs N", Integer, "parallel builds (default: from CPUs and memory)") { |value| options[:jobs] = value }
+      opts.on("--jobs N", Integer, "parallel builds (default: from CPUs and memory)") do |value|
+        abort "--jobs must be at least 1, got #{value}" if value < 1
+        options[:jobs] = value
+      end
       opts.on("--tool KIND:LABEL=PATH", "a tool binary to check (KIND app or homebrew); repeatable") do |value|
         kind, rest = value.split(":", 2)
         label, path = rest.to_s.split("=", 2)

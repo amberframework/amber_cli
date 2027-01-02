@@ -69,7 +69,7 @@ describe "amber setup:agent" do
 
     %w[session pre post stop].each do |mode|
       claude.should contain("\\\"$CLAUDE_PROJECT_DIR\\\"/.amber/amber-agent-hook #{mode}")
-      codex.should contain("sh -c 'root=$(git rev-parse --show-toplevel 2>/dev/null || pwd) && exec \\\"$root/.amber/amber-agent-hook\\\" #{mode}'")
+      codex.should contain("sh -c 'root=$PWD; while [ -n \\\"$root\\\" ] && [ ! -f \\\"$root/.amber/amber-agent-hook\\\" ]; do [ \\\"$root\\\" = \\\"${root%/*}\\\" ] && break; root=${root%/*}; done; exec \\\"$root/.amber/amber-agent-hook\\\" #{mode}'")
     end
   end
 
@@ -77,7 +77,7 @@ describe "amber setup:agent" do
     settings = AmberCLI::Agent::MergeAgentHooksIntoSettings.new("", false).perform
 
     settings.should contain(%("apply_patch|Bash"))
-    settings.should contain("git rev-parse --show-toplevel")
+    settings.should_not contain("git rev-parse")
     settings.should contain(".amber/amber-agent-hook\\\" session")
     settings.should contain(".amber/amber-agent-hook\\\" pre")
   end
@@ -129,7 +129,7 @@ describe "amber setup:agent" do
       first_claude.should contain("Bash(git pull *)")
       first_claude.should contain(".amber/amber-agent-hook session")
       first_codex.should contain("keep this")
-      first_codex.should contain("git rev-parse --show-toplevel")
+      first_codex.scan("root=$PWD; while").size.should eq(4_u8)
       first_codex.should contain(%("apply_patch|Bash"))
       File.read("CLAUDE.md").should eq(first_instructions)
       File.read("AGENTS.md").scan(/amber-agent-loop:start/).size.should eq(1)
@@ -141,7 +141,7 @@ describe "amber setup:agent" do
       setup_manifest = AmberCLI::Agent::AgentSetupManifest.from_json(File.read(".amber/agent_setup.json"))
       setup_manifest.amber_cli_version.should eq(AmberCli::VERSION)
       setup_manifest.minimum_amber_lsp_version.should eq("1.0.0")
-      setup_manifest.generated_hook_version.should eq("8")
+      setup_manifest.generated_hook_version.should eq("9")
       File.file?(".amber/claude-marketplace/amber-lsp/.lsp.json").should be_true
       File.file?(".lsp.json").should be_false
       File.info(".amber/amber-agent-hook").permissions.to_i.&(0o111).should_not eq(0)
@@ -474,9 +474,43 @@ end
 
 describe AmberCLI::Agent::MergeAgentHooksIntoSettings do
   describe ".generated_command_for" do
-    it "uses the Claude root or the Codex session directory outside Git" do
+    it "uses the root that Claude names, and for Codex the nearest folder that holds the hook" do
       AmberCLI::Agent::MergeAgentHooksIntoSettings.generated_command_for("post", true).should contain("$CLAUDE_PROJECT_DIR")
-      AmberCLI::Agent::MergeAgentHooksIntoSettings.generated_command_for("post", false).should contain(" || pwd")
+      AmberCLI::Agent::MergeAgentHooksIntoSettings.generated_command_for("post", false).should contain("root=$PWD; while ")
+    end
+
+    # Runs the text that `amber setup:agent` gives Codex, in a real shell.
+    {
+      "in its own repository"              => {"my_app", ""},
+      "below a repository that takes it"   => {"outer", ""},
+      "below a repository that ignores it" => {"outer", "my_app/\n"},
+      "without any repository"             => {nil, ""},
+    }.each do |situation, (repository, ignore_rule)|
+      ["", "src"].each do |start_folder|
+        it "runs the app's hook for Codex #{situation}, from #{start_folder.empty? ? "its root" : start_folder}" do
+          SpecHelper.within_temp_directory do |temp_dir|
+            outer_path = File.join(File.realpath(temp_dir), "outer folder")
+            project_path = File.join(outer_path, "my_app")
+            Dir.mkdir_p(File.join(project_path, ".amber"))
+            Dir.mkdir_p(File.join(project_path, "src"))
+            hook_path = File.join(project_path, ".amber", "amber-agent-hook")
+            File.write(hook_path, "#!/bin/sh\nprintf '%s ' \"$0\" \"$@\"\n", perm: 0o755)
+            if repository
+              SpecHelper.git(repository == "outer" ? outer_path : project_path, "init", "--quiet")
+              File.write(File.join(outer_path, ".gitignore"), ignore_rule)
+            end
+            output = IO::Memory.new
+            errors = IO::Memory.new
+            command = AmberCLI::Agent::MergeAgentHooksIntoSettings.generated_command_for("pre", false)
+
+            status = Process.run("sh", ["-c", command], chdir: File.join(project_path, start_folder), output: output, error: errors)
+
+            errors.to_s.should eq("")
+            output.to_s.should eq("#{hook_path} pre ")
+            status.exit_code.should eq(0)
+          end
+        end
+      end
     end
 
     context "at the boundary with the final Stop event" do
@@ -486,6 +520,32 @@ describe AmberCLI::Agent::MergeAgentHooksIntoSettings do
     end
 
     context "just past the boundary" do
+      it "fails visibly for Codex when no folder upward holds a hook" do
+        SpecHelper.within_temp_directory do |temp_dir|
+          errors = IO::Memory.new
+          command = AmberCLI::Agent::MergeAgentHooksIntoSettings.generated_command_for("pre", false)
+
+          status = Process.run("sh", ["-c", command], chdir: temp_dir, error: errors)
+
+          # `sh` answers 126 on macOS and 127 on Linux when `exec` finds no program.
+          [126, 127].should contain(status.exit_code)
+          errors.to_s.should contain("/.amber/amber-agent-hook")
+        end
+      end
+
+      # `C:/x` is how a shell on Windows may write its folder: no step up ends at "".
+      it "fails visibly for Codex when the last step up leaves the folder as it was" do
+        SpecHelper.within_temp_directory do |temp_dir|
+          command = AmberCLI::Agent::MergeAgentHooksIntoSettings.generated_command_for("pre", false)
+          command.should contain("root=$PWD;")
+
+          answer = AmberCLI::Git::RunGit.new(temp_dir, ["-c", command.sub("root=$PWD;", "root=C:/x;")], "sh", 20.seconds).perform
+
+          [126, 127].should contain(answer.exit_code)
+          answer.words.should contain("C:/.amber/amber-agent-hook")
+        end
+      end
+
       it "keeps Claude variables out of Codex" do
         AmberCLI::Agent::MergeAgentHooksIntoSettings.generated_command_for("post", false).should_not contain("$CLAUDE_PROJECT_DIR")
       end
@@ -596,6 +656,15 @@ describe AmberCLI::Agent::AgentSetupGuidance do
       guide.should_not contain("__AMBER_MAIN__")
     end
 
+    it "names Gemma only in an app that has its initializer" do
+      SpecHelper.within_temp_directory do
+        AmberCLI::Agent::AgentSetupGuidance.instructions("main.cr", "Lookup").should_not contain("Gemma")
+        Dir.mkdir_p("config/initializers")
+        File.write("config/initializers/gemma.cr", "")
+        AmberCLI::Agent::AgentSetupGuidance.instructions("main.cr", "Lookup").should contain("Use Gemma for file fields, keep uploads/ private")
+      end
+    end
+
     context "at the boundary with a target outside src/" do
       it "uses the root target verbatim" do
         AmberCLI::Agent::AgentSetupGuidance.instructions("main.cr", "Lookup").should contain("`crystal-alpha watch main.cr`")
@@ -641,6 +710,53 @@ describe AmberCLI::Commands::SetupAgentCommand do
           File.write("shard.yml", "name: lib_app\n")
           expect_raises(ArgumentError, "shard.yml must declare an existing targets.<name>.main or src/<name>.cr Crystal file") { command.execute }
           File.exists?(".claude/settings.json").should be_false
+        end
+      end
+    end
+  end
+end
+
+describe AmberCLI::Commands::SetupAgentCommand do
+  describe "#write_agent_files" do
+    it "writes the settings, the hook and the instructions of both agents" do
+      SpecHelper.within_temp_directory do
+        Dir.mkdir("src")
+        File.write("shard.yml", "name: my_app\n")
+        File.write("src/my_app.cr", "")
+
+        AmberCLI::Commands::SetupAgentCommand.new("setup:agent").write_agent_files
+
+        [".claude/settings.json", ".codex/hooks.json", ".amber/amber-agent-hook", ".amber/agent_setup.json", "CLAUDE.md", "AGENTS.md"].each do |path|
+          File.file?(path).should be_true, path
+        end
+      end
+    end
+
+    context "at the boundary: Git would ignore what it writes" do
+      it "leaves that to the warnings, which name each settings file" do
+        SpecHelper.within_temp_directory do |temp_dir|
+          Dir.mkdir("src")
+          File.write("shard.yml", "name: my_app\n")
+          File.write("src/my_app.cr", "")
+          SpecHelper.git(temp_dir, "init", "--quiet")
+          File.write(".gitignore", ".codex/\n")
+          command = AmberCLI::Commands::SetupAgentCommand.new("setup:agent")
+
+          command.write_agent_files
+
+          command.list_of_ignore_rule_warnings.should eq(["Git ignore rule .gitignore:1:.codex/ matches .codex/hooks.json; agent worktrees will run without those hooks."])
+        end
+      end
+    end
+
+    context "just past the boundary: no project in the folder" do
+      it "refuses, and writes nothing" do
+        SpecHelper.within_temp_directory do |temp_dir|
+          expect_raises(ArgumentError, "Run amber setup:agent from a Crystal project with shard.yml") do
+            AmberCLI::Commands::SetupAgentCommand.new("setup:agent").write_agent_files
+          end
+
+          Dir.children(temp_dir).should be_empty
         end
       end
     end

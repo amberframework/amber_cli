@@ -137,12 +137,12 @@ class ReleaseCompilerTest < Minitest::Test
     vision = YAML.load_file(File.join(ROOT, ".github/workflows/vision-gate.yml"))
     inputs = (vision["on"] || vision[true]).fetch("workflow_dispatch").fetch("inputs")
     env = vision.fetch("env")
-    assert_equal "v2.0.33", inputs.fetch("cli_tag").fetch("default")
-    assert_equal "${{ github.event.release.tag_name || inputs.cli_tag || 'v2.0.33' }}", env.fetch("CLI_TAG")
+    assert_equal "v2.0.34", inputs.fetch("cli_tag").fetch("default")
+    assert_equal "${{ github.event.release.tag_name || inputs.cli_tag || 'v2.0.34' }}", env.fetch("CLI_TAG")
     {
-      "sha256_darwin_arm64" => "32df793141842d5d179eb2e337a55add009f2bdfbbb3d0219a38b7383763e850",
-      "sha256_linux_arm64" => "c866cf7fe16c1974c03281b0b5f1b4484d994f742da56fcf2e34ad2e35bfe384",
-      "sha256_linux_x86_64" => "4bdaa7af446919467f7492ec2f4577feea3828996bee86f883cc7225eaa8fc84",
+      "sha256_darwin_arm64" => "62288caf12f12950a0fd65d4c32245b4af836e430961ff99cdd6ea99a30d6ccd",
+      "sha256_linux_arm64" => "c36ef80f9d40f7f83ec9fe9aac6c93415da1e4cd15f53e544362f69d62a09975",
+      "sha256_linux_x86_64" => "25c22f76e6097590109e1f669529666a42d358214e804428e0fe6cbff327cd21",
     }.each do |name, sha256|
       assert_equal sha256, inputs.fetch(name).fetch("default")
       assert_equal "${{ inputs.#{name} || '#{sha256}' }}", env.fetch(name.upcase)

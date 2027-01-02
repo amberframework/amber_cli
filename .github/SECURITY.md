@@ -8,4 +8,4 @@ Include the Amber CLI version, your Crystal version, and the smallest steps that
 
 ## Supported versions
 
-The newest release of Amber CLI is supported. Amber V2 is a beta, so older CLI releases are not patched; upgrade to the newest release.
+The newest release of Amber CLI is supported. Amber V2 is a release candidate. Older CLI versions do not receive patches. Upgrade to the newest release.
