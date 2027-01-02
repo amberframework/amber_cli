@@ -3,16 +3,24 @@ require "../src/amber_cli/git/run_git"
 
 module GitWaitSpec
   # Runs one wait on one scheduler, as `amber` has, so its fibers take turns in a fixed order.
-  # The clock says 0 once, then *elapsed*. *arrive* comes behind three turns of another fiber.
+  # The clock says 0, then *elapsed*, then a minute more at each look, and fails at the tenth:
+  # a wrong wait ends too.
+  # *arrive* comes behind three turns of another fiber.
   # Answers the wait's result and how often it read the clock.
   def self.run(elapsed : Time::Span, arrive : Proc(Nil)?, &wait : Proc(Time::Instant) -> T) : Tuple(T, UInt8) forall T
     started_at = Time.instant
     times_read = 0_u8
-    clock = -> { (times_read += 1) == 1 ? started_at : started_at + elapsed }
+    clock = -> do
+      times_read += 1
+      raise "the wait has not ended after nine looks at the clock" if times_read == 10
+      times_read == 1 ? started_at : started_at + elapsed + (times_read - 2).minutes
+    end
     results = Channel(T).new(1)
     Fiber::ExecutionContext::Concurrent.new("one scheduler").spawn do
       spawn { 3.times { Fiber.yield }; arrive.try(&.call) }
       results.send(wait.call(clock))
+    ensure
+      results.close
     end
     {results.receive, times_read}
   end
