@@ -707,7 +707,7 @@ describe "A generated application" do
       path = "spec/controllers/pet_controller_spec.cr"
       list_of_names = ReadReservedNames.new("generate").list_of_photo_names.sort
       File.write(path, "\nprivate RESERVED_PHOTO_NAMES = #{list_of_names.inspect}\n" + UPLOAD_EXAMPLES, mode: "a")
-      GeneratedApplicationSpecs.expect_specs_to_end_with("40 examples, 0 failures, 0 errors, 0 pending", [path])
+      GeneratedApplicationSpecs.expect_specs_to_end_with("41 examples, 0 failures, 0 errors, 0 pending", [path])
     end
   end
 
