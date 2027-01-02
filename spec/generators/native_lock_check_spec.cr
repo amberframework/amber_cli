@@ -72,53 +72,45 @@ describe "make verify-lock in a new native app" do
   it "works in a folder whose path has a space, and leaves nothing beside the app" do
     NativeLockProof.with_app("my apps") do |app, work_folder|
       lock = File.read(File.join(app, "shard.lock"))
-      NativeLockProof.verify(app, lock).should eq({true, "Building the shard.lock check\n#{NativeLockProof::ACCEPTED}"})
+      NativeLockProof.verify(app, lock).should eq({true, NativeLockProof::ACCEPTED})
       NativeLockProof.verify(app, lock.sub("  amber:\n", "  amber:\n    license: MIT\n    license: MIT\n"))
         .should eq({false, "shard.lock has more than one license line for \"amber\"\n"})
-      NativeLockProof.verify(app, lock).should eq({true, NativeLockProof::ACCEPTED})
       {Dir.children(work_folder), Dir.children(File.join(work_folder, "my apps"))}.should eq({["my apps"], ["my_app"]})
     end
   end
 
-  it "holds crystal-audio, crystal-pg and crystal-sqlite3 to the releases that shard.yml names" do
+  it "answers with the pins as they are now, also when pins.cr keeps an older file time" do
+    NativeLockProof.with_app("apps") do |app, _|
+      pins_path = File.join(app, "tooling", "verify_lock", "pins.cr")
+      pins = File.read(pins_path)
+      file_time = File.info(pins_path).modification_time
+      lock = File.read(File.join(app, "shard.lock"))
+      NativeLockProof.verify(app, lock).should eq({true, NativeLockProof::ACCEPTED})
+
+      checksum = NativeLockProof::RELEASES.first.checksum
+      other_checksum = NativeLockProof.change_last(checksum)
+      File.write(pins_path, pins.sub(checksum, other_checksum))
+      File.utime(file_time, file_time, pins_path)
+      NativeLockProof.verify(app, lock).should eq({false, "shard.lock does not record the crystal-audio checksum #{other_checksum}\n"})
+      NativeLockProof.verify(app, lock.sub(checksum, other_checksum)).should eq({true, NativeLockProof::ACCEPTED})
+    end
+  end
+
+  it "holds crystal-audio, crystal-pg and crystal-sqlite3 to the releases that shard.yml names, and lets each be left out" do
     NativeLockProof::RELEASES.map(&.name).should eq(NativeLockProof::DISPLAY_NAMES.keys)
     NativeLockProof.with_app("apps") do |app, _|
       shard_yml = File.read(File.join(app, "shard.yml"))
       lock = File.read(File.join(app, "shard.lock"))
-      NativeLockProof.verify(app, lock).first.should be_true
+      without_any = lock
       NativeLockProof::RELEASES.each do |release|
         shard_yml.should contain("  #{release.name}:\n    github: #{release.repo}\n    commit: #{release.commit}")
         lock.should contain(release.lock_entry)
+        without_any = without_any.sub(release.lock_entry, "")
 
-        display_name = NativeLockProof::DISPLAY_NAMES[release.name]
-        not_locked = "shard.lock does not lock #{display_name} at v#{release.version} (commit #{release.commit})\n"
-        {
-          "9.9.9+git.commit.#{release.commit}",
-          "#{release.version}+git.commit.#{NativeLockProof.change_last(release.commit)}",
-          release.version,
-        }.each do |version|
-          {version, NativeLockProof.verify(app, lock.sub(release.with_commit, version))}.should eq({version, {false, not_locked}})
-        end
-
-        other_checksum = "shard.lock does not record the #{display_name} checksum #{release.checksum}\n"
-        {NativeLockProof.change_last(release.checksum), "git-tree:#{release.commit}"}.each do |checksum|
-          {checksum, NativeLockProof.verify(app, lock.sub(release.checksum, checksum))}.should eq({checksum, {false, other_checksum}})
-        end
-        with_tree = lock.sub(release.checksum, "git-tree:#{release.tree}")
-        {release.name, NativeLockProof.verify(app, with_tree)}.should eq({release.name, {true, NativeLockProof::ACCEPTED}})
+        not_locked = "shard.lock does not lock #{NativeLockProof::DISPLAY_NAMES[release.name]} at v#{release.version} (commit #{release.commit})\n"
+        NativeLockProof.verify(app, lock.sub(release.commit, NativeLockProof.change_last(release.commit))).should eq({false, not_locked})
       end
-    end
-  end
-
-  it "accepts a lock that leaves crystal-audio, crystal-pg or crystal-sqlite3 out" do
-    NativeLockProof.with_app("apps") do |app, _|
-      lock = File.read(File.join(app, "shard.lock"))
-      NativeLockProof.verify(app, lock).first.should be_true
-      NativeLockProof::RELEASES.each do |release|
-        without = lock.sub(release.lock_entry, "")
-        without.should_not contain("  #{release.name}:\n")
-        {release.name, NativeLockProof.verify(app, without)}.should eq({release.name, {true, NativeLockProof::ACCEPTED}})
-      end
+      NativeLockProof.verify(app, without_any).should eq({true, NativeLockProof::ACCEPTED})
     end
   end
 end

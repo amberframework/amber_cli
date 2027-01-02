@@ -282,8 +282,6 @@ BIN := bin/#{name}
 # Everything the macOS build writes lives under build/macos (git-ignored);
 # nothing is written into lib/asset_pipeline.
 BUILD_DIR := $(PROJECT_DIR)/build/macos
-# Relative, because Make splits a target at a space in the app's path.
-LOCK_CHECK := build/macos/verify_lock
 OBJ_DIR := $(BUILD_DIR)/obj
 
 # The oldest macOS the app runs on: the Objective-C bridges and the Crystal link
@@ -364,17 +362,12 @@ setup: verify-lock
 	@# Crystal's require resolution needs the underscore directory
 	ln -s crystal-audio lib/crystal_audio
 
-verify-lock: $(LOCK_CHECK)
-	@./$(LOCK_CHECK) shard.lock
-	@echo "shard.lock records the pinned Amber, Grant, asset_pipeline, Beryl, Mica and db releases, and the pinned crystal-audio, crystal-mysql, crystal-pg and crystal-sqlite3 when it records them"
-
 # The lock check needs the compiler and no shard, so it runs before anything is
-# fetched. It is built on the first run and again when one of its files changes.
-$(LOCK_CHECK): tooling/verify_lock/lock_decision.cr tooling/verify_lock/pins.cr tooling/verify_lock/verify_lock.cr
+# fetched. Each run compiles it, so it always answers with the pins as they are now.
+verify-lock:
 	@command -v $(firstword $(CRYSTAL)) > /dev/null || { echo "$(firstword $(CRYSTAL)) not found: make verify-lock needs the Crystal compiler to build its check"; exit 1; }
-	@mkdir -p build/macos
-	@echo "Building the shard.lock check"
-	@$(CRYSTAL) build tooling/verify_lock/verify_lock.cr --no-debug -o $@
+	@$(CRYSTAL) run tooling/verify_lock/verify_lock.cr --no-debug -- shard.lock
+	@echo "shard.lock records the pinned Amber, Grant, asset_pipeline, Beryl, Mica and db releases, and the pinned crystal-audio, crystal-mysql, crystal-pg and crystal-sqlite3 when it records them"
 
 # Every build starts here: the lock must pass, the shards must be installed,
 # and swiftc must be on hand.
@@ -459,7 +452,7 @@ MAKEFILE
       File.write(File.join(folder_path, "lock_decision.cr"), LOCK_DECISION_SOURCE)
       write_generated_file(File.join(folder_path, "pins.cr"), lock_check_pins)
       write_generated_file(File.join(folder_path, "verify_lock.cr"), <<-'CRYSTAL')
-# Checks shard.lock against the releases in pins.cr. `make verify-lock` builds and runs it.
+# Checks shard.lock against the releases in pins.cr. `make verify-lock` compiles and runs it.
 require "./lock_decision"
 require "./pins"
 
