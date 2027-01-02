@@ -51,12 +51,22 @@ describe "AmberCLI pinned releases" do
   # fails here. crystal-mysql asks for Beryl by version, so the CLI does too,
   # and its lock records Beryl at its bare version.
   it "pins each release the CLI also depends on at the release and tree the CLI's shard.lock records" do
-    list_of_releases = AmberCLI.list_of_pinned_releases_for("mysql").reject { |release| %w[amber gemma].includes?(release.shard_name) }
     cli_lock = File.read(File.join(__DIR__, "..", "shard.lock"))
-    AmberCLI::LockDecision.new(cli_lock, list_of_releases.map(&.for_the_lock), platform: :linux).perform.should be_nil
-    list_of_releases.each do |release|
-      cli_lock.should contain("    checksum: git-tree:#{release.tree}\n")
-    end
+    # Each release is held to its Git tree alone, so its own entry must record it.
+    list_of_releases = AmberCLI.list_of_pinned_releases_for("mysql")
+      .reject { |release| %w[amber gemma].includes?(release.shard_name) }
+      .map { |release| release.for_the_lock.copy_with(checksum: "git-tree:#{release.tree}") }
+    message_for = ->(lock : String) { AmberCLI::LockDecision.new(lock, list_of_releases, platform: :linux).perform.try(&.message) }
+    message_for.call(cli_lock).should be_nil
+
+    beryl = "git-tree:#{AmberCLI::BerylRelease::TREE}"
+    mica = "git-tree:#{AmberCLI::MicaRelease::TREE}"
+    swapped = cli_lock.gsub(/#{beryl}|#{mica}/) { |tree| tree == beryl ? mica : beryl }
+    message_for.call(swapped).should eq("shard.lock does not record the Beryl checksum #{beryl}")
+
+    tree_elsewhere = cli_lock.sub(mica, AmberCLI::MicaRelease::CHECKSUM) +
+                     "\n  zebra:\n    git: https://github.com/example/zebra.git\n    version: 1.0.0\n    checksum: #{mica}\n"
+    message_for.call(tree_elsewhere).should eq("shard.lock does not record the Mica checksum #{mica}")
   end
 
   it "records each release by a full commit, tree and sha256-v2 checksum" do
