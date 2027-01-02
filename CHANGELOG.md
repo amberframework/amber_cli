@@ -8,12 +8,17 @@ dependency, a repeated line in an entry, a line that Minecart does not write, or
 value that YAML reads differently. The
 [release notes](docs/releases/2.0.35.md#pinned-versions) say what to do for each form.
 
-In a new native app, the first `make verify-lock` builds one small checker with the
-Crystal compiler. Later runs use it again. It also checks crystal-audio, crystal-mysql,
-crystal-pg and crystal-sqlite3 when `shard.lock` records them.
+In a new native app, `make verify-lock` compiles one small checker with the Crystal
+compiler and runs it, each time. `make setup`, `make macos` and `make macos-release`
+run it first; `make spec` and the mobile build scripts do not. It also checks
+crystal-audio, crystal-mysql, crystal-pg and crystal-sqlite3 when `shard.lock` records
+them.
 
 If you call `AmberCLI::PinnedRelease.new` with six arguments, add a seventh
 `AmberCLI::ReleasePin` argument, `:commit` for a commit pin or `:version` for a version pin.
+Three constants moved from `AmberCLI::Generators::NativeApp`: `CRYSTAL_AUDIO_COMMIT` is
+`AmberCLI::CrystalAudioRelease::COMMIT`, `PG_COMMIT` is `AmberCLI::PgRelease::COMMIT`, and
+`SQLITE3_COMMIT` is `AmberCLI::Sqlite3Release::COMMIT`.
 
 New web apps identify the Amber V2 release candidate on the first page and link to its first-app guide in the README.
 
@@ -97,12 +102,13 @@ checks neither history nor objects of a repository; `git fsck` does. Pass
 warning on what Codex then needs, unless `--skip-agent-setup` is given.
 
 Amber allows 30 seconds per Git call and 1 MiB per output stream. At either limit it
-signals Git's process group on macOS and Linux, or terminates Git alone on Windows. It
-allows 2 seconds for the output pipes to finish and then closes them if necessary. While
-it waits, it signals the group again about every 10 ms, until the group is empty or Amber
-itself has stood still for more than 100 ms. A helper that started its own session can
-survive. Amber reports a possible surviving helper when it still holds a stream. A helper
-that has closed both streams is invisible to this check.
+ends Git. On macOS and Linux it signals Git's process group three times, 10 ms apart,
+so a program that Git started ends too, unless it left that group. On Windows it ends
+Git alone. It then allows 2 seconds for the output to end. Output that is still open is
+closed, and the message says that Git or a program it started may still be running. A
+program that has closed its output itself can go on without being noticed. Amber then
+waits up to 2 seconds for Git itself, and otherwise reports "Git did not stop within 2 s
+after its limit".
 
 Its `.gitignore` also covers the lock file that a migration leaves beside a SQLite
 database. In an app you already have, add the line `*.db.grant-lock-*`.

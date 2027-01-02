@@ -73,8 +73,8 @@ CI runs `ruby scripts/version_references.rb check` on every pull request. It als
 finds the version typed by hand in a guide; `docs/ONBOARDING.md` names none, because
 it installs whatever the tap releases.
 
-To move the releases `amber new` pins (Amber, Grant, asset_pipeline,
-crystal-mysql, and the Beryl and Mica Amber brings in), change only their
+To move the tagged releases `amber new` pins (Amber, Grant, Gemma, asset_pipeline,
+crystal-mysql, Beryl, Mica and crystal-db), change only their
 `tag:` in [`scripts/pinned_releases.yml`](scripts/pinned_releases.yml), then run:
 
 ```bash
