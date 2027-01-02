@@ -2,32 +2,63 @@ require "spec"
 require "../src/amber_cli/git/run_git"
 
 module GitWaitSpec
-  # Runs one wait on one scheduler, as `amber` has, so its fibers take turns in a fixed order.
-  # The clock says 0, then *elapsed*, then a minute more at each look, and fails at the tenth:
-  # a wrong wait ends too.
-  # *arrive* comes behind three turns of another fiber.
-  # Answers the wait's result and how often it read the clock.
-  def self.run(elapsed : Time::Span, arrive : Proc(Nil)?, &wait : Proc(Time::Instant) -> T) : Tuple(T, UInt8) forall T
-    started_at = Time.instant
-    times_read = 0_u8
-    clock = -> do
-      times_read += 1
-      raise "the wait has not ended after nine looks at the clock" if times_read == 10
-      times_read == 1 ? started_at : started_at + elapsed + (times_read - 2).minutes
+  # A clock that a test sets: 0 at the start, then each of *list_of_times*, then a minute
+  # more at each look. It fails at the tenth look: a wrong wait ends too.
+  class Clock
+    getter started_at : Time::Instant = Time.instant
+    getter times_read : UInt8 = 0_u8
+
+    def initialize(@list_of_times : Array(Time::Span))
+      @standstill = 0.seconds
     end
+
+    # From here on every time is *duration* later, as after a standstill of this program.
+    def stand_still(duration : Time::Span) : Nil
+      @standstill += duration
+    end
+
+    def read : Time::Instant
+      @times_read += 1
+      raise "the wait has not ended after nine looks at the clock" if times_read == 10
+      return started_at if times_read == 1
+      listed = @list_of_times[times_read - 2]?
+      started_at + @standstill + (listed || @list_of_times.last + (times_read - 1 - @list_of_times.size).minutes)
+    end
+  end
+
+  # A time that leaves a pause of a minute after the look. A wait that then misses what ends the
+  # pause has not ended after 20 seconds.
+  LONG_BEFORE = -1.minute
+
+  # Gives the other fibers *turns* turns. A look has 10: three fall within it, and 45 end in
+  # the pause after it, or several looks later when there is no pause.
+  def self.let_others_run(turns : UInt8) : Nil
+    turns.times { Fiber.yield }
+  end
+
+  # Runs one wait on one scheduler, as `amber` has, so its fibers take turns in a fixed order.
+  # *meanwhile* runs in another fiber. Answers the wait's result. A wait that stands still, or
+  # ends with an exception, fails the example by name.
+  def self.run(clock : Clock, meanwhile : Proc(Nil)?, &wait : Proc(Time::Instant) -> T) : T forall T
     results = Channel(T).new(1)
     Fiber::ExecutionContext::Concurrent.new("one scheduler").spawn do
-      spawn { 3.times { Fiber.yield }; arrive.try(&.call) }
-      results.send(wait.call(clock))
+      spawn { meanwhile.try(&.call) }
+      results.send(wait.call(-> { clock.read }))
     ensure
       results.close
     end
-    {results.receive, times_read}
+    select
+    when result = results.receive?
+      fail "the wait ended without an answer" if result.nil?
+      result
+    when timeout(20.seconds)
+      fail "the wait has not ended after 20 seconds"
+    end
   end
 end
 
 # Proves the stopping and waiting rules of `RunGit` in memory, to the nanosecond: no process is
-# started and no real clock is read. spec/commands/run_git_spec.cr stops real processes, also
+# started and no wait looks at a real clock. spec/commands/run_git_spec.cr stops real processes, also
 # when their output ends late. Only this file covers a standstill of this program and a
 # Git that is never collected. scripts/lock_decision_faults.rb shows that this file catches
 # a changed limit.
@@ -131,22 +162,109 @@ describe AmberCLI::Git::RunGit do
   }.each do |rule, elapsed, arrives|
     it "#{rule}: the output" do
       number_of_cases += 1
+      clock = GitWaitSpec::Clock.new([elapsed])
       stream_ends = Channel(IO::Error?).new(2)
-      arrive = arrives ? -> : Nil { 2.times { stream_ends.send(nil) } } : nil
-      answer = GitWaitSpec.run(elapsed, arrive) do |clock|
-        AmberCLI::Git::RunGit.wait_for_streams(stream_ends, Time.instant, false, clock) { Errno::ESRCH }
+      arrive = arrives ? -> : Nil { GitWaitSpec.let_others_run(3_u8); 2.times { stream_ends.send(nil) } } : nil
+      answer = GitWaitSpec.run(clock, arrive) do |time|
+        AmberCLI::Git::RunGit.wait_for_streams(stream_ends, clock.started_at, false, time) { Errno::ESRCH }
       end
       leftover = arrives ? AmberCLI::Git::RunGit::Leftover::Nothing : AmberCLI::Git::RunGit::Leftover::OpenOutput
-      answer.should eq({ {leftover, nil}, 2 })
+      {answer, clock.times_read}.should eq({ {leftover, nil}, 2 })
     end
 
     it "#{rule}: Git itself" do
       number_of_cases += 1
+      clock = GitWaitSpec::Clock.new([elapsed])
       events = Channel(AmberCLI::Git::RunGit::Answer?).new(3)
-      # A reader's word about the output limit comes first and does not count.
-      arrive = arrives ? -> : Nil { events.send(nil); events.send(AmberCLI::Git::RunGit::Answer.new(:failed)) } : nil
-      GitWaitSpec.run(elapsed, arrive) { |clock| AmberCLI::Git::RunGit.collected?(events, clock) }.should eq({arrives, 2})
+      arrive = arrives ? -> : Nil { GitWaitSpec.let_others_run(3_u8); events.send(AmberCLI::Git::RunGit::Answer.new(:failed)) } : nil
+      answer = GitWaitSpec.run(clock, arrive) { |time| AmberCLI::Git::RunGit.collected?(events, time) }
+      {answer, clock.times_read}.should eq({arrives, 2})
     end
+  end
+
+  # The time of a look is the time before it. So a standstill within the look leaves the pause
+  # after it, and the end comes in that pause.
+  it "waits on after a standstill within a look: the output" do
+    number_of_cases += 1
+    clock = GitWaitSpec::Clock.new([GitWaitSpec::LONG_BEFORE])
+    stream_ends = Channel(IO::Error?).new(2)
+    meanwhile = -> : Nil do
+      GitWaitSpec.let_others_run(3_u8)
+      clock.stand_still(2.minutes)
+      GitWaitSpec.let_others_run(42_u8)
+      2.times { stream_ends.send(nil) }
+    end
+    GitWaitSpec.run(clock, meanwhile) do |time|
+      AmberCLI::Git::RunGit.wait_for_streams(stream_ends, clock.started_at, false, time) { Errno::ESRCH }
+    end.should eq({AmberCLI::Git::RunGit::Leftover::Nothing, nil})
+  end
+
+  it "waits on after a standstill within a look: Git itself" do
+    number_of_cases += 1
+    clock = GitWaitSpec::Clock.new([GitWaitSpec::LONG_BEFORE])
+    events = Channel(AmberCLI::Git::RunGit::Answer?).new(3)
+    meanwhile = -> : Nil do
+      GitWaitSpec.let_others_run(3_u8)
+      clock.stand_still(2.minutes)
+      GitWaitSpec.let_others_run(42_u8)
+      events.send(AmberCLI::Git::RunGit::Answer.new(:failed))
+    end
+    GitWaitSpec.run(clock, meanwhile) { |time| AmberCLI::Git::RunGit.collected?(events, time) }.should be_true
+  end
+
+  {3_u8 => "within a look", 45_u8 => "in the pause after a look"}.each do |turns, moment|
+    it "keeps the first error of a reader that arrives #{moment}" do
+      number_of_cases += 1
+      clock = GitWaitSpec::Clock.new([0.seconds])
+      stream_ends = Channel(IO::Error?).new(2)
+      meanwhile = -> : Nil do
+        GitWaitSpec.let_others_run(turns)
+        {"first", "second"}.each { |words| stream_ends.send(IO::Error.new(words)) }
+      end
+      answer = GitWaitSpec.run(clock, meanwhile) do |time|
+        AmberCLI::Git::RunGit.wait_for_streams(stream_ends, clock.started_at, false, time) { Errno::ESRCH }
+      end
+      {answer[0], answer[1].try(&.message)}.should eq({AmberCLI::Git::RunGit::Leftover::Nothing, "first"})
+    end
+
+    it "does not take a reader's word about the output limit for Git's end when it arrives #{moment}" do
+      number_of_cases += 1
+      clock = GitWaitSpec::Clock.new([moment == "within a look" ? 2.seconds : 0.seconds, 2.seconds + 1.nanosecond])
+      events = Channel(AmberCLI::Git::RunGit::Answer?).new(3)
+      meanwhile = -> : Nil { GitWaitSpec.let_others_run(turns); events.send(nil) }
+      GitWaitSpec.run(clock, meanwhile) { |time| AmberCLI::Git::RunGit.collected?(events, time) }.should be_false
+    end
+  end
+
+  # With a living group each look reads the clock twice: for the wait, then for the KILL.
+  it "repeats the KILL while each comes within 100 ms of the last, and then only asks" do
+    number_of_cases += 1
+    first_kill = GitWaitSpec::LONG_BEFORE
+    clock = GitWaitSpec::Clock.new([first_kill + 100.milliseconds, first_kill + 100.milliseconds,
+                                    first_kill + 200.milliseconds, first_kill + 200.milliseconds,
+                                    first_kill + 300.milliseconds + 1.nanosecond, first_kill + 300.milliseconds + 1.nanosecond,
+                                    2.seconds + 1.nanosecond, 2.seconds + 1.nanosecond])
+    list_of_kills = [] of Bool
+    answer = GitWaitSpec.run(clock, nil) do |time|
+      AmberCLI::Git::RunGit.wait_for_streams(Channel(IO::Error?).new(2), clock.started_at + first_kill, true, time) do |is_kill|
+        list_of_kills << is_kill
+        Errno::NONE
+      end
+    end
+    {answer, list_of_kills}.should eq({ {AmberCLI::Git::RunGit::Leftover::ProgramWithOutput, nil}, [true, true, false, false] })
+  end
+
+  it "never signals or asks a group again once it is empty" do
+    number_of_cases += 1
+    clock = GitWaitSpec::Clock.new([1_995.milliseconds, 1_995.milliseconds, 2.seconds, 2.seconds + 1.nanosecond])
+    list_of_kills = [] of Bool
+    answer = GitWaitSpec.run(clock, nil) do |time|
+      AmberCLI::Git::RunGit.wait_for_streams(Channel(IO::Error?).new(2), clock.started_at, true, time) do |is_kill|
+        list_of_kills << is_kill
+        Errno::ESRCH
+      end
+    end
+    {answer, list_of_kills}.should eq({ {AmberCLI::Git::RunGit::Leftover::OpenOutput, nil}, [false] })
   end
 
   it "sends another KILL up to and including 100 ms after the last, and only asks 1 ns later" do

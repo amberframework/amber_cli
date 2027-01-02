@@ -98,8 +98,9 @@ warning on what Codex then needs, unless `--skip-agent-setup` is given.
 
 Amber allows 30 seconds per Git call and 1 MiB per output stream. At either limit it
 signals Git's process group on macOS and Linux, or terminates Git alone on Windows. It
-allows 2 seconds for the output pipes to finish and signals the group again until it is
-empty, then closes the pipes if necessary. A helper that started its own session can
+allows 2 seconds for the output pipes to finish and then closes them if necessary. While
+it waits, it signals the group again about every 10 ms, until the group is empty or Amber
+itself has stood still for more than 100 ms. A helper that started its own session can
 survive. Amber reports a possible surviving helper when it still holds a stream. A helper
 that has closed both streams is invisible to this check.
 

@@ -182,7 +182,8 @@ class LockDecisionFaults
     raise NoResults.new("the copy does not compile", words) unless status.success?
 
     report_folder = File.join(@folder, "#{name}-report")
-    Open3.capture2e(program_path, "--junit_output=#{report_folder}")
+    # Each proven wait has a scheduler of its own. Twelve copies open more than macOS's usual 256 files.
+    Open3.capture2e(program_path, "--junit_output=#{report_folder}", rlimit_nofile: 1024)
     report_path = File.join(report_folder, "output.xml")
     raise NoResults, "the program ended without a test report" unless File.file?(report_path)
 
@@ -418,8 +419,32 @@ class LockDecisionFaults
     each_match(path, /answer == Errno::(NONE)$/) do |match|
       %w[EPERM ESRCH].each { |other| change(path, "the group lives on #{other}", match.begin(1)...match.end(1), "NONE || answer == Errno::#{other}") }
     end
+    find_wait_steps(path)
     text = @sources.fetch(path)
     counts_and_comparisons(path, text.index("def self.next_step_for_streams")...text.index("# *git_command* is the Git program"))
+  end
+
+  # What the two waits do with the single decisions: when they read the time, what they
+  # send to the group, and what they take from an arrival.
+  def find_wait_steps(path)
+    each_match(path, /is_kill = (RunGit\.kill_again\?\(now - killed_at\))$/) do |match|
+      change(path, "the repeated KILL: never", match.begin(1)...match.end(1), "false")
+      change(path, "the repeated KILL: also long after the last", match.begin(1)...match.end(1), "true")
+    end
+    each_match(path, /^ +(killed_at = now if is_kill)$/) { |match| change(path, "the repeated KILL: its time not kept", match.begin(1)...match.end(1), "") }
+    each_match(path, /^ +(false) # An empty group/) do |match|
+      change(path, "an empty group: asked again", match.begin(1)...match.end(1), "RunGit.group_alive?(signal_group.call(false))")
+    end
+    { "the output" => /is_group_alive, open_streams = RunGit\.look_at/, "Git itself" => /is_collected = RunGit\.take_arrivals/ }.each do |name, look|
+      each_match(path, /^ +(elapsed = clock\.call - started_at)\n +(#{look}.*)$/) do |match|
+        change(path, "#{name}: the time read after the look", match.begin(1)...match.end(2), "#{match[2]}\n        #{match[1]}")
+      end
+    end
+    { "within a look" => /take_arrivals\(stream_ends.*\n.*\n/, "in the pause" => /when error = stream_ends\.receive\n.*\n/ }.each do |name, place|
+      each_match(path, /#{place} +(first_error \|\|= error)$/) { |match| change(path, "a reader's error #{name}: forgotten", match.begin(1)...match.end(1), "") }
+    end
+    each_match(path, /\{ \|answer\| (!answer\.nil\?) \}/) { |match| change(path, "the word about the limit within a look: taken for Git's end", match.begin(1)...match.end(1), "true") }
+    each_match(path, /is_collected = true( if answer)$/) { |match| change(path, "the word about the limit in the pause: taken for Git's end", match.begin(1)...match.end(1), "") }
   end
 
   # Every number that is compared, one up and one down, and every comparison itself.

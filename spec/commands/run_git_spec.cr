@@ -30,6 +30,78 @@ module RunGitSpec
     child = File.read(path).strip.to_i64
     Process.signal(:kill, child) if Process.exists?(child)
   end
+
+  # Single steps of a run, for a process or a stream that the test hands in. With *kill_error* the system
+  # answers the KILL of Git's group with that error.
+  class SingleSteps < AmberCLI::Git::RunGit
+    def initialize(@kill_error : Errno? = nil)
+      super(Dir.current, [] of String)
+    end
+
+    def collect(process : Process) : AmberCLI::Git::RunGit::Answer
+      collect_answer(process, Channel(AmberCLI::Git::RunGit::Answer?).new(3), Channel(IO::Error?).new(2))
+    end
+
+    def read(stream : IO::FileDescriptor, events : Channel(AmberCLI::Git::RunGit::Answer?)) : IO::Error?
+      read_pipe(stream, IO::Memory.new, events)
+    end
+
+    def end_group(process : Process) : Bool
+      stop(process)
+    end
+
+    private def signal_group(process : Process, is_kill : Bool) : Errno
+      @kill_error || super
+    end
+  end
+
+  # A run whose Git is ended at the time limit. Both readers then end, with *reader_error*
+  # when one is given. Without *is_collected* the system never says that Git is gone.
+  class EndedAtTheLimit < AmberCLI::Git::RunGit
+    def initialize(*, @reader_error : IO::Error? = nil, @is_collected : Bool = true)
+      super(Dir.current, ["60"], "sleep", 100.milliseconds)
+    end
+
+    private def collect_answer(process : Process, events : Channel(Answer?), stream_ends : Channel(IO::Error?)) : Answer
+      process.wait
+      stream_ends.send(@reader_error)
+      stream_ends.send(nil)
+      Channel(Nil).new.receive unless @is_collected
+      Answer.new(AmberCLI::Git::RunGit::Ending::Worked)
+    end
+  end
+
+  # A run that stands still for more than 100 ms while it stops Git. Its output ends after
+  # the group was signaled again. Keeps whether each signal was a KILL.
+  class StandsStillWhileItStops < AmberCLI::Git::RunGit
+    getter list_of_kills = [] of Bool
+
+    def initialize
+      super(Dir.current, ["60"], "sleep", 100.milliseconds)
+    end
+
+    private def stop(process : Process) : Bool
+      is_group_alive = super
+      process.terminate(graceful: false) if process.exists? # A Git that starts slowly has no group yet.
+      sleep 101.milliseconds
+      is_group_alive
+    end
+
+    private def signal_group(process : Process, is_kill : Bool) : Errno
+      @list_of_kills << is_kill
+      super if is_kill
+      Errno::NONE
+    end
+
+    private def collect_answer(process : Process, events : Channel(Answer?), stream_ends : Channel(IO::Error?)) : Answer
+      process.wait
+      until @list_of_kills.size >= 2
+        sleep 1.millisecond
+      end
+      2.times { stream_ends.send(nil) }
+      Answer.new(AmberCLI::Git::RunGit::Ending::Worked)
+    end
+  end
 end
 
 describe AmberCLI::Git::RunGit do
@@ -137,6 +209,85 @@ describe AmberCLI::Git::RunGit do
           AmberCLI::Git::RunGit.new(temp_dir, ["check-ignore"], ending_git).perform.words.should eq(
             "Git exceeded the 1048576-byte limit on a single output stream")
         end
+      end
+    end
+
+    it "reports a stream that cannot be read, also when Git itself worked, and collects Git first" do
+      process = Process.new("git", ["--version"], output: :pipe, error: :pipe)
+      process.output.close
+      RunGitSpec::SingleSteps.new.collect(process)
+        .should eq(AmberCLI::Git::RunGit::Answer.new(:failed, words: "Closed stream"))
+      process.error.closed?.should be_true # Collecting Git closes its streams.
+    end
+
+    # On one scheduler, as `amber` has. The file is always readable, like the output of a Git
+    # that never stops writing. Closing it stands for the end of Git.
+    it "lets Git be stopped before it reads on past the output limit" do
+      SpecHelper.within_temp_directory do |temp_dir|
+        path = File.join(temp_dir, "output")
+        File.write(path, "x" * 1_048_577)
+        stream = File.open(path)
+        events = Channel(AmberCLI::Git::RunGit::Answer?).new(3)
+        results = Channel(IO::Error?).new(1)
+        Fiber::ExecutionContext::Concurrent.new("one scheduler").spawn do
+          spawn do
+            events.receive
+            stream.close
+          end
+          results.send(RunGitSpec::SingleSteps.new.read(stream, events))
+        end
+        results.receive.try(&.message).should eq("Closed stream")
+      ensure
+        stream.try(&.close)
+      end
+    end
+
+    it "reports the first error of a reader when Git is ended at the time limit" do
+      RunGitSpec::EndedAtTheLimit.new(reader_error: IO::Error.new("the stream broke")).perform
+        .should eq(AmberCLI::Git::RunGit::Answer.new(:failed, words: "the stream broke"))
+    end
+
+    it "says first that Git did not stop when the system does not collect it within 2 seconds" do
+      RunGitSpec::EndedAtTheLimit.new(reader_error: IO::Error.new("the stream broke"), is_collected: false).perform
+        .should eq(AmberCLI::Git::RunGit::Answer.new(:failed, words: "Git did not stop within 2 s after its limit"))
+    end
+
+    it "counts the 100 ms from before the first KILL, so a standstill while it stops Git is noticed" do
+      run = RunGitSpec::StandsStillWhileItStops.new
+      run.perform.words.should eq("it did not finish within 0 s and was ended")
+      run.list_of_kills.first(2).should eq([true, false])
+    end
+
+    it "ends Git alone when it has no group of its own yet" do
+      process = Process.new("sleep", ["60"])
+      RunGitSpec::SingleSteps.new.end_group(process).should be_false
+      process.wait.exit_signal?.should eq(Signal::KILL)
+    ensure
+      process.terminate(graceful: false) if process && process.exists?
+    end
+
+    it "reports an error that the system should not give for the end of Git's group" do
+      process = Process.new("sleep", ["60"])
+      expect_raises(RuntimeError, "kill Git process group") { RunGitSpec::SingleSteps.new(Errno::EINVAL).end_group(process) }
+    ensure
+      process.terminate(graceful: false) if process
+      process.try(&.wait)
+    end
+
+    it "reports both the byte limit and a detached helper holding only the stream that passed it" do
+      SpecHelper.within_temp_directory do |temp_dir|
+        script = File.join(temp_dir, "verbose-git")
+        File.write(script, <<-SH, perm: 0o755)
+          #!/bin/sh
+          ruby --disable-gems -e 'Process.setsid; File.write("child-id", $$); STDERR.reopen(File::NULL); print "x" * 1048577; STDOUT.flush; sleep 60' &
+          wait
+          SH
+        answer = AmberCLI::Git::RunGit.new(temp_dir, ["status"], script, 4.seconds).perform
+        answer.should eq(AmberCLI::Git::RunGit::Answer.new(:failed,
+          words: "Git exceeded the 1048576-byte limit on a single output stream and its output is still open; a program that left Git's group may still be running"))
+        Process.exists?(File.read("child-id").to_i64).should be_true
+      ensure
+        RunGitSpec.end_child(temp_dir) if temp_dir
       end
     end
 
