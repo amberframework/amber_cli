@@ -1,0 +1,75 @@
+name: Tool comparison
+
+on:
+  # The release event starts the archive build. Wait for its upload and verification.
+  workflow_run:
+    workflows: ["Build and Release Binaries"]
+    types: [completed]
+  schedule:
+    - cron: '17 5 * * 1'
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/tool-comparison.yml'
+      - 'scripts/tool_comparison/**'
+      - 'scripts/install_archives.sh'
+      - 'docs/tool-comparison.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    strategy:
+      matrix:
+        part: [even, odd]
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.event == 'release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test archive layouts, worker failure and page drift
+        if: matrix.part == 'even'
+        run: |
+          bash scripts/tool_comparison/release_pin_test.sh
+          bash scripts/tool_comparison/tools_test.sh
+          bash scripts/tool_comparison/run_test.sh
+      - name: Resolve the published archive pair
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.workflow_run.head_branch }}
+          BUILD: ${{ github.event.workflow_run.conclusion }}
+        run: bash scripts/tool_comparison/release_pin.sh
+      - name: Measure the assigned pairs
+        run: bash scripts/tool_comparison/run.sh "${{ matrix.part }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.part }}
+          path: scripts/tool_comparison/reports/${{ matrix.part }}/
+          if-no-files-found: error
+          retention-days: 1
+
+  compare:
+    needs: measure
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: scripts/tool_comparison/reports
+      - name: Resolve the published archive pair
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.workflow_run.head_branch }}
+          BUILD: ${{ github.event.workflow_run.conclusion }}
+        run: bash scripts/tool_comparison/release_pin.sh
+      - name: Require a complete inventory and compare both files
+        run: bash scripts/tool_comparison/run.sh combine

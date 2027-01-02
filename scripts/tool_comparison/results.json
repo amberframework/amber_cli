@@ -1,0 +1,1422 @@
+{
+  "date": "2027-01-01",
+  "amber": "v2.0.34",
+  "inputs": "4894f2276569f9d773b331fc19948d76ad4027fc5ba54a4a1526eabb2b2fe8e3",
+  "matches": {
+    "Documentation/Admonition/bug": [
+      "ameba"
+    ],
+    "Documentation/Admonition/expired": [
+      "ameba"
+    ],
+    "Documentation/Admonition/expired-time": [
+      "ameba"
+    ],
+    "Documentation/Admonition/fixme": [
+      "ameba"
+    ],
+    "Documentation/Admonition/invalid-date": [
+      "ameba"
+    ],
+    "Documentation/Admonition/todo": [
+      "ameba"
+    ],
+    "Documentation/Documentation/class": [
+      "ameba",
+      "editor"
+    ],
+    "Documentation/Documentation/enum": [
+      "ameba"
+    ],
+    "Documentation/Documentation/example": [
+      "ameba"
+    ],
+    "Documentation/Documentation/macro": [
+      "ameba"
+    ],
+    "Documentation/Documentation/method": [
+      "ameba",
+      "editor"
+    ],
+    "Documentation/Documentation/module": [
+      "ameba"
+    ],
+    "Layout/LineLength/ascii": [
+      "ameba"
+    ],
+    "Layout/LineLength/unicode": [
+      "ameba"
+    ],
+    "Layout/TrailingBlankLines/extra-crlf": [
+      "ameba"
+    ],
+    "Layout/TrailingBlankLines/extra-lf": [
+      "ameba",
+      "alpha-format",
+      "stock-format"
+    ],
+    "Layout/TrailingBlankLines/missing-crlf": [
+      "ameba"
+    ],
+    "Layout/TrailingBlankLines/missing-lf": [
+      "ameba",
+      "alpha-format",
+      "stock-format"
+    ],
+    "Layout/TrailingWhitespace/blank-line": [
+      "ameba",
+      "alpha-format",
+      "stock-format"
+    ],
+    "Layout/TrailingWhitespace/space": [
+      "ameba",
+      "alpha-format",
+      "stock-format"
+    ],
+    "Layout/TrailingWhitespace/tab": [
+      "ameba",
+      "alpha-format",
+      "stock-format"
+    ],
+    "Lint/AmbiguousAssignment/compare": [
+      "ameba"
+    ],
+    "Lint/AmbiguousAssignment/decrement": [
+      "ameba"
+    ],
+    "Lint/AmbiguousAssignment/increment": [
+      "ameba"
+    ],
+    "Lint/AmbiguousAssignment/indexed": [
+      "ameba",
+      "alpha-format",
+      "stock-format"
+    ],
+    "Lint/AmbiguousAssignment/minus": [
+      "ameba",
+      "alpha-format",
+      "stock-format"
+    ],
+    "Lint/AmbiguousAssignment/negation": [
+      "ameba",
+      "alpha-format",
+      "stock-format"
+    ],
+    "Lint/AmbiguousAssignment/plus": [
+      "ameba",
+      "alpha-format",
+      "stock-format"
+    ],
+    "Lint/AmbiguousAssignment/setter": [
+      "ameba",
+      "alpha-format",
+      "stock-format"
+    ],
+    "Lint/AssignmentInCallArgument/bare": [
+      "ameba"
+    ],
+    "Lint/AssignmentInCallArgument/nested": [
+      "ameba"
+    ],
+    "Lint/AssignmentInCallArgument/positional": [
+      "ameba"
+    ],
+    "Lint/BadDirective/action": [
+      "ameba"
+    ],
+    "Lint/ComparisonToBoolean/case-equal": [
+      "ameba"
+    ],
+    "Lint/ComparisonToBoolean/equal": [
+      "ameba"
+    ],
+    "Lint/ComparisonToBoolean/left": [
+      "ameba"
+    ],
+    "Lint/ComparisonToBoolean/not-equal": [
+      "ameba"
+    ],
+    "Lint/DebugCalls/inline": [
+      "ameba",
+      "library"
+    ],
+    "Lint/DebugCalls/p": [
+      "ameba",
+      "library",
+      "editor"
+    ],
+    "Lint/DebugCalls/p-bang": [
+      "ameba"
+    ],
+    "Lint/DebugCalls/pp": [
+      "ameba",
+      "library",
+      "editor"
+    ],
+    "Lint/DebugCalls/pp-bang": [
+      "ameba"
+    ],
+    "Lint/DebugCalls/spec": [
+      "ameba"
+    ],
+    "Lint/DebuggerStatement/breakpoint": [
+      "ameba"
+    ],
+    "Lint/DebuggerStatement/postfix": [
+      "ameba"
+    ],
+    "Lint/DeprecatedRule/obsolete": [
+      "ameba"
+    ],
+    "Lint/DuplicateBranch/case": [
+      "ameba"
+    ],
+    "Lint/DuplicateBranch/if": [
+      "ameba"
+    ],
+    "Lint/DuplicateBranch/rescue": [
+      "ameba"
+    ],
+    "Lint/DuplicateBranch/unless": [
+      "ameba"
+    ],
+    "Lint/DuplicateEnumValue/number": [
+      "ameba"
+    ],
+    "Lint/DuplicateMethodSignature/class-ordinary": [
+      "ameba"
+    ],
+    "Lint/DuplicateMethodSignature/class-strict": [
+      "ameba",
+      "alpha"
+    ],
+    "Lint/DuplicateMethodSignature/module-ordinary": [
+      "ameba"
+    ],
+    "Lint/DuplicateMethodSignature/module-strict": [
+      "ameba",
+      "alpha"
+    ],
+    "Lint/DuplicateRequire/separated": [
+      "ameba"
+    ],
+    "Lint/DuplicateRequire/standard-library": [
+      "ameba"
+    ],
+    "Lint/DuplicateWhenCondition/case": [
+      "ameba"
+    ],
+    "Lint/DuplicateWhenCondition/one-branch": [
+      "ameba"
+    ],
+    "Lint/DuplicateWhenCondition/predicate": [
+      "ameba"
+    ],
+    "Lint/DuplicateWhenCondition/select": [
+      "ameba"
+    ],
+    "Lint/DuplicateWhenCondition/shorthand": [
+      "ameba"
+    ],
+    "Lint/ElseNil/case": [
+      "ameba"
+    ],
+    "Lint/ElseNil/if": [
+      "ameba"
+    ],
+    "Lint/ElseNil/unless": [
+      "ameba"
+    ],
+    "Lint/EmptyEnsure/handler": [
+      "ameba"
+    ],
+    "Lint/EmptyEnsure/method": [
+      "ameba"
+    ],
+    "Lint/EmptyExpression/assignment": [
+      "ameba"
+    ],
+    "Lint/EmptyExpression/condition": [
+      "ameba"
+    ],
+    "Lint/EmptyLoop/loop": [
+      "ameba"
+    ],
+    "Lint/EmptyLoop/until": [
+      "ameba"
+    ],
+    "Lint/EmptyLoop/while": [
+      "ameba"
+    ],
+    "Lint/EnumMemberNameConflict/case": [
+      "ameba"
+    ],
+    "Lint/EnumMemberNameConflict/underscores": [
+      "ameba"
+    ],
+    "Lint/Formatting/alignment": [
+      "ameba",
+      "alpha-format",
+      "stock-format"
+    ],
+    "Lint/Formatting/indent": [
+      "ameba"
+    ],
+    "Lint/Formatting/spacing": [
+      "ameba",
+      "alpha-format",
+      "stock-format"
+    ],
+    "Lint/HashDuplicatedKey/nested": [
+      "ameba"
+    ],
+    "Lint/HashDuplicatedKey/number": [
+      "ameba"
+    ],
+    "Lint/HashDuplicatedKey/string": [
+      "ameba"
+    ],
+    "Lint/HashDuplicatedKey/symbol": [
+      "ameba"
+    ],
+    "Lint/LiteralAssignmentsInExpressions/case": [
+      "ameba"
+    ],
+    "Lint/LiteralAssignmentsInExpressions/if": [
+      "ameba"
+    ],
+    "Lint/LiteralAssignmentsInExpressions/unless": [
+      "ameba"
+    ],
+    "Lint/LiteralAssignmentsInExpressions/until": [
+      "ameba"
+    ],
+    "Lint/LiteralAssignmentsInExpressions/while": [
+      "ameba"
+    ],
+    "Lint/LiteralInCondition/case": [
+      "ameba"
+    ],
+    "Lint/LiteralInCondition/if": [
+      "ameba"
+    ],
+    "Lint/LiteralInCondition/ternary": [
+      "ameba"
+    ],
+    "Lint/LiteralInCondition/unless": [
+      "ameba"
+    ],
+    "Lint/LiteralInCondition/until": [
+      "ameba"
+    ],
+    "Lint/LiteralInCondition/while": [
+      "ameba"
+    ],
+    "Lint/LiteralInInterpolation/boolean": [
+      "ameba"
+    ],
+    "Lint/LiteralInInterpolation/float": [
+      "ameba"
+    ],
+    "Lint/LiteralInInterpolation/nil": [
+      "ameba"
+    ],
+    "Lint/LiteralInInterpolation/number": [
+      "ameba"
+    ],
+    "Lint/LiteralInInterpolation/symbol": [
+      "ameba"
+    ],
+    "Lint/LiteralsComparison/case-equal": [
+      "ameba"
+    ],
+    "Lint/LiteralsComparison/equal": [
+      "ameba"
+    ],
+    "Lint/LiteralsComparison/not-equal": [
+      "ameba"
+    ],
+    "Lint/LiteralsComparison/order": [
+      "ameba"
+    ],
+    "Lint/LiteralsComparison/regex": [
+      "ameba"
+    ],
+    "Lint/LiteralsComparison/spaceship": [
+      "ameba"
+    ],
+    "Lint/MissingBlockArgument/arguments": [
+      "ameba",
+      "alpha-format",
+      "stock-format"
+    ],
+    "Lint/MissingBlockArgument/yield": [
+      "ameba",
+      "alpha-format",
+      "stock-format"
+    ],
+    "Lint/NonExistentRule/unknown-group": [
+      "ameba"
+    ],
+    "Lint/NonExistentRule/unknown-rule": [
+      "ameba"
+    ],
+    "Lint/NotNil/direct": [
+      "ameba",
+      "editor"
+    ],
+    "Lint/NotNil/in-interpolation": [
+      "ameba",
+      "editor"
+    ],
+    "Lint/NotNil/multiline": [
+      "ameba",
+      "editor"
+    ],
+    "Lint/NotNil/spec": [
+      "ameba"
+    ],
+    "Lint/NotNilAfterNoBang/block-find": [
+      "ameba",
+      "editor"
+    ],
+    "Lint/NotNilAfterNoBang/block-index": [
+      "ameba",
+      "editor"
+    ],
+    "Lint/NotNilAfterNoBang/block-rindex": [
+      "ameba",
+      "editor"
+    ],
+    "Lint/NotNilAfterNoBang/match": [
+      "ameba",
+      "editor"
+    ],
+    "Lint/NotNilAfterNoBang/spec": [
+      "ameba"
+    ],
+    "Lint/NotNilAfterNoBang/string-index": [
+      "ameba",
+      "editor"
+    ],
+    "Lint/NotNilAfterNoBang/string-rindex": [
+      "ameba",
+      "editor"
+    ],
+    "Lint/PercentArrays/colon": [
+      "ameba"
+    ],
+    "Lint/PercentArrays/comma-symbols": [
+      "ameba"
+    ],
+    "Lint/PercentArrays/comma-words": [
+      "ameba"
+    ],
+    "Lint/PercentArrays/quotes": [
+      "ameba"
+    ],
+    "Lint/RandZero/negative": [
+      "ameba"
+    ],
+    "Lint/RandZero/negative-float": [
+      "ameba"
+    ],
+    "Lint/RandZero/one": [
+      "ameba"
+    ],
+    "Lint/RandZero/receiver": [
+      "ameba"
+    ],
+    "Lint/RandZero/zero": [
+      "ameba"
+    ],
+    "Lint/RandZero/zero-float": [
+      "ameba"
+    ],
+    "Lint/RedundantStringCoercion/expression": [
+      "ameba"
+    ],
+    "Lint/RedundantWithIndex/each-ignored": [
+      "ameba"
+    ],
+    "Lint/RedundantWithIndex/each-omitted": [
+      "ameba"
+    ],
+    "Lint/RedundantWithIndex/iterator-ignored": [
+      "ameba"
+    ],
+    "Lint/RedundantWithIndex/iterator-omitted": [
+      "ameba"
+    ],
+    "Lint/RedundantWithObject/each-ignored": [
+      "ameba"
+    ],
+    "Lint/RedundantWithObject/each-omitted": [
+      "ameba"
+    ],
+    "Lint/RedundantWithObject/iterator-ignored": [
+      "ameba"
+    ],
+    "Lint/RedundantWithObject/iterator-omitted": [
+      "ameba"
+    ],
+    "Lint/RequireParentheses/and": [
+      "ameba",
+      "alpha",
+      "stock"
+    ],
+    "Lint/RequireParentheses/and-boolean": [
+      "ameba"
+    ],
+    "Lint/RequireParentheses/or": [
+      "ameba",
+      "alpha",
+      "stock"
+    ],
+    "Lint/RequireParentheses/or-boolean": [
+      "ameba"
+    ],
+    "Lint/SelfInitializeDefinition/class": [
+      "ameba"
+    ],
+    "Lint/ShadowedArgument/block": [
+      "ameba"
+    ],
+    "Lint/ShadowedArgument/method": [
+      "ameba"
+    ],
+    "Lint/ShadowedArgument/proc": [
+      "ameba"
+    ],
+    "Lint/ShadowedException/broad-first": [
+      "ameba"
+    ],
+    "Lint/ShadowedException/duplicate": [
+      "ameba"
+    ],
+    "Lint/ShadowingOuterLocalVar/block": [
+      "ameba"
+    ],
+    "Lint/ShadowingOuterLocalVar/parameter": [
+      "ameba"
+    ],
+    "Lint/ShadowingOuterLocalVar/proc": [
+      "ameba"
+    ],
+    "Lint/SharedVarInFiber/until": [
+      "ameba"
+    ],
+    "Lint/SharedVarInFiber/while": [
+      "ameba"
+    ],
+    "Lint/SignalTrap/hup": [
+      "ameba"
+    ],
+    "Lint/SignalTrap/int": [
+      "ameba"
+    ],
+    "Lint/SignalTrap/term": [
+      "ameba"
+    ],
+    "Lint/SpecEqWithBoolOrNilLiteral/false-should": [
+      "ameba"
+    ],
+    "Lint/SpecEqWithBoolOrNilLiteral/false-should-not": [
+      "ameba"
+    ],
+    "Lint/SpecEqWithBoolOrNilLiteral/nil-should": [
+      "ameba"
+    ],
+    "Lint/SpecEqWithBoolOrNilLiteral/nil-should-not": [
+      "ameba"
+    ],
+    "Lint/SpecEqWithBoolOrNilLiteral/true-should": [
+      "ameba"
+    ],
+    "Lint/SpecEqWithBoolOrNilLiteral/true-should-not": [
+      "ameba"
+    ],
+    "Lint/SpecFilename/nested": [
+      "ameba"
+    ],
+    "Lint/SpecFilename/root": [
+      "ameba"
+    ],
+    "Lint/SpecFocus/context": [
+      "ameba"
+    ],
+    "Lint/SpecFocus/describe": [
+      "ameba"
+    ],
+    "Lint/SpecFocus/explicit-false": [
+      "ameba"
+    ],
+    "Lint/SpecFocus/it": [
+      "ameba"
+    ],
+    "Lint/SpecFocus/pending": [
+      "ameba"
+    ],
+    "Lint/Syntax/duplicate-literal-string": [
+      "ameba",
+      "library",
+      "editor",
+      "alpha",
+      "stock"
+    ],
+    "Lint/Syntax/duplicate-option": [
+      "ameba",
+      "library",
+      "editor",
+      "alpha",
+      "stock"
+    ],
+    "Lint/Syntax/duplicate-when": [
+      "ameba",
+      "library",
+      "editor",
+      "alpha",
+      "stock"
+    ],
+    "Lint/Syntax/encoding": [
+      "ameba",
+      "alpha",
+      "stock"
+    ],
+    "Lint/Syntax/grammar": [
+      "ameba",
+      "library",
+      "editor",
+      "alpha",
+      "stock"
+    ],
+    "Lint/Syntax/unfinished": [
+      "ameba",
+      "library",
+      "editor",
+      "alpha",
+      "stock"
+    ],
+    "Lint/TopLevelOperatorDefinition/binary": [
+      "ameba"
+    ],
+    "Lint/TopLevelOperatorDefinition/index": [
+      "ameba"
+    ],
+    "Lint/TopLevelOperatorDefinition/unary": [
+      "ameba"
+    ],
+    "Lint/TrailingRescueException/constant": [
+      "ameba"
+    ],
+    "Lint/TrailingRescueException/exception": [
+      "ameba"
+    ],
+    "Lint/Typos/comment": [
+      "ameba"
+    ],
+    "Lint/Typos/identifier": [
+      "ameba"
+    ],
+    "Lint/Typos/symbol": [
+      "ameba"
+    ],
+    "Lint/Typos/unicode": [
+      "ameba"
+    ],
+    "Lint/UnneededDisableDirective/inline": [
+      "ameba"
+    ],
+    "Lint/UnneededDisableDirective/standalone": [
+      "ameba"
+    ],
+    "Lint/UnreachableCode/abort": [
+      "ameba"
+    ],
+    "Lint/UnreachableCode/branches": [
+      "ameba"
+    ],
+    "Lint/UnreachableCode/break": [
+      "ameba"
+    ],
+    "Lint/UnreachableCode/case": [
+      "ameba"
+    ],
+    "Lint/UnreachableCode/exit": [
+      "ameba"
+    ],
+    "Lint/UnreachableCode/next": [
+      "ameba"
+    ],
+    "Lint/UnreachableCode/raise": [
+      "ameba"
+    ],
+    "Lint/UnreachableCode/rescue": [
+      "ameba"
+    ],
+    "Lint/UnreachableCode/return": [
+      "ameba"
+    ],
+    "Lint/UnreachableCode/status": [
+      "ameba"
+    ],
+    "Lint/UnusedArgument/block": [
+      "ameba"
+    ],
+    "Lint/UnusedArgument/method": [
+      "ameba"
+    ],
+    "Lint/UnusedArgument/proc": [
+      "ameba"
+    ],
+    "Lint/UnusedBlockArgument/ignored": [
+      "ameba"
+    ],
+    "Lint/UnusedBlockArgument/yield": [
+      "ameba"
+    ],
+    "Lint/UnusedExpression/class-variable": [
+      "ameba"
+    ],
+    "Lint/UnusedExpression/comparison": [
+      "ameba"
+    ],
+    "Lint/UnusedExpression/generic": [
+      "ameba"
+    ],
+    "Lint/UnusedExpression/instance": [
+      "ameba"
+    ],
+    "Lint/UnusedExpression/literal": [
+      "ameba"
+    ],
+    "Lint/UnusedExpression/local": [
+      "ameba"
+    ],
+    "Lint/UnusedExpression/pointer": [
+      "ameba"
+    ],
+    "Lint/UnusedExpression/pseudo": [
+      "ameba"
+    ],
+    "Lint/UnusedExpression/regex": [
+      "ameba"
+    ],
+    "Lint/UnusedExpression/self": [
+      "ameba"
+    ],
+    "Lint/UnusedExpression/type-check": [
+      "ameba"
+    ],
+    "Lint/UnusedExpression/union": [
+      "ameba"
+    ],
+    "Lint/UnusedRescueVariable/all": [
+      "ameba"
+    ],
+    "Lint/UnusedRescueVariable/typed": [
+      "ameba"
+    ],
+    "Lint/UselessAssign/branch": [
+      "ameba"
+    ],
+    "Lint/UselessAssign/discarded": [
+      "ameba"
+    ],
+    "Lint/UselessAssign/multiple": [
+      "ameba"
+    ],
+    "Lint/UselessAssign/overwritten": [
+      "ameba"
+    ],
+    "Lint/UselessAssign/rescue": [
+      "ameba"
+    ],
+    "Lint/UselessAssign/typed": [
+      "ameba"
+    ],
+    "Lint/UselessConditionInWhen/if": [
+      "ameba"
+    ],
+    "Lint/UselessConditionInWhen/unless": [
+      "ameba"
+    ],
+    "Lint/UselessVisibilityModifier/top-level": [
+      "ameba"
+    ],
+    "Lint/VoidOutsideLib/alias": [
+      "ameba"
+    ],
+    "Lint/VoidOutsideLib/generic": [
+      "ameba"
+    ],
+    "Lint/VoidOutsideLib/result": [
+      "ameba"
+    ],
+    "Lint/VoidOutsideLib/union": [
+      "ameba"
+    ],
+    "Lint/WhitespaceAroundMacroExpression/both": [
+      "ameba"
+    ],
+    "Lint/WhitespaceAroundMacroExpression/left": [
+      "ameba"
+    ],
+    "Lint/WhitespaceAroundMacroExpression/right": [
+      "ameba",
+      "alpha-format",
+      "stock-format"
+    ],
+    "Metrics/CyclomaticComplexity/if-limit": [
+      "ameba"
+    ],
+    "Metrics/CyclomaticComplexity/logical-limit": [
+      "ameba"
+    ],
+    "Metrics/CyclomaticComplexity/when-limit": [
+      "ameba"
+    ],
+    "Naming/AccessorMethodName/class": [
+      "ameba"
+    ],
+    "Naming/AccessorMethodName/reader": [
+      "ameba"
+    ],
+    "Naming/AccessorMethodName/writer": [
+      "ameba"
+    ],
+    "Naming/AsciiIdentifiers/alias": [
+      "ameba"
+    ],
+    "Naming/AsciiIdentifiers/class": [
+      "ameba"
+    ],
+    "Naming/AsciiIdentifiers/class-variable": [
+      "ameba"
+    ],
+    "Naming/AsciiIdentifiers/constant": [
+      "ameba"
+    ],
+    "Naming/AsciiIdentifiers/enum": [
+      "ameba"
+    ],
+    "Naming/AsciiIdentifiers/instance": [
+      "ameba"
+    ],
+    "Naming/AsciiIdentifiers/lib": [
+      "ameba"
+    ],
+    "Naming/AsciiIdentifiers/local": [
+      "ameba"
+    ],
+    "Naming/AsciiIdentifiers/method": [
+      "ameba"
+    ],
+    "Naming/AsciiIdentifiers/module": [
+      "ameba"
+    ],
+    "Naming/AsciiIdentifiers/parameter": [
+      "ameba"
+    ],
+    "Naming/AsciiIdentifiers/symbol": [
+      "ameba"
+    ],
+    "Naming/BinaryOperatorParameterName/arithmetic": [
+      "ameba"
+    ],
+    "Naming/BinaryOperatorParameterName/comparison": [
+      "ameba"
+    ],
+    "Naming/BlockParameterName/forbidden": [
+      "ameba",
+      "library"
+    ],
+    "Naming/BlockParameterName/numbered": [
+      "ameba"
+    ],
+    "Naming/BlockParameterName/short": [
+      "ameba"
+    ],
+    "Naming/BlockParameterName/two-letters": [
+      "ameba"
+    ],
+    "Naming/BlockParameterName/vague": [
+      "ameba",
+      "library"
+    ],
+    "Naming/ConstantNames/mixed": [
+      "ameba"
+    ],
+    "Naming/ConstantNames/nested": [
+      "ameba"
+    ],
+    "Naming/Filename/camel": [
+      "ameba",
+      "editor"
+    ],
+    "Naming/Filename/capital": [
+      "ameba",
+      "editor"
+    ],
+    "Naming/Filename/hidden": [
+      "ameba"
+    ],
+    "Naming/Filename/spec": [
+      "ameba",
+      "editor"
+    ],
+    "Naming/MethodNames/class": [
+      "ameba"
+    ],
+    "Naming/MethodNames/instance": [
+      "ameba"
+    ],
+    "Naming/PredicateName/prefix": [
+      "ameba"
+    ],
+    "Naming/PredicateName/prefix-question": [
+      "ameba"
+    ],
+    "Naming/QueryBoolMethods/class-getter-inferred": [
+      "ameba"
+    ],
+    "Naming/QueryBoolMethods/class-getter-typed": [
+      "ameba"
+    ],
+    "Naming/QueryBoolMethods/class-property-inferred": [
+      "ameba"
+    ],
+    "Naming/QueryBoolMethods/class-property-typed": [
+      "ameba"
+    ],
+    "Naming/QueryBoolMethods/getter-inferred": [
+      "ameba"
+    ],
+    "Naming/QueryBoolMethods/getter-typed": [
+      "ameba"
+    ],
+    "Naming/QueryBoolMethods/property-inferred": [
+      "ameba"
+    ],
+    "Naming/QueryBoolMethods/property-typed": [
+      "ameba"
+    ],
+    "Naming/RescuedExceptionsVariableName/catch-all": [
+      "ameba"
+    ],
+    "Naming/RescuedExceptionsVariableName/typed": [
+      "ameba"
+    ],
+    "Naming/TypeNames/alias": [
+      "ameba"
+    ],
+    "Naming/TypeNames/class": [
+      "ameba"
+    ],
+    "Naming/TypeNames/enum": [
+      "ameba"
+    ],
+    "Naming/TypeNames/lib": [
+      "ameba"
+    ],
+    "Naming/TypeNames/module": [
+      "ameba"
+    ],
+    "Naming/VariableNames/class-variable": [
+      "ameba"
+    ],
+    "Naming/VariableNames/instance": [
+      "ameba"
+    ],
+    "Naming/VariableNames/local": [
+      "ameba"
+    ],
+    "Performance/AnyAfterFilter/map": [
+      "ameba"
+    ],
+    "Performance/AnyAfterFilter/reject": [
+      "ameba"
+    ],
+    "Performance/AnyAfterFilter/select": [
+      "ameba"
+    ],
+    "Performance/AnyInsteadOfEmpty/falsey": [
+      "ameba"
+    ],
+    "Performance/AnyInsteadOfEmpty/truthy": [
+      "ameba"
+    ],
+    "Performance/AnyInsteadOfPresent/falsey": [
+      "ameba"
+    ],
+    "Performance/AnyInsteadOfPresent/truthy": [
+      "ameba"
+    ],
+    "Performance/ChainedCallWithNoBang/reverse": [
+      "ameba"
+    ],
+    "Performance/ChainedCallWithNoBang/shuffle": [
+      "ameba"
+    ],
+    "Performance/ChainedCallWithNoBang/sort": [
+      "ameba"
+    ],
+    "Performance/ChainedCallWithNoBang/sort-by": [
+      "ameba"
+    ],
+    "Performance/ChainedCallWithNoBang/uniq": [
+      "ameba"
+    ],
+    "Performance/ChainedCallWithNoBang/unstable-sort": [
+      "ameba"
+    ],
+    "Performance/CompactAfterMap/block": [
+      "ameba"
+    ],
+    "Performance/CompactAfterMap/short": [
+      "ameba"
+    ],
+    "Performance/ExcessiveAllocations/chars": [
+      "ameba"
+    ],
+    "Performance/ExcessiveAllocations/codepoints": [
+      "ameba"
+    ],
+    "Performance/ExcessiveAllocations/graphemes": [
+      "ameba"
+    ],
+    "Performance/ExcessiveAllocations/lines": [
+      "ameba"
+    ],
+    "Performance/FirstLastAfterFilter/first": [
+      "ameba"
+    ],
+    "Performance/FirstLastAfterFilter/first-optional": [
+      "ameba"
+    ],
+    "Performance/FirstLastAfterFilter/last": [
+      "ameba"
+    ],
+    "Performance/FirstLastAfterFilter/last-optional": [
+      "ameba"
+    ],
+    "Performance/FlattenAfterMap/block": [
+      "ameba"
+    ],
+    "Performance/FlattenAfterMap/short": [
+      "ameba"
+    ],
+    "Performance/MapInsteadOfBlock/product": [
+      "ameba"
+    ],
+    "Performance/MapInsteadOfBlock/sum": [
+      "ameba"
+    ],
+    "Performance/MinMaxAfterMap/max": [
+      "ameba"
+    ],
+    "Performance/MinMaxAfterMap/max-optional": [
+      "ameba"
+    ],
+    "Performance/MinMaxAfterMap/min": [
+      "ameba"
+    ],
+    "Performance/MinMaxAfterMap/min-optional": [
+      "ameba"
+    ],
+    "Performance/MinMaxAfterMap/minmax": [
+      "ameba"
+    ],
+    "Performance/MinMaxAfterMap/minmax-optional": [
+      "ameba"
+    ],
+    "Performance/SizeAfterFilter/reject": [
+      "ameba"
+    ],
+    "Performance/SizeAfterFilter/select": [
+      "ameba"
+    ],
+    "Performance/TimesMap/block": [
+      "ameba"
+    ],
+    "Performance/TimesMap/multiline": [
+      "ameba"
+    ],
+    "Performance/TimesMap/short": [
+      "ameba"
+    ],
+    "Reverse/Certificate/primary": [
+      "library"
+    ],
+    "Reverse/CompilerReopen/class": [
+      "alpha"
+    ],
+    "Reverse/CompilerReopen/nested": [],
+    "Reverse/CompilerReopen/parser": [],
+    "Reverse/CompilerReopen/struct": [
+      "stock"
+    ],
+    "Reverse/CoreReopen/primary": [
+      "library"
+    ],
+    "Reverse/EnvironmentRead/primary": [
+      "library"
+    ],
+    "Reverse/LogSetup/primary": [
+      "library"
+    ],
+    "Reverse/NotNilString/text-only": [
+      "editor"
+    ],
+    "Reverse/Output/primary": [
+      "library",
+      "editor"
+    ],
+    "Reverse/ReturningAbort/primary": [
+      "ameba"
+    ],
+    "Reverse/SelfCompare/primary": [],
+    "Reverse/StrictOverride/primary": [
+      "alpha"
+    ],
+    "Reverse/SwallowedRescue/primary": [
+      "library"
+    ],
+    "Reverse/TypeMismatch/primary": [
+      "alpha",
+      "stock"
+    ],
+    "Reverse/TypedRaise/primary": [
+      "library"
+    ],
+    "Reverse/UncalledMethod/primary": [
+      "alpha-reach",
+      "stock-reach"
+    ],
+    "Reverse/UncheckedCast/primary": [
+      "library",
+      "alpha",
+      "stock"
+    ],
+    "Reverse/VariableShadowCheck/primary": [
+      "ameba"
+    ],
+    "Style/ArrayLiteralSyntax/empty": [
+      "ameba"
+    ],
+    "Style/ArrayLiteralSyntax/union": [
+      "ameba"
+    ],
+    "Style/CallParentheses/bare": [
+      "ameba"
+    ],
+    "Style/CallParentheses/receiver": [
+      "ameba"
+    ],
+    "Style/Elsif/one": [
+      "ameba"
+    ],
+    "Style/GuardClause/early-exit": [
+      "ameba"
+    ],
+    "Style/GuardClause/if": [
+      "ameba"
+    ],
+    "Style/GuardClause/unless": [
+      "ameba"
+    ],
+    "Style/HashLiteralSyntax/empty": [
+      "ameba"
+    ],
+    "Style/HashLiteralSyntax/nested": [
+      "ameba"
+    ],
+    "Style/HeredocEscape/escaped-control": [
+      "ameba"
+    ],
+    "Style/HeredocEscape/escaped-interpolation": [
+      "ameba"
+    ],
+    "Style/HeredocEscape/plain": [
+      "ameba"
+    ],
+    "Style/HeredocIndent/deep": [
+      "ameba"
+    ],
+    "Style/HeredocIndent/flush": [
+      "ameba"
+    ],
+    "Style/HeredocIndent/short": [
+      "ameba"
+    ],
+    "Style/IsAFilter/all-int32": [
+      "ameba"
+    ],
+    "Style/IsAFilter/all-nil": [
+      "ameba"
+    ],
+    "Style/IsAFilter/any-int32": [
+      "ameba"
+    ],
+    "Style/IsAFilter/any-nil": [
+      "ameba"
+    ],
+    "Style/IsAFilter/none-int32": [
+      "ameba"
+    ],
+    "Style/IsAFilter/none-nil": [
+      "ameba"
+    ],
+    "Style/IsAFilter/one-int32": [
+      "ameba"
+    ],
+    "Style/IsAFilter/one-nil": [
+      "ameba"
+    ],
+    "Style/IsAFilter/reject-int32": [
+      "ameba"
+    ],
+    "Style/IsAFilter/reject-nil": [
+      "ameba"
+    ],
+    "Style/IsAFilter/select-int32": [
+      "ameba"
+    ],
+    "Style/IsAFilter/select-nil": [
+      "ameba"
+    ],
+    "Style/IsANil/direct": [
+      "ameba"
+    ],
+    "Style/LargeNumbers/fraction": [
+      "ameba"
+    ],
+    "Style/LargeNumbers/grouping": [
+      "ameba"
+    ],
+    "Style/LargeNumbers/negative": [
+      "ameba"
+    ],
+    "Style/LargeNumbers/six-digits": [
+      "ameba"
+    ],
+    "Style/MultilineCurlyBlock/multiline": [
+      "ameba"
+    ],
+    "Style/MultilineStringLiteral/interpolation": [
+      "ameba"
+    ],
+    "Style/MultilineStringLiteral/plain": [
+      "ameba"
+    ],
+    "Style/NegatedConditionsInUnless/grouped": [
+      "ameba"
+    ],
+    "Style/NegatedConditionsInUnless/prefix": [
+      "ameba"
+    ],
+    "Style/NegatedConditionsInUnless/suffix": [
+      "ameba"
+    ],
+    "Style/ParenthesesAroundCondition/case": [
+      "ameba"
+    ],
+    "Style/ParenthesesAroundCondition/if": [
+      "ameba"
+    ],
+    "Style/ParenthesesAroundCondition/safe-assignment": [
+      "ameba"
+    ],
+    "Style/ParenthesesAroundCondition/ternary": [
+      "ameba"
+    ],
+    "Style/ParenthesesAroundCondition/unless": [
+      "ameba"
+    ],
+    "Style/ParenthesesAroundCondition/until": [
+      "ameba"
+    ],
+    "Style/ParenthesesAroundCondition/while": [
+      "ameba"
+    ],
+    "Style/PercentLiteralDelimiters/regex": [
+      "ameba"
+    ],
+    "Style/PercentLiteralDelimiters/string": [
+      "ameba"
+    ],
+    "Style/PercentLiteralDelimiters/symbols": [
+      "ameba"
+    ],
+    "Style/PercentLiteralDelimiters/words": [
+      "ameba"
+    ],
+    "Style/RedundantBegin/ensure": [
+      "ameba"
+    ],
+    "Style/RedundantBegin/rescue": [
+      "ameba"
+    ],
+    "Style/RedundantNext/branch": [
+      "ameba"
+    ],
+    "Style/RedundantNext/final": [
+      "ameba"
+    ],
+    "Style/RedundantNilInControlExpression/break": [
+      "ameba"
+    ],
+    "Style/RedundantNilInControlExpression/next": [
+      "ameba"
+    ],
+    "Style/RedundantNilInControlExpression/parentheses": [
+      "ameba"
+    ],
+    "Style/RedundantNilInControlExpression/return": [
+      "ameba"
+    ],
+    "Style/RedundantReturn/branch": [
+      "ameba"
+    ],
+    "Style/RedundantReturn/final": [
+      "ameba"
+    ],
+    "Style/RedundantSelf/default": [
+      "ameba"
+    ],
+    "Style/RedundantSelf/method": [
+      "ameba"
+    ],
+    "Style/UnlessElse/two-branches": [
+      "ameba"
+    ],
+    "Style/VerboseBlock/call-argument": [
+      "ameba"
+    ],
+    "Style/VerboseBlock/chained": [
+      "ameba"
+    ],
+    "Style/VerboseBlock/inner-short": [
+      "ameba"
+    ],
+    "Style/VerboseBlock/operator": [
+      "ameba"
+    ],
+    "Style/VerboseBlock/simple": [
+      "ameba"
+    ],
+    "Style/VerboseNilType/explicit": [
+      "ameba"
+    ],
+    "Style/VerboseNilType/generic": [
+      "ameba"
+    ],
+    "Style/VerboseNilType/left": [
+      "ameba"
+    ],
+    "Style/VerboseNilType/many": [
+      "ameba"
+    ],
+    "Style/VerboseNilType/right": [
+      "ameba"
+    ],
+    "Style/WhileTrue/until": [
+      "ameba"
+    ],
+    "Style/WhileTrue/while": [
+      "ameba"
+    ],
+    "Typing/MacroCallArgumentTypeRestriction/class-getter": [
+      "ameba"
+    ],
+    "Typing/MacroCallArgumentTypeRestriction/class-property": [
+      "ameba"
+    ],
+    "Typing/MacroCallArgumentTypeRestriction/class-setter": [
+      "ameba"
+    ],
+    "Typing/MacroCallArgumentTypeRestriction/default": [
+      "ameba"
+    ],
+    "Typing/MacroCallArgumentTypeRestriction/getter": [
+      "ameba"
+    ],
+    "Typing/MacroCallArgumentTypeRestriction/property": [
+      "ameba"
+    ],
+    "Typing/MacroCallArgumentTypeRestriction/record": [
+      "ameba"
+    ],
+    "Typing/MacroCallArgumentTypeRestriction/setter": [
+      "ameba"
+    ],
+    "Typing/MethodParameterTypeRestriction/block": [
+      "ameba"
+    ],
+    "Typing/MethodParameterTypeRestriction/default": [
+      "ameba",
+      "editor"
+    ],
+    "Typing/MethodParameterTypeRestriction/multiline": [
+      "ameba"
+    ],
+    "Typing/MethodParameterTypeRestriction/ordinary": [
+      "ameba",
+      "editor"
+    ],
+    "Typing/MethodParameterTypeRestriction/private": [
+      "ameba"
+    ],
+    "Typing/MethodParameterTypeRestriction/spec": [
+      "ameba"
+    ],
+    "Typing/MethodParameterTypeRestriction/strict": [
+      "ameba",
+      "editor",
+      "alpha"
+    ],
+    "Typing/MethodReturnTypeRestriction/lifecycle": [
+      "ameba"
+    ],
+    "Typing/MethodReturnTypeRestriction/multiline": [
+      "ameba"
+    ],
+    "Typing/MethodReturnTypeRestriction/ordinary": [
+      "ameba",
+      "library",
+      "editor"
+    ],
+    "Typing/MethodReturnTypeRestriction/private": [
+      "ameba"
+    ],
+    "Typing/MethodReturnTypeRestriction/spec": [
+      "ameba"
+    ],
+    "Typing/MethodReturnTypeRestriction/strict": [
+      "ameba",
+      "library",
+      "editor",
+      "alpha"
+    ],
+    "Typing/MethodReturnTypeRestriction/undocumented": [
+      "ameba",
+      "library"
+    ],
+    "Typing/ProcLiteralReturnTypeRestriction/argument": [
+      "ameba"
+    ],
+    "Typing/ProcLiteralReturnTypeRestriction/no-argument": [
+      "ameba",
+      "library"
+    ],
+    "Typing/ProcLiteralReturnTypeRestriction/spec": [
+      "ameba"
+    ]
+  },
+  "failures": {
+    "Lint/Syntax/encoding": [
+      "library",
+      "editor"
+    ]
+  }
+}

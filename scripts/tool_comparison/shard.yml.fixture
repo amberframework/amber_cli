@@ -1,0 +1,9 @@
+name: coverage_sample
+version: 0.1.0
+dependencies:
+  amber:
+    github: amberframework/amber
+    commit: 1e6da844954897597a3998c54225bc33cc865061
+  grant:
+    github: crimson-knight/grant
+    commit: 1b6ed13238fc3ccc54fd6eea7ee85d10a8a57d80
