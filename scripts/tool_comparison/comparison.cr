@@ -60,6 +60,21 @@ module Comparison
     pairs
   end
 
+  # Splits the stable inventory before assigning each half to local workers.
+  def self.partition(pairs : Array(Pair), mode : String) : Array(Pair)
+    parity = case mode
+             when "even"           then 0_u8
+             when "odd"            then 1_u8
+             when "check", "renew" then return pairs
+             else                       raise InvalidReport.new("Invalid measurement partition")
+             end
+    selected = [] of Pair
+    pairs.each_with_index do |pair, index|
+      selected << pair if index % 2 == parity
+    end
+    selected
+  end
+
   # Records a tool's one-based location and the diagnostic it reported.
   struct Finding
     include JSON::Serializable

@@ -25,6 +25,9 @@ A check uses the published snapshot date so time passing alone cannot change the
 ## Update a release
 
 The [workflow](../../.github/workflows/tool-comparison.yml) waits for the release build to upload and verify its archives.
+Two Linux jobs measure alternate entries in the same inventory.
+A final job verifies both pins, requires one report per pair and checks the page and results.
+Local checks run the same measurement and comparison in one process group.
 It checks the completed release tag and checks the latest release weekly.
 A new tag supplies its exact version and both GitHub archive digests for a trial measurement.
 A changed digest under the same version stops the job.

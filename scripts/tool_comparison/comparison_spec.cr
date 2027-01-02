@@ -277,3 +277,23 @@ describe Comparison::Report do
     Comparison::Report.new("a.cr", "", response, false).reach(target).first.code.should eq("build failed")
   end
 end
+
+describe Comparison do
+  it "measures every pair once across the two hosted partitions" do
+    pairs = Comparison.inventory
+    even = Comparison.partition(pairs, "even")
+    odd = Comparison.partition(pairs, "odd")
+    even.size.should eq(220)
+    odd.size.should eq(220)
+    even.first.key.should eq(pairs.first.key)
+    odd.last.key.should eq(pairs.last.key)
+    (even + odd).map(&.key).sort.should eq(pairs.map(&.key).sort)
+    Comparison.partition(pairs, "check").should eq(pairs)
+    Comparison.partition(pairs, "renew").should eq(pairs)
+    Comparison.partition([pairs.first], "odd").should be_empty
+    Comparison.partition([pairs.first], "even").should eq([pairs.first])
+    expect_raises(Comparison::InvalidReport, "Invalid measurement partition") do
+      Comparison.partition(pairs, "missing")
+    end
+  end
+end

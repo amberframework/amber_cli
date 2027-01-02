@@ -8,7 +8,7 @@ directory = File.realpath(ARGV[2])
 full = ARGV[3] == "renew"
 results = [] of Comparison::Result
 # Run the parser, encoding and reverse probes first to expose tool changes early.
-pairs = Comparison.inventory.sort_by { |pair| pair.rule.starts_with?("Reverse/") || pair.rule == "Lint/Syntax" ? 0_u8 : 1_u8 }
+pairs = Comparison.partition(Comparison.inventory, ARGV[3]).sort_by { |pair| pair.rule.starts_with?("Reverse/") || pair.rule == "Lint/Syntax" ? 0_u8 : 1_u8 }
 pairs.each_with_index do |pair, index|
   next unless index % workers == worker
   STDERR.puts "#{worker} #{pair.key}"

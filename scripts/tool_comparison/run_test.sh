@@ -6,7 +6,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/scripts/tool_comparison" "$work/docs"
 cd "$work/scripts/tool_comparison"
-cp "$folder/workers.rb" .
+cp "$folder/workers.rb" "$folder/amber.pin" .
 # Shorten only the timeout in this disposable copy of the production entry point.
 sed 's/ "\$mode" 60$/ "$mode" 1/' "$folder/run.sh" > run.sh
 grep -F 'ruby workers.rb "$scratch" "$workers" "$mode" 1' run.sh
@@ -37,7 +37,10 @@ case ${0##*/} in
       echo "$!" > "$CHILD_FILE"
       wait
     fi
-    echo "$1/$2" > "$3/part-$1.json"
+    case "$4" in
+      even|odd) echo "$4 $1/$2" > "$3/part-$1.json" ;;
+      *) echo "$1/$2" > "$3/part-$1.json" ;;
+    esac
     [[ "$1" != "${FAIL_WORKER:-}" ]] ;;
   collect)
     output=$1
@@ -95,3 +98,15 @@ bash run.sh check > difference || status=$?
 [[ $status == 1 ]] || { echo "Expected refusal, got $status" >&2; exit 1; }
 grep -Fx -- '-stale' difference
 echo "Both worker counts, worker failure and page drift passed"
+
+bash run.sh even
+bash run.sh odd
+printf '%s\n' 'even 0/4' 'even 1/4' 'even 2/4' 'even 3/4' 'odd 0/4' 'odd 1/4' 'odd 2/4' 'odd 3/4' > results.json
+cp results.json ../../docs/tool-comparison.md
+bash run.sh combine
+echo changed >> reports/odd/amber.pin
+if bash run.sh combine; then echo "Accepted different release pins" >&2; exit 1; fi
+cp amber.pin reports/odd/amber.pin
+echo stale >> reports/even/part-0.json
+if bash run.sh combine; then echo "Accepted changed partition" >&2; exit 1; fi
+echo "Both measured halves, mismatched pins and drift passed"
