@@ -31,6 +31,7 @@ module AmberCLI
         {% end %}
       end
 
+      # Whether the lock of this platform is held to the checksum values of our releases.
       def compares_checksum_values? : Bool
         !windows?
       end
