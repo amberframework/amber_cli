@@ -7,8 +7,8 @@ require "../src/amber_cli/git/run_git"
 # changed limit.
 describe AmberCLI::Git::RunGit do
   # Times around both limits, and long after them.
-  list_of_times = [0.seconds, 1.nanosecond, 249.milliseconds, 250.milliseconds - 1.nanosecond, 250.milliseconds, 250.milliseconds + 1.nanosecond,
-                   251.milliseconds, 2.seconds - 1.nanosecond, 2.seconds, 2.seconds + 1.nanosecond, 1.minute, 1.day]
+  list_of_times = [0.seconds, 1.nanosecond, 10.milliseconds, 100.milliseconds - 1.nanosecond, 100.milliseconds, 100.milliseconds + 1.nanosecond,
+                   250.milliseconds + 1.nanosecond, 2.seconds - 1.nanosecond, 2.seconds, 2.seconds + 1.nanosecond, 1.minute, 1.day]
 
   number_of_cases = 0
   Spec.after_suite { puts "\ngit wait proof: #{number_of_cases} cases" }
@@ -20,11 +20,11 @@ describe AmberCLI::Git::RunGit do
     end
   end
 
-  it "waits for an open stream up to and including 250 ms, and gives up 1 ns later" do
+  it "waits for an open stream up to and including 2 s, and gives up 1 ns later" do
     {1_u8, 2_u8}.each do |open_streams|
       list_of_times.each do |elapsed|
         number_of_cases += 1
-        expected = elapsed <= 250.milliseconds ? "KeepWaiting" : "GiveUp"
+        expected = elapsed <= 2.seconds ? "KeepWaiting" : "GiveUp"
         AmberCLI::Git::RunGit.next_step_for_streams(elapsed, open_streams).to_s.should eq(expected), elapsed.to_s
       end
     end
@@ -52,6 +52,57 @@ describe AmberCLI::Git::RunGit do
       number_of_cases += 1
       AmberCLI::Git::RunGit.step_after_kill(error).to_s.should eq(expected.fetch(error, "Report")), error.to_s
     end
+  end
+
+  # An end counts at every time, and only open output is left to explain.
+  {
+    {0_u8, false} => "",
+    {0_u8, true}  => "",
+    {1_u8, true}  => " and a program it started still holds its output and may still be running",
+    {2_u8, true}  => " and a program it started still holds its output and may still be running",
+    {1_u8, false} => " and its output is still open; a program that left Git's group may still be running",
+    {2_u8, false} => " and its output is still open; a program that left Git's group may still be running",
+  }.each do |(open_streams, is_group_alive), words|
+    it "with #{open_streams} open streams and a group that is #{is_group_alive ? "alive" : "empty"} says #{words.empty? ? "nothing more" : words.inspect}" do
+      number_of_cases += 1
+      leftover = AmberCLI::Git::RunGit.find_leftover(open_streams, is_group_alive)
+      AmberCLI::Git::RunGit.words_about(leftover).should eq(words)
+    end
+  end
+
+  it "counts an end that falls between its two looks, whatever the group said" do
+    # The end comes after 0, 1 or 2 looks. Output and group end together.
+    {0 => {false, 0_u8}, 1 => {true, 0_u8}, 2 => {true, 2_u8}}.each do |looks_before_the_end, expected|
+      number_of_cases += 1
+      looks = 0
+      ask_group = -> { (looks += 1) <= looks_before_the_end }
+      count_open_streams = -> { (looks += 1) <= looks_before_the_end ? 2_u8 : 0_u8 }
+      AmberCLI::Git::RunGit.look_at_group_and_output(ask_group, count_open_streams).should eq({expected[0], expected[1]})
+    end
+  end
+
+  it "calls the group alive only when the system accepts the signal" do
+    # So EPERM and ESRCH both mean that nobody is left to end.
+    Errno.each do |error|
+      number_of_cases += 1
+      AmberCLI::Git::RunGit.group_alive?(error).should eq(error == Errno::NONE), error.to_s
+    end
+  end
+
+  it "gives the other fibers 10 turns before a look counts, and none after the end" do
+    (0_u8..12_u8).each do |turns|
+      number_of_cases += 2
+      AmberCLI::Git::RunGit.another_turn?(turns, false).should eq(turns <= 9), turns.to_s
+      AmberCLI::Git::RunGit.another_turn?(turns, true).should be_false, turns.to_s
+    end
+  end
+
+  it "sends another KILL up to and including 100 ms after the last, and only asks 1 ns later" do
+    list_of_times.each do |elapsed|
+      number_of_cases += 1
+      AmberCLI::Git::RunGit.kill_again?(elapsed).should eq(elapsed <= 100.milliseconds), elapsed.to_s
+    end
+    AmberCLI::Git::RunGit::KILL_PAUSE.should eq(10.milliseconds)
   end
 
   it "allows a Git call 30 seconds, and 1 MiB on each of its two output streams" do

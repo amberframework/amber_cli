@@ -403,6 +403,21 @@ class LockDecisionFaults
       other = match[2] == "Wait" ? "Report" : "Wait"
       change(path, "after a kill, #{match[1]}: #{other} for #{match[2]}", match.begin(2)...match.end(2), other)
     end
+    each_match(path, /\? Leftover::(\w+) : Leftover::(\w+)$/) do |match|
+      change(path, "what is left: the two answers about open output exchanged", match.begin(1)...match.end(2), "#{match[2]} : Leftover::#{match[1]}")
+    end
+    each_match(path, /in \.(\w+)\? +then (" and [^"]+")$/) do |match|
+      change(path, "the words about #{match[1]}: none", match.begin(2)...match.end(2), '""')
+    end
+    each_match(path, /^      (is_group_alive = ask_group\.call)\n      (open_streams = count_open_streams\.call)$/) do |match|
+      change(path, "the look at the output before the question to the group", match.begin(1)...match.end(2), "#{match[2]}\n      #{match[1]}")
+    end
+    each_match(path, /^      (!has_ended && )turns/) do |match|
+      change(path, "another turn for the readers after the end", match.begin(1)...match.end(1), "")
+    end
+    each_match(path, /answer == Errno::(NONE)$/) do |match|
+      %w[EPERM ESRCH].each { |other| change(path, "the group lives on #{other}", match.begin(1)...match.end(1), "NONE || answer == Errno::#{other}") }
+    end
     text = @sources.fetch(path)
     counts_and_comparisons(path, text.index("def self.next_step_for_streams")...text.index("# *git_command* is the Git program"))
   end

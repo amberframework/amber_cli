@@ -150,7 +150,7 @@ describe AmberCLI::Git::RunGit do
           SH
         answer = AmberCLI::Git::RunGit.new(temp_dir, ["status"], script, 4.seconds).perform
         answer.should eq(AmberCLI::Git::RunGit::Answer.new(:failed,
-          words: "Git exceeded the 1048576-byte limit on a single output stream and a program it started still holds its output and may still be running"))
+          words: "Git exceeded the 1048576-byte limit on a single output stream and its output is still open; a program that left Git's group may still be running"))
         Process.exists?(File.read("child-id").to_i64).should be_true
       ensure
         RunGitSpec.end_child(temp_dir) if temp_dir
@@ -216,6 +216,88 @@ describe AmberCLI::Git::RunGit do
         end
       end
 
+      # A helper in a session of its own holds the output until after Git is gone. Git
+      # passes its output limit only once that helper is ready, however slow it starts.
+      it "gives the ordinary answer when the output ends late" do
+        SpecHelper.within_temp_directory do |temp_dir|
+          leaving_git = File.join(temp_dir, "leaving-git")
+          File.write(leaving_git, <<-SH, perm: 0o755)
+            #!/bin/sh
+            ruby --disable-gems -e '
+              Process.setsid
+              File.write("child-id", $$)
+              sleep 60' &
+            echo $$ > process-id
+            until [ -s child-id ]; do sleep 0.01; done
+            head -c 1048577 /dev/zero
+            exec sleep 60
+            SH
+          is_helper_ended = false
+          spawn do
+            while !File.exists?("process-id") || File.empty?("process-id")
+              sleep 1.millisecond
+            end
+            process_id = File.read("process-id").to_i64
+            while Process.exists?(process_id)
+              sleep 1.millisecond
+            end
+            helper_id = File.read("child-id").to_i64
+            sleep 500.milliseconds
+            is_helper_ended = true
+            Process.signal(:kill, helper_id)
+          end
+
+          answer = AmberCLI::Git::RunGit.new(temp_dir, ["status"], leaving_git).perform
+
+          is_helper_ended.should be_true
+          answer.should eq(AmberCLI::Git::RunGit::Answer.new(:failed, words: "Git exceeded the 1048576-byte limit on a single output stream"))
+        ensure
+          RunGitSpec.end_child(temp_dir) if temp_dir
+        end
+      end
+
+      # As on a busy Mac: once Git is gone, a helper in a session of its own stops this
+      # whole program, every thread of it. It ends the program that held the output, and
+      # lets this one go on when the limit has passed.
+      it "gives the ordinary answer when the output ends while this program stands still past the limit" do
+        SpecHelper.within_temp_directory do |temp_dir|
+          leaving_git = File.join(temp_dir, "leaving-git")
+          File.write(leaving_git, <<-SH, perm: 0o755)
+            #!/bin/sh
+            ruby --disable-gems -e '
+              Process.setsid
+              git_id = ARGV.first.to_i
+              holder_id = spawn("sleep", "60")
+              STDOUT.reopen(File::NULL)
+              STDERR.reopen(File::NULL)
+              File.write("child-id", holder_id)
+              begin
+                sleep 0.001 while Process.kill(0, git_id)
+              rescue Errno::ESRCH
+              end
+              begin
+                Process.kill(:STOP, #{Process.pid})
+                Process.kill(:KILL, holder_id)
+                Process.wait(holder_id)
+                sleep #{(AmberCLI::Git::RunGit::STREAM_WAIT + 1.second).total_seconds}
+                File.write("stood-still", "yes")
+              ensure
+                Process.kill(:CONT, #{Process.pid})
+              end' $$ &
+            until [ -s child-id ]; do sleep 0.01; done
+            head -c 1048577 /dev/zero
+            exec sleep 60
+            SH
+
+          answer = AmberCLI::Git::RunGit.new(temp_dir, ["status"], leaving_git).perform
+
+          File.read(File.join(temp_dir, "stood-still")).should eq("yes")
+          answer.should eq(AmberCLI::Git::RunGit::Answer.new(:failed, words: "Git exceeded the 1048576-byte limit on a single output stream"))
+        ensure
+          RunGitSpec.end_child(temp_dir) if temp_dir
+        end
+      end
+
       it "answers at the time limit when a program in a session of its own still holds Git's output" do
         SpecHelper.within_temp_directory do |temp_dir|
           leaving_git = File.join(temp_dir, "leaving-git")
@@ -224,7 +306,7 @@ describe AmberCLI::Git::RunGit do
           answer = AmberCLI::Git::RunGit.new(temp_dir, ["status"], leaving_git, 3.seconds).perform
 
           Process.exists?(File.read(File.join(temp_dir, "child-id")).to_i64).should be_true
-          answer.should eq(AmberCLI::Git::RunGit::Answer.new(:failed, words: "it did not finish within 3 s and a program it started still holds its output and may still be running"))
+          answer.should eq(AmberCLI::Git::RunGit::Answer.new(:failed, words: "it did not finish within 3 s and its output is still open; a program that left Git's group may still be running"))
         ensure
           RunGitSpec.end_child(temp_dir) if temp_dir
         end
